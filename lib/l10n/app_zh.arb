@@ -5554,5 +5554,9 @@
   "diffPresetImportFail": "剪贴板里没有有效的预设",
   "editorAiNewChat": "新对话",
   "editorAiFix": "AI 修复",
-  "diffCollapseAllFolds": "折叠全部"
+  "diffCollapseAllFolds": "折叠全部",
+  "filePreviewLoadMore": "加载更多",
+  "filePreviewLoaded": "{done} / {total}",
+  "filePreviewEmpty": "空文件",
+  "diffAutoCompactHint": "文本较大：已自动开启「只看差异 + 折叠未变区」，可在 ⋮ 菜单关闭"
 }

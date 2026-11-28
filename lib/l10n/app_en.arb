@@ -6524,5 +6524,20 @@
   "diffPresetImportFail": "Clipboard does not contain valid presets",
   "editorAiNewChat": "New chat",
   "editorAiFix": "Fix with AI",
-  "diffCollapseAllFolds": "Collapse all folded"
+  "diffCollapseAllFolds": "Collapse all folded",
+  "filePreviewLoadMore": "Load more",
+  "filePreviewLoaded": "{done} / {total}",
+  "filePreviewEmpty": "Empty file",
+  "@filePreviewLoaded": {
+    "description": "已加载字节数 / 文件总大小",
+    "placeholders": {
+      "done": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "diffAutoCompactHint": "Large text: switched to “differences only + fold unchanged” automatically. Turn it off in the ⋮ menu."
 }

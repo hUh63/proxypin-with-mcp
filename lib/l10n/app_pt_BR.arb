@@ -3865,5 +3865,9 @@
   "diffPresetImportFail": "A área de transferência não contém predefinições válidas",
   "editorAiNewChat": "Nova conversa",
   "editorAiFix": "Corrigir com IA",
-  "diffCollapseAllFolds": "Recolher todos"
+  "diffCollapseAllFolds": "Recolher todos",
+  "filePreviewLoadMore": "Carregar mais",
+  "filePreviewLoaded": "{done} / {total}",
+  "filePreviewEmpty": "Arquivo vazio",
+  "diffAutoCompactHint": "Texto grande: ativado “somente diferenças + recolher inalterado”. Desative no menu ⋮."
 }

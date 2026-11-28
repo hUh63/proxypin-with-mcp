@@ -466,10 +466,20 @@ class _TextEditorPageState extends State<TextEditorPage> {
     if (mounted) setState(() {});
   }
 
+  double _lastPrefsFontSize = -1;
+  double _lastPrefsLineHeight = -1;
+
   void _onEditorPrefsChanged() {
     // 配色方案在设置页改的，编辑器这边要跟着换（editorThemeOf 读的是这个 notifier）。
     editorColorPresetNotifier.value = editorColorPresetOf(_prefs.editorColorPreset);
+    // 双指缩放会每帧改一次字号：这条路径上只重建一帧就够了，
+    // 重启文件监视、重扫闭合括号提示都跟字号无关，每帧跑一遍纯属浪费。
+    final onlyFont = _lastPrefsFontSize == _prefs.fontSize &&
+        _lastPrefsLineHeight == _prefs.lineHeight;
+    _lastPrefsFontSize = _prefs.fontSize;
+    _lastPrefsLineHeight = _prefs.lineHeight;
     if (mounted) setState(() {});
+    if (onlyFont) return;
     _restartFileWatch();
     // 「闭合括号提示」「#region 折叠」这类纯展示项在设置页切换后要立刻生效。
     _scheduleHints();
@@ -2936,6 +2946,10 @@ class _TextEditorPageState extends State<TextEditorPage> {
 
   bool _zoomEnabled = false;
 
+  /// 超大文本缩放时暂存的字号：大文件每帧重排会卡，手势过程只更新气泡，松手才提交。
+  static const int _pinchLiveLimit = 1000000;
+  double? _pinchPendingFontSize;
+
   /// 专注模式：只剩代码，工具栏/标签条/面包屑/状态栏全部收起。
   /// 手机上横屏或小屏时，这些条加起来能吃掉三分之一屏幕。
   bool _zen = false;
@@ -2973,9 +2987,14 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final rounded = next.round();
     if (rounded != _lastPinchSize) {
       _lastPinchSize = rounded;
-      // 缩放过程只改内存里的字号（不落盘），松手时统一保存。
-      TextEditorPrefsStore.notifier.value =
-          TextEditorPrefsStore.notifier.value.copyWith(fontSize: rounded.toDouble());
+      if ((_doc?.text.length ?? 0) > _pinchLiveLimit) {
+        // 超大文本每帧重排会把主线程压满：只更新一个气泡，松手再真正提交。
+        if (mounted) setState(() => _pinchPendingFontSize = rounded.toDouble());
+      } else {
+        // 缩放过程只改内存里的字号（不落盘），松手时统一保存。
+        TextEditorPrefsStore.notifier.value =
+            TextEditorPrefsStore.notifier.value.copyWith(fontSize: rounded.toDouble());
+      }
     }
   }
 
@@ -2985,6 +3004,12 @@ class _TextEditorPageState extends State<TextEditorPage> {
     if (_pointers.length < 2) {
       // 只有真的缩放过的才落盘：双指滚动（没缩放）不该写偏好。
       if (_pinching) {
+        final pending = _pinchPendingFontSize;
+        _pinchPendingFontSize = null;
+        if (pending != null) {
+          TextEditorPrefsStore.notifier.value =
+              TextEditorPrefsStore.notifier.value.copyWith(fontSize: pending);
+        }
         TextEditorPrefsStore.update(TextEditorPrefsStore.notifier.value).ignore();
       }
       _pinchBaseDistance = null;
@@ -14027,8 +14052,14 @@ class _TextEditorPageState extends State<TextEditorPage> {
     // 背景/默认文字色跟着配色方案（editorThemeOf 统一处理），语法 token 色仍是 atom-one。
     // CodeForge 的 language / lineWrap 是 late final，切换得新 key 重建；
     // controller / findController / undoController 在文档对象持有，重建不丢数据。
+    // 注意：**字号 / 行高不能进 key**。
+    //
+    // 进了 key 就意味着「每变一次字号 = 换一个新 widget」—— 内核 State 会被销毁重建，
+    // 布局缓存全清、首帧空白，双指缩放时每帧一次，看上去就是整片闪烁。
+    // 内核的 _CodeAreaPainter 是在构造时读 textStyle 算 _lineHeight 的（每帧新建），
+    // 所以字号只改 textStyle 就能热生效，完全不需要重建。
     final keyStr = 'text-editor-${_doc!.id}-${_lang.label}-$_wrap-$_smooth-$_smoothKeepIme-'
-        '${SmartCompletion.enabled.value}-${_prefs.fontSize}-${_prefs.lineHeight}-${_prefs.showGutter}-'
+        '${SmartCompletion.enabled.value}-${_prefs.showGutter}-'
         '${_prefs.gutterDivider}-${_prefs.guideLines}-${_prefs.enableFolding}-${_prefs.tabSize}-'
         '${_prefs.useTabs}-$_readOnly';
     final editor = _codeForge(key: ValueKey(keyStr), vScroll: _vScroll);
@@ -14049,6 +14080,26 @@ class _TextEditorPageState extends State<TextEditorPage> {
           Positioned.fill(child: body),
           // 粘性滚动钉在最上层：覆盖式，和 VS Code 一样让正文从下面穿过去。
           if (_stickyOn) Positioned(left: 0, right: _minimapOn ? 56 : 0, top: 0, child: _stickyBar()),
+          // 超大文本缩放：手势过程不重排，只飘一个字号气泡，给点实时反馈。
+          if (_pinchPendingFontSize != null)
+            Positioned(
+              top: 8,
+              right: 12,
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.inverseSurface.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text('${_pinchPendingFontSize!.round()} pt',
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Theme.of(context).colorScheme.onInverseSurface)),
+                ),
+              ),
+            ),
         ]),
       ),
     );

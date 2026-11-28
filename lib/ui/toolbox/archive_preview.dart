@@ -75,7 +75,8 @@ class ArchivePreviewPage extends StatefulWidget {
 
 class _ArchivePreviewPageState extends State<ArchivePreviewPage> {
   /// 超过这个大小就不解析了——解压是「整包进内存」，几百 MB 会直接 OOM。
-  static const int _maxBytes = 200 * 1024 * 1024;
+  /// 档案本体上限：只解析中央目录、条目内容按需解压，所以可以放宽到 512MB。
+  static const int _maxBytes = 512 * 1024 * 1024;
 
   /// 解压后的总大小上限：超过就当作可疑包（zip bomb / 超大镜像），不展开。
   static const int _maxUnpacked = 512 * 1024 * 1024;

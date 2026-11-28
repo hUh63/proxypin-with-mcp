@@ -1097,6 +1097,21 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _left.notifyListeners();
     _right.notifyListeners();
 
+    // 几万行的文本一次性全量渲染（含未变区）会把首帧拖到几百毫秒：
+    // 自动切「只看差异 + 折叠未变区」，用户想全看可以在 ⋮ 里关掉。
+    if (!_autoCompact && result.diffs.length > 50000 && (!_onlyDiff || !_foldUnchanged)) {
+      _autoCompact = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          _onlyDiff = true;
+          _foldUnchanged = true;
+          _expandedFolds.clear();
+        });
+        _toastText(localizations.diffAutoCompactHint);
+      });
+    }
+
     if (mounted) {
       setState(() {
         _blocks = blocks;
@@ -2142,6 +2157,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   Timer? _optionsTimer;
   Timer? _foldsTimer;
+
+  /// 超大文本只自动紧凑一次（不反复覆盖用户后来的选择）。
+  bool _autoCompact = false;
 
   /// 恢复会话时读到的折叠状态，等 [_applyDiffResult] 落地后再套上去。
   /// 大文件走 isolate 时结果比存档读得晚，直接 setState 会被那次 clear 抹掉。

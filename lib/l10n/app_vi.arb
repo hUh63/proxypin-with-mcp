@@ -3864,5 +3864,9 @@
   "diffPresetImportFail": "Bộ nhớ tạm không có cấu hình hợp lệ",
   "editorAiNewChat": "Cuộc trò chuyện mới",
   "editorAiFix": "Sửa bằng AI",
-  "diffCollapseAllFolds": "Thu gọn tất cả"
+  "diffCollapseAllFolds": "Thu gọn tất cả",
+  "filePreviewLoadMore": "Tải thêm",
+  "filePreviewLoaded": "{done} / {total}",
+  "filePreviewEmpty": "Tệp trống",
+  "diffAutoCompactHint": "Văn bản lớn: đã tự bật “chỉ khác biệt + thu gọn phần không đổi”. Tắt trong menu ⋮."
 }

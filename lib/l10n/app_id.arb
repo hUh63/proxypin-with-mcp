@@ -3864,5 +3864,9 @@
   "diffPresetImportFail": "Papan klip tidak berisi preset yang valid",
   "editorAiNewChat": "Obrolan baru",
   "editorAiFix": "Perbaiki dengan AI",
-  "diffCollapseAllFolds": "Lipat semua"
+  "diffCollapseAllFolds": "Lipat semua",
+  "filePreviewLoadMore": "Muat lebih banyak",
+  "filePreviewLoaded": "{done} / {total}",
+  "filePreviewEmpty": "File kosong",
+  "diffAutoCompactHint": "Teks besar: otomatis “hanya perbedaan + lipat yang tidak berubah”. Matikan di menu ⋮."
 }

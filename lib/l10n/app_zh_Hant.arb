@@ -5554,5 +5554,9 @@
   "diffPresetImportFail": "剪貼簿裡沒有有效的預設",
   "editorAiNewChat": "新對話",
   "editorAiFix": "AI 修復",
-  "diffCollapseAllFolds": "摺疊全部"
+  "diffCollapseAllFolds": "摺疊全部",
+  "filePreviewLoadMore": "載入更多",
+  "filePreviewLoaded": "{done} / {total}",
+  "filePreviewEmpty": "空檔案",
+  "diffAutoCompactHint": "文字較大：已自動開啟「只看差異 + 摺疊未變區」，可在 ⋮ 選單關閉"
 }

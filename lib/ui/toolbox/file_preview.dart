@@ -23,6 +23,7 @@
 //   * 其余二进制              → 明确说明，并给前 512 字节的十六进制，方便判断真实类型
 //
 // 工具箱的「文件预览」和文本编辑器的「打开文件」都走这里，省得两处各判一遍。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -285,67 +286,152 @@ class TextViewerPage extends StatefulWidget {
 }
 
 class _TextViewerPageState extends State<TextViewerPage> {
-  String? _text;
+  /// 每次从磁盘读多少。
+  static const int _chunk = 1024 * 1024;
+
+  /// 首屏读几块：小文件一次就够，大文件先给 2MB 能立刻看。
+  static const int _initialChunks = 2;
+
+  String _text = '';
   String? _error;
-  bool _truncated = false;
+  bool _loading = false;
+  bool _done = false;
+
+  /// 文件里已经读到的位置（字节）。拿不到本地路径时按整份读，直接置 `_done`。
+  int _loaded = 0;
   int _bytes = 0;
+
+  /// 上一块末尾「还没凑成整行」的字节，等下一块拼上再解码 ——
+  /// 否则多字节字符会被劈成两半，变成一串乱码。
+  Uint8List _pending = Uint8List(0);
+
+  /// 行缓存：`_text` 一变就失效。原来每帧 build 都 split 一次，
+  /// 2MB 的文本就是几万行，滑动时白白烧 CPU。
+  List<String>? _linesCache;
+
+  /// 输入框里的原文（即时回显）。
   String _query = '';
+
+  /// 真正用于过滤的关键字：输入后 300ms 才更新 ——
+  /// 支持大文件之后，每敲一个字符扫几万行会明显掉帧。
+  String _queryApplied = '';
+  Timer? _searchTimer;
 
   AppLocalizations get localizations => AppLocalizations.of(context)!;
 
   @override
-  void initState() {
-    super.initState();
-    _load();
+  void dispose() {
+    _searchTimer?.cancel();
+    super.dispose();
   }
 
-  Future<void> _load() async {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadMore(chunks: _initialChunks));
+  }
+
+  static String _decode(Uint8List bytes) {
     try {
-      final stat = await widget.file.stat();
-      _bytes = stat.size;
-      final bytes = await widget.file.readAsBytes();
-      const limit = 4 * 1024 * 1024;
-      final short = bytes.length > limit;
-      final slice = short ? Uint8List.sublistView(bytes, 0, limit) : bytes;
-      String text;
+      return utf8.decode(bytes);
+    } catch (_) {
+      return utf8.decode(bytes, allowMalformed: true);
+    }
+  }
+
+  /// 把新读到的字节并进 `_text`，按最后一个换行切（半行留到下一块）。
+  void _appendBytes(Uint8List chunk) {
+    final buf = Uint8List(_pending.length + chunk.length);
+    buf.setRange(0, _pending.length, _pending);
+    buf.setRange(_pending.length, buf.length, chunk);
+    var cut = buf.lastIndexOf(0x0A);
+    if (cut < 0) cut = buf.length - 1; // 整块没有换行（超长行）：只能整块消费
+    _text += _decode(Uint8List.sublistView(buf, 0, cut + 1));
+    _pending = Uint8List.fromList(Uint8List.sublistView(buf, cut + 1));
+    _linesCache = null;
+  }
+
+  void _flushPending() {
+    if (_pending.isEmpty) return;
+    _text += _decode(_pending);
+    _pending = Uint8List(0);
+    _linesCache = null;
+  }
+
+  List<String> get _lines => _linesCache ??= _text.split('\n');
+
+  Future<void> _loadMore({int chunks = 1}) async {
+    if (_loading || _done) return;
+    _loading = true;
+    if (mounted) setState(() {});
+    RandomAccessFile? raf;
+    try {
       try {
-        text = utf8.decode(slice);
+        _bytes = await widget.file.length();
+      } catch (_) {}
+      try {
+        // 有真实路径就按块读，几百 MB 的文件也不会一次进内存。
+        raf = await File(widget.file.path).open();
       } catch (_) {
-        text = utf8.decode(slice, allowMalformed: true);
+        raf = null;
       }
-      if (!mounted) return;
-      setState(() {
-        _text = text;
-        _truncated = short;
-      });
+      if (raf == null) {
+        // SAF / content:// 拿不到路径：只能整份读（file_picker 一般会给缓存副本）。
+        final all = await widget.file.readAsBytes();
+        _bytes = all.length;
+        _done = true;
+        _appendBytes(all);
+        _flushPending();
+      } else {
+        for (var n = 0; n < chunks && !_done; n++) {
+          await raf.setPosition(_loaded);
+          final chunk = await raf.read(_chunk);
+          if (chunk.isEmpty) {
+            _flushPending();
+            _done = true;
+            break;
+          }
+          _loaded += chunk.length;
+          _appendBytes(chunk);
+          if (chunk.length < _chunk) {
+            _flushPending();
+            _done = true;
+          }
+        }
+      }
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = '$e');
+      _error = '$e';
+    } finally {
+      try {
+        await raf?.close();
+      } catch (_) {}
+      _loading = false;
+      if (mounted) setState(() {});
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final text = _text;
+    final hasText = _text.isNotEmpty;
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
         actions: [
-          if (text != null)
+          if (hasText)
             IconButton(
               tooltip: localizations.textEditor,
               icon: const Icon(Icons.edit_outlined, size: 18),
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => TextEditorPage(initialText: text),
+                builder: (_) => TextEditorPage(initialText: _text),
               )),
             ),
-          if (text != null)
+          if (hasText)
             IconButton(
               tooltip: localizations.copy,
               icon: const Icon(Icons.copy_all_outlined, size: 18),
               onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: text));
+                await Clipboard.setData(ClipboardData(text: _text));
                 if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(localizations.copied), duration: const Duration(milliseconds: 1200)),
@@ -355,7 +441,7 @@ class _TextViewerPageState extends State<TextViewerPage> {
         ],
       ),
       body: Column(children: [
-        if (text != null)
+        if (hasText)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
             child: TextField(
@@ -368,25 +454,38 @@ class _TextViewerPageState extends State<TextViewerPage> {
                 hintStyle: const TextStyle(fontSize: 12.5),
               ),
               style: const TextStyle(fontSize: 12.5),
-              onChanged: (v) => setState(() => _query = v.trim()),
+              onChanged: (v) {
+                final q = v.trim();
+                setState(() => _query = q);
+                _searchTimer?.cancel();
+                _searchTimer = Timer(const Duration(milliseconds: 300), () {
+                  if (mounted && _queryApplied != q) setState(() => _queryApplied = q);
+                });
+              },
             ),
           ),
-        Expanded(child: _body(theme, text)),
+        Expanded(child: _body(theme)),
         _footer(theme),
       ]),
     );
   }
 
-  Widget _body(ThemeData theme, String? text) {
+  Widget _body(ThemeData theme) {
     if (_error != null) {
       return Center(
           child: Text(_error!, style: const TextStyle(fontSize: 12.5), textAlign: TextAlign.center));
     }
-    if (text == null) return const Center(child: CircularProgressIndicator(strokeWidth: 2));
-    final lines = text.split('\n');
+    if (_text.isEmpty && !_done) {
+      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+    }
+    if (_text.isEmpty) {
+      return Center(
+          child: Text(localizations.filePreviewEmpty, style: const TextStyle(fontSize: 12.5)));
+    }
+    final lines = _lines;
     final hits = <int>[];
-    if (_query.isNotEmpty) {
-      final lower = _query.toLowerCase();
+    if (_queryApplied.isNotEmpty) {
+      final lower = _queryApplied.toLowerCase();
       for (var i = 0; i < lines.length; i++) {
         if (lines[i].toLowerCase().contains(lower)) hits.add(i);
       }
@@ -418,9 +517,8 @@ class _TextViewerPageState extends State<TextViewerPage> {
   Widget _footer(ThemeData theme) {
     final parts = <String>[
       FilePreviewPage._sizeText(_bytes),
-      if (_query.isNotEmpty) '·',
-      if (_query.isNotEmpty) _query,
-      if (_truncated) '· first 4 MB',
+      if (_loaded > 0 || _done) '· ${localizations.filePreviewLoaded(FilePreviewPage._sizeText(_loaded), FilePreviewPage._sizeText(_bytes))}',
+      if (_queryApplied.isNotEmpty) '· $_queryApplied',
     ];
     return Container(
       width: double.infinity,
@@ -429,7 +527,26 @@ class _TextViewerPageState extends State<TextViewerPage> {
         color: theme.colorScheme.surfaceContainerLowest,
         border: Border(top: BorderSide(color: theme.dividerColor, width: 0.6)),
       ),
-      child: Text(parts.join(' '), style: TextStyle(fontSize: 11, color: theme.textTheme.bodySmall?.color)),
+      child: Row(children: [
+        Expanded(
+          child: Text(parts.join(' '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: theme.textTheme.bodySmall?.color)),
+        ),
+        if (!_done && _error == null)
+          TextButton(
+            onPressed: _loading ? null : () => unawaited(_loadMore(chunks: 4)),
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 28),
+            ),
+            child: _loading
+                ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6))
+                : Text(localizations.filePreviewLoadMore, style: const TextStyle(fontSize: 11.5)),
+          ),
+      ]),
     );
   }
 }

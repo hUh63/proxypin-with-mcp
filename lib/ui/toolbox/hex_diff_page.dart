@@ -45,8 +45,11 @@ class HexDiffPage extends StatefulWidget {
 }
 
 class _HexDiffPageState extends State<HexDiffPage> {
-  /// 单文件最多读这么多（再大 UI 也扛不住）。
-  static const int _maxBytes = 16 * 1024 * 1024;
+  /// 单文件最多读这么多。
+  ///
+  /// 逐字节比较已经丢到 isolate 里，32MB（两边共 64MB）在桌面/主流手机上没问题；
+  /// 再大就没有实际意义了 —— 这种规模的二进制差异没人靠肉眼看。
+  static const int _maxBytes = 32 * 1024 * 1024;
 
   /// 一行显示多少字节。
   static const int _rowBytes = 16;

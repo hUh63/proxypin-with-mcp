@@ -3864,5 +3864,9 @@
   "diffPresetImportFail": "คลิปบอร์ดไม่มีพรีเซ็ตที่ถูกต้อง",
   "editorAiNewChat": "แชทใหม่",
   "editorAiFix": "แก้ด้วย AI",
-  "diffCollapseAllFolds": "ยุบทั้งหมด"
+  "diffCollapseAllFolds": "ยุบทั้งหมด",
+  "filePreviewLoadMore": "โหลดเพิ่มเติม",
+  "filePreviewLoaded": "{done} / {total}",
+  "filePreviewEmpty": "ไฟล์ว่าง",
+  "diffAutoCompactHint": "ข้อความขนาดใหญ่: เปิด \"เฉพาะที่ต่าง + พับส่วนที่ไม่เปลี่ยน\" อัตโนมัติ ปิดได้ในเมนู ⋮"
 }

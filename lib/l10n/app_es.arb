@@ -3864,5 +3864,9 @@
   "diffPresetImportFail": "El portapapeles no contiene preajustes válidos",
   "editorAiNewChat": "Nueva conversación",
   "editorAiFix": "Corregir con AI",
-  "diffCollapseAllFolds": "Plegar todo"
+  "diffCollapseAllFolds": "Plegar todo",
+  "filePreviewLoadMore": "Cargar más",
+  "filePreviewLoaded": "{done} / {total}",
+  "filePreviewEmpty": "Archivo vacío",
+  "diffAutoCompactHint": "Texto grande: se activó «solo diferencias + plegar sin cambios». Desactívalo en el menú ⋮."
 }
