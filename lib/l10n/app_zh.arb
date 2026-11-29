@@ -5558,5 +5558,9 @@
   "filePreviewLoadMore": "加载更多",
   "filePreviewLoaded": "{done} / {total}",
   "filePreviewEmpty": "空文件",
-  "diffAutoCompactHint": "文本较大：已自动开启「只看差异 + 折叠未变区」，可在 ⋮ 菜单关闭"
+  "diffAutoCompactHint": "文本较大：已自动开启「只看差异 + 折叠未变区」，可在 ⋮ 菜单关闭",
+  "hexWindowPrev": "上一段",
+  "hexWindowNext": "下一段",
+  "editorHardLimitPreview": "文件超过 {mb} MB，已用只读预览打开（分段加载）",
+  "filePreviewJumpBeyond": "目前只加载了 {max} 行，请先点「加载更多」"
 }

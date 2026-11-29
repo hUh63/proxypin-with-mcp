@@ -3868,5 +3868,9 @@
   "filePreviewLoadMore": "Cargar más",
   "filePreviewLoaded": "{done} / {total}",
   "filePreviewEmpty": "Archivo vacío",
-  "diffAutoCompactHint": "Texto grande: se activó «solo diferencias + plegar sin cambios». Desactívalo en el menú ⋮."
+  "diffAutoCompactHint": "Texto grande: se activó «solo diferencias + plegar sin cambios». Desactívalo en el menú ⋮.",
+  "hexWindowPrev": "Bloque anterior",
+  "hexWindowNext": "Bloque siguiente",
+  "editorHardLimitPreview": "El archivo supera {mb} MB: abierto en vista previa de solo lectura (por bloques).",
+  "filePreviewJumpBeyond": "Solo {max} líneas cargadas: pulsa «Cargar más»."
 }

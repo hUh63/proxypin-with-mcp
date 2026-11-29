@@ -5558,5 +5558,9 @@
   "filePreviewLoadMore": "載入更多",
   "filePreviewLoaded": "{done} / {total}",
   "filePreviewEmpty": "空檔案",
-  "diffAutoCompactHint": "文字較大：已自動開啟「只看差異 + 摺疊未變區」，可在 ⋮ 選單關閉"
+  "diffAutoCompactHint": "文字較大：已自動開啟「只看差異 + 摺疊未變區」，可在 ⋮ 選單關閉",
+  "hexWindowPrev": "上一段",
+  "hexWindowNext": "下一段",
+  "editorHardLimitPreview": "檔案超過 {mb} MB，已用唯讀預覽開啟（分段載入）",
+  "filePreviewJumpBeyond": "目前只載入了 {max} 行，請先點「載入更多」"
 }

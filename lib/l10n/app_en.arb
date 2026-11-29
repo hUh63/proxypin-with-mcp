@@ -6539,5 +6539,23 @@
       }
     }
   },
-  "diffAutoCompactHint": "Large text: switched to “differences only + fold unchanged” automatically. Turn it off in the ⋮ menu."
+  "diffAutoCompactHint": "Large text: switched to “differences only + fold unchanged” automatically. Turn it off in the ⋮ menu.",
+  "hexWindowPrev": "Prev block",
+  "hexWindowNext": "Next block",
+  "editorHardLimitPreview": "File is over {mb} MB — opened in read-only preview (loaded in chunks).",
+  "@editorHardLimitPreview": {
+    "placeholders": {
+      "mb": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewJumpBeyond": "Only {max} lines loaded so far — tap “Load more” first.",
+  "@filePreviewJumpBeyond": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  }
 }

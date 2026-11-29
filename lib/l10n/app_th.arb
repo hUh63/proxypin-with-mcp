@@ -3868,5 +3868,9 @@
   "filePreviewLoadMore": "โหลดเพิ่มเติม",
   "filePreviewLoaded": "{done} / {total}",
   "filePreviewEmpty": "ไฟล์ว่าง",
-  "diffAutoCompactHint": "ข้อความขนาดใหญ่: เปิด \"เฉพาะที่ต่าง + พับส่วนที่ไม่เปลี่ยน\" อัตโนมัติ ปิดได้ในเมนู ⋮"
+  "diffAutoCompactHint": "ข้อความขนาดใหญ่: เปิด \"เฉพาะที่ต่าง + พับส่วนที่ไม่เปลี่ยน\" อัตโนมัติ ปิดได้ในเมนู ⋮",
+  "hexWindowPrev": "บล็อกก่อนหน้า",
+  "hexWindowNext": "บล็อกถัดไป",
+  "editorHardLimitPreview": "ไฟล์ใหญ่กว่า {mb} MB — เปิดในโหมดอ่านอย่างเดียว (โหลดเป็นช่วง)",
+  "filePreviewJumpBeyond": "โหลดแล้ว {max} บรรทัด — กด \"โหลดเพิ่มเติม\" ก่อน"
 }

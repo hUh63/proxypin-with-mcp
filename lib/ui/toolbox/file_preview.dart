@@ -201,13 +201,20 @@ class FilePreviewPage {
   }
 
   static Future<String> _readText(File file) async {
-    final bytes = await file.readAsBytes();
-    // 大文件只读前面一段：预览不需要全文，别把内存撑爆。
-    final limit = bytes.length > 2 * 1024 * 1024 ? Uint8List.sublistView(bytes, 0, 2 * 1024 * 1024) : bytes;
+    // 只读前 2MB，而且是「流式读前 2MB」——原来的写法是先 readAsBytes 再截断，
+    // 2GB 的日志在截断之前就已经把内存吃光了。
+    const cap = 2 * 1024 * 1024;
+    Uint8List bytes;
+    final raf = await file.open();
     try {
-      return utf8.decode(limit);
+      bytes = await raf.read(cap);
+    } finally {
+      await raf.close();
+    }
+    try {
+      return utf8.decode(bytes);
     } catch (_) {
-      return utf8.decode(limit, allowMalformed: true);
+      return utf8.decode(bytes, allowMalformed: true);
     }
   }
 
@@ -316,12 +323,19 @@ class _TextViewerPageState extends State<TextViewerPage> {
   /// 支持大文件之后，每敲一个字符扫几万行会明显掉帧。
   String _queryApplied = '';
   Timer? _searchTimer;
+  final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+
+  /// 单行高度（SelectableText 单行 + 上下 0.5 padding），跳行用。
+  static const double _rowHeight = 18.0;
 
   AppLocalizations get localizations => AppLocalizations.of(context)!;
 
   @override
   void dispose() {
     _searchTimer?.cancel();
+    _searchCtrl.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -420,6 +434,12 @@ class _TextViewerPageState extends State<TextViewerPage> {
         actions: [
           if (hasText)
             IconButton(
+              tooltip: localizations.diffGotoLine,
+              icon: const Icon(Icons.pin_outlined, size: 18),
+              onPressed: _jumpToLine,
+            ),
+          if (hasText)
+            IconButton(
               tooltip: localizations.textEditor,
               icon: const Icon(Icons.edit_outlined, size: 18),
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
@@ -445,6 +465,7 @@ class _TextViewerPageState extends State<TextViewerPage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
             child: TextField(
+              controller: _searchCtrl,
               decoration: InputDecoration(
                 isDense: true,
                 hintText: localizations.search,
@@ -470,6 +491,56 @@ class _TextViewerPageState extends State<TextViewerPage> {
     );
   }
 
+  /// 跳到第 N 行：大文件只靠滚动找位置太慢。
+  ///
+  /// 只跳「已经加载到内存」的范围 —— 没加载的部分先点底部「加载更多」。
+  Future<void> _jumpToLine() async {
+    final ctrl = TextEditingController();
+    final n = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(localizations.diffGotoLine, style: const TextStyle(fontSize: 15)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(hintText: localizations.diffGotoLineHint, isDense: true),
+          onSubmitted: (v) => Navigator.pop(ctx, int.tryParse(v.trim())),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(localizations.cancel)),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, int.tryParse(ctrl.text.trim())),
+              child: Text(localizations.confirm)),
+        ],
+      ),
+    );
+    // dialog 关闭动画期间 builder 还会重建一次，立刻 dispose 会用在已释放的对象上。
+    unawaited(Future<void>.delayed(const Duration(milliseconds: 400), ctrl.dispose));
+    if (n == null || n <= 0 || !mounted) return;
+    final total = _lines.length;
+    if (n > total) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(localizations.filePreviewJumpBeyond(total)),
+          duration: const Duration(seconds: 2)));
+      return;
+    }
+    // 搜索模式下列表只显示命中行，行号对不上：先清掉搜索。
+    if (_queryApplied.isNotEmpty || _query.isNotEmpty) {
+      _searchCtrl.clear();
+      _searchTimer?.cancel();
+      setState(() {
+        _query = '';
+        _queryApplied = '';
+      });
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scroll.hasClients) return;
+      final target = (n - 1) * _rowHeight;
+      _scroll.jumpTo(target.clamp(0.0, _scroll.position.maxScrollExtent));
+    });
+  }
+
   Widget _body(ThemeData theme) {
     if (_error != null) {
       return Center(
@@ -491,6 +562,7 @@ class _TextViewerPageState extends State<TextViewerPage> {
       }
     }
     return ListView.builder(
+      controller: _scroll,
       itemCount: hits.isEmpty ? lines.length : hits.length,
       itemBuilder: (context, i) {
         final index = hits.isEmpty ? i : hits[i];

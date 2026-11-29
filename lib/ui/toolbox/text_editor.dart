@@ -9936,6 +9936,19 @@ class _TextEditorPageState extends State<TextEditorPage> {
       // 文本仍然全量载入、全量做行索引）。
       const bigFileBytes = 8 * 1024 * 1024;
       final size = await file.length();
+      // 64MB 以上不再尝试打开：内核 controller 需要一整份字符串，这个体量必然 OOM
+      // （多半还伴随一次 ANR）。直接进只读预览 —— 那边是分段加载的，几百 MB 也能翻。
+      const hardLimitBytes = 64 * 1024 * 1024;
+      if (size > hardLimitBytes) {
+        if (!mounted) return;
+        final name = path.split(Platform.pathSeparator).last;
+        _toast(localizations.editorHardLimitPreview(
+            '${hardLimitBytes ~/ (1024 * 1024)}'));
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => TextViewerPage(file: file, title: name)),
+        );
+        return;
+      }
       if (size > bigFileBytes && !_bigFileConfirmed.contains(path)) {
         if (!mounted) return;
         final mb = (size / (1024 * 1024)).toStringAsFixed(1);

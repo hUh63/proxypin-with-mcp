@@ -3869,5 +3869,9 @@
   "filePreviewLoadMore": "Carregar mais",
   "filePreviewLoaded": "{done} / {total}",
   "filePreviewEmpty": "Arquivo vazio",
-  "diffAutoCompactHint": "Texto grande: ativado “somente diferenças + recolher inalterado”. Desative no menu ⋮."
+  "diffAutoCompactHint": "Texto grande: ativado “somente diferenças + recolher inalterado”. Desative no menu ⋮.",
+  "hexWindowPrev": "Bloco anterior",
+  "hexWindowNext": "Bloco seguinte",
+  "editorHardLimitPreview": "O arquivo tem mais de {mb} MB — aberto em pré-visualização (por blocos).",
+  "filePreviewJumpBeyond": "Apenas {max} linhas carregadas — toque em “Carregar mais”."
 }

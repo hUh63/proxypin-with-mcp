@@ -3868,5 +3868,9 @@
   "filePreviewLoadMore": "Tải thêm",
   "filePreviewLoaded": "{done} / {total}",
   "filePreviewEmpty": "Tệp trống",
-  "diffAutoCompactHint": "Văn bản lớn: đã tự bật “chỉ khác biệt + thu gọn phần không đổi”. Tắt trong menu ⋮."
+  "diffAutoCompactHint": "Văn bản lớn: đã tự bật “chỉ khác biệt + thu gọn phần không đổi”. Tắt trong menu ⋮.",
+  "hexWindowPrev": "Khối trước",
+  "hexWindowNext": "Khối sau",
+  "editorHardLimitPreview": "Tệp lớn hơn {mb} MB — mở ở chế độ chỉ đọc (tải theo khối).",
+  "filePreviewJumpBeyond": "Mới tải {max} dòng — hãy bấm “Tải thêm”."
 }

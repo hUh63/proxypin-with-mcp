@@ -22,7 +22,7 @@
 //
 // 设计取舍：
 //   · 分块 16 字节一行（和 hexdump 一致，眼睛熟）；
-//   · 只读前 [_maxBytes]（16MB），再大就不是在手机上该干的事；
+//   · 按 [_windowBytes]（8MB）一个窗口分段比较，文件大小不设上限；
 //   · 「只显示差异」默认开 —— 一个 5MB 的 so 通常只有几十行有差异，
 //     全显示的话滚动条根本找不到东西；
 //   · 差异行按「对齐后的块」标红具体字节，而不是整行标红，否则看不出改了哪一位。
@@ -45,19 +45,26 @@ class HexDiffPage extends StatefulWidget {
 }
 
 class _HexDiffPageState extends State<HexDiffPage> {
-  /// 单文件最多读这么多。
-  ///
-  /// 逐字节比较已经丢到 isolate 里，32MB（两边共 64MB）在桌面/主流手机上没问题；
-  /// 再大就没有实际意义了 —— 这种规模的二进制差异没人靠肉眼看。
-  static const int _maxBytes = 32 * 1024 * 1024;
-
   /// 一行显示多少字节。
   static const int _rowBytes = 16;
 
+  /// 一次装进内存比较多少字节。
+  ///
+  /// 不再对文件大小设上限：超过一个窗口就分段比较，用「上一段 / 下一段」翻页。
+  /// 8MB 在 isolate 里几十毫秒，两边各一份窗口也就 16MB 内存。
+  static const int _windowBytes = 8 * 1024 * 1024;
+
   String _leftName = '';
   String _rightName = '';
+  String _leftPath = '';
+  String _rightPath = '';
+  int _leftLen = 0;
+  int _rightLen = 0;
+
+  /// 当前窗口的字节（不是整份文件）。
   Uint8List? _left;
   Uint8List? _right;
+  int _windowStart = 0;
   bool _onlyDiff = true;
   bool _busy = false;
 
@@ -88,28 +95,72 @@ class _HexDiffPageState extends State<HexDiffPage> {
       if (f == null) return;
       final file = File(f.xFile.path);
       final len = await file.length();
-      if (len > _maxBytes) {
-        _toast(loc.hexTooLarge('${_maxBytes ~/ (1024 * 1024)}'));
-        return;
-      }
-      final bytes = await file.readAsBytes();
       if (!mounted) return;
+      // 只记路径与长度，内容按窗口读 —— 几 GB 的文件也不会一次进内存。
       setState(() {
         if (left) {
           _leftName = f.name;
-          _left = bytes;
+          _leftPath = file.path;
+          _leftLen = len;
         } else {
           _rightName = f.name;
-          _right = bytes;
+          _rightPath = file.path;
+          _rightLen = len;
         }
       });
-      unawaited(_compute());
+      await _reloadWindow(0);
     } catch (e) {
       _toast('$e');
     } finally {
       _picking = false;
     }
   }
+
+  /// 换一个窗口：读两个文件的同一段，然后重新比较。
+  Future<void> _reloadWindow(int start) async {
+    if (_leftPath.isEmpty || _rightPath.isEmpty) return;
+    final seq = ++_computeSeq;
+    if (mounted) {
+      setState(() {
+        _busy = true;
+        _windowStart = start < 0 ? 0 : start;
+        _rows = const [];
+        _truncated = false;
+      });
+    }
+    try {
+      final a = await _readWindow(_leftPath, _windowStart, _leftLen);
+      final b = await _readWindow(_rightPath, _windowStart, _rightLen);
+      if (!mounted || seq != _computeSeq) return;
+      setState(() {
+        _left = a;
+        _right = b;
+      });
+      await _compute();
+    } catch (e) {
+      if (!mounted || seq != _computeSeq) return;
+      setState(() => _busy = false);
+      _toast('$e');
+    }
+  }
+
+  /// 从 [start] 读一个窗口（最多 [_windowBytes]），读不到就是空窗口。
+  static Future<Uint8List> _readWindow(String path, int start, int len) async {
+    var n = len - start;
+    if (n <= 0) return Uint8List(0);
+    if (n > _windowBytes) n = _windowBytes;
+    final raf = await File(path).open();
+    try {
+      await raf.setPosition(start);
+      return await raf.read(n);
+    } finally {
+      await raf.close();
+    }
+  }
+
+  int get _totalLen => _leftLen > _rightLen ? _leftLen : _rightLen;
+
+  bool get _paged => _totalLen > _windowBytes;
 
   /// 按 16 字节分块、逐字节比较，生成对齐后的行列表。
   ///
@@ -161,11 +212,19 @@ class _HexDiffPageState extends State<HexDiffPage> {
   }
 
   void _clear() {
+    _computeSeq++;
     setState(() {
       _left = null;
       _right = null;
       _leftName = '';
       _rightName = '';
+      _leftPath = '';
+      _rightPath = '';
+      _leftLen = 0;
+      _rightLen = 0;
+      _windowStart = 0;
+      _truncated = false;
+      _busy = false;
       _rows = const [];
     });
   }
@@ -215,8 +274,33 @@ class _HexDiffPageState extends State<HexDiffPage> {
               Text('${_rows.length}${_truncated ? '+' : ''} ${loc.hexDiffRows}',
                   style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurfaceVariant)),
               const SizedBox(width: 8),
-              Text('${_left!.length} B ↔ ${_right!.length} B',
+              Text('$_leftLen B ↔ $_rightLen B',
                   style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurfaceVariant)),
+              const Spacer(),
+              if (_paged) ...[
+                TextButton(
+                  onPressed: _busy || _windowStart <= 0
+                      ? null
+                      : () => unawaited(_reloadWindow(_windowStart - _windowBytes)),
+                  style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      minimumSize: const Size(0, 26),
+                      padding: const EdgeInsets.symmetric(horizontal: 6)),
+                  child: Text(loc.hexWindowPrev, style: const TextStyle(fontSize: 11)),
+                ),
+                Text('${(_windowStart ~/ 1024)}K',
+                    style: TextStyle(fontSize: 10.5, color: theme.colorScheme.onSurfaceVariant)),
+                TextButton(
+                  onPressed: _busy || _windowStart + _windowBytes >= _totalLen
+                      ? null
+                      : () => unawaited(_reloadWindow(_windowStart + _windowBytes)),
+                  style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      minimumSize: const Size(0, 26),
+                      padding: const EdgeInsets.symmetric(horizontal: 6)),
+                  child: Text(loc.hexWindowNext, style: const TextStyle(fontSize: 11)),
+                ),
+              ],
             ]),
           ),
         const SizedBox(height: 4),
@@ -245,7 +329,7 @@ class _HexDiffPageState extends State<HexDiffPage> {
                           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             SizedBox(
                               width: 66,
-                              child: Text(_hexOffset(r.offset),
+                              child: Text(_hexOffset(_windowStart + r.offset),
                                   style: mono.copyWith(
                                       color: theme.colorScheme.onSurfaceVariant, fontSize: 11)),
                             ),

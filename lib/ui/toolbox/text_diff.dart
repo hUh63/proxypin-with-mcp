@@ -1492,7 +1492,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
     try {
       // 不能直接 readAsString（严格 UTF-8）：GBK 的 .txt/.properties 会直接抛，
       // 用户看到的就是「文件打不开」。走带容错解码的公共入口。
-      final content = await readTextFileLenient(File(path));
+      // 对比页专门给到 24MB：两侧各 24MB 的字符串 + diffs 还在可控范围，
+      // 再大就建议先用其它方式切分（这里不做无上限加载，避免直接 OOM）。
+      final content = await readTextFileLenient(File(path), maxBytes: 24 * 1024 * 1024);
       target.text = content.text;
       if (!mounted) return;
       final name = path.split(Platform.pathSeparator).last;
@@ -1579,10 +1581,12 @@ class _TextDiffPageState extends State<TextDiffPage> {
       final path = isLeft ? _leftPath : _rightPath;
       if (path.isEmpty) continue;
       try {
-        final content = await readTextFileLenient(File(path));
+        final content = await readTextFileLenient(File(path), maxBytes: 24 * 1024 * 1024);
         if (!mounted) return;
         (isLeft ? _left : _right).text = content.text;
         n++;
+        // 重读被截断时必须说清楚：不然用户会拿「后半段一样」的结论去做决定。
+        if (content.truncated) _toastText(localizations.diffFileTruncated);
       } catch (e) {
         if (!mounted) return;
         _toast('${localizations.fail}: $e');

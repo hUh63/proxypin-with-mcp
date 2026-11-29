@@ -27,7 +27,9 @@ import 'dart:io';
 import 'package:charset/charset.dart' as charset;
 
 /// 单文件读取上限（超过就先截断，避免把一个几 GB 的日志整份塞进内存）。
-const int kTextFileMaxBytes = 8 * 1024 * 1024;
+/// 一次读入文本的上限。原来是 8MB —— 现在对比页/表格页都会显式传更大的值，
+/// 这个默认值是「其它调用方（目录对比、三方合并、插入文件）」的安全线。
+const int kTextFileMaxBytes = 16 * 1024 * 1024;
 
 /// 读取结果：正文 + 识别到的编码名（用于提示用户）。
 class TextFileContent {
@@ -72,6 +74,10 @@ Future<TextFileContent> readTextFileLenient(File file, {int maxBytes = kTextFile
       } finally {
         await raf.close();
       }
+      // 截断点可能正好落在一个多字节字符中间：严格 UTF-8 解码会直接抛，
+      // 然后整篇落到 GBK —— 一个中文日志就被整篇解成乱码。
+      // 回退到最后一个完整的 UTF-8 字符边界（最多砍 3 个字节）。
+      bytes = _trimToUtf8Boundary(bytes);
     } else {
       bytes = await file.readAsBytes();
     }
@@ -83,6 +89,28 @@ Future<TextFileContent> readTextFileLenient(File file, {int maxBytes = kTextFile
     encoding: _detectEncoding(bytes),
     truncated: truncated,
   );
+}
+
+/// 把「截断在多字节字符中间」的尾巴砍掉，保证严格 UTF-8 解码能过。
+List<int> _trimToUtf8Boundary(List<int> bytes) {
+  if (bytes.isEmpty) return bytes;
+  var i = bytes.length - 1;
+  var back = 0;
+  while (i >= 0 && back < 3 && (bytes[i] & 0xC0) == 0x80) {
+    i--;
+    back++;
+  }
+  if (i < 0) return bytes;
+  final lead = bytes[i];
+  final need = lead >= 0xF0
+      ? 4
+      : lead >= 0xE0
+          ? 3
+          : lead >= 0xC0
+              ? 2
+              : 1;
+  if (bytes.length - i >= need) return bytes;
+  return bytes.sublist(0, i);
 }
 
 /// 把字节解码成文本，按 BOM → UTF-8 → GBK → Latin-1 退让。

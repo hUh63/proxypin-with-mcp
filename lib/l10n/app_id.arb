@@ -3868,5 +3868,9 @@
   "filePreviewLoadMore": "Muat lebih banyak",
   "filePreviewLoaded": "{done} / {total}",
   "filePreviewEmpty": "File kosong",
-  "diffAutoCompactHint": "Teks besar: otomatis “hanya perbedaan + lipat yang tidak berubah”. Matikan di menu ⋮."
+  "diffAutoCompactHint": "Teks besar: otomatis “hanya perbedaan + lipat yang tidak berubah”. Matikan di menu ⋮.",
+  "hexWindowPrev": "Blok sebelumnya",
+  "hexWindowNext": "Blok berikutnya",
+  "editorHardLimitPreview": "File lebih dari {mb} MB — dibuka di pratinjau hanya-baca (per blok).",
+  "filePreviewJumpBeyond": "Baru {max} baris dimuat — ketuk “Muat lebih banyak”."
 }
