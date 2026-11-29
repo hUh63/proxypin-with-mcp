@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.68.03 (2026-11-29) — 再回退 3 个文件
+
+`DesktopMultiWindow.createWindow(title:, size:)` 和 `prepareWindow()` 是上游新版
+`multi_window_compat` 提供的扩展，我们用的是自己那套（先 createWindow 再按 DPI
+算 ratio 调 setSize）。合并把调用方换成了上游写法，接口对不上：
+
+- `main.dart`：`DesktopMultiWindow.prepareWindow()`
+- `ui/desktop/request/request.dart`、`ui/desktop/left_menus/favorite.dart`：
+  `createWindow(..., title:, size:)`
+
+三个文件整体回退到我们的版本。
+
 ## v1.68.02 (2026-11-29) — 补推 arb
 
 v1.68.00 的文件清单是按「lib 下 .dart」自动生成的，**9 个 arb 全漏了** ——
