@@ -56,6 +56,13 @@ jobs:
           channel: 'stable'
           cache: true
 
+      # nativeapi 通过 native assets(hook) 构建 Linux 侧实现，需要 GTK/X11 头文件；
+      # 缺了会在 `flutter pub get` 阶段直接「Building native assets failed」。
+      - name: Install Linux desktop deps (for nativeapi native assets)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev
+
       - name: Flutter pub get
         run: flutter pub get
 

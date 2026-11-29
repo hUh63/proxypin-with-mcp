@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.69.02 (2026-11-29) — CI：给 test job 装 GTK/X11 依赖
+
+`nativeapi` 通过 Dart native assets 的 build hook 编译 Linux 侧实现，需要
+`libgtk-3-dev` / `libx11-dev` / `libxi-dev` 才能过 `flutter pub get`
+（缺了直接报 `Building native assets failed`）。桌面构建 job 本来就有这些依赖，
+只有 Unit tests 的裸 runner 没有。
+
 ## v1.69.01 (2026-11-29) — 修 MCP 面板与配置类的字段错位
 
 面板读的是 `AppConfiguration`，而 MCP 的端口字段在我们这套里搬到了
