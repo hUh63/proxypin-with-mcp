@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.67.392 (2026-11-29) — 修 v1.67.391 的编译错误
+
+- 对比页历史：`_pushHistory` / `_showDiffHistory` 改用显式的非空局部变量
+  （`var list = _historyCache; if (list == null) {...}` 在块内有 `await` 时流分析
+  不再提升，后面 `list.length` 报可空访问）
+- 编辑页多光标面板：`editorMultiCursorCount` 的占位符在 arb 里声明成 String，
+  传 `int` 会编译失败
+- `editor_macro.dart` 漏了 `KvFileStore` 的 import
+
 ## v1.67.391 (2026-11-29) — 多光标面板 / 大块偏好迁磁盘 / 对比页写盘去重
 
 ### 文本编辑页

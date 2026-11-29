@@ -767,18 +767,21 @@ class _TextDiffPageState extends State<TextDiffPage> {
     if (_historyWriting) return;
     _historyWriting = true;
     try {
-      var list = _historyCache;
-      if (list == null) {
+      List<Map<String, dynamic>> list;
+      final cached = _historyCache;
+      if (cached != null) {
+        list = cached;
+      } else {
         list = <Map<String, dynamic>>[];
-        final raw = await KvFileStore.read(_historyKey);
-        if (raw != null && raw.isNotEmpty) {
-          try {
+        try {
+          final raw = await KvFileStore.read(_historyKey);
+          if (raw != null && raw.isNotEmpty) {
             for (final e in jsonDecode(raw) as List) {
               if (e is Map) list.add(Map<String, dynamic>.from(e));
             }
-          } catch (_) {
-            // 历史坏了就当没有，别影响主流程
           }
+        } catch (_) {
+          // 历史坏了就当没有，别影响主流程
         }
         _historyCache = list;
       }
@@ -801,9 +804,14 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   /// 最近对比记录：点一条把左右两侧恢复成当时的内容。
   Future<void> _showDiffHistory() async {
-    // 优先用内存副本（`_pushHistory` 刚写进去的就是它），没有才读盘
-    var list = _historyCache;
-    if (list == null) {
+    // 优先用内存副本（`_pushHistory` 刚写进去的就是它），没有才读盘。
+    // 注意别写成 `var list = _historyCache; if (list == null) list = ...`：
+    // 块里有 await 时流分析不再提升，后面 `list.length` 会报可空访问。
+    List<Map<String, dynamic>> list;
+    final cached = _historyCache;
+    if (cached != null) {
+      list = cached;
+    } else {
       list = <Map<String, dynamic>>[];
       try {
         final raw = await KvFileStore.read(_historyKey);

@@ -7394,7 +7394,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
                 title: Text(localizations.editorMultiCursor),
                 subtitle: Text(count == 0
                     ? localizations.editorMultiCursorNone
-                    : localizations.editorMultiCursorCount(count + 1)),
+                    : localizations.editorMultiCursorCount('${count + 1}')),
               ),
               const Divider(height: 1),
               ListTile(
