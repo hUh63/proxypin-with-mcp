@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
+import 'package:proxypin/utils/kv_file_store.dart';
 import 'dart:convert';
 
 import 'package:proxypin/network/util/logger.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 /// 一条 AI 辅助记录。
 ///
@@ -79,7 +79,7 @@ class AiHistoryStore {
 
   static Future<List<AiHistoryEntry>> load() async {
     try {
-      final raw = await SharedPreferencesAsync().getString(key);
+      final raw = await KvFileStore.read(key);
       if (raw == null || raw.isEmpty) return const [];
       final dynamic d = jsonDecode(raw);
       if (d is! List) return const [];
@@ -120,14 +120,13 @@ class AiHistoryStore {
 
   static Future<void> clear() async {
     try {
-      await SharedPreferencesAsync().remove(key);
+      await KvFileStore.remove(key);
     } catch (_) {}
   }
 
   static Future<void> _save(List<AiHistoryEntry> list) async {
     try {
-      await SharedPreferencesAsync()
-          .setString(key, jsonEncode([for (final e in list) e.toJson()]));
+      await KvFileStore.write(key, jsonEncode([for (final e in list) e.toJson()]));
     } catch (e) {
       logger.w('ai history save failed: $e');
     }

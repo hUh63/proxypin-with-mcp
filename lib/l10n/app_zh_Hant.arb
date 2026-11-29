@@ -5566,5 +5566,7 @@
   "editorAiHistory": "AI 歷史",
   "editorAiHistoryEmpty": "還沒有歷史紀錄",
   "editorAiReuse": "填入問題框",
-  "diffContextLines": "內容脈絡：{n} 行"
+  "diffContextLines": "內容脈絡：{n} 行",
+  "editorMultiCursor": "多重游標",
+  "editorMultiCursorNone": "尚無額外游標，從下面選一個"
 }

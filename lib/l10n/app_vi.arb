@@ -3876,5 +3876,7 @@
   "editorAiHistory": "Lịch sử AI",
   "editorAiHistoryEmpty": "Chưa có lịch sử",
   "editorAiReuse": "Dùng lại câu hỏi",
-  "diffContextLines": "Ngữ cảnh: {n} dòng"
+  "diffContextLines": "Ngữ cảnh: {n} dòng",
+  "editorMultiCursor": "Nhiều con trỏ",
+  "editorMultiCursorNone": "Chưa có con trỏ phụ — chọn một thao tác"
 }

@@ -16,8 +16,8 @@
 import 'dart:convert';
 
 import 'package:flutter_js/flutter_js.dart';
+import 'package:proxypin/utils/kv_file_store.dart';
 import 'package:proxypin/network/util/logger.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 /// 一个 Fuzz 字典：一组取值。
 ///
@@ -109,8 +109,9 @@ class FuzzDictionaryStore {
 
   /// 读取用户自定义字典
   static Future<List<FuzzDictionary>> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_prefsKey);
+    // 用户导入的词表动辄几万行，塞进偏好会让每次冷启动都白读一遍（Android 上
+    // 还容易在主线程卡住），所以走 KvFileStore（超过 24KB 自动落文件）。
+    final raw = await KvFileStore.read(_prefsKey);
     if (raw == null || raw.isEmpty) return [];
     try {
       final decoded = jsonDecode(raw);
@@ -128,8 +129,7 @@ class FuzzDictionaryStore {
 
   /// 保存用户自定义字典（整体覆盖）
   static Future<void> save(List<FuzzDictionary> dictionaries) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
+    await KvFileStore.write(
       _prefsKey,
       jsonEncode(dictionaries
           .where((e) => !e.builtin)

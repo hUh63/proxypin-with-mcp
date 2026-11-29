@@ -6568,5 +6568,13 @@
         "type": "int"
       }
     }
+  },
+  "editorMultiCursor": "Multi-cursor",
+  "editorMultiCursorNone": "No extra cursors — pick an action below",
+  "@editorMultiCursor": {
+    "description": "Multi-cursor panel title"
+  },
+  "@editorMultiCursorNone": {
+    "description": "Multi-cursor panel subtitle when no extra cursors"
   }
 }

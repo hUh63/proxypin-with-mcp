@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:shared_preferences/shared_preferences.dart';
 
 /// 宏的一步：在某处删掉 [removed]、插入 [inserted]。
 ///
@@ -74,7 +73,7 @@ class EditorMacroStore {
 
   static Future<List<EditorMacro>> load() async {
     try {
-      final raw = await SharedPreferencesAsync().getString(key);
+      final raw = await KvFileStore.read(key);
       if (raw == null || raw.isEmpty) return <EditorMacro>[];
       final decoded = jsonDecode(raw);
       if (decoded is! List) return <EditorMacro>[];
@@ -92,8 +91,7 @@ class EditorMacroStore {
   static Future<void> save(List<EditorMacro> macros) async {
     try {
       final list = macros.length > maxMacros ? macros.sublist(0, maxMacros) : macros;
-      await SharedPreferencesAsync()
-          .setString(key, jsonEncode([for (final m in list) m.toJson()]));
+      await KvFileStore.write(key, jsonEncode([for (final m in list) m.toJson()]));
     } catch (_) {
       // 存档失败不影响当前会话里已经录好的宏。
     }

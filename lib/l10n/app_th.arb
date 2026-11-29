@@ -3876,5 +3876,7 @@
   "editorAiHistory": "ประวัติ AI",
   "editorAiHistoryEmpty": "ยังไม่มีประวัติ",
   "editorAiReuse": "ใช้คำถามเดิม",
-  "diffContextLines": "บริบท: {n} บรรทัด"
+  "diffContextLines": "บริบท: {n} บรรทัด",
+  "editorMultiCursor": "หลายเคอร์เซอร์",
+  "editorMultiCursorNone": "ไม่มีเคอร์เซอร์เพิ่ม — เลือกการกระทำ"
 }

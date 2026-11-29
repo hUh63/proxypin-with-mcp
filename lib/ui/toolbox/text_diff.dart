@@ -47,6 +47,7 @@ import 'package:proxypin/ui/toolbox/image_diff_page.dart';
 import 'package:proxypin/ui/toolbox/table_diff_page.dart';
 import 'package:proxypin/ui/toolbox/three_way_merge.dart';
 import 'package:proxypin/ui/toolbox/workspace_tree.dart';
+import 'package:proxypin/utils/kv_file_store.dart';
 import 'package:proxypin/utils/text_diff.dart';
 import 'package:proxypin/utils/text_diff_job.dart';
 import 'package:proxypin/network/util/logger.dart';
@@ -117,6 +118,16 @@ class _TextDiffPageState extends State<TextDiffPage> {
   static const String _historyKey = 'text_diff_history_v1';
   static const int _historyLimit = 5;
   bool _historyWriting = false;
+
+  /// 历史的内存副本：`_pushHistory` 每次都要先读一遍历史（最多 5 组 × 1MB）、
+  /// 插一条、再写回去。大文件对比时这个读写循环是纯浪费，缓存在内存里即可
+  /// （它本来就是这个页面自己刚写的内容）。
+  List<Map<String, dynamic>>? _historyCache;
+
+  /// 上次写盘的指纹：改个忽略选项、切个视图都会触发 `_compare` → `_persistNow`，
+  /// 内容没变就没必要把 2MB 重新编码再写一遍。String.hashCode 首次算完会缓存，
+  /// 后续比较是 O(1)。
+  int? _persistFp;
 
   /// 并排还是上下。默认并排（左右两侧），用户切过就记住。
   static const String _sideKey = 'text_diff_side_by_side_v1';
@@ -616,8 +627,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
     if (!widget.persist) return;
     if (widget.initialLeft != null || widget.initialRight != null) return;
     try {
-      final sp = await SharedPreferences.getInstance();
-      final raw = sp.getString(_storeKey);
+      final raw = await KvFileStore.read(_storeKey);
       if (raw == null || raw.isEmpty) return;
       final m = jsonDecode(raw) as Map<String, dynamic>;
       final l = (m['left'] as String?) ?? '';
@@ -653,12 +663,12 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 恢复多会话。
   ///
   /// 只在「刚进页面、还是一个空会话」时生效：用户已经开始输入就绝不覆盖。
-  /// 会话总文本超过 400KB 时 `_persistTabs` 本来就不存，这里自然拿不到东西。
+  /// 会话总文本超过 2MB 时 `_persistTabs` 本来就不存，这里自然拿不到东西。
   Future<void> _restoreTabs() async {
     if (_tabs.length > 1) return;
     if (_tabs.first.leftText.isNotEmpty || _tabs.first.rightText.isNotEmpty) return;
     try {
-      final raw = await SharedPreferencesAsync().getString(_tabsKey);
+      final raw = await KvFileStore.read(_tabsKey);
       if (raw == null || raw.isEmpty) return;
       final m = jsonDecode(raw) as Map<String, dynamic>;
       final list = (m['tabs'] as List?) ?? const [];
@@ -694,9 +704,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
     final total =
         _tabs.fold<int>(0, (a, t) => a + t.leftText.length + t.rightText.length);
     // 太大就整个不存（不是截断）：截断的会话载回来会让人以为内容丢了。
-    if (total > 400000) return;
+    if (total > 2000000) return;
     try {
-      await SharedPreferencesAsync().setString(
+      await KvFileStore.write(
           _tabsKey,
           jsonEncode({
             'index': _tabIndex,
@@ -723,13 +733,16 @@ class _TextDiffPageState extends State<TextDiffPage> {
   Future<void> _persistNow() async {
     if (!widget.persist) return;
     try {
-      // 太大就不存正文：SharedPreferences 在 Android 上整份读进内存，
-      // 几 MB 的 JSON 会让「下次打开对比页」明显卡一下，写失败还会被静默吞掉。
-      // 名字/路径照存 —— 至少知道上次比的是哪两个文件（`_restoreIfNeeded` 会提示
-      // 「内容太大未保存」）。
-      final tooBig = _left.text.length + _right.text.length > 400000;
-      final sp = await SharedPreferences.getInstance();
-      await sp.setString(
+      // 正文走 KvFileStore（超过 24KB 自动落文件），不再塞进偏好，所以阈值
+      // 可以放宽到 2MB —— 以前 400KB 就丢，比个大点的配置文件就白比一场。
+      // 超限时名字/路径照存，至少知道上次比的是哪两个文件
+      // （`_restoreIfNeeded` 会提示「内容太大未保存」）。
+      final tooBig = _left.text.length + _right.text.length > 2000000;
+      final fp = Object.hash(_left.text, _leftName, _rightName, _leftPath,
+          _rightPath, tooBig);
+      if (fp == _persistFp) return; // 内容没变，写盘和历史都不用动
+      _persistFp = fp;
+      await KvFileStore.write(
           _storeKey,
           jsonEncode({
             'left': tooBig ? '' : _left.text,
@@ -749,22 +762,25 @@ class _TextDiffPageState extends State<TextDiffPage> {
     final left = _left.text;
     final right = _right.text;
     if (left.isEmpty && right.isEmpty) return;
-    // 太大的不存：SharedPreferences 不是给几 MB 文本用的。
-    if (left.length + right.length > 400000) return;
+    // 单组上限 1MB：历史是便利功能，5 组各 1MB 已经在磁盘上占 5MB 了。
+    if (left.length + right.length > 1000000) return;
     if (_historyWriting) return;
     _historyWriting = true;
     try {
-      final sp = SharedPreferencesAsync();
-      final raw = await sp.getString(_historyKey);
-      final list = <Map<String, dynamic>>[];
-      if (raw != null && raw.isNotEmpty) {
-        try {
-          for (final e in jsonDecode(raw) as List) {
-            if (e is Map) list.add(Map<String, dynamic>.from(e));
+      var list = _historyCache;
+      if (list == null) {
+        list = <Map<String, dynamic>>[];
+        final raw = await KvFileStore.read(_historyKey);
+        if (raw != null && raw.isNotEmpty) {
+          try {
+            for (final e in jsonDecode(raw) as List) {
+              if (e is Map) list.add(Map<String, dynamic>.from(e));
+            }
+          } catch (_) {
+            // 历史坏了就当没有，别影响主流程
           }
-        } catch (_) {
-          // 历史坏了就当没有，别影响主流程
         }
+        _historyCache = list;
       }
       if (list.isNotEmpty && list.first['left'] == left && list.first['right'] == right) return;
       list.insert(0, {
@@ -775,7 +791,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
       while (list.length > _historyLimit) {
         list.removeLast();
       }
-      await sp.setString(_historyKey, jsonEncode(list));
+      await KvFileStore.write(_historyKey, jsonEncode(list));
     } catch (_) {
       // 历史只是便利功能，失败静默
     } finally {
@@ -785,18 +801,22 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   /// 最近对比记录：点一条把左右两侧恢复成当时的内容。
   Future<void> _showDiffHistory() async {
-    List<Map<String, dynamic>> list = const [];
-    try {
-      final sp = SharedPreferencesAsync();
-      final raw = await sp.getString(_historyKey);
-      if (raw != null && raw.isNotEmpty) {
-        list = [
-          for (final e in jsonDecode(raw) as List)
-            if (e is Map) Map<String, dynamic>.from(e),
-        ];
+    // 优先用内存副本（`_pushHistory` 刚写进去的就是它），没有才读盘
+    var list = _historyCache;
+    if (list == null) {
+      list = <Map<String, dynamic>>[];
+      try {
+        final raw = await KvFileStore.read(_historyKey);
+        if (raw != null && raw.isNotEmpty) {
+          list = [
+            for (final e in jsonDecode(raw) as List)
+              if (e is Map) Map<String, dynamic>.from(e),
+          ];
+        }
+      } catch (_) {
+        list = <Map<String, dynamic>>[];
       }
-    } catch (_) {
-      list = const [];
+      _historyCache = list;
     }
     if (!mounted) return;
     if (list.isEmpty) {
@@ -867,10 +887,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
   }
 
   Future<void> _clearPersist() async {
-    try {
-      final sp = await SharedPreferences.getInstance();
-      await sp.remove(_storeKey);
-    } catch (_) {}
+    await KvFileStore.remove(_storeKey);
   }
 
   // ---------- 对比 ----------
@@ -3263,9 +3280,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
       return;
     }
     try {
-      final sp = SharedPreferencesAsync();
       final name = _leftName.isNotEmpty ? _leftName : localizations.diffBaseline;
-      await sp.setString(
+      await KvFileStore.write(
         _baselineKey,
         jsonEncode(<String, dynamic>{
           'name': name,
@@ -3285,7 +3301,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
   Future<void> _compareWithBaseline() async {
     String? raw;
     try {
-      raw = await SharedPreferencesAsync().getString(_baselineKey);
+      raw = await KvFileStore.read(_baselineKey);
     } catch (_) {
       raw = null;
     }
@@ -3325,7 +3341,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   Future<void> _clearBaseline() async {
     try {
-      await SharedPreferencesAsync().remove(_baselineKey);
+      await KvFileStore.remove(_baselineKey);
       if (!mounted) return;
       _toastText(localizations.clear);
     } catch (e) {
@@ -4692,7 +4708,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 读存档里的基线文本（没有就返回 null）。三路合并与「与基线对比」共用。
   Future<String?> _baselineText() async {
     try {
-      final raw = await SharedPreferencesAsync().getString(_baselineKey);
+      final raw = await KvFileStore.read(_baselineKey);
       if (raw == null || raw.isEmpty) return null;
       final m = jsonDecode(raw) as Map<String, dynamic>;
       final t = (m['text'] as String?) ?? '';

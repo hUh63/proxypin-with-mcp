@@ -3876,5 +3876,7 @@
   "editorAiHistory": "Historial de IA",
   "editorAiHistoryEmpty": "Sin historial",
   "editorAiReuse": "Reutilizar pregunta",
-  "diffContextLines": "Contexto: {n} líneas"
+  "diffContextLines": "Contexto: {n} líneas",
+  "editorMultiCursor": "Multicursor",
+  "editorMultiCursorNone": "Sin cursores extra — elige una acción"
 }

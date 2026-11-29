@@ -3876,5 +3876,7 @@
   "editorAiHistory": "Riwayat AI",
   "editorAiHistoryEmpty": "Belum ada riwayat",
   "editorAiReuse": "Pakai lagi pertanyaan",
-  "diffContextLines": "Konteks: {n} baris"
+  "diffContextLines": "Konteks: {n} baris",
+  "editorMultiCursor": "Multi-kursor",
+  "editorMultiCursorNone": "Tidak ada kursor tambahan — pilih tindakan"
 }

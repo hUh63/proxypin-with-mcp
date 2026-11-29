@@ -7367,6 +7367,92 @@ class _TextEditorPageState extends State<TextEditorPage> {
     return inSingle || inDouble;
   }
 
+  /// 多光标面板：把「下一行加光标 / 按列加 / 每行行首行尾 / 全选同名」
+  /// 聚到一个入口上。桌面端有 Ctrl+Alt+↑↓ 和 Alt+点击，手机端只能靠菜单翻，
+  /// 等于把这一整套能力藏起来了。
+  void _showMultiCursorPanel() {
+    final c = _controller;
+    if (c == null) return;
+    final count = c.multiCursors.length;
+    final sel = c.selection;
+    final hasSel = sel.isValid && !sel.isCollapsed;
+    void run(VoidCallback action) {
+      Navigator.pop(context);
+      action();
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.add_location_alt_outlined),
+                title: Text(localizations.editorMultiCursor),
+                subtitle: Text(count == 0
+                    ? localizations.editorMultiCursorNone
+                    : localizations.editorMultiCursorCount(count + 1)),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.keyboard_arrow_down),
+                title: Text(localizations.editorCursorBelow),
+                onTap: () => run(() => _addCursorAtLine(1)),
+              ),
+              ListTile(
+                leading: const Icon(Icons.keyboard_arrow_up),
+                title: Text(localizations.editorCursorAbove),
+                onTap: () => run(() => _addCursorAtLine(-1)),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.view_column_outlined),
+                title: Text(localizations.editorColumnSelect),
+                enabled: hasSel,
+                onTap: () => run(() => _addColumnCursors()),
+              ),
+              ListTile(
+                leading: const Icon(Icons.format_indent_increase),
+                title: Text(localizations.editorLineStartCursors),
+                enabled: hasSel,
+                onTap: () => run(() => _addColumnCursors(columnOverride: 0)),
+              ),
+              ListTile(
+                leading: const Icon(Icons.format_indent_decrease),
+                title: Text(localizations.editorLineEndCursors),
+                enabled: hasSel,
+                onTap: () => run(() => _addColumnCursors(atLineEnd: true)),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.select_all),
+                title: Text(localizations.editorSelectAllOccurrences),
+                enabled: hasSel,
+                onTap: () => run(_selectAllOccurrences),
+              ),
+              ListTile(
+                leading: const Icon(Icons.add_circle_outline),
+                title: Text(localizations.editorSelectNext),
+                enabled: hasSel,
+                onTap: () => run(_addNextOccurrence),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.highlight_remove),
+                title: Text(localizations.editorClearCursors),
+                enabled: count > 0,
+                onTap: () => run(_clearMultiCursors),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   /// 在上一行 / 下一行的**同列**位置再加一个光标（VS 的 Ctrl+Alt+↑↓）。
   ///
   /// 内核 controller 本身就支持多光标（打字走 insertAtAllCursors、退格走
@@ -12691,6 +12777,10 @@ class _TextEditorPageState extends State<TextEditorPage> {
                   padding: const EdgeInsets.only(right: 6),
                   child: Icon(Icons.circle, size: 7, color: color),
                 ),
+              // 多光标：手机上既没有 Ctrl+Alt+↑↓ 也没有按住 Alt 点击，
+              // 这些能力原本全埋在菜单深处，等于没有。收成一个面板。
+              _iconBtn(Icons.add_location_alt_outlined, loc.editorMultiCursor,
+                  _showMultiCursorPanel),
               // 命令面板：找功能不用翻菜单（VS 的 Ctrl+Q / VS Code 的 Ctrl+Shift+P）。
               _iconBtn(Icons.manage_search, loc.editorCommandPalette, _showCommandPalette),
               // 光标那行有问题时才出现的灯泡（VS 的 Quick Fix），靠右放。
