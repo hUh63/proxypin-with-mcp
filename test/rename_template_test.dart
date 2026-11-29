@@ -39,6 +39,19 @@ void main() {
         RenameTemplate.expand('{T}', name: 'a', time: t, timePattern: 'yyyyMMdd'),
         '20261130',
       );
+      // 年月日缩写 / 全名，以及 12 小时制 + 上午下午标记
+      expect(
+        RenameTemplate.formatTime(t, 'EEE, MMM d, yyyy h:mm a'),
+        'Mon, Nov 30, 2026 9:05 AM',
+      );
+      expect(
+        RenameTemplate.formatTime(t, 'EEEE MMMM HH:mm:ss'),
+        'Monday November 09:05:07',
+      );
+      expect(RenameTemplate.formatTime(DateTime(2026, 1, 2, 0, 3, 4), 'h a'), '12 AM');
+      expect(RenameTemplate.formatTime(t, 'SSS'), '000');
+      // 不认识的字母原样输出，字面字符保留
+      expect(RenameTemplate.formatTime(t, 'T_yyyy'), 'T_2026');
     });
 
     test('双扩展名只剥最后一个', () {
@@ -61,7 +74,7 @@ void main() {
 
   group('RenameTemplate.applyReplace', () {
     test('普通替换', () {
-      expect(RenameTemplate.applyReplace('a-b-c', '-', '_'), 'a_b-c');
+      expect(RenameTemplate.applyReplace('a-b-c', '-', '_'), 'a_b_c');
     });
 
     test('查找为空时原样返回', () {

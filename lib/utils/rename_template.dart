@@ -1,6 +1,4 @@
-import 'package:intl/intl.dart';
-
-/// 批量重命名的模板展开（纯 Dart，可单测）。
+/// 批量重命名的模板展开（纯 Dart，无第三方依赖，可单测）。
 ///
 /// 模板变量（照 MT 管理器的习惯）：
 /// - `{P}` 原名（去掉最后一个扩展名），`abc.txt` → `abc`
@@ -10,14 +8,15 @@ import 'package:intl/intl.dart';
 ///   带 `z` 的至少补到两位（`{z8}` → 08、09、10，`{z2}` → 02、03）
 /// - `{T}` 时间，按 [timePattern] 格式化
 ///
-/// 认不出的 `{...}` 原样保留（模板里写成 `{{` 也一样，不做转义处理）。
+/// 认不出的 `{...}` 原样保留。
 class RenameTemplate {
   const RenameTemplate._();
 
   static const String defaultPattern = '{P}{S}';
   static const String defaultTimePattern = 'yyyy-MM-dd_HH-mm-ss';
 
-  static final RegExp _token = RegExp(r'\{([A-Za-z](\d+)?)\}');
+  /// 组 1 = 整个标记体（`P` / `1` / `z2`），组 2 = 数字部分（没有就是 null）。
+  static final RegExp _token = RegExp(r'\{([A-Za-z]?(\d+)|[A-Za-z])\}');
 
   /// 把一份模板套到一个文件名上。
   static String expand(
@@ -87,14 +86,87 @@ class RenameTemplate {
     });
   }
 
-  /// 时间格式化：走 intl，pattern 非法时退回原文而不是抛异常。
+  // ---------- 时间格式化 ----------
+  //
+  // 不用 intl：DateFormat 在某些 locale 数据没初始化时直接抛
+  // （纯 Dart 单测里就是这种情况），而这里只需要几个固定英文词表。
+
+  static const List<String> _monthShort = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  static const List<String> _monthLong = [
+    'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+    'September', 'October', 'November', 'December',
+  ];
+  static const List<String> _weekShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  static const List<String> _weekLong = [
+    'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
+  ];
+
+  /// 时间格式化：支持 y/M/d/H/h/m/s/S/a/E/Q/z/Z 这几类标记，其余字符原样输出。
   static String formatTime(DateTime time, String pattern) {
     final p = pattern.trim().isEmpty ? defaultTimePattern : pattern.trim();
-    try {
-      return DateFormat(p, 'en').format(time);
-    } catch (_) {
-      return DateFormat(defaultTimePattern, 'en').format(time);
+    final buf = StringBuffer();
+    var i = 0;
+    while (i < p.length) {
+      final ch = p.codeUnitAt(i);
+      final isLetter = (ch >= 0x41 && ch <= 0x5A) || (ch >= 0x61 && ch <= 0x7A);
+      if (!isLetter) {
+        buf.writeCharCode(ch);
+        i++;
+        continue;
+      }
+      final start = i;
+      while (i < p.length && p.codeUnitAt(i) == ch) {
+        i++;
+      }
+      buf.write(_renderToken(String.fromCharCode(ch), i - start, time));
     }
+    return buf.toString();
+  }
+
+  static String _renderToken(String ch, int n, DateTime t) {
+    switch (ch) {
+      case 'y':
+        return n <= 2
+            ? (t.year % 100).toString().padLeft(2, '0')
+            : t.year.toString().padLeft(4, '0');
+      case 'M':
+        if (n >= 4) return _monthLong[t.month - 1];
+        if (n == 3) return _monthShort[t.month - 1];
+        return n == 2 ? t.month.toString().padLeft(2, '0') : '${t.month}';
+      case 'd':
+        return n == 2 ? t.day.toString().padLeft(2, '0') : '${t.day}';
+      case 'H':
+        return n == 2 ? t.hour.toString().padLeft(2, '0') : '${t.hour}';
+      case 'h':
+        final h12 = t.hour % 12 == 0 ? 12 : t.hour % 12;
+        return n == 2 ? h12.toString().padLeft(2, '0') : '$h12';
+      case 'm':
+        return n == 2 ? t.minute.toString().padLeft(2, '0') : '${t.minute}';
+      case 's':
+        return n == 2 ? t.second.toString().padLeft(2, '0') : '${t.second}';
+      case 'S':
+        final ms = t.millisecond.toString().padLeft(3, '0');
+        return ms.substring(0, n < 1 ? 1 : (n > 3 ? 3 : n));
+      case 'a':
+        return t.hour < 12 ? 'AM' : 'PM';
+      case 'E':
+        return n >= 4 ? _weekLong[t.weekday % 7] : _weekShort[t.weekday % 7];
+      case 'Q':
+        final q = ((t.month - 1) ~/ 3) + 1;
+        return n >= 3 ? 'Q$q' : '$q';
+      case 'z':
+        return t.timeZoneName;
+      case 'Z':
+        final off = t.timeZoneOffset;
+        final sign = off.isNegative ? '-' : '+';
+        final abs = off.abs();
+        final hh = abs.inHours.toString().padLeft(2, '0');
+        final mm = (abs.inMinutes % 60).toString().padLeft(2, '0');
+        return n >= 3 ? '$sign$hh:$mm' : '$sign$hh$mm';
+    }
+    return ch * n;
   }
 
   /// 文件名里不允许出现的字符（跨平台取最严的一套）。

@@ -1202,6 +1202,45 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _jumpToBlock(target);
   }
 
+  /// 跳到某块之后，把**横向**滚动挪到第一处字符级差异。
+  ///
+  /// 压缩过的 JS、单行 JSON 这种「一行几千字符」的文件里，字符改动几乎总在视口外，
+  /// 只把行滚到屏幕上等于没定位。这里按「差异列 × 字符宽」算出像素位置再横滚过去。
+  void _hScrollToCharDiff() {
+    if (!_wordDiff) return;
+    final i = _navIndex;
+    if (i < 0 || i >= _blocks.length) return;
+    final b = _blocks[i];
+    if (!b.isModify) return;
+    final leftLines = _left.text.isEmpty ? const <String>[] : _left.text.split('\n');
+    final rightLines = _right.text.isEmpty ? const <String>[] : _right.text.split('\n');
+    for (final p in b.pairs) {
+      if (p.left >= b.leftLines.length || p.right >= b.rightLines.length) continue;
+      final li = b.leftLines[p.left];
+      final ri = b.rightLines[p.right];
+      if (li < 0 || li >= leftLines.length || ri < 0 || ri >= rightLines.length) continue;
+      final cd = _charDiffOf(leftLines[li], rightLines[ri]);
+      if (cd == null) continue;
+      // 只动左栏：开启「横向同步」时右栏会跟着走，关了的话右栏保持原样也不碍事。
+      if (cd.leftRanges.isNotEmpty) {
+        _jumpHorizontal(_leftH, leftLines[li], cd.leftRanges.first.start);
+        return;
+      }
+      if (cd.rightRanges.isNotEmpty) {
+        _jumpHorizontal(_rightH, rightLines[ri], cd.rightRanges.first.start);
+        return;
+      }
+    }
+  }
+
+  void _jumpHorizontal(ScrollController c, String line, int col) {
+    if (!c.hasClients || col <= 0) return;
+    final units = _displayUnits(line.substring(0, col.clamp(0, line.length)));
+    // 39 = 行号栏宽度，0.62 = 等宽字体的「字宽 / 字号」比例（与 _ensureWidths 一致）。
+    final x = 39 + units * _fontSize * 0.62 - c.position.viewportDimension * 0.35;
+    c.jumpTo(x.clamp(0.0, c.position.maxScrollExtent));
+  }
+
   void _jumpToBlock(int i) {
     if (i < 0 || i >= _blocks.length) return;
     final b = _blocks[i];
@@ -1212,6 +1251,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _gotoLine(_left, b.leftStart);
     _gotoLine(_right, b.rightStart);
     _scrollToCurrentRow();
+    _hScrollToCharDiff();
   }
 
   /// 从当前位置往后找第一块「还没勾已看」的，找不到返回 -1。
