@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.68.04 (2026-11-29) — 补 RequestWidget.clearSelection
+
+桌面请求列表在切换/清空时会调 `RequestWidget.clearSelection()`（上游新增），
+我们回退的 `request.dart` 里没有这个方法 —— 补上（清掉静态的选中 ID，
+避免「一进列表就有一行是选中的」）。
+
 ## v1.68.03 (2026-11-29) — 再回退 3 个文件
 
 `DesktopMultiWindow.createWindow(title:, size:)` 和 `prepareWindow()` 是上游新版
