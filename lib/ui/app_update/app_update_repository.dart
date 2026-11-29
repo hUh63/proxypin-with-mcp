@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
@@ -112,8 +113,6 @@ class AppUpdateRepository {
     } catch (e) {
       logger.w("[AppUpdate] failed to fetch latest version info($apiUrl): $e");
       return null;
-    } finally {
-      if (client == null) httpClient.close();
     }
     if (response.statusCode != 200 || response.body.isEmpty) {
       if (response.statusCode == 403 || response.statusCode == 429) {

@@ -1312,6 +1312,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get mcpRegenerateToken => '重置令牌';
 
   @override
+  String get amoledBlack => '纯黑模式';
+
+  @override
+  String get navRequests => '请求';
+
+  @override
   String get mcpStatusRunning => '运行中';
 
   @override

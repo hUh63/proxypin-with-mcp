@@ -1348,6 +1348,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mcpRegenerateToken => 'Reset token';
 
   @override
+  String get amoledBlack => 'AMOLED Black';
+
+  @override
+  String get navRequests => 'Requests';
+
+  @override
   String get mcpStatusRunning => 'Running';
 
   @override

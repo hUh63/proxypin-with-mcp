@@ -1343,6 +1343,12 @@ class AppLocalizationsId extends AppLocalizations {
   String get mcpRegenerateToken => 'Reset token';
 
   @override
+  String get amoledBlack => 'Hitam AMOLED';
+
+  @override
+  String get navRequests => 'Permintaan';
+
+  @override
   String get mcpStatusRunning => 'Running';
 
   @override

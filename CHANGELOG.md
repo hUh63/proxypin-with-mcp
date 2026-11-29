@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.68.01 (2026-11-29) — 修 v1.68.00 的合并错误
+
+三个三方合并把「我们深度自研的文件」和上游版本混在了一起，块外内容被上游覆盖后
+内部不再自洽。这几个文件整体回退到我们的版本（只在需要处手工吸收上游增量）：
+
+- `ui/content/body.dart`：混合后 `tabIndex` / `changeState` 丢失，还多出一条指向
+  已删除 `hex_viewer.dart` 的 import
+- `ui/component/multi_window.dart`：混入上游 `window_gateway` 的调用，
+  而本地仍是 `WindowController.center/setTitle/setSize`
+- `utils/desktop_tray.dart`：import 换成 `nativeapi`，代码仍是 tray_manager legacy
+- `ui/app_update/app_update_repository.dart`：丢了 `dart:io` 的 import，
+  且残留上游用 `client` 参数的行
+- `network/components/manager/request_rewrite_manager.dart`：`_instance` 字段
+  被上游的 `_instanceFuture` 方案覆盖，引用悬空
+
+另修：
+- `SelectionActionBar` 的 `onSelectAll` 在桌面列表/移动列表里各传了两遍（我们原来
+  传的闭包 + 上游新增的 `toggleSelectAllCurrent`），删掉旧的闭包版本
+- l10n：`amoledBlack` / `navRequests` 两个新键补进生成文件（7 个语言类 + 抽象类）
+
 ## v1.68.00 (2026-11-29) — 同步上游 v1.4.1
 
 以 v1.4.0 为基线做了完整的增量三方合并（上游 main `7954a1af`，129 个差异条目）。

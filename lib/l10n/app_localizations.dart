@@ -2655,6 +2655,12 @@ abstract class AppLocalizations {
   /// **'Reset token'**
   String get mcpRegenerateToken;
 
+  /// AMOLED pure black theme (deep dark)
+  String get amoledBlack;
+
+  /// Sidebar item: request list
+  String get navRequests;
+
   /// No description provided for @mcpStatusRunning.
   ///
   /// In en, this message translates to:

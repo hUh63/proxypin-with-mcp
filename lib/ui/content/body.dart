@@ -47,12 +47,12 @@ import 'package:proxypin/utils/css_formatter.dart';
 import 'package:proxypin/utils/html_formatter.dart';
 import 'package:proxypin/utils/js_formatter.dart';
 import 'package:proxypin/utils/lang.dart';
+import 'package:proxypin/utils/num.dart';
 import 'package:proxypin/utils/platform.dart';
 import 'package:proxypin/utils/xml_formatter.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../component/json/json_text.dart';
-import 'hex_viewer.dart';
-import '../component/search/active_viewer_scope.dart';
 import '../component/search/highlight_text.dart';
 import '../component/search/search_controller.dart';
 import '../component/search/virtualized_highlight_text.dart';
@@ -88,35 +88,13 @@ class HttpBodyWidget extends StatefulWidget {
 
 class HttpBodyState extends State<HttpBodyWidget> {
   var bodyKey = GlobalKey<_BodyState>();
-  ViewType? selectedViewType;
+  int tabIndex = 0;
   final searchIconKey = GlobalKey();
   final SearchTextController searchController = SearchTextController();
 
   AppLocalizations get localizations => AppLocalizations.of(context)!;
   bool showDecoded = false;
   CryptoDecodedResult? decoded;
-  (List<int>?, String?)? _imageInput;
-  Future<List<int>?>? _imageBytes;
-
-  Future<List<int>?> _decodeImage(HttpMessage message) {
-    final input = (message.body, message.headers.contentEncoding);
-    if (input != _imageInput) {
-      _imageInput = input;
-      _imageBytes = _loadImage(message);
-    }
-    return _imageBytes!;
-  }
-
-  Future<List<int>?> _loadImage(HttpMessage message) async {
-    try {
-      return await message.decodeBodyBytes();
-    } catch (error, stackTrace) {
-      logger.d('Unable to decode captured image', error: error, stackTrace: stackTrace);
-      return null;
-    }
-  }
-
-  ViewType _currentViewType(Tabs tabs) => tabs.list.contains(selectedViewType) ? selectedViewType! : tabs.list.first;
 
   //当前请求是否命中已启用的重写规则
   final RxBool rewriteEnabled = false.obs;
@@ -141,10 +119,6 @@ class HttpBodyState extends State<HttpBodyWidget> {
       rewriteEnabled.value = false;
       _loadDecoded();
       _loadRewriteEnabled();
-    }
-    if (widget.httpMessage?.contentType != ContentType.image) {
-      _imageInput = null;
-      _imageBytes = null;
     }
   }
 
@@ -220,7 +194,7 @@ class HttpBodyState extends State<HttpBodyWidget> {
           child: _Body(
               key: bodyKey,
               message: widget.httpMessage,
-              viewType: viewType,
+              viewType: tabs.list[tabIndex],
               scrollController: widget.scrollController,
               searchController: searchController)) //body
     ];
@@ -293,29 +267,29 @@ class HttpBodyState extends State<HttpBodyWidget> {
     }
     var theme = Theme.of(context);
     var text3 = theme.brightness == Brightness.light ? const Color(0xFF8F959E) : DarkPalette.text3;
-    final currentViewType = _currentViewType(tabs);
     return [
-      for (final viewType in tabs.list)
+      for (var i = 0; i < tabs.list.length; i++)
         Padding(
             padding: const EdgeInsets.only(right: 4),
             // 选中底色由 Material 绘制，InkWell 的 hover/水波纹才能显示在底色之上
             child: Material(
-                color: viewType == currentViewType ? primarySoftBg(theme, lightAlpha: 0.12) : Colors.transparent,
+                color: i == tabIndex ? primarySoftBg(theme, lightAlpha: 0.12) : Colors.transparent,
                 borderRadius: BorderRadius.circular(5),
                 child: InkWell(
                     borderRadius: BorderRadius.circular(5),
                     // 设计稿小控件 hover：浅色 #F0F1F3，暗黑 --hover
                     hoverColor: theme.brightness == Brightness.light ? const Color(0xFFF0F1F3) : DarkPalette.hover,
                     onTap: () {
-                      setState(() => selectedViewType = viewType);
+                      setState(() => tabIndex = i);
+                      bodyKey.currentState?.changeState(widget.httpMessage, tabs.list[i]);
                     },
                     child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        child: Text(viewType.title,
+                        child: Text(tabs.list[i].title,
                             style: TextStyle(
                                 fontSize: 11,
-                                fontWeight: viewType == currentViewType ? FontWeight.w500 : FontWeight.w400,
-                                color: viewType == currentViewType ? theme.colorScheme.primary : text3)))))),
+                                fontWeight: i == tabIndex ? FontWeight.w500 : FontWeight.w400,
+                                color: i == tabIndex ? theme.colorScheme.primary : text3)))))),
     ];
   }
 
@@ -389,7 +363,8 @@ class HttpBodyState extends State<HttpBodyWidget> {
     final rewriteBtn = IconButton(
       visualDensity: visualDensity,
       iconSize: 15,
-      icon: Obx(() => SvgIcon('pencil', size: 15, color: rewriteEnabled.value ? Colors.deepOrangeAccent : iconColor)),
+      icon: Obx(() => SvgIcon('pencil', size: 15,
+          color: rewriteEnabled.value ? Colors.deepOrangeAccent : iconColor)),
       tooltip: localizations.requestRewrite,
       onPressed: showRequestRewrite,
     );
@@ -555,7 +530,8 @@ class HttpBodyState extends State<HttpBodyWidget> {
     ];
 
     return SingleChildScrollView(
-        scrollDirection: Axis.horizontal, child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: list));
+        scrollDirection: Axis.horizontal,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: list));
   }
 
   ///下载图片
@@ -588,19 +564,12 @@ class HttpBodyState extends State<HttpBodyWidget> {
         icon: Icon(Icons.download),
         tooltip: localizations.saveImage,
         onPressed: () async {
-          final message = widget.httpMessage;
-          if (message == null) return;
-          final source = (message.body, message.headers.contentEncoding);
-          final body = await _decodeImage(message);
-          if (!mounted ||
-              !identical(widget.httpMessage, message) ||
-              source != (message.body, message.headers.contentEncoding) ||
-              body == null ||
-              body.isEmpty) {
+          var body = bodyKey.currentState?.message?.body;
+          if (body == null) {
             return;
           }
-          var bytes = body is Uint8List ? body : Uint8List.fromList(body);
-          var extension = _imageExtension(bytes, message.headers.contentType);
+          var bytes = Uint8List.fromList(body);
+          var extension = _imageExtension(bytes, bodyKey.currentState?.message?.headers.contentType);
           var fileName = "image_${DateTime.now().millisecondsSinceEpoch}.$extension";
           if (Platform.isIOS) {
             String? path = await ImagePickers.saveByteDataImageToGallery(bytes);
@@ -739,11 +708,18 @@ class HttpBodyState extends State<HttpBodyWidget> {
   void openNew() async {
     if (Platforms.isDesktop()) {
       var size = MediaQuery.of(context).size;
-      await DesktopMultiWindow.createWindow(
-        jsonEncode({'name': 'HttpBodyWidget', 'httpMessage': widget.httpMessage, 'inNewWindow': true}),
-        title: widget.httpMessage is HttpRequest ? localizations.requestBody : localizations.responseBody,
-        size: Size(800, size.height),
-      );
+      var ratio = 1.0;
+      if (Platform.isWindows) {
+        ratio = WindowManager.instance.getDevicePixelRatio();
+      }
+      final window = await DesktopMultiWindow.createWindow(jsonEncode(
+        {'name': 'HttpBodyWidget', 'httpMessage': widget.httpMessage, 'inNewWindow': true},
+      ));
+      window
+        ..setTitle(widget.httpMessage is HttpRequest ? localizations.requestBody : localizations.responseBody)
+        ..setSize(Size(800 * ratio, size.height * ratio))
+        ..center()
+        ..show();
       return;
     }
 
@@ -830,76 +806,31 @@ class _BodyState extends State<_Body> {
     return _formatFuture!;
   }
 
-  // 由 HexViewer 在（重新）格式化时回传，工具栏复制/编码据此取当前消息完整 Hex 文本。
-  Future<String>? _hexFormattedText;
+  late ViewType viewType;
+  HttpMessage? message;
 
-  // 懒保活：访问过的 tab 整树保留（选区、滚动、搜索状态不丢），未访问的 tab 不构建；
-  // 切换消息（或解码态变化）时整表清空，旧查看器随之 dispose，内存只保留当前消息的已看 tab。
-  final Map<ViewType, Widget> _keptAliveViewers = {};
-  int? _keptMessageHash;
-  bool? _keptDecodedMode;
+  @override
+  void initState() {
+    super.initState();
+    viewType = widget.viewType;
+    message = widget.message;
+  }
+
+  void changeState(HttpMessage? message, ViewType viewType) {
+    setState(() {
+      this.message = message;
+      this.viewType = viewType;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final parent = context.findAncestorStateOfType<HttpBodyState>();
-    final decodedMode = parent?.showDecoded == true && parent?.decoded != null;
-    final messageHash = widget.message == null ? null : identityHashCode(widget.message);
-
-    // 解码态切换后 _DecodedHttpMessage 是新实例，旧缓存内容已失效，整体清空。
-    if (_keptMessageHash != messageHash || _keptDecodedMode != decodedMode) {
-      _keptAliveViewers.clear();
-      _keptMessageHash = messageHash;
-      _keptDecodedMode = decodedMode;
-      _hexFormattedText = null;
-    }
-
-    final viewer = _buildViewer(widget.viewType);
-    // WebSocket/SSE/空 body 等分支没有 tab 概念，保持原样直接渲染，不进保活容器。
-    if (!_isCacheable(widget.viewType)) {
-      return viewer;
-    }
-
-    // 只存裸查看器 widget：当前类型每帧用新实例覆盖（同位置 Element/State 复用，走 didUpdateWidget），
-    // 其它已访问过的 tab 保留上次的实例不动，从而保住选区、滚动和搜索状态。
-    _keptAliveViewers[widget.viewType] = viewer;
-
-    // 用 Stack + Offstage 而非 IndexedStack：Offstage 子树报零尺寸，隐藏的固定高查看器
-    // （如 HexViewer 的 SizedBox）不会把外层 SingleChildScrollView 撑出多余空白。
-    // TickerMode 停掉隐藏子树的帧回调（code_forge 光标闪烁等），省掉隐藏期的绘制开销。
-    // 每个 child 的包裹结构在帧间保持恒定，Element 才能稳定复用、不触发重新挂载。
-    return Stack(
-      children: [
-        for (final entry in _keptAliveViewers.entries)
-          Offstage(
-            offstage: entry.key != widget.viewType,
-            child: TickerMode(
-              enabled: entry.key == widget.viewType,
-              child: ActiveViewerScope(
-                active: entry.key == widget.viewType,
-                child: entry.value,
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  // 只有带 tab 的常规内容类型进保活；流式消息、空 body 走即时渲染分支。
-  // 判断需与 _buildViewer 开头的早返回分支保持一致。
-  bool _isCacheable(ViewType type) {
-    final parent = context.findAncestorStateOfType<HttpBodyState>();
-    final message = _effectiveMessage(parent);
-    if (message == null || message.body == null) return false;
-    if (message.isWebSocket || (message.contentType == ContentType.sse && message.messages.isNotEmpty)) {
-      return false;
-    }
-    return true;
+    return _getBody(viewType);
   }
 
   HttpMessage? _effectiveMessage(HttpBodyState? parent) {
-    final message = widget.message;
     if (parent?.showDecoded == true && parent?.decoded != null && message != null) {
-      return _DecodedHttpMessage(message, parent!.decoded!);
+      return _DecodedHttpMessage(message!, parent!.decoded!);
     }
     return message;
   }
@@ -956,22 +887,22 @@ class _BodyState extends State<_Body> {
       return null;
     }
 
-    if (widget.viewType == ViewType.hex) {
-      return await _hexFormattedText ?? '';
+    if (viewType == ViewType.hex) {
+      return currentMessage.body!.map(intToHex).join(" ");
     }
 
     final body = parent?.showDecoded == true && parent?.decoded?.text != null
         ? parent!.decoded!.text!
         : await currentMessage.decodeBodyStringBounded();
 
-    if (widget.viewType == ViewType.text) {
+    if (viewType == ViewType.text) {
       return body;
     }
 
-    return await _formatTextBody(widget.viewType, body);
+    return await _formatTextBody(viewType, body);
   }
 
-  Widget _buildViewer(ViewType type) {
+  Widget _getBody(ViewType type) {
     final parent = context.findAncestorStateOfType<HttpBodyState>();
     final message = _effectiveMessage(parent);
 
@@ -1013,28 +944,7 @@ class _BodyState extends State<_Body> {
     }
 
     if (type == ViewType.image) {
-      Widget image(List<int>? bytes) {
-        const unavailable = Center(child: Icon(Icons.broken_image_outlined, size: 24));
-        if (bytes == null || bytes.isEmpty) return unavailable;
-        return Center(
-          child: Image.memory(
-            bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
-            fit: BoxFit.scaleDown,
-            errorBuilder: (context, error, stackTrace) => unavailable,
-          ),
-        );
-      }
-
-      final encoding = message.headers.contentEncoding;
-      if (encoding == null || encoding.isEmpty || encoding == 'identity') return image(message.body);
-      final decoded = parent!._decodeImage(message);
-      return FutureBuilder(
-        key: ObjectKey(decoded),
-        future: decoded,
-        builder: (context, snapshot) => snapshot.connectionState == ConnectionState.done
-            ? image(snapshot.data)
-            : const Center(child: CircularProgressIndicator()),
-      );
+      return Center(child: Image.memory(Uint8List.fromList(message.body ?? []), fit: BoxFit.scaleDown));
     }
     if (type == ViewType.video) {
       return const Center(child: Text("video not support preview"));
@@ -1066,15 +976,15 @@ class _BodyState extends State<_Body> {
               contextMenuBuilder: bodyContextMenu);
         }
 
-            if (type == ViewType.json) {
-              return JsonViewer(json.decode(body),
-                  colorTheme: ColorTheme.of(context), searchController: widget.searchController);
-            }
+        if (type == ViewType.json) {
+          return JsonViewer(json.decode(body),
+              colorTheme: ColorTheme.of(context), searchController: widget.searchController);
+        }
 
-            return _buildTextBodyViewer(type, body, message: message);
-          } catch (e) {
-            logger.e(e, stackTrace: StackTrace.current);
-          }
+        return _buildTextBodyViewer(type, body, message: message);
+      } catch (e) {
+        logger.e(e, stackTrace: StackTrace.current);
+      }
 
       return HighlightTextWidget(
           text: body, searchController: widget.searchController, contextMenuBuilder: bodyContextMenu);

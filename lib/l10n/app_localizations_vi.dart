@@ -1339,6 +1339,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get mcpRegenerateToken => 'Reset token';
 
   @override
+  String get amoledBlack => 'Đen AMOLED';
+
+  @override
+  String get navRequests => 'Yêu cầu';
+
+  @override
   String get mcpStatusRunning => 'Running';
 
   @override

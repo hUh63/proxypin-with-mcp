@@ -51,6 +51,7 @@ import 'package:proxypin/ui/desktop/setting/request_rewrite.dart';
 import 'package:proxypin/ui/desktop/setting/script.dart';
 import 'package:proxypin/ui/toolbox/aes_page.dart';
 import 'package:proxypin/utils/platform.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../desktop/setting/request_breakpoint.dart';
 import '../desktop/setting/request_crypto.dart';
@@ -555,13 +556,18 @@ Future<void> encodeWindow(EncoderType type, BuildContext context, [String? text]
     return;
   }
 
+  var ratio = 1.0;
+  if (Platform.isWindows) {
+    ratio = WindowManager.instance.getDevicePixelRatio();
+  }
+  final window = await DesktopMultiWindow.createWindow(jsonEncode(
+    {'name': 'EncoderWidget', 'type': type.name, 'text': text},
+  ));
   if (!context.mounted) return;
-  final title = AppLocalizations.of(context)!.encode;
-  await DesktopMultiWindow.createWindow(
-    jsonEncode({'name': 'EncoderWidget', 'type': type.name, 'text': text}),
-    title: title,
-    size: const Size(900, 600),
-  );
+  await window.setTitle(AppLocalizations.of(context)!.encode);
+  await window.setSize(Size(900 * ratio, 600 * ratio));
+  await window.center();
+  await window.show();
 }
 
 ///打开 AES 窗口
@@ -571,11 +577,17 @@ Future<void> openAesWindow(BuildContext context, String text) async {
     return;
   }
 
-  await DesktopMultiWindow.createWindow(
-    jsonEncode({'name': 'AesPage', 'text': text}),
-    title: 'AES',
-    size: const Size(700, 672),
-  );
+  var ratio = 1.0;
+  if (Platform.isWindows) {
+    ratio = WindowManager.instance.getDevicePixelRatio();
+  }
+  final window = await DesktopMultiWindow.createWindow(jsonEncode(
+    {'name': 'AesPage', 'text': text},
+  ));
+  await window.setTitle('AES');
+  await window.setSize(Size(700 * ratio, 672 * ratio));
+  await window.center();
+  await window.show();
 }
 
 Future<void> openScriptConsoleWindow() async {
