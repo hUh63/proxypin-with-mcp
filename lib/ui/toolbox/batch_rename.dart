@@ -130,6 +130,9 @@ class _BatchRenameSheetState extends State<_BatchRenameSheet> {
       TextEditingController(text: RenameTemplate.defaultTimePattern);
   bool _regex = false;
 
+  /// 面板打开时的时间：模板里带 `{T}` 时，预览不能每帧都变一秒。
+  final DateTime _sessionTime = DateTime.now();
+
   AppLocalizations get localizations => AppLocalizations.of(context)!;
 
   @override
@@ -205,7 +208,7 @@ class _BatchRenameSheetState extends State<_BatchRenameSheet> {
         return;
       }
     }
-    final items = _compute(DateTime.now());
+    final items = _compute(_sessionTime);
     if (items.every((i) => i.newName == i.oldName)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(localizations.batchRenameNoChange)),
@@ -340,6 +343,8 @@ class _BatchRenameSheetState extends State<_BatchRenameSheet> {
                 localizations.batchRenameFindHint,
                 style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
               ),
+              const SizedBox(height: 12),
+              _livePreview(scheme),
             ]),
           ),
           const Divider(height: 1, thickness: 0.3),
@@ -357,6 +362,44 @@ class _BatchRenameSheetState extends State<_BatchRenameSheet> {
           ),
         ]),
       ),
+    );
+  }
+
+  /// 模板下方的实时预览（前 3 条）：改一个字就看看对不对，
+  /// 不用先点「预览」才知道模板写没写错。
+  Widget _livePreview(ColorScheme scheme) {
+    final items = _compute(_sessionTime);
+    final show = items.take(3).toList();
+    if (show.isEmpty) return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final it in show)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 2),
+            child: Text(
+              '${it.oldName}  →  ${it.newName.isEmpty ? '—' : it.newName}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 11.5,
+                height: 1.5,
+                color: it.error != null ? scheme.error : scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        if (items.length > show.length)
+          Text(
+            '… ${localizations.batchRenameCount(items.length)}',
+            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+          ),
+      ]),
     );
   }
 

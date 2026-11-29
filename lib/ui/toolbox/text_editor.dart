@@ -11912,6 +11912,10 @@ class _TextEditorPageState extends State<TextEditorPage> {
             onTap: () {
               if (!active) _activate(doc);
             },
+            // 标签也能管理：长按（手机）/ 右键（桌面）出重命名、置顶、关闭，
+            // 跟文档列表里那份菜单是同一个。
+            onLongPress: () => _showDocActions(doc),
+            onSecondaryTap: () => _showDocActions(doc),
             child: Container(
               padding: const EdgeInsets.fromLTRB(10, 0, 4, 0),
               margin: const EdgeInsets.only(right: 1),
