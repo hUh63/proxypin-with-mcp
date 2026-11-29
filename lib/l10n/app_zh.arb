@@ -5601,5 +5601,33 @@
         "type": "int"
       }
     }
-  }
+  },
+  "editorNameRequired": "名称不能为空",
+  "docRename": "重命名",
+  "docRenameHint": "只修改文档标题，磁盘上的文件名不变",
+  "docSelectedCount": "已选择 {n} 项",
+  "docSelectAll": "全选",
+  "docSelectNone": "全不选",
+  "docBatchClose": "关闭",
+  "batchCloseUnsaved": "有 {n} 个文档未保存，仍要关闭吗？",
+  "batchRename": "批量重命名",
+  "batchRenameCount": "共 {n} 项",
+  "batchRenamePattern": "命名模板",
+  "batchRenameVarP": "文件名（不含扩展名）",
+  "batchRenameVarS": "扩展名（含点）",
+  "batchRenameVarF": "完整原名",
+  "batchRenameVarN": "递增序号，数字表示起始值（0、1、12 …）",
+  "batchRenameVarZ": "从 N 开始并补零（8 → 08、09、10）",
+  "batchRenameVarT": "时间，按下面的时间格式生成",
+  "batchRenameTimeFmt": "时间格式",
+  "batchRenameFind": "查找内容",
+  "batchRenameReplace": "替换内容",
+  "batchRenameRegex": "使用正则表达式查找替换",
+  "batchRenameFindHint": "不使用替换功能请将查找内容留空",
+  "batchRenamePreview": "预览",
+  "batchRenameApply": "执行重命名",
+  "batchRenameDone": "已重命名 {n} 个文档",
+  "batchRenameNoChange": "模板没有产生任何变化",
+  "batchRenameConflict": "名称已被占用",
+  "batchRenameInvalid": "文件名非法（含 \\ / : * ? \" < > | 等字符）"
 }

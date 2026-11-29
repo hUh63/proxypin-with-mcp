@@ -81,6 +81,7 @@ import 'package:proxypin/utils/suggestion_stats.dart';
 import 'package:proxypin/utils/platform.dart';
 import 'package:proxypin/utils/text_special_chars.dart';
 import 'package:proxypin/utils/tool_snippets.dart';
+import 'package:proxypin/ui/toolbox/batch_rename.dart';
 import 'package:proxypin/ui/toolbox/text_editor_docs.dart';
 import 'package:re_highlight/languages/all.dart';
 import 'package:re_highlight/re_highlight.dart';
@@ -741,6 +742,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
       _doc = doc;
       _docs.activeId = doc.id;
       _lastText = doc.text;
+      _hlText = null;
+      _hlTextDirty = true;
       _caretLine = -1;
       _caretOffset = -1;
       // 换文档后「上次触发补全的位置」不再有意义，否则同偏移量会被误判成重复。
@@ -1235,6 +1238,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
       }
       _rememberEdit(_doc?.controller.selection.extentOffset ?? 0);
       _lastText = text;
+      // 文本变了：参考高亮那份全文快照作废（下次重取）。
+      _hlTextDirty = true;
       _lastBeforeChange = text;
       if (!_dirty) setState(() => _dirty = true);
       // 只有内容变化才重跑检查：光标移动、选区变化不触发。
@@ -4123,8 +4128,15 @@ class _TextEditorPageState extends State<TextEditorPage> {
   void _refreshExtraHighlights() {
     final controller = _doc?.controller;
     if (controller == null) return;
-    final text = controller.text;
     final sel = controller.selection;
+    final String text;
+    if (_hlTextDirty || _hlText == null) {
+      text = controller.text;
+      _hlText = text;
+      _hlTextDirty = false;
+    } else {
+      text = _hlText!;
+    }
     final caret = sel.isValid ? sel.extentOffset.clamp(0, text.length) : 0;
     final list = <SearchHighlight>[];
 
@@ -4227,6 +4239,11 @@ class _TextEditorPageState extends State<TextEditorPage> {
   // 全篇括号扫描的缓存：光标移动时文本没变就不重扫。
   String _bracketScanKey = '';
   List<SearchHighlight> _bracketScanCache = const <SearchHighlight>[];
+
+  // 参考高亮用的全文快照。文本没变（只是挪光标）时直接复用，
+  // 省掉一次 Rope→String 的整篇拼接 —— 1MB 的文件里每点一下光标都拼一遍全文纯属白烧 CPU。
+  String? _hlText;
+  bool _hlTextDirty = true;
 
   // ── minimap / 粘性滚动 ──────────────────────────────────────────────
   // 纵向滚动的像素偏移与视口像素高：minimap 的视口框、粘性滚动的「顶部行」都靠它。
@@ -12507,111 +12524,317 @@ class _TextEditorPageState extends State<TextEditorPage> {
     _scaffoldKey.currentState?.openEndDrawer();
   }
 
+  // ---------- 文档列表：多选 / 重命名 ----------
+
+  /// 文档抽屉里的多选状态（长按任一行进入）。
+  bool _docSelectMode = false;
+  final Set<String> _docSelected = <String>{};
+
+  List<EditorDocument> get _selectedDocs =>
+      _docs.docs.where((d) => _docSelected.contains(d.id)).toList(growable: false);
+
+  void _enterDocSelect(EditorDocument doc) {
+    setState(() {
+      _docSelectMode = true;
+      _docSelected.add(doc.id);
+    });
+  }
+
+  void _exitDocSelect() {
+    if (!_docSelectMode && _docSelected.isEmpty) return;
+    setState(() {
+      _docSelectMode = false;
+      _docSelected.clear();
+    });
+  }
+
+  void _toggleDocSelected(EditorDocument doc) {
+    setState(() {
+      if (!_docSelected.remove(doc.id)) _docSelected.add(doc.id);
+      if (_docSelected.isEmpty) _docSelectMode = false;
+    });
+  }
+
+  void _selectAllDocs() {
+    final all = _docs.docs;
+    setState(() {
+      if (_docSelected.length == all.length) {
+        _docSelected.clear();
+      } else {
+        _docSelected
+          ..clear()
+          ..addAll(all.map((d) => d.id));
+      }
+    });
+  }
+
+  Future<void> _renameSelectedDocs() async {
+    final targets = _selectedDocs;
+    if (targets.isEmpty) return;
+    await showBatchRenameSheet(context, targets, onDone: () {
+      if (mounted) setState(() {});
+    });
+  }
+
+  Future<void> _renameSingleDoc(EditorDocument doc) async {
+    final changed = await showRenameDocDialog(
+      context,
+      doc,
+      siblings: _docs.docs.where((d) => d.id != doc.id).map((d) => d.name),
+    );
+    if (!mounted) return;
+    if (changed) setState(() {});
+  }
+
+  /// 批量关闭。逐份问「要不要保存」会把人多按十几次，所以只在有脏文档时问一次。
+  Future<void> _closeSelectedDocs() async {
+    final targets = _selectedDocs;
+    if (targets.isEmpty) return;
+    final dirty = targets.where((d) => d.dirty && d.text.isNotEmpty).toList();
+    if (dirty.isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(localizations.editorUnsavedExitTitle),
+          content: Text(localizations.batchCloseUnsaved(dirty.length)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(localizations.cancel)),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(localizations.editorExitWithoutSaving)),
+          ],
+        ),
+      );
+      if (!mounted || ok != true) return;
+    }
+    final wasActive = targets.any((d) => identical(d, _doc));
+    for (final doc in targets) {
+      _captureFoldState(doc);
+      _rememberClosed(doc);
+      if (identical(doc, _doc)) _doc = null;
+      if (_splitDocId == doc.id) _splitDocId = null;
+      _docs.remove(doc.id);
+    }
+    _docSelected.clear();
+    _docSelectMode = false;
+    if (wasActive) {
+      final next = _docs.docs.isEmpty ? null : _docs.docs.first;
+      _activate(next ?? _docs.create(name: localizations.editorUntitled));
+    }
+    setState(() {});
+    _docs.persist();
+  }
+
   Widget _docDrawer() {
     final query = _docQuery.trim().toLowerCase();
     final docs = query.isEmpty
         ? _docs.docs
         : _docs.docs.where((d) => d.name.toLowerCase().contains(query)).toList(growable: false);
+    final selecting = _docSelectMode;
     return Drawer(
       child: SafeArea(
         child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
-            child: Row(children: [
-              Expanded(
-                child: Text(localizations.editorDocuments,
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-              ),
-              IconButton(
-                icon: const Icon(Icons.add),
-                tooltip: localizations.editorNewFile,
-                onPressed: _newFile,
-              ),
-              // 多开几份之后「一份份点开再存」很烦，批量入口放这儿。
-              PopupMenuButton<String>(
-                icon: const Icon(Icons.more_vert, size: 19),
-                tooltip: localizations.editorMore,
-                onSelected: (v) {
-                  switch (v) {
-                    case 'saveAll':
-                      unawaited(_saveAllDirty());
-                    case 'closeOthers':
-                      unawaited(_closeOtherDocs());
-                  }
-                },
-                itemBuilder: (_) => [
-                  PopupMenuItem(value: 'saveAll', child: Text(localizations.editorSaveAll)),
-                  PopupMenuItem(value: 'closeOthers', child: Text(localizations.editorCloseOthers)),
-                ],
-              ),
-            ]),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-            child: TextField(
-              onChanged: (v) => setState(() => _docQuery = v),
-              style: const TextStyle(fontSize: 13),
-              decoration: InputDecoration(
-                isDense: true,
-                prefixIcon: const Icon(Icons.search, size: 17),
-                hintText: localizations.search,
-                hintStyle: const TextStyle(fontSize: 12.5),
-                contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+          if (selecting) _docSelectHeader() else _docDrawerHeader(),
+          if (!selecting)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              child: TextField(
+                onChanged: (v) => setState(() => _docQuery = v),
+                style: const TextStyle(fontSize: 13),
+                decoration: InputDecoration(
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.search, size: 17),
+                  hintText: localizations.search,
+                  hintStyle: const TextStyle(fontSize: 12.5),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                ),
               ),
             ),
-          ),
           const Divider(height: 1, thickness: 0.3),
           Expanded(
-            // 搜索时不做重排：过滤后的下标和真实顺序对不上，拖了会错位。
-            child: query.isEmpty
-                ? ReorderableListView.builder(
-                    scrollController: _docScroll,
-                    buildDefaultDragHandles: false,
-                    itemCount: docs.length,
-                    onReorder: (oldIndex, newIndex) {
-                      setState(() => _docs.reorder(oldIndex, newIndex));
-                      _docs.persist();
-                    },
-                    itemBuilder: (context, i) => _docTile(docs[i], i),
-                  )
-                : ListView.builder(
+            child: selecting
+                ? ListView.builder(
                     controller: _docScroll,
                     itemCount: docs.length,
-                    itemBuilder: (context, i) {
-                      final doc = docs[i];
-                      return ListTile(
-                        dense: true,
-                        selected: identical(doc, _doc),
-                        leading: Icon(
-                          doc.pinned ? Icons.push_pin : Icons.description_outlined,
-                          size: 18,
-                          color: doc.pinned ? Theme.of(context).colorScheme.primary : null,
-                        ),
-                        title: Text(doc.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 13.5)),
-                        subtitle: Text(
-                            doc.bookmarks.isEmpty
-                                ? doc.langLabel
-                                : '${doc.langLabel} · ${doc.bookmarks.length}',
-                            style: TextStyle(fontSize: 11, color: Colors.grey[600])),
-                        onTap: () {
-                          _activate(doc);
-                          Navigator.of(context).pop();
+                    itemBuilder: (context, i) => _docSelectTile(docs[i]),
+                  )
+                : query.isEmpty
+                    // 搜索时不做重排：过滤后的下标和真实顺序对不上，拖了会错位。
+                    ? ReorderableListView.builder(
+                        scrollController: _docScroll,
+                        buildDefaultDragHandles: false,
+                        itemCount: docs.length,
+                        onReorder: (oldIndex, newIndex) {
+                          setState(() => _docs.reorder(oldIndex, newIndex));
+                          _docs.persist();
                         },
-                      );
-                    },
-                  ),
+                        itemBuilder: (context, i) => _docTile(docs[i], i),
+                      )
+                    : ListView.builder(
+                        controller: _docScroll,
+                        itemCount: docs.length,
+                        itemBuilder: (context, i) => _docTile(docs[i], -1),
+                      ),
           ),
+          if (selecting) _docSelectBar(),
         ]),
       ),
     );
   }
 
+  Widget _docDrawerHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+      child: Row(children: [
+        Expanded(
+          child: Text(localizations.editorDocuments,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+        ),
+        IconButton(
+          icon: const Icon(Icons.add),
+          tooltip: localizations.editorNewFile,
+          onPressed: _newFile,
+        ),
+        // 多开几份之后「一份份点开再存」很烦，批量入口放这儿。
+        PopupMenuButton<String>(
+          icon: const Icon(Icons.more_vert, size: 19),
+          tooltip: localizations.editorMore,
+          onSelected: (v) {
+            switch (v) {
+              case 'saveAll':
+                unawaited(_saveAllDirty());
+              case 'closeOthers':
+                unawaited(_closeOtherDocs());
+              case 'select':
+                setState(() {
+                  _docSelectMode = true;
+                  _docSelected.clear();
+                });
+            }
+          },
+          itemBuilder: (_) => [
+            PopupMenuItem(value: 'saveAll', child: Text(localizations.editorSaveAll)),
+            PopupMenuItem(value: 'closeOthers', child: Text(localizations.editorCloseOthers)),
+            PopupMenuItem(value: 'select', child: Text(localizations.docSelectAll)),
+          ],
+        ),
+      ]),
+    );
+  }
+
+  Widget _docSelectHeader() {
+    final all = _docs.docs.length;
+    final allSelected = all > 0 && _docSelected.length == all;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+      child: Row(children: [
+        IconButton(
+          icon: const Icon(Icons.close, size: 20),
+          tooltip: localizations.cancel,
+          onPressed: _exitDocSelect,
+        ),
+        Expanded(
+          child: Text(
+            localizations.docSelectedCount(_docSelected.length),
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+        ),
+        TextButton(
+          onPressed: _selectAllDocs,
+          child: Text(allSelected ? localizations.docSelectNone : localizations.docSelectAll),
+        ),
+      ]),
+    );
+  }
+
+  Widget _docSelectBar() {
+    final scheme = Theme.of(context).colorScheme;
+    final n = _docSelected.length;
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        border: Border(top: BorderSide(color: scheme.outlineVariant, width: 0.4)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      child: Row(children: [
+        OutlinedButton.icon(
+          icon: const Icon(Icons.close, size: 16),
+          label: Text(localizations.docBatchClose),
+          onPressed: n == 0 ? null : () => unawaited(_closeSelectedDocs()),
+        ),
+        const Spacer(),
+        FilledButton.icon(
+          icon: const Icon(Icons.drive_file_rename_outline, size: 17),
+          label: Text(localizations.batchRename),
+          onPressed: n == 0 ? null : () => unawaited(_renameSelectedDocs()),
+        ),
+      ]),
+    );
+  }
+
+  Widget _docSelectTile(EditorDocument doc) {
+    final checked = _docSelected.contains(doc.id);
+    return ListTile(
+      dense: true,
+      selected: checked,
+      leading: Checkbox(
+        value: checked,
+        visualDensity: VisualDensity.compact,
+        onChanged: (_) => _toggleDocSelected(doc),
+      ),
+      title: Text(
+        '${doc.name}${doc.dirty ? ' •' : ''}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 13.5),
+      ),
+      subtitle: Text(doc.langLabel,
+          style: TextStyle(fontSize: 11, color: Colors.grey[600])),
+      onTap: () => _toggleDocSelected(doc),
+    );
+  }
+
   Widget _docTile(EditorDocument doc, int index) {
     final selected = identical(doc, _doc);
+    final body = ListTile(
+      dense: true,
+      selected: selected,
+      leading: Icon(
+        doc.pinned ? Icons.push_pin : Icons.description_outlined,
+        size: 18,
+        color: doc.pinned ? Theme.of(context).colorScheme.primary : null,
+      ),
+      title: Text(
+        '${doc.name}${doc.dirty ? ' •' : ''}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 13.5),
+      ),
+      subtitle: Text(
+        doc.langLabel,
+        style: TextStyle(fontSize: 11, color: Colors.grey[600]),
+      ),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (doc.retained) Icon(Icons.lock_outline, size: 15, color: Colors.grey[600]),
+        IconButton(
+          icon: const Icon(Icons.more_vert, size: 18),
+          visualDensity: VisualDensity.compact,
+          tooltip: localizations.editorMore,
+          onPressed: () => _showDocActions(doc),
+        ),
+      ]),
+      onTap: () {
+        _activate(doc);
+        Navigator.of(context).pop();
+      },
+      // 长按进多选（手机上没有第二个键，长按是进选择模式最顺的手势）。
+      onLongPress: () => _enterDocSelect(doc),
+    );
+
+    // 搜索结果不支持拖动排序（下标对不上真实顺序）。
+    if (index < 0) return KeyedSubtree(key: ValueKey(doc.id), child: body);
+
     return _SwipeTile(
       key: ValueKey(doc.id),
       onTap: () {
@@ -12620,9 +12843,15 @@ class _TextEditorPageState extends State<TextEditorPage> {
       },
       actions: [
         _SwipeAction(
+          icon: Icons.drive_file_rename_outline,
+          tooltip: localizations.docRename,
+          color: Theme.of(context).colorScheme.primary,
+          onTap: () => unawaited(_renameSingleDoc(doc)),
+        ),
+        _SwipeAction(
           icon: doc.pinned ? Icons.push_pin_outlined : Icons.push_pin,
           tooltip: doc.pinned ? localizations.editorUnpin : localizations.editorPin,
-          color: Theme.of(context).colorScheme.primary,
+          color: Theme.of(context).colorScheme.secondary,
           onTap: () => _togglePin(doc),
         ),
         _SwipeAction(
@@ -12632,37 +12861,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
           onTap: () => _closeDoc(doc),
         ),
       ],
-      child: ReorderableDelayedDragStartListener(
-        index: index,
-        child: ListTile(
-          dense: true,
-          selected: selected,
-          leading: Icon(
-            doc.pinned ? Icons.push_pin : Icons.description_outlined,
-            size: 18,
-            color: doc.pinned ? Theme.of(context).colorScheme.primary : null,
-          ),
-          title: Text(
-            '${doc.name}${doc.dirty ? ' •' : ''}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13.5),
-          ),
-          subtitle: Text(
-            doc.langLabel,
-            style: TextStyle(fontSize: 11, color: Colors.grey[600]),
-          ),
-          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (doc.retained)
-              Icon(Icons.lock_outline, size: 15, color: Colors.grey[600]),
-            IconButton(
-              icon: const Icon(Icons.more_vert, size: 18),
-              visualDensity: VisualDensity.compact,
-              onPressed: () => _showDocActions(doc),
-            ),
-          ]),
-        ),
-      ),
+      child: ReorderableDelayedDragStartListener(index: index, child: body),
     );
   }
 
@@ -12671,6 +12870,15 @@ class _TextEditorPageState extends State<TextEditorPage> {
       context: context,
       builder: (ctx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.drive_file_rename_outline),
+            title: Text(localizations.docRename),
+            subtitle: Text(localizations.docRenameHint, style: const TextStyle(fontSize: 11.5)),
+            onTap: () {
+              Navigator.pop(ctx);
+              unawaited(_renameSingleDoc(doc));
+            },
+          ),
           ListTile(
             leading: Icon(doc.pinned ? Icons.push_pin_outlined : Icons.push_pin),
             title: Text(doc.pinned ? localizations.editorUnpin : localizations.editorPin),
@@ -12686,6 +12894,14 @@ class _TextEditorPageState extends State<TextEditorPage> {
             onTap: () {
               Navigator.pop(ctx);
               _toggleRetain(doc);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.checklist),
+            title: Text(localizations.docSelectAll),
+            onTap: () {
+              Navigator.pop(ctx);
+              _enterDocSelect(doc);
             },
           ),
           ListTile(

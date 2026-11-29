@@ -5588,5 +5588,33 @@
         "type": "int"
       }
     }
-  }
+  },
+  "editorNameRequired": "名稱不能為空",
+  "docRename": "重新命名",
+  "docRenameHint": "只修改文件標題，磁碟上的檔名不變",
+  "docSelectedCount": "已選擇 {n} 項",
+  "docSelectAll": "全選",
+  "docSelectNone": "全不選",
+  "docBatchClose": "關閉",
+  "batchCloseUnsaved": "有 {n} 個文件未儲存，仍要關閉嗎？",
+  "batchRename": "批次重新命名",
+  "batchRenameCount": "共 {n} 項",
+  "batchRenamePattern": "命名範本",
+  "batchRenameVarP": "檔名（不含副檔名）",
+  "batchRenameVarS": "副檔名（含點）",
+  "batchRenameVarF": "完整原名",
+  "batchRenameVarN": "遞增序號，數字表示起始值（0、1、12 …）",
+  "batchRenameVarZ": "從 N 開始並補零（8 → 08、09、10）",
+  "batchRenameVarT": "時間，依下面的時間格式產生",
+  "batchRenameTimeFmt": "時間格式",
+  "batchRenameFind": "尋找內容",
+  "batchRenameReplace": "取代內容",
+  "batchRenameRegex": "使用正規表達式",
+  "batchRenameFindHint": "不使用取代功能請將尋找內容留空",
+  "batchRenamePreview": "預覽",
+  "batchRenameApply": "執行重新命名",
+  "batchRenameDone": "已重新命名 {n} 個文件",
+  "batchRenameNoChange": "範本沒有產生任何變化",
+  "batchRenameConflict": "名稱已被佔用",
+  "batchRenameInvalid": "檔名不合法（含 \\ / : * ? \" < > | 等字元）"
 }

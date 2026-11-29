@@ -6612,5 +6612,61 @@
   "mcpOtherClientsHint": "Universal Streamable HTTP config for Cursor, Cline, Gemini CLI, Cherry Studio, VS Code Copilot and other MCP clients. Paste the URL and Bearer token, or the full JSON, into the client's MCP settings.",
   "mcpOneClick": "One-click setup on your computer",
   "mcpOneClickHint": "Copy the matching command and run it on the computer: Terminal for macOS/Linux, PowerShell for Windows. It auto-detects installed AI clients (Claude Code, Codex, Cursor, Gemini CLI) and configures them over Wi-Fi.",
-  "mcpRegenerateToken": "Reset token"
+  "mcpRegenerateToken": "Reset token",
+  "editorNameRequired": "Name can't be empty",
+  "docRename": "Rename",
+  "docRenameHint": "Only the document title changes; the file on disk keeps its name.",
+  "docSelectedCount": "Selected {n}",
+  "@docSelectedCount": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "docSelectAll": "Select all",
+  "docSelectNone": "Select none",
+  "docBatchClose": "Close",
+  "batchCloseUnsaved": "{n} document(s) have unsaved changes. Close without saving?",
+  "@batchCloseUnsaved": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "batchRename": "Batch rename",
+  "batchRenameCount": "{n} item(s)",
+  "@batchRenameCount": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "batchRenamePattern": "Name pattern",
+  "batchRenameVarP": "File name without extension",
+  "batchRenameVarS": "Extension, including the dot",
+  "batchRenameVarF": "Full current name",
+  "batchRenameVarN": "Numbering; the digits are the start value (0, 1, 12 ...)",
+  "batchRenameVarZ": "Numbering from N with zero padding (8 → 08, 09, 10)",
+  "batchRenameVarT": "Timestamp, formatted with the pattern below",
+  "batchRenameTimeFmt": "Time pattern",
+  "batchRenameFind": "Find",
+  "batchRenameReplace": "Replace with",
+  "batchRenameRegex": "Use regular expression",
+  "batchRenameFindHint": "Leave Find empty to keep names unchanged.",
+  "batchRenamePreview": "Preview",
+  "batchRenameApply": "Rename",
+  "batchRenameDone": "Renamed {n} document(s)",
+  "@batchRenameDone": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "batchRenameNoChange": "The pattern produces no change.",
+  "batchRenameConflict": "Name already in use",
+  "batchRenameInvalid": "Invalid file name"
 }
