@@ -3879,5 +3879,8 @@
   "editorAiReuse": "Reutilizar pergunta",
   "diffContextLines": "Contexto: {n} linhas",
   "editorMultiCursor": "Multicursor",
-  "editorMultiCursorNone": "Sem cursores extras — escolha uma ação"
+  "editorMultiCursorNone": "Sem cursores extras — escolha uma ação",
+  "navRequests": "Requisições",
+  "selectedItems": "{count} selecionados",
+  "amoledBlack": "Preto AMOLED"
 }

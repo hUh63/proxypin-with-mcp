@@ -3878,5 +3878,9 @@
   "editorAiReuse": "Pakai lagi pertanyaan",
   "diffContextLines": "Konteks: {n} baris",
   "editorMultiCursor": "Multi-kursor",
-  "editorMultiCursorNone": "Tidak ada kursor tambahan — pilih tindakan"
+  "editorMultiCursorNone": "Tidak ada kursor tambahan — pilih tindakan",
+  "navRequests": "Permintaan",
+  "selectedItems": "{count} dipilih",
+  "amoledBlack": "Hitam AMOLED",
+  "mcpAuthEnabled": "Wajibkan token akses"
 }

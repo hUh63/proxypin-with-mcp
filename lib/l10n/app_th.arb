@@ -3878,5 +3878,9 @@
   "editorAiReuse": "ใช้คำถามเดิม",
   "diffContextLines": "บริบท: {n} บรรทัด",
   "editorMultiCursor": "หลายเคอร์เซอร์",
-  "editorMultiCursorNone": "ไม่มีเคอร์เซอร์เพิ่ม — เลือกการกระทำ"
+  "editorMultiCursorNone": "ไม่มีเคอร์เซอร์เพิ่ม — เลือกการกระทำ",
+  "navRequests": "คำขอ",
+  "selectedItems": "เลือกแล้ว {count} รายการ",
+  "amoledBlack": "สีดำ AMOLED",
+  "mcpAuthEnabled": "ต้องใช้โทเค็นการเข้าถึง"
 }

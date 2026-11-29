@@ -3878,5 +3878,9 @@
   "editorAiReuse": "Dùng lại câu hỏi",
   "diffContextLines": "Ngữ cảnh: {n} dòng",
   "editorMultiCursor": "Nhiều con trỏ",
-  "editorMultiCursorNone": "Chưa có con trỏ phụ — chọn một thao tác"
+  "editorMultiCursorNone": "Chưa có con trỏ phụ — chọn một thao tác",
+  "navRequests": "Yêu cầu",
+  "selectedItems": "Đã chọn {count} mục",
+  "amoledBlack": "Đen AMOLED",
+  "mcpAuthEnabled": "Yêu cầu mã truy cập"
 }

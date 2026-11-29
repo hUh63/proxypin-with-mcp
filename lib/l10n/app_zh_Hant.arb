@@ -5568,5 +5568,25 @@
   "editorAiReuse": "填入問題框",
   "diffContextLines": "內容脈絡：{n} 行",
   "editorMultiCursor": "多重游標",
-  "editorMultiCursorNone": "尚無額外游標，從下面選一個"
+  "editorMultiCursorNone": "尚無額外游標，從下面選一個",
+  "navRequests": "請求",
+  "amoledBlack": "純黑模式",
+  "selectedItems": "已選 {count} 項",
+  "certHashShort": "憑證Hash",
+  "mcpAuthEnabled": "啟用存取權杖驗證",
+  "mcpAuthEnabledDescribe": "關閉後用戶端無需憑證即可連線，請僅在可信裝置或網路環境中關閉。",
+  "@statusEnabledRules": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@statusEnabledScripts": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

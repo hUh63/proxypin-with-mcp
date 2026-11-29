@@ -5568,5 +5568,38 @@
   "editorAiReuse": "填入问题框",
   "diffContextLines": "上下文：{n} 行",
   "editorMultiCursor": "多光标",
-  "editorMultiCursorNone": "暂无额外光标，从下面选一个"
+  "editorMultiCursorNone": "暂无额外光标，从下面选一个",
+  "navRequests": "请求",
+  "amoledBlack": "纯黑模式",
+  "dragSort": "拖动排序",
+  "selectedItems": "已选 {count} 项",
+  "certHashShort": "证书Hash",
+  "diffSummary": "新增 {added} · 删除 {removed}",
+  "privacy": "隐私",
+  "mcpEndpoint": "MCP 服务地址",
+  "mcpListenAddress": "监听地址",
+  "mcpListenAddressDescribe": "127.0.0.1 仅允许本设备连接；0.0.0.0 允许本设备及局域网内的客户端连接。",
+  "mcpAuthEnabled": "启用访问令牌鉴权",
+  "mcpAuthEnabledDescribe": "关闭后客户端无需凭据即可连接，请仅在可信设备或网络环境中关闭。",
+  "mcpLanGuide": "保持手机与电脑连接同一 Wi-Fi，在电脑终端运行下面任一命令，或将配置粘贴到 AI 客户端的 MCP 设置中。",
+  "mcpLanTokenNote": "该令牌拥有 MCP 工具的完整访问权限。点击令牌旁的刷新按钮可吊销并重新生成。",
+  "mcpOtherClients": "其他 AI 客户端",
+  "mcpOtherClientsHint": "适用于 Cursor、Cline、Gemini CLI、Cherry Studio、VS Code Copilot 等支持 Streamable HTTP 的 MCP 客户端：将服务地址和 Bearer 令牌（或整段 JSON）填入客户端的 MCP 设置即可。",
+  "mcpOneClick": "电脑端一键配置",
+  "mcpOneClickHint": "复制对应命令到电脑上执行：macOS/Linux 用终端，Windows 用 PowerShell。脚本会自动探测已安装的 AI 客户端（Claude Code、Codex、Cursor、Gemini CLI）并通过 Wi-Fi 完成配置。",
+  "mcpRegenerateToken": "重置令牌",
+  "@statusEnabledRules": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@statusEnabledScripts": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

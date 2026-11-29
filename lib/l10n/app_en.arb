@@ -6576,5 +6576,41 @@
   },
   "@editorMultiCursorNone": {
     "description": "Multi-cursor panel subtitle when no extra cursors"
-  }
+  },
+  "navRequests": "Requests",
+  "amoledBlack": "AMOLED Black",
+  "dragSort": "Drag to Sort",
+  "selectedItems": "{count} selected",
+  "@selectedItems": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "certHashShort": "CA Hash",
+  "diffSummary": "+{added} −{removed}",
+  "@diffSummary": {
+    "placeholders": {
+      "added": {
+        "type": "int"
+      },
+      "removed": {
+        "type": "int"
+      }
+    }
+  },
+  "privacy": "Privacy",
+  "mcpEndpoint": "MCP Endpoint",
+  "mcpListenAddress": "Listen address",
+  "mcpListenAddressDescribe": "127.0.0.1 allows only clients on this device; 0.0.0.0 allows clients on this device and the local network.",
+  "mcpAuthEnabled": "Require access token",
+  "mcpAuthEnabledDescribe": "When disabled, clients can connect without credentials. Disable only on a trusted device or network.",
+  "mcpLanGuide": "Keep this phone and your computer on the same Wi-Fi, then run one of the commands below in your computer's terminal, or paste the configuration into your AI client's MCP settings.",
+  "mcpLanTokenNote": "The token authorizes full access to the MCP tools. Tap the refresh button next to the token to revoke it and issue a new one.",
+  "mcpOtherClients": "Other AI clients",
+  "mcpOtherClientsHint": "Universal Streamable HTTP config for Cursor, Cline, Gemini CLI, Cherry Studio, VS Code Copilot and other MCP clients. Paste the URL and Bearer token, or the full JSON, into the client's MCP settings.",
+  "mcpOneClick": "One-click setup on your computer",
+  "mcpOneClickHint": "Copy the matching command and run it on the computer: Terminal for macOS/Linux, PowerShell for Windows. It auto-detects installed AI clients (Claude Code, Codex, Cursor, Gemini CLI) and configures them over Wi-Fi.",
+  "mcpRegenerateToken": "Reset token"
 }

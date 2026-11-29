@@ -3878,5 +3878,9 @@
   "editorAiReuse": "Reutilizar pregunta",
   "diffContextLines": "Contexto: {n} líneas",
   "editorMultiCursor": "Multicursor",
-  "editorMultiCursorNone": "Sin cursores extra — elige una acción"
+  "editorMultiCursorNone": "Sin cursores extra — elige una acción",
+  "navRequests": "Solicitudes",
+  "selectedItems": "{count} seleccionados",
+  "amoledBlack": "Negro AMOLED",
+  "mcpAuthEnabled": "Requerir token de acceso"
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.68.02 (2026-11-29) — 补推 arb
+
+v1.68.00 的文件清单是按「lib 下 .dart」自动生成的，**9 个 arb 全漏了** ——
+合进去的上游新文案在仓库里根本不存在，CI 重新生成 l10n 时自然没有
+`amoledBlack` / `navRequests` / `selectedItems` 这些 getter，analyze 一片红。
+
+另外 `multi_window_compat.dart` 回退到我们的版本：上游那版不再 export
+`desktop_multi_window`，而是走 `window_gateway`，导致 `WindowController`
+的 center/setTitle/setSize 全部解析不到。
+
 ## v1.68.01 (2026-11-29) — 修 v1.68.00 的合并错误
 
 三个三方合并把「我们深度自研的文件」和上游版本混在了一起，块外内容被上游覆盖后
