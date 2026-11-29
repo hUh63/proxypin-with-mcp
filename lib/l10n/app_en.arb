@@ -6670,5 +6670,6 @@
   "batchRenameConflict": "Name already in use",
   "batchRenameInvalid": "Invalid file name",
   "timePatternHelp": "Time pattern",
-  "timePatternHelpBody": "y / yy / yyyy — year (2026 / 26 / 2026)\nM / MM — month (1 / 01)\nMMM / MMMM — month short / full (Nov / November)\nd / dd — day (3 / 03)\nEEE / EEEE — weekday short / full (Mon / Monday)\nH / HH — hour, 24h (9 / 09)\nh / hh — hour, 12h (9 / 09)\nmm / ss — minute / second (05)\nSSS — milliseconds (007)\na — AM / PM\nQ — quarter (4)\nz / Z — time zone (CST / +0800)\nAny other character is kept as is."
+  "timePatternHelpBody": "y / yy / yyyy — year (2026 / 26 / 2026)\nM / MM — month (1 / 01)\nMMM / MMMM — month short / full (Nov / November)\nd / dd — day (3 / 03)\nEEE / EEEE — weekday short / full (Mon / Monday)\nH / HH — hour, 24h (9 / 09)\nh / hh — hour, 12h (9 / 09)\nmm / ss — minute / second (05)\nSSS — milliseconds (007)\na — AM / PM\nQ — quarter (4)\nz / Z — time zone (CST / +0800)\nAny other character is kept as is.",
+  "diffListSearchHint": "Search lines"
 }

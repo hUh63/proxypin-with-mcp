@@ -158,6 +158,12 @@ class _BatchRenameSheetState extends State<_BatchRenameSheet> {
   List<_RenameItem> _compute(DateTime now) {
     final items = <_RenameItem>[];
     final used = <String>{};
+    // 未选中文档的名字先算一次集合：以前是每个 item 都把全表过滤一遍（O(n²)），
+    // 而这里每敲一个字都会重算（实时预览）。
+    final taken = EditorDocuments.instance.docs
+        .where((d) => !widget.targets.any((t) => t.id == d.id))
+        .map((d) => d.name)
+        .toSet();
     for (var i = 0; i < widget.targets.length; i++) {
       final doc = widget.targets[i];
       final item = _RenameItem(doc, doc.name);
@@ -175,14 +181,14 @@ class _BatchRenameSheetState extends State<_BatchRenameSheet> {
       }
       name = name.trim();
       item.newName = name;
-      item.error ??= _errorOf(name, used);
+      item.error ??= _errorOf(name, used, taken);
       used.add(name);
       items.add(item);
     }
     return items;
   }
 
-  String? _errorOf(String name, Set<String> used) {
+  String? _errorOf(String name, Set<String> used, Set<String> taken) {
     switch (RenameTemplate.validate(name)) {
       case 'empty':
         return localizations.editorNameRequired;
@@ -191,10 +197,7 @@ class _BatchRenameSheetState extends State<_BatchRenameSheet> {
         return localizations.batchRenameInvalid;
     }
     if (used.contains(name)) return localizations.batchRenameConflict;
-    final others = EditorDocuments.instance.docs
-        .where((d) => !widget.targets.any((t) => t.id == d.id))
-        .map((d) => d.name);
-    if (others.contains(name)) return localizations.batchRenameConflict;
+    if (taken.contains(name)) return localizations.batchRenameConflict;
     return null;
   }
 

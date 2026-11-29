@@ -420,6 +420,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 几十处差异混在一个列表里，找「新增的那几行」要一行行读；分个类一眼就到。
   String _listFilter = '';
 
+  /// 差异列表里的文本搜索（块多的时候按内容找，比一格格翻快得多）。
+  String _listQuery = '';
+
   /// 统一视图（单栏）：像 git / GitHub 的 unified diff，窄屏上比两栏好读。
   bool _unified = false;
 
@@ -3116,13 +3119,33 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   /// 块的一行摘要：`修改 2 · 新增 1 · 删除 1`（和差异列表里的口径一致）。
   /// 按当前筛选条件挑出的块下标（「全部」时就是 0..n-1）。
+  /// 块里有没有哪一行包含 [needle]（已经是小写）。
+  ///
+  /// 大块最多看 120 行就收手：搜的是「大概在哪块」，没必要把整块扫完。
+  bool _blockMatchesQuery(DiffBlock b, String needle) {
+    var checked = 0;
+    for (final i in b.leftLines) {
+      if (checked++ > 60) break;
+      if (i < 0 || i >= _left.lineCount) continue;
+      if (_lineText(_left, i).toLowerCase().contains(needle)) return true;
+    }
+    for (final i in b.rightLines) {
+      if (checked++ > 120) break;
+      if (i < 0 || i >= _right.lineCount) continue;
+      if (_lineText(_right, i).toLowerCase().contains(needle)) return true;
+    }
+    return false;
+  }
+
   List<int> _filteredBlockIndexes() {
-    if (_listFilter.isEmpty) {
+    final q = _listQuery.trim().toLowerCase();
+    if (_listFilter.isEmpty && q.isEmpty) {
       return List<int>.generate(_blocks.length, (i) => i);
     }
     final out = <int>[];
     for (var i = 0; i < _blocks.length; i++) {
       final b = _blocks[i];
+      if (q.isNotEmpty && !_blockMatchesQuery(b, q)) continue;
       var keep = false;
       if (_listFilter == 'unseen') {
         keep = !_reviewed.contains(i);
@@ -5230,6 +5253,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
       _toastText(localizations.diffNoDifference);
       return;
     }
+    final queryCtrl = TextEditingController(text: _listQuery);
+    queryCtrl.selection = TextSelection.collapsed(offset: _listQuery.length);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -5320,6 +5345,22 @@ class _TextDiffPageState extends State<TextDiffPage> {
                 ]),
               ),
             ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+              child: TextField(
+                controller: queryCtrl,
+                style: const TextStyle(fontSize: 12.5),
+                decoration: InputDecoration(
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.search, size: 17),
+                  hintText: localizations.diffListSearchHint,
+                  hintStyle: const TextStyle(fontSize: 12),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+                onChanged: (v) => setSheet(() => _listQuery = v),
+              ),
+            ),
             const Divider(height: 1),
             Expanded(
               child: Builder(builder: (ctx) {
@@ -5391,7 +5432,11 @@ class _TextDiffPageState extends State<TextDiffPage> {
         );
         });
       },
-    );
+      // 关闭动画期间 builder 还会重建一次，不能立刻 dispose。
+    ).whenComplete(() => Future<void>.delayed(
+          const Duration(milliseconds: 400),
+          queryCtrl.dispose,
+        ));
   }
 
   /// 这块大概改了多少字符（`+12/-8`）。

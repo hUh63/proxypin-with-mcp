@@ -3912,5 +3912,6 @@
   "batchRenameConflict": "Nome já em uso",
   "batchRenameInvalid": "Nome de arquivo inválido",
   "timePatternHelp": "Padrão de data",
-  "timePatternHelpBody": "y / yy / yyyy — ano (2026 / 26 / 2026)\nM / MM — mês (1 / 01)\nMMM / MMMM — mês abreviado / completo (Nov / November)\nd / dd — dia (3 / 03)\nEEE / EEEE — dia da semana abreviado / completo (Mon / Monday)\nH / HH — hora, 24 h (9 / 09)\nh / hh — hora, 12 h (9 / 09)\nmm / ss — minuto / segundo (05)\nSSS — milissegundos (007)\na — AM / PM\nQ — trimestre (4)\nz / Z — fuso horário (CST / +0800)\nOs demais caracteres são mantidos."
+  "timePatternHelpBody": "y / yy / yyyy — ano (2026 / 26 / 2026)\nM / MM — mês (1 / 01)\nMMM / MMMM — mês abreviado / completo (Nov / November)\nd / dd — dia (3 / 03)\nEEE / EEEE — dia da semana abreviado / completo (Mon / Monday)\nH / HH — hora, 24 h (9 / 09)\nh / hh — hora, 12 h (9 / 09)\nmm / ss — minuto / segundo (05)\nSSS — milissegundos (007)\na — AM / PM\nQ — trimestre (4)\nz / Z — fuso horário (CST / +0800)\nOs demais caracteres são mantidos.",
+  "diffListSearchHint": "Pesquisar nas linhas"
 }

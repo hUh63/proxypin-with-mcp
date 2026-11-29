@@ -4182,13 +4182,20 @@ class _TextEditorPageState extends State<TextEditorPage> {
       if (end > start) {
         final word = text.substring(start, end);
         if (word.length >= 2 && word.length <= 60 && !word.contains('\n')) {
-          // 先数一遍（上限 201）：`return`、`}` 这种满屏都是的词全部上色反而看不清重点。
-          var total = 0;
-          for (var i = text.indexOf(word); i >= 0 && total <= 200; i = text.indexOf(word, i + word.length)) {
-            total++;
+          // 一趟扫完并把结果收在手里：以前是「先数一遍、再收一遍」，等于每次挪光标
+          // 都把全文扫两遍（50 万字符 = 1MB×2）。超过 200 处也当场放弃
+          // （`return`、`}` 这种满屏都是的词上色反而看不清重点），第二遍根本不用走。
+          final hits = <int>[];
+          var overflow = false;
+          for (var i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + word.length)) {
+            if (hits.length >= 200) {
+              overflow = true;
+              break;
+            }
+            hits.add(i);
           }
-          if (total <= 200) {
-            for (var i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + word.length)) {
+          if (!overflow) {
+            for (final i in hits) {
               list.add(SearchHighlight(start: i, end: i + word.length));
             }
           }
@@ -12534,6 +12541,16 @@ class _TextEditorPageState extends State<TextEditorPage> {
   bool _docSelectMode = false;
   final Set<String> _docSelected = <String>{};
 
+  /// 列表里的「大小」：字符数换算成人能一眼比较的写法。
+  ///
+  /// 多开几份之后，光看名字分不清「哪个是那份几万字的大文件」。
+  String _docSizeLabel(EditorDocument doc) {
+    final n = doc.text.length;
+    if (n < 1000) return '$n';
+    if (n < 1000000) return '${(n / 1000).toStringAsFixed(n < 10000 ? 1 : 0)}K';
+    return '${(n / 1000000).toStringAsFixed(1)}M';
+  }
+
   List<EditorDocument> get _selectedDocs =>
       _docs.docs.where((d) => _docSelected.contains(d.id)).toList(growable: false);
 
@@ -12793,7 +12810,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(fontSize: 13.5),
       ),
-      subtitle: Text(doc.langLabel,
+      subtitle: Text('${doc.langLabel} · ${_docSizeLabel(doc)}',
           style: TextStyle(fontSize: 11, color: Colors.grey[600])),
       onTap: () => _toggleDocSelected(doc),
     );
@@ -12816,7 +12833,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
         style: const TextStyle(fontSize: 13.5),
       ),
       subtitle: Text(
-        doc.langLabel,
+        '${doc.langLabel} · ${_docSizeLabel(doc)}',
         style: TextStyle(fontSize: 11, color: Colors.grey[600]),
       ),
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
