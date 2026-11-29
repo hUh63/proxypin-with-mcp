@@ -43,13 +43,17 @@ class PictureInPicture {
 
   ///进入画中画模式
   static Future<bool> enterPictureInPictureMode(String host, int port,
-      {List<String>? appList, List<String>? disallowApps}) async {
+      {List<String>? appList, List<String>? disallowApps, bool setSystemProxy = false}) async {
     try {
       // 原生侧若因异常未回调 result，await 会永久挂起——返回键会因此完全不响应
-      final result = await _channel.invokeMethod<bool>('enterPictureInPictureMode',
-          {"proxyHost": host, "proxyPort": port, "allowApps": appList, "disallowApps": disallowApps}).timeout(
-          const Duration(seconds: 3),
-          onTimeout: () => false);
+      final result = await _channel.invokeMethod<bool>(
+          'enterPictureInPictureMode', {
+        "proxyHost": host,
+        "proxyPort": port,
+        "allowApps": appList,
+        "disallowApps": disallowApps,
+        "setSystemProxy": setSystemProxy,
+      }).timeout(const Duration(seconds: 3), onTimeout: () => false);
       inPip = result == true;
       return inPip;
     } catch (e) {

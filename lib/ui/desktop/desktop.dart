@@ -367,7 +367,8 @@ class _DesktopHomePagePageState extends State<DesktopHomePage> implements EventL
               actions: [
                 TextButton(
                     onPressed: () {
-                      widget.appConfiguration.upgradeNoticeV32 = false;
+    widget.appConfiguration.upgradeNoticeV32 = false;
+    widget.appConfiguration.upgradeNoticeV41 = false;
                       widget.appConfiguration.flushConfig();
                       Navigator.pop(context);
                     },

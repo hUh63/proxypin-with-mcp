@@ -21,6 +21,7 @@ import 'dart:io';
 import 'package:proxypin/network/channel/host_port.dart';
 import 'package:proxypin/network/util/file_read.dart';
 import 'package:proxypin/network/components/host_filter.dart';
+import 'package:proxypin/mcp/mcp_listen_options.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/network/reverse/reverse_proxy.dart';
 import 'package:proxypin/network/util/system_proxy.dart';
@@ -108,6 +109,9 @@ class Configuration {
 
   //MCP 局域网访问是否启用 Bearer 鉴权（默认开启；关闭后同一局域网内任何设备都能读取流量）
   bool mcpAuthEnabled = true;
+
+  /// 移动端监听地址，仅支持 127.0.0.1 和 0.0.0.0；桌面端忽略此配置。
+  String mcpBindAddress = McpListenOptions.anyAddress;
 
   /// 授权回退：局域网模式但没开鉴权时，自动把监听地址收回本机回环。
   ///
@@ -262,6 +266,7 @@ class Configuration {
     mcpRedactEnabled = config['mcpRedactEnabled'] ?? true;
     mcpToken = config['mcpToken'] as String?;
     mcpAuthEnabled = config['mcpAuthEnabled'] ?? true;
+    mcpBindAddress = McpListenOptions.normalizeAddress(config['mcpBindAddress']);
     mcpAuthFallback = config['mcpAuthFallback'] ?? true;
     mcpKeepAlive = config['mcpKeepAlive'] ?? false;
     mcpStrictValidation = config['mcpStrictValidation'] ?? true;
@@ -411,6 +416,7 @@ class Configuration {
       'mcpRedactEnabled': mcpRedactEnabled,
       if (mcpToken != null) 'mcpToken': mcpToken,
       'mcpAuthEnabled': mcpAuthEnabled,
+      'mcpBindAddress': mcpBindAddress,
       'mcpAuthFallback': mcpAuthFallback,
       'mcpKeepAlive': mcpKeepAlive,
       'mcpStrictValidation': mcpStrictValidation,

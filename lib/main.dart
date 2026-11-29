@@ -36,6 +36,7 @@ import 'package:proxypin/network/mcp/mcp_scheduler.dart';
 import 'package:proxypin/network/mcp/mcp_task_executor.dart';
 import 'package:proxypin/network/util/root_proxy.dart';
 import 'package:proxypin/ui/component/chinese_font.dart';
+import 'package:proxypin/ui/component/multi_window.dart';
 import 'package:proxypin/ui/component/multi_window_compat.dart';
 import 'package:proxypin/ui/component/utils.dart';
 import 'package:proxypin/ui/component/multi_window.dart';
@@ -186,6 +187,7 @@ void main(List<String> args) async {
     if (appConfiguration.themeMode != ThemeMode.system) {
       windowManager.setBrightness(appConfiguration.themeMode == ThemeMode.dark ? Brightness.dark : Brightness.light);
     }
+    DesktopMultiWindow.prepareWindow();
     runApp(FluentApp(multiWindow(windowId, argument), appConfiguration));
     return;
   }
@@ -333,6 +335,7 @@ class FluentApp extends StatelessWidget {
   ThemeData theme(Brightness brightness) {
     bool useMaterial3 = appConfiguration.useMaterial3;
     bool isDark = brightness == Brightness.dark;
+    bool useAmoled = isDark && appConfiguration.useAmoled;
 
     Color? themeColor = isDark ? appConfiguration.themeColor : appConfiguration.themeColor;
     Color? cardColor = isDark ? Color(0XFF3C3C3C) : Colors.white;
@@ -366,13 +369,17 @@ class FluentApp extends StatelessWidget {
     } else {
       colorScheme = colorScheme.copyWith(
         primary: appConfiguration.themeColor == const Color(0xFF4A6CF7) ? DarkPalette.primary : null,
-        surface: DarkPalette.panel,
+        surface: useAmoled ? Colors.black : DarkPalette.panel,
         onSurface: DarkPalette.text1,
         onSurfaceVariant: DarkPalette.text2,
         outlineVariant: DarkPalette.border,
-        surfaceContainer: DarkPalette.panel,
-        surfaceContainerHigh: DarkPalette.panel,
-        surfaceContainerLow: DarkPalette.bg,
+        surfaceDim: useAmoled ? Colors.black : null,
+        surfaceBright: useAmoled ? Colors.black : null,
+        surfaceContainerLowest: useAmoled ? Colors.black : null,
+        surfaceContainerLow: useAmoled ? Colors.black : DarkPalette.bg,
+        surfaceContainer: useAmoled ? Colors.black : DarkPalette.panel,
+        surfaceContainerHigh: useAmoled ? Colors.black : DarkPalette.panel,
+        surfaceContainerHighest: useAmoled ? Colors.black : DarkPalette.panel,
       );
     }
 
@@ -426,8 +433,27 @@ class FluentApp extends StatelessWidget {
       themeData = themeData.useSystemChineseFont();
     }
 
+    if (useAmoled) {
+      themeData = themeData.copyWith(
+        canvasColor: Colors.black,
+        cardColor: Colors.black,
+        appBarTheme: themeData.appBarTheme.copyWith(backgroundColor: Colors.black, surfaceTintColor: Colors.black),
+        cardTheme: themeData.cardTheme.copyWith(color: Colors.black, surfaceTintColor: Colors.black),
+        bottomAppBarTheme: themeData.bottomAppBarTheme.copyWith(color: Colors.black, surfaceTintColor: Colors.black),
+        bottomSheetTheme:
+            themeData.bottomSheetTheme.copyWith(backgroundColor: Colors.black, surfaceTintColor: Colors.black),
+        drawerTheme: themeData.drawerTheme.copyWith(backgroundColor: Colors.black, surfaceTintColor: Colors.black),
+        popupMenuTheme: themeData.popupMenuTheme.copyWith(color: Colors.black, surfaceTintColor: Colors.black),
+        navigationBarTheme:
+            themeData.navigationBarTheme.copyWith(backgroundColor: Colors.black, surfaceTintColor: Colors.black),
+        navigationRailTheme: themeData.navigationRailTheme.copyWith(backgroundColor: Colors.black),
+      );
+    }
+
     return themeData.copyWith(
-        dialogTheme:
-            themeData.dialogTheme.copyWith(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))));
+        dialogTheme: themeData.dialogTheme.copyWith(
+            backgroundColor: useAmoled ? Colors.black : null,
+            surfaceTintColor: useAmoled ? Colors.black : null,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))));
   }
 }

@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import 'dart:io';
+
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/ui/configuration.dart';
 import 'package:window_manager/window_manager.dart';
@@ -34,8 +36,9 @@ class WindowChangeListener extends WindowListener {
 
   @override
   void onWindowMoved() async {
+    final positionScale = Platform.isWindows ? windowManager.getDevicePixelRatio() : null;
     final windowPosition = await windowManager.getPosition();
-    logger.d("windowPosition: $windowPosition");
+    logger.d("windowPosition: $windowPosition, scale: $positionScale");
     // 最小化 / 关闭动画期间 Windows 会给 (-32000, -32000) 这类哨兵坐标：
     // 存进配置后下次启动窗口就在屏幕外，表现为「打开了但没有窗口」（上游 #984）。
     if (!windowPosition.dx.isFinite ||
@@ -46,6 +49,7 @@ class WindowChangeListener extends WindowListener {
       return;
     }
     appConfiguration.windowPosition = windowPosition;
+    appConfiguration.windowPositionScale = positionScale;
     appConfiguration.flushConfig();
   }
 }

@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:date_format/date_format.dart';
 import 'package:proxypin/ui/component/ai_analysis.dart';
@@ -46,7 +45,6 @@ import 'package:proxypin/utils/keyword_highlight.dart';
 import 'package:proxypin/utils/lang.dart';
 import 'package:proxypin/utils/python.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:window_manager/window_manager.dart';
 
 import '../../../utils/export_request.dart';
 import '../common.dart';
@@ -103,6 +101,10 @@ class RequestWidget extends StatefulWidget {
   static void removeRowStatesByIds(Iterable<String> requestIds) {
     _RequestWidgetState.removeAutoReadByIds(requestIds);
     _RequestWidgetState.removeManualHighlightByIds(requestIds);
+  }
+
+  static void clearSelection() {
+    _RequestWidgetState.selectedRequestId.value = null;
   }
 }
 
@@ -573,20 +575,12 @@ class _RequestWidgetState extends State<RequestWidget> {
   ///请求编辑
   Future<void> requestEdit() async {
     var size = MediaQuery.of(context).size;
-    var ratio = 1.0;
-    if (Platform.isWindows) {
-      ratio = WindowManager.instance.getDevicePixelRatio();
-    }
 
-    final window = await DesktopMultiWindow.createWindow(jsonEncode(
-      {'name': 'RequestEditor', 'request': widget.request, 'proxyPort': widget.proxyServer.port},
-    ));
-
-    window.setTitle(localizations.requestEdit);
-    window
-      ..setSize(Size(960 * ratio, size.height * ratio))
-      ..center()
-      ..show();
+    await DesktopMultiWindow.createWindow(
+      jsonEncode({'name': 'RequestEditor', 'request': widget.request, 'proxyPort': widget.proxyServer.port}),
+      title: localizations.requestEdit,
+      size: Size(960, size.height),
+    );
   }
 
   // 新窗口打开详情

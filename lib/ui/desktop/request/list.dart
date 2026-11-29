@@ -147,7 +147,14 @@ class DesktopRequestListState extends State<DesktopRequestListWidget> with Autom
     selectionController.selectedIds.removeListener(_selectionEvent);
     RequestWidget.removeRowStatesByIds(container.map((request) => request.requestId));
     selectionController.clear();
+    RequestWidget.clearSelection();
     super.dispose();
+  }
+
+  void cancelSelection() {
+    selectionController.clear();
+    RequestWidget.clearSelection();
+    widget.panel.change(null, null);
   }
 
   @override
@@ -209,7 +216,10 @@ class DesktopRequestListState extends State<DesktopRequestListWidget> with Autom
                                 onRepeat: repeatSelected,
                                 onCompare: compareSelected,
                                 onExport: exportSelected,
-                                onDelete: deleteSelected)
+                                onDelete: deleteSelected,
+                                onCancel: cancelSelection,
+                                onSelectAll: toggleSelectAllCurrent,
+                                visibleCount: currentVisibleCount)
                             : SizedBox()),
                         Expanded(
                             child: NotificationListener<ScrollNotification>(
@@ -514,6 +524,23 @@ class DesktopRequestListState extends State<DesktopRequestListWidget> with Autom
         domainListKey.currentState?.selectRange(request);
         break;
     }
+  }
+
+  ///当前 tab 可见的请求 id（搜索过滤后的视图；域名 tab 仅含展开分组中的请求）
+  List<String> currentVisibleRequestIds() {
+    switch (_tabController?.index) {
+      case 1:
+        return requestSequenceKey.currentState?.view.map((request) => request.requestId).toList() ?? const [];
+      case 0:
+      default:
+        return domainListKey.currentState?.currentView().map((request) => request.requestId).toList() ?? const [];
+    }
+  }
+
+  int currentVisibleCount() => currentVisibleRequestIds().length;
+
+  void toggleSelectAllCurrent() {
+    selectionController.toggleSelectAll(currentVisibleRequestIds());
   }
 
   void repeatSelected() {

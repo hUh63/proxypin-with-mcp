@@ -33,8 +33,8 @@ class RequestRewriteManager {
   //重写规则
   final Map<RequestRewriteRule, List<RewriteItem>> rewriteItemsCache = {};
 
-  //单例
-  static RequestRewriteManager? _instance;
+  // 共享初始化 Future，避免并发调用在配置加载完成前创建多个实例。
+  static Future<RequestRewriteManager>? _instanceFuture;
 
   RequestRewriteManager._();
 

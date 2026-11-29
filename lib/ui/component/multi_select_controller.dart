@@ -63,6 +63,28 @@ class MultiSelectController {
     _anchorId = requestId;
   }
 
+  ///清空选中但保留多选模式，便于取消全选后继续手动勾选
+  void clearSelection() {
+    selectedIds.clear();
+    _anchorId = null;
+    selectionMode.value = true;
+  }
+
+  ///全选/取消全选切换：当前可见项已全部选中时仅清空勾选（保留多选模式），否则全选。
+  void toggleSelectAll(Iterable<String> ids) {
+    final idList = ids.toList();
+    if (idList.isEmpty) {
+      return;
+    }
+
+    final selectedSet = selectedIds.toSet();
+    if (idList.every(selectedSet.contains)) {
+      clearSelection();
+    } else {
+      selectAll(idList);
+    }
+  }
+
   /// 切换多选模式。
   ///
   /// 进入时记下当前高亮项，退出时恢复 —— 否则"请求高亮后进入多选、再退出"

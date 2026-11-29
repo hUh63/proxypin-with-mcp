@@ -24,6 +24,7 @@ import 'package:proxypin/ui/component/json/toast.dart';
 import 'package:proxypin/utils/lang.dart';
 import 'package:proxypin/utils/platform.dart';
 
+import '../search/active_viewer_scope.dart';
 import '../search/search_controller.dart';
 
 /// 大集合被截断时显示的“显示全部”按钮（超大 JSON 渲染保护）
@@ -154,6 +155,7 @@ class JsonObjectViewerState extends State<JsonObjectViewer> {
     openFlag.clear();
     super.dispose();
   }
+
   @override
   Widget build(BuildContext context) {
     if (widget.notRoot) {
@@ -300,6 +302,7 @@ class _JsonArrayViewerState extends State<JsonArrayViewer> {
     openFlag.clear();
     super.dispose();
   }
+
   @override
   Widget build(BuildContext context) {
     if (widget.notRoot) {

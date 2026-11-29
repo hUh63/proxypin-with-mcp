@@ -214,6 +214,11 @@ class RequestSequenceState extends State<RequestSequence> with AutomaticKeepAliv
         responseA: selected[0].response, responseB: selected[1].response);
   }
 
+  ///全选/取消全选当前视图（含搜索过滤结果）
+  void toggleSelectAll() {
+    selectionController.toggleSelectAll(view.map((request) => request.requestId));
+  }
+
   void changeState() {
     //防止频繁刷新
     if (!changing) {
@@ -246,7 +251,9 @@ class RequestSequenceState extends State<RequestSequence> with AutomaticKeepAliv
               onRepeat: repeatSelected,
               onCompare: compareSelected,
               onExport: exportSelected,
-              onDelete: deleteSelected),
+              onDelete: deleteSelected,
+              onSelectAll: toggleSelectAll,
+              visibleCount: () => view.length),
         Expanded(
             child: Scrollbar(
                 controller: PrimaryScrollController.maybeOf(context),

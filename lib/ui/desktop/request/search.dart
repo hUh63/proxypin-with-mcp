@@ -123,80 +123,52 @@ class SearchState extends State<Search> {
     if (!searched) {
       searchModel.searchOptions = {Option.url};
     }
-    bool isCN = AppLocalizations.of(context)!.localeName == 'zh';
-    var height = MediaQuery.of(context).size.height;
-    height = !isCN ? height - 501 : height - 468;
-    if (Platform.isMacOS) {
-      height -= 30;
-    }
-    final loc = AppLocalizations.of(context)!;
-    showMenu<String>(
+    // 搜索框在列表底部，条件面板需按底边锚定向上展开；与内部菜单使用同一 Navigator，避免菜单被面板遮挡。
+    var theme = Theme.of(context);
+    var box = context.findRenderObject() as RenderBox;
+    var overlay = Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
+    var offset = box.localToGlobal(Offset.zero, ancestor: overlay);
+    var width = (box.size.width - 24).clamp(260.0, 330.0);
+
+    showGeneralDialog<void>(
         context: context,
-        position: RelativeRect.fromLTRB(65, height, 65, height),
-        constraints: const BoxConstraints(minWidth: 260, maxWidth: 330),
-        items: [
-          PopupMenuItem(
-              padding: const EdgeInsets.only(left: 15, right: 15, top: 10, bottom: 5),
-              enabled: false,
-              child: DefaultTextStyle.merge(
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 14),
-                  child: SizedBox(
-                      child: SearchConditions(
-                          searchModel: searchModel,
-                          onSearch: (val) {
-                            setState(() {
-                              searchModel = val;
-                              searched = searchModel.isNotEmpty;
-                              keywordController.text = searchModel.keyword ?? '';
-                              widget.onSearch?.call(searchModel);
-                            });
-                            // 主动搜索时记录历史（与移动端行为保持一致）
-                            final kw = (searchModel.keyword ?? '').trim();
-                            if (kw.isNotEmpty) {
-                              SearchHistory.record(kw).then((_) => _loadHistory());
-                            }
-                          })))),
-          // 搜索历史：点某条直接按该关键词搜索；末尾提供「清空搜索历史」
-          if (_history.isNotEmpty) ...[
-            const PopupMenuDivider(),
-            for (final h in _history)
-              PopupMenuItem<String>(
-                  value: h,
-                  height: 34,
-                  padding: const EdgeInsets.only(left: 15, right: 15),
-                  child: Row(children: [
-                    const Icon(Icons.history, size: 14, color: Colors.grey),
-                    const SizedBox(width: 6),
-                    Expanded(
-                        child: Text(h,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 13))),
-                  ])),
-            const PopupMenuDivider(),
-            PopupMenuItem<String>(
-                value: '__clear__',
-                height: 34,
-                padding: const EdgeInsets.only(left: 15, right: 15),
-                child: Row(children: [
-                  const Icon(Icons.delete_outline, size: 14, color: Colors.grey),
-                  const SizedBox(width: 6),
-                  Text(loc.clearSearchHistory, style: const TextStyle(fontSize: 13)),
-                ])),
-          ]
-        ]).then((value) {
-      if (!mounted || value == null) return;
-      if (value == '__clear__') {
-        SearchHistory.clear().then((_) => _loadHistory());
-        return;
-      }
-      // 选了一条历史关键词：填回输入框并立即搜索
-      setState(() {
-        searchModel.keyword = value;
-        keywordController.text = value;
-        searched = searchModel.isNotEmpty;
-        widget.onSearch?.call(searchModel);
-      });
-    });
+        useRootNavigator: false,
+        barrierDismissible: true,
+        barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+        barrierColor: Colors.transparent,
+        transitionDuration: const Duration(milliseconds: 120),
+        pageBuilder: (dialogContext, animation, secondaryAnimation) {
+          return Stack(children: [
+            Positioned(
+                left: offset.dx + 12,
+                bottom: overlay.size.height - offset.dy + 4,
+                width: width,
+                child: Material(
+                    elevation: 8,
+                    borderRadius: BorderRadius.circular(8),
+                    clipBehavior: Clip.antiAlias,
+                    color: theme.cardColor,
+                    shadowColor: theme.shadowColor,
+                    child: ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: offset.dy - 16),
+                        child: SingleChildScrollView(
+                            child: Padding(
+                                padding: const EdgeInsets.only(left: 15, right: 15, top: 10, bottom: 5),
+                                child: DefaultTextStyle.merge(
+                                    style: theme.textTheme.bodyMedium?.copyWith(fontSize: 14),
+                                    child: SearchConditions(
+                                        searchModel: searchModel,
+                                        onClose: () => Navigator.of(dialogContext).pop(),
+                                        onSearch: (val) {
+                                          setState(() {
+                                            searchModel = val;
+                                            searched = searchModel.isNotEmpty;
+                                            keywordController.text = searchModel.keyword ?? '';
+                                            widget.onSearch?.call(searchModel);
+                                          });
+                                        }))))))),
+          ]);
+        });
   }
 }
 

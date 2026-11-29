@@ -410,7 +410,7 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
 
   void _copy(String text) {
     Clipboard.setData(ClipboardData(text: text));
-    _toast(l.mcpCopied);
+    _toast(l.copied);
   }
 
   // ====================================================================== UI
@@ -677,7 +677,7 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
 
   /// 分段控件：Claude Code / Codex / Manual，选中段为主题色填充（对齐 Proxyman）
   Widget _modeSegmented(ColorScheme cs) {
-    final tabs = const [('claude', 'Claude Code'), ('codex', 'Codex'), ('manual', 'Manual')];
+    final tabs = [('claude', 'Claude Code'), ('codex', 'Codex'), ('manual', l.manual)];
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 420),
       child: Container(
@@ -777,7 +777,7 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
 
   Widget _copyButton(ColorScheme cs) {
     return IconButton(
-      tooltip: l.mcpCopy,
+      tooltip: l.copy,
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 26, minHeight: 26),

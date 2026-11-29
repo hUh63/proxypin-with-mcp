@@ -98,6 +98,8 @@ class MobileHomeState extends State<MobileHomePage> implements EventListener, Li
   StreamSubscription<HistoryItem>? _remoteHistorySubscription;
   Subscription? _eventBusSubscription;
 
+  Route<void>? _pictureInPictureRoute;
+
   late ProxyServer proxyServer;
 
   AppLocalizations get localizations => AppLocalizations.of(context)!;
@@ -176,7 +178,7 @@ class MobileHomeState extends State<MobileHomePage> implements EventListener, Li
       McpServer().start();
     }
 
-    if (widget.appConfiguration.upgradeNoticeV32) {
+      if (widget.appConfiguration.upgradeNoticeV32) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         showUpgradeNotice();
       });
@@ -428,7 +430,8 @@ class MobileHomeState extends State<MobileHomePage> implements EventListener, Li
     String content = localizations.mobNavUpgradeBody;
     showAlertDialog(localizations.mobNavUpgradeTitle(AppConfiguration.version), content,
         () {
-      widget.appConfiguration.upgradeNoticeV32 = false;
+    widget.appConfiguration.upgradeNoticeV32 = false;
+    widget.appConfiguration.upgradeNoticeV41 = false;
       widget.appConfiguration.flushConfig();
     });
   }

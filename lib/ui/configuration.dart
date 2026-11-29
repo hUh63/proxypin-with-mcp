@@ -19,9 +19,10 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:proxypin/network/bin/configuration.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:proxypin/mcp/mcp_listen_options.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/utils/platform.dart';
-import 'package:path_provider/path_provider.dart';
 
 /// @author wanghongen
 /// 2024/1/1
@@ -55,14 +56,16 @@ class ColorMapping {
 class ThemeModel {
   ThemeMode mode;
   bool useMaterial3;
+  bool useAmoled;
   String color = "Pink";
 
-  ThemeModel({this.mode = ThemeMode.system, this.useMaterial3 = true});
+  ThemeModel({this.mode = ThemeMode.system, this.useMaterial3 = true, this.useAmoled = false});
 
-  ThemeModel copy({ThemeMode? mode, bool? useMaterial3}) => ThemeModel(
-    mode: mode ?? this.mode,
-    useMaterial3: useMaterial3 ?? this.useMaterial3,
-  );
+  ThemeModel copy({ThemeMode? mode, bool? useMaterial3, bool? useAmoled}) => ThemeModel(
+        mode: mode ?? this.mode,
+        useMaterial3: useMaterial3 ?? this.useMaterial3,
+        useAmoled: useAmoled ?? this.useAmoled,
+      );
 
   Color get themeColor => ColorMapping.colors[color] ?? Colors.blue;
 }
@@ -80,6 +83,9 @@ class AppConfiguration {
 
   /// 1.4.0 新功能公告（上游 v1.4.0）
   bool upgradeNoticeV40 = true;
+
+  /// 1.4.1 新功能公告（上游 v1.4.1）
+  bool upgradeNoticeV41 = true;
 
   /// 桌面端工具栏已固定的快捷功能 id 列表（上游 v1.4.0 Quick Tools）
   static const List<String> defaultToolbarPins = ['requestRewrite', 'requestMap', 'script'];
@@ -136,6 +142,9 @@ class AppConfiguration {
 
   //桌面window位置
   Offset? windowPosition;
+
+  //Windows保存窗口位置时使用的DPI比例
+  double? windowPositionScale;
 
   //左侧面板占比
   double panelRatio = 0.3;
@@ -222,6 +231,16 @@ class AppConfiguration {
     flushConfig();
   }
 
+  /// 深色模式下使用 AMOLED 纯黑背景
+  bool get useAmoled => _theme.useAmoled;
+
+  set useAmoled(bool value) {
+    if (value == useAmoled) return;
+    _theme.useAmoled = value;
+    globalChange.value = !globalChange.value;
+    flushConfig();
+  }
+
   Color get themeColor => _theme.themeColor;
 
   set setThemeColor(String colorName) {
@@ -276,18 +295,15 @@ class AppConfiguration {
 
     try {
       Map<String, dynamic> config = jsonDecode(json);
-      var mode = ThemeMode.values.firstWhere(
-        (element) => element.name == config['mode'],
-        orElse: () => ThemeMode.system,
-      );
-      _theme = ThemeModel(
-        mode: mode,
-        useMaterial3: config['useMaterial3'] ?? true,
-      );
+      var mode =
+          ThemeMode.values.firstWhere((element) => element.name == config['mode'], orElse: () => ThemeMode.system);
+      _theme =
+          ThemeModel(mode: mode, useMaterial3: config['useMaterial3'] ?? true, useAmoled: config['useAmoled'] ?? false);
       _theme.color = config['themeColor'] ?? "Blue";
 
       upgradeNoticeV32 = config['upgradeNoticeV32'] ?? true;
       upgradeNoticeV40 = config['upgradeNoticeV40'] ?? true;
+      upgradeNoticeV41 = config['upgradeNoticeV41'] ?? true;
       var pins = config['toolbarPins'];
       if (pins is List) {
         toolbarPins.value = pins.map((e) => e.toString()).toList();
@@ -321,10 +337,9 @@ class AppConfiguration {
           : Size(config['windowSize']['width'], config['windowSize']['height']);
       windowPosition = config['windowPosition'] == null
           ? null
-          : Offset(
-              config['windowPosition']['dx'],
-              config['windowPosition']['dy'],
-            );
+          : Offset(config['windowPosition']['dx'], config['windowPosition']['dy']);
+      final positionScale = config['windowPositionScale'];
+      windowPositionScale = positionScale is num ? positionScale.toDouble() : null;
       if (config['panelRatio'] != null) {
         panelRatio = config['panelRatio'];
       }
@@ -379,8 +394,10 @@ class AppConfiguration {
       'mode': _theme.mode.name,
       'themeColor': _theme.color,
       'useMaterial3': _theme.useMaterial3,
+      'useAmoled': _theme.useAmoled,
       'upgradeNoticeV32': upgradeNoticeV32,
       'upgradeNoticeV40': upgradeNoticeV40,
+      'upgradeNoticeV41': upgradeNoticeV41,
       if (Platforms.isDesktop()) 'toolbarPins': toolbarPins.value,
       "language": _language?.languageCode,
       "languageScript": _language?.scriptCode,
@@ -405,9 +422,8 @@ class AppConfiguration {
             ? null
             : {"width": windowSize?.width, "height": windowSize?.height},
       if (Platforms.isDesktop())
-        "windowPosition": windowPosition == null
-            ? null
-            : {"dx": windowPosition?.dx, "dy": windowPosition?.dy},
+        "windowPosition": windowPosition == null ? null : {"dx": windowPosition?.dx, "dy": windowPosition?.dy},
+      if (Platform.isWindows) 'windowPositionScale': windowPositionScale,
       if (Platforms.isDesktop()) 'panelRatio': panelRatio,
       if (Platforms.isDesktop()) 'minimizeToTray': minimizeToTray,
       // MCP 配置所有平台都写入

@@ -1,5 +1,39 @@
 # Changelog
 
+## v1.68.00 (2026-11-29) — 同步上游 v1.4.1
+
+以 v1.4.0 为基线做了完整的增量三方合并（上游 main `7954a1af`，129 个差异条目）。
+我们的自研能力全部保留，只吸收上游这一版的改动。
+
+### 吸收的上游功能 / 修复
+- **WebSocket 二进制帧可取证**：MCP 的 WS 帧支持在独立 64KB 预算内以 base64 返回
+  原始 payload（`includeBinary`），最新帧优先，预算耗尽后仍保留占位并标 truncated
+- **响应预览高度自适应**：详情页用 `LayoutBuilder` 实测信息卡高度，预览卡片吃掉
+  剩余视口（矮窗口用比例公式兜底），不再固定高度
+- **MCP 监听地址可选**：新增 `mcpBindAddress`（仅本机 / 局域网），桌面端强制回环
+- **多选全选 / 取消全选**：选择栏加「已选 N 项」标签、全选按钮（已全选时变取消）、
+  历史页接入，存储变动后自动剔除失效选择
+- **搜索条件面板不再被遮挡**：`showMenu` 换成按底边锚定的 `showGeneralDialog`，
+  宽度跟随搜索框
+- **修 CLOSE_WAIT 泄漏**（上游 #1014 / #674）：`channelInactive` 不再预先把
+  `isOpen` 置 false，否则 `Channel.close()` 提前返回，两端 socket 永远半关
+- **响应体按字节取原始内容**：`decodeBodyBytes()` 支持 zstd，导出/另存压缩响应时
+  不用先转文本
+- **多屏 + 不同缩放比下的窗口位置还原**：位置与 DPI 比例一起存，
+  `windowPositionScale` 参与换算；窗口位置守卫改为「与显示器可见区域有足够重叠」
+- 深色主题新增 AMOLED 纯黑（`useAmoled`）
+- 上游 1.4.1 新功能公告（`upgradeNoticeV41`）
+
+### 保留我们的实现（不跟随上游）
+- MCP 面板、请求列表行、详情页 Overview 卡片、body 渲染、桌面托盘（上游迁到
+  nativeapi，我们留 tray_manager 0.5.x）、应用更新（自研直连 + fork 仓库查询）、
+  编辑器内核（fork 的 code_forge）
+- 上游把 `HexViewer` / `FormattedCodeViewer` 拆成独立文件、内嵌只读查看器 ——
+  我们已有等价实现，不重复引入
+
+### 翻译
+- 补入上游新增的 21 个文案键（en/zh 各 21，其余语言按需回退）
+
 ## v1.67.392 (2026-11-29) — 修 v1.67.391 的编译错误
 
 - 对比页历史：`_pushHistory` / `_showDiffHistory` 改用显式的非空局部变量

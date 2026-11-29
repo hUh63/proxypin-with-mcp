@@ -2,10 +2,9 @@ import 'dart:io';
 
 abstract class Constants {
   static const githubUrl = "https://github.com/wanghongenpin/proxypin";
-  static const githubReleasesApiUrl =
-      "https://api.github.com/repos/wanghongenpin/proxypin/releases";
-  static const githubLatestReleaseUrl =
-      "https://github.com/wanghongenpin/proxypin/releases/latest";
+  static const githubReleasesApiUrl = "https://api.github.com/repos/wanghongenpin/proxypin/releases";
+  static const githubLatestReleaseUrl = "https://github.com/wanghongenpin/proxypin/releases/latest";
+  static const githubReleasesFeedUrl = "https://github.com/wanghongenpin/proxypin/releases.atom";
 
   /// 本分支(fork)仓库地址。与上游仓库区分，避免更新弹窗把上游版本误报成本分支更新。
   static const githubForkUrl = "https://github.com/hUh63/proxypin-with-mcp";
