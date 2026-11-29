@@ -299,7 +299,17 @@ class _TextViewerPageState extends State<TextViewerPage> {
   /// 首屏读几块：小文件一次就够，大文件先给 2MB 能立刻看。
   static const int _initialChunks = 2;
 
-  String _text = '';
+  /// 完整行（唯一数据源）。原来每加一块都 `_text += chunk` 并把全文 split 一次，
+  /// 加载到 100MB 时就是 O(n²)；现在只 append 新行，全文按需 join。
+  final List<String> _lines = <String>[];
+
+  /// 还没凑成整行的尾巴（超长行 / 最后一块没有换行）。
+  String _pendingLine = '';
+
+  String? _textCache;
+
+  String get _text => _textCache ??= _lines.join('\n');
+
   String? _error;
   bool _loading = false;
   bool _done = false;
@@ -312,10 +322,6 @@ class _TextViewerPageState extends State<TextViewerPage> {
   /// 否则多字节字符会被劈成两半，变成一串乱码。
   Uint8List _pending = Uint8List(0);
 
-  /// 行缓存：`_text` 一变就失效。原来每帧 build 都 split 一次，
-  /// 2MB 的文本就是几万行，滑动时白白烧 CPU。
-  List<String>? _linesCache;
-
   /// 输入框里的原文（即时回显）。
   String _query = '';
 
@@ -326,8 +332,8 @@ class _TextViewerPageState extends State<TextViewerPage> {
   final TextEditingController _searchCtrl = TextEditingController();
   final ScrollController _scroll = ScrollController();
 
-  /// 单行高度（SelectableText 单行 + 上下 0.5 padding），跳行用。
-  static const double _rowHeight = 18.0;
+  /// 单行高度：字号 11.5 × 行高 1.45 + 上下各 0.5 内边距，跳行用它换算像素。
+  static const double _rowHeight = 11.5 * 1.45 + 1.0;
 
   AppLocalizations get localizations => AppLocalizations.of(context)!;
 
@@ -353,26 +359,39 @@ class _TextViewerPageState extends State<TextViewerPage> {
     }
   }
 
-  /// 把新读到的字节并进 `_text`，按最后一个换行切（半行留到下一块）。
+  /// 把新读到的字节并进来：按最后一个换行切，半行/半个字符留到下一块。
   void _appendBytes(Uint8List chunk) {
     final buf = Uint8List(_pending.length + chunk.length);
     buf.setRange(0, _pending.length, _pending);
     buf.setRange(_pending.length, buf.length, chunk);
     var cut = buf.lastIndexOf(0x0A);
     if (cut < 0) cut = buf.length - 1; // 整块没有换行（超长行）：只能整块消费
-    _text += _decode(Uint8List.sublistView(buf, 0, cut + 1));
+    _pendingLine += _decode(Uint8List.sublistView(buf, 0, cut + 1));
     _pending = Uint8List.fromList(Uint8List.sublistView(buf, cut + 1));
-    _linesCache = null;
+    _drainLines();
+  }
+
+  /// 把 `_pendingLine` 里已经完整的行搬进 `_lines`。
+  void _drainLines() {
+    final nl = _pendingLine.lastIndexOf('\n');
+    if (nl < 0) return;
+    final complete = _pendingLine.substring(0, nl);
+    _pendingLine = _pendingLine.substring(nl + 1);
+    _lines.addAll(complete.split('\n'));
+    _textCache = null;
   }
 
   void _flushPending() {
-    if (_pending.isEmpty) return;
-    _text += _decode(_pending);
-    _pending = Uint8List(0);
-    _linesCache = null;
+    if (_pending.isNotEmpty) {
+      _pendingLine += _decode(_pending);
+      _pending = Uint8List(0);
+    }
+    if (_pendingLine.isNotEmpty) {
+      _lines.add(_pendingLine);
+      _pendingLine = '';
+      _textCache = null;
+    }
   }
-
-  List<String> get _lines => _linesCache ??= _text.split('\n');
 
   Future<void> _loadMore({int chunks = 1}) async {
     if (_loading || _done) return;
@@ -427,7 +446,8 @@ class _TextViewerPageState extends State<TextViewerPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final hasText = _text.isNotEmpty;
+    // 不要用 _text.isNotEmpty：那会 join 全文（大文件每帧一次）。
+    final hasText = _lines.isNotEmpty || _pendingLine.isNotEmpty;
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
@@ -518,7 +538,7 @@ class _TextViewerPageState extends State<TextViewerPage> {
     // dialog 关闭动画期间 builder 还会重建一次，立刻 dispose 会用在已释放的对象上。
     unawaited(Future<void>.delayed(const Duration(milliseconds: 400), ctrl.dispose));
     if (n == null || n <= 0 || !mounted) return;
-    final total = _lines.length;
+    final total = _lines.length + (_pendingLine.isEmpty ? 0 : 1);
     if (n > total) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(localizations.filePreviewJumpBeyond(total)),
@@ -546,10 +566,10 @@ class _TextViewerPageState extends State<TextViewerPage> {
       return Center(
           child: Text(_error!, style: const TextStyle(fontSize: 12.5), textAlign: TextAlign.center));
     }
-    if (_text.isEmpty && !_done) {
+    if (_lines.isEmpty && _pendingLine.isEmpty && !_done) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
-    if (_text.isEmpty) {
+    if (_lines.isEmpty && _pendingLine.isEmpty) {
       return Center(
           child: Text(localizations.filePreviewEmpty, style: const TextStyle(fontSize: 12.5)));
     }
