@@ -11,6 +11,10 @@ import 'package:proxypin/network/util/compress.dart';
 /// Parse SSE stream chunks into message frames.
 /// We reuse WebSocketFrame as a generic message container so UI and listeners work.
 class SseDecoder {
+  /// 单个换行符的 UTF-8 字节（`flush()` 里补最后一行时用）。预分配一份，
+  /// 免得每来一次 flush 就 new 一个 Uint8List。
+  static final Uint8List _newline = Uint8List.fromList(const [0x0A]);
+
   /// 已解码文本缓冲（保留尚未成行的尾部）。
   final StringBuffer _lineBuf = StringBuffer();
 
@@ -123,7 +127,7 @@ class SseDecoder {
   List<WebSocketFrame> flush() {
     final frames = <WebSocketFrame>[];
     if (_lineBuf.isNotEmpty) {
-      frames.addAll(feed(Uint8List.fromList(utf8.encode('\n'))));
+      frames.addAll(feed(_newline));
     }
     final pending = _takeEvent();
     if (pending != null) frames.add(pending);
@@ -161,6 +165,8 @@ class SseDecoder {
   }
 
   WebSocketFrame _textFrame(String text) {
+    // utf8.encode 本身就返回 Uint8List，再 fromList 一遍等于每个事件多拷一次
+    // payload（SSE 高频时这是纯浪费）。
     final bytes = utf8.encode(text);
     return WebSocketFrame(
       fin: true,
@@ -168,7 +174,7 @@ class SseDecoder {
       mask: false,
       payloadLength: bytes.length,
       maskingKey: 0,
-      payloadData: Uint8List.fromList(bytes),
+      payloadData: bytes,
     );
   }
 }

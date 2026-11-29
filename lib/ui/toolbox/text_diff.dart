@@ -4481,9 +4481,19 @@ class _TextDiffPageState extends State<TextDiffPage> {
         right: 10,
         bottom: 10,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          _navFab(Icons.keyboard_arrow_up, () => _navigate(-1), localizations.editorLintPrev),
+          _navFab(Icons.keyboard_arrow_up, () => _navigate(-1), localizations.editorLintPrev,
+              onLongPress: () {
+            if (_blocks.isEmpty) return;
+            _navIndex = _blocks.length;
+            _navigate(-1);
+          }),
           const SizedBox(height: 6),
-          _navFab(Icons.keyboard_arrow_down, () => _navigate(1), localizations.editorLintNext),
+          _navFab(Icons.keyboard_arrow_down, () => _navigate(1), localizations.editorLintNext,
+              onLongPress: () {
+            if (_blocks.isEmpty) return;
+            _navIndex = -1;
+            _navigate(1);
+          }),
         ]),
       ),
     ]);
@@ -4517,7 +4527,11 @@ class _TextDiffPageState extends State<TextDiffPage> {
     );
   }
 
-  Widget _navFab(IconData icon, VoidCallback onTap, String tooltip) {
+  /// 差异导航悬浮按钮。
+  ///
+  /// 长按直接跳到首处 / 末处 —— 几百处差异时一处处点太慢。
+  Widget _navFab(IconData icon, VoidCallback onTap, String tooltip,
+      {VoidCallback? onLongPress}) {
     final color = Theme.of(context).colorScheme;
     return Tooltip(
       message: tooltip,
@@ -4528,6 +4542,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
         child: InkWell(
           customBorder: const CircleBorder(),
           onTap: onTap,
+          onLongPress: onLongPress,
           child: Padding(
             padding: const EdgeInsets.all(6),
             child: Icon(icon, size: 20, color: color.onPrimary),

@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.69.03 (2026-11-29) — 对比页导航手感 + SSE 零拷贝
+
+### 文本对比页
+- 差异导航悬浮按钮支持**长按跳到首处 / 末处**（几百处差异时不用一处处点）
+
+### 性能（第 44 批，内存 / 零拷贝）
+- **SSE 帧不再多拷一次**：`utf8.encode()` 返回的本来就是 `Uint8List`，
+  `_textFrame` 里又 `Uint8List.fromList` 了一遍 —— 每个 SSE 事件白拷一次 payload。
+  SSE 高频时（每秒几十条）这是持续产垃圾的主因之一
+- `flush()` 补最后一行用的换行符改为预分配常量，不再每次 new
+
+### 第 44 批排查记录
+扫全库 `readAsBytes()` / `Uint8List.fromList`：其余调用都读的小文件（证书/配置/图标），
+或本来就是必要的类型归一（h2 编码侧、channel 转发）。真正的浪费只有上面 SSE 两处。
+
 ## v1.69.02 (2026-11-29) — CI：给 test job 装 GTK/X11 依赖
 
 `nativeapi` 通过 Dart native assets 的 build hook 编译 Linux 侧实现，需要
