@@ -2,7 +2,7 @@ name: proxypin
 description: ProxyPin
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 
-version: 1.4.0+513
+version: 1.4.0+514
 
 environment:
   # 与 pubspec.lock 的 sdks 段保持一致（code_forge 10.14.0 起要求 Dart ^3.13.2）
@@ -48,7 +48,10 @@ dependencies:
   ffi: ^2.1.0
   win32audio: ^1.5.0
   scrollable_positioned_list_nic: ^0.0.2
-  tray_manager: ^0.7.0
+  # tray_manager 0.8 起托盘改用 nativeapi 原生 API，desktop_tray 直接引用其类型
+  tray_manager: ^0.8.3
+  nativeapi: ^0.5.9
+  nativeapi_flutter: ^0.5.9
   code_forge: ^10.14.0
   charset: ^2.0.1
   charset_converter: ^2.5.1

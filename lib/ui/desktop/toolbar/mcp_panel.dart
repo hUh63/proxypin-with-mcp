@@ -22,10 +22,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
-import 'package:proxypin/mcp/capture/curl_builder.dart';
-import 'package:proxypin/network/mcp/mcp_server.dart';
 import 'package:proxypin/mcp/mcp_names.dart';
-import 'package:proxypin/network/bin/configuration.dart';
+import 'package:proxypin/network/mcp/mcp_server.dart';
 import 'package:proxypin/network/bin/server.dart';
 import 'package:proxypin/network/util/file_read.dart';
 import 'package:proxypin/network/util/logger.dart';
@@ -33,11 +31,13 @@ import 'package:proxypin/ui/component/mcp_docs.dart';
 import 'package:proxypin/ui/component/port_edit_dialog.dart';
 import 'package:proxypin/ui/component/widgets.dart';
 import 'package:proxypin/ui/configuration.dart';
+import 'package:proxypin/ui/desktop/desktop.dart';
 
 /// MCP 服务设置面板（桌面）。样式对齐 Proxyman 的 Settings → MCP：
 /// MCP Server（启用开关 + 锁、描述、运行状态、MCP 配置、Claude Code/Codex/Manual
 /// 分段、复制、命令框）→ Privacy 脱敏勾选 → 关于 MCP 集成（文档 / 技能目录）。
-/// 传输统一走 stdio，端口自动分配，无需用户配置。
+/// 桌面端固定监听 127.0.0.1:9127（占用时回退随机端口），AI 客户端直接以 HTTP 连接，
+/// 无额外桥进程、不唤起本应用。
 ///
 /// @author wanghongen
 class McpServiceDialog extends StatefulWidget {
@@ -58,12 +58,14 @@ class McpServiceDialog extends StatefulWidget {
 
 class _SetupException implements Exception {
   final String message;
+
   _SetupException(this.message);
+
   @override
   String toString() => message;
 }
 
-typedef _Setup = Future<String> Function(String url, AppLocalizations l);
+typedef _Setup = Future<String> Function(String app, AppLocalizations l);
 
 class _McpClient {
   const _McpClient(this.name, this.hint, this.build, this.setup, this.chat);
@@ -73,12 +75,8 @@ class _McpClient {
   /// Manual 模式下该接入方式的说明文字
   final String Function(AppLocalizations l) hint;
 
-  /// 生成该客户端的接入命令。
-  ///
-  /// [url] 是 Streamable HTTP 端点（http://127.0.0.1:<port>/mcp，McpServer 只绑
-  /// loopback 且无鉴权）；[app] 是桌面端可执行文件路径，仅供只支持 stdio 的
-  /// IDE 类客户端（通义灵码 / 豆包）使用。
-  final String Function(String url, String app) build;
+  /// 生成该客户端的接入命令（统一 HTTP 传输）：[url] 为 MCP endpoint
+  final String Function(String url) build;
 
   /// 一键配置：为空表示不支持自动配置（GUI 类客户端）
   final _Setup? setup;
@@ -100,10 +98,15 @@ const List<_McpClient> _clients = [
 ];
 
 String _hintTerminal(AppLocalizations l) => l.mcpHintTerminal;
+
 String _hintJson(AppLocalizations l) => l.mcpHintJson;
+
 String _hintCopilot(AppLocalizations l) => l.mcpHintCopilot;
+
 String _hintLingma(AppLocalizations l) => l.mcpHintLingma;
+
 String _hintCherry(AppLocalizations l) => l.mcpHintCherry;
+
 String _hintDoubao(AppLocalizations l) => l.mcpHintDoubao;
 
 /// 桌面端注册名（手机端 LAN 配置使用 McpClientNames.mobile，两者并存互不覆盖）。
@@ -117,18 +120,19 @@ String _mcpServersJson(String url) {
   });
 }
 
-String _buildClaude(String url, String app) =>
-    'claude mcp add $_serverName -s user --transport http "$url"';
+String _buildClaude(String url) => 'claude mcp add $_serverName -s user --transport http "$url"';
 
-String _buildCodex(String url, String app) => 'codex mcp add $_serverName --transport http "$url"';
+String _buildCodex(String url) => 'codex mcp add $_serverName --transport http "$url"';
 
-String _buildKimi(String url, String app) => 'kimi mcp add --transport http $_serverName "$url"';
+String _buildKimi(String url) => 'kimi mcp add --transport http $_serverName "$url"';
 
-String _buildCursor(String url, String app) => _mcpServersJson(url);
-String _buildGemini(String url, String app) => _mcpServersJson(url);
-String _buildCherry(String url, String app) => _mcpServersJson(url);
+String _buildCursor(String url) => _mcpServersJson(url);
 
-String _buildCopilot(String url, String app) {
+String _buildGemini(String url) => _mcpServersJson(url);
+
+String _buildCherry(String url) => _mcpServersJson(url);
+
+String _buildCopilot(String url) {
   return jsonEncode({
     'mcp': {
       'servers': {
@@ -138,8 +142,7 @@ String _buildCopilot(String url, String app) {
   });
 }
 
-/// 通义灵码 / 豆包 IDE 只支持 stdio 型 MCP：给可执行文件路径 + `--mcp-stdio`。
-String _buildLingma(String url, String app) => '"$app" --mcp-stdio';
+String _buildLingma(String url) => url;
 
 // ------------------------------------------------------------- 一键配置
 
@@ -149,34 +152,39 @@ Future<bool> _cliExists(String cli) async {
   return (await Process.run(which, [cli])).exitCode == 0;
 }
 
-/// 运行 CLI 的 `mcp add` 命令。先探测 CLI 是否在 PATH 中。
-/// "already exists"（已配置过）视为成功，避免幂等重跑被当作错误提示。
-/// Windows 下 npm 装的 CLI 实际是 `claude.cmd` / `codex.cmd` 批处理 shim：
-/// `where` 按 PATHEXT 能找到，但 CreateProcess 只补 `.exe`，直接启动 `.cmd`
-/// 会报「系统找不到指定的文件」，统一经 `cmd /c` 启动。
+/// Windows 下 npm 安装的 CLI 实际是 claude.cmd / codex.cmd 批处理 shim：
+/// `where` 按 PATHEXT 能找到，但 CreateProcess 只补 .exe，直接启动 .cmd 会报
+/// “系统找不到指定的文件”（ProcessException, process_win.cc），统一经 cmd /c 启动。
 ({String executable, List<String> args}) _resolveCommand(String cli, List<String> args) {
   if (Platform.isWindows) return (executable: 'cmd', args: ['/c', cli, ...args]);
   return (executable: cli, args: args);
 }
 
+/// 运行 CLI 的 `mcp add` 命令。先探测 CLI 是否在 PATH 中。
+/// "already exists"（已配置过）视为成功，避免幂等重跑被当作错误提示。
 Future<String> _runCli(String cli, List<String> args, AppLocalizations l) async {
   if (!await _cliExists(cli)) {
     throw _SetupException(l.mcpCliMissing(cli));
   }
-  final command = _resolveCommand(cli, args);
-  var result = await Process.run(command.executable, command.args).timeout(const Duration(seconds: 30));
+  var command = _resolveCommand(cli, args);
+  ProcessResult result;
+  try {
+    result = await Process.run(command.executable, command.args).timeout(const Duration(seconds: 30));
+  } on ProcessException catch (e) {
+    throw _SetupException('${l.mcpSetupFail}${e.message}');
+  }
   if (result.exitCode == 0) return l.mcpSetupDone;
   var output = '${result.stderr}\n${result.stdout}';
   if (output.toLowerCase().contains('already exists')) return l.mcpSetupDone;
   throw _SetupException('${l.mcpSetupFail}${result.stderr}');
 }
 
-/// 一键配置统一走 Streamable HTTP（与面板展示的接入方式一致）。
-/// stdio 桥只留给仅支持 stdio 的 IDE（通义灵码 / 豆包）。
-/// 添加前先清理旧版注册名与当前名的残留，保证重复执行幂等。
+/// 一键配置统一走 HTTP（loopback 无鉴权，直接写 endpoint，无 OAuth 交互）。
+/// 添加前先清理旧版注册名与当前名的残留（包括旧的 stdio 条目），保证重复执行幂等。
 Future<String> _setupClaude(String url, AppLocalizations l) async {
   await _removeAll('claude', [
     ['mcp', 'remove', _serverName, '-s', 'user'],
+    ['mcp', 'remove', _serverName, '-s', 'local'],
     ['mcp', 'remove', McpClientNames.legacy, '-s', 'user'],
     ['mcp', 'remove', McpClientNames.legacy, '-s', 'local'],
   ]);
@@ -203,7 +211,7 @@ Future<String> _setupKimi(String url, AppLocalizations l) async {
 Future<void> _removeAll(String cli, List<List<String>> removals) async {
   if (!await _cliExists(cli)) return;
   for (var args in removals) {
-    final command = _resolveCommand(cli, args);
+    var command = _resolveCommand(cli, args);
     try {
       await Process.run(command.executable, command.args).timeout(const Duration(seconds: 15));
     } catch (_) {}
@@ -211,7 +219,7 @@ Future<void> _removeAll(String cli, List<List<String>> removals) async {
 }
 
 /// 写入配置文件（Cursor / Gemini），先备份再合并指定名称的条目；
-/// 同时清理旧版注册名 proxypin，避免桌面端新旧两条 stdio 共存。
+/// 同时清理旧版注册名 proxypin，避免桌面端新旧条目共存。
 Future<String> _writeConfigFile(
     File file, String wrapperKey, String name, Map<String, dynamic> entry, AppLocalizations l) async {
   try {
@@ -264,19 +272,6 @@ Future<String> _setupGemini(String url, AppLocalizations l) {
 class _McpServiceDialogState extends State<McpServiceDialog> {
   final AppConfiguration cfg = AppConfiguration.current!;
 
-  /// 配置里的 MCP 端口。服务未启动时 [McpServer.port] 只有兜底默认值（9010），
-  /// 不能代表用户配置，所以这里单独读一次配置用于展示接入地址。
-  int _configuredPort = 9010;
-
-  @override
-  void initState() {
-    super.initState();
-    Configuration.instance.then((configuration) {
-      if (!mounted) return;
-      setState(() => _configuredPort = configuration.mcpPort);
-    });
-  }
-
   String? _error;
   bool _busy = false;
 
@@ -309,10 +304,10 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
       _error = null;
     });
     cfg.mcpEnabled = enabled;
+    // 请求容器由 desktop.dart 启动时注入（McpBridge().setRequestContainer），这里不用再 attach。
     try {
       if (enabled) {
-        // 合流后由自建 McpServer 统一承载（含官方工具源）；抓包索引已由 McpBridge 挂载
-        await McpServer().restart();
+        await McpServer().start(force: true);
       } else {
         await McpServer().stop();
       }
@@ -324,12 +319,11 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
     if (mounted) setState(() => _busy = false);
   }
 
-  /// MCP 接入端点：桌面端 McpServer 只绑 loopback 且不鉴权，走 Streamable HTTP
-  /// 单端点 `/mcp`，AI 客户端直接连、不需要 stdio 桥进程。
-  String get _mcpUrl =>
-      'http://127.0.0.1:${McpServer().isRunning ? McpServer().port : _configuredPort}/mcp';
+  /// MCP endpoint：优先取实际绑定端口；服务未启动时按默认端口展示，
+  /// 用户先运行命令再去开服务也能得到正确配置。
+  String get _endpoint => 'http://127.0.0.1:${McpServer().port}/mcp';
 
-  String get _currentCommand => _client.build(_mcpUrl, CurlBuilder.executable);
+  String get _currentCommand => _client.build(_endpoint);
 
   Future<void> _oneClickSetup() async {
     var setup = _client.setup;
@@ -342,7 +336,7 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
       _error = null;
     });
     try {
-      await setup(_mcpUrl, l);
+      await setup(_endpoint, l);
       if (mounted) _toast(l.mcpSetupDone);
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
@@ -371,6 +365,8 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
       _toast(l.mcpUnsupported);
       return;
     }
+    // 立刻给一次可见反馈，避免终端拉起期间（数百毫秒）看起来像没反应。
+    _toast(l.mcpStartChat);
     await _openTerminalWith(chat);
   }
 
@@ -388,7 +384,24 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
         await Process.run('chmod', ['+x', file.path]);
         await Process.start('open', ['-a', 'Terminal', file.path]);
       } else if (Platform.isWindows) {
-        await Process.start('cmd', ['/c', 'start', 'cmd', '/k', 'cd /d "$cwd" && $command']);
+        // 写成临时 bat 再由独立 cmd /k 执行：内联 "cd /d ... && xxx" 作为单个参数时，
+        // 外层 cmd 会提前解析 &&、start 会把首个引号串误判为窗口标题，路径含空格时直接失效。
+        var file = File(
+            '${Directory.systemTemp.path}${Platform.pathSeparator}proxypin_mcp_${DateTime.now().millisecondsSinceEpoch}.bat');
+        await file.writeAsString('@echo off\r\ncd /d "$cwd" || exit /b 1\r\n$command\r\n');
+        // 本应用是无控制台的 GUI 进程，Dart 的 Process.start 用管道接管子进程标准句柄：
+        // 直接 `cmd /c start` 在该环境下连子进程都拉不起来（实测），表现为点击没反应。
+        // 经 PowerShell 的 Start-Process（ShellExecute 语义，不继承管道句柄）才能真正
+        // 弹出独立控制台窗口；中间 PowerShell 自身用 -WindowStyle Hidden 隐藏。
+        // 单引号转义：路径中若含单引号，PowerShell 单引号字符串用 '' 表示。
+        var batPath = file.path.replaceAll("'", "''");
+        await Process.start('powershell', [
+          '-NoProfile',
+          '-WindowStyle',
+          'Hidden',
+          '-Command',
+          "Start-Process -FilePath cmd.exe -ArgumentList '/k','\"$batPath\"'",
+        ]);
       } else {
         for (var t in [
           ['gnome-terminal', '--', 'bash', '-c', 'cd "$cwd"; $command; exec bash'],
@@ -437,73 +450,72 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
             constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height - 96),
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(22, 18, 22, 16),
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              // ===== MCP Server =====
-              Row(children: [
-                Expanded(
-                  child: Text(l.mcpService, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                // ===== MCP Server =====
+                Row(children: [
+                  Expanded(
+                    child: Text(l.mcpService, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                  ),
+                  IconButton(
+                    tooltip: l.close,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: Icon(Icons.close_rounded, size: 18, color: cs.onSurfaceVariant),
+                  ),
+                ]),
+                const SizedBox(height: 12),
+                _enableRow(cs),
+                const SizedBox(height: 4),
+                Padding(
+                  padding: const EdgeInsets.only(left: 38),
+                  child: Text(l.mcpServiceDescribe,
+                      style: TextStyle(fontSize: 11.5, height: 1.45, color: cs.onSurfaceVariant)),
                 ),
-                IconButton(
-                  tooltip: l.close,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: Icon(Icons.close_rounded, size: 18, color: cs.onSurfaceVariant),
+                const SizedBox(height: 9),
+                Padding(
+                  padding: const EdgeInsets.only(left: 38),
+                  child: Row(children: [
+                    _statusBadge(cs),
+                    const SizedBox(width: 18),
+                    _portRow(cs),
+                  ]),
                 ),
-              ]),
-              const SizedBox(height: 12),
-              _enableRow(cs),
-              const SizedBox(height: 4),
-              Padding(
-                padding: const EdgeInsets.only(left: 38),
-                child: Text(l.mcpServiceDescribe,
-                    style: TextStyle(fontSize: 11.5, height: 1.45, color: cs.onSurfaceVariant)),
-              ),
-              const SizedBox(height: 9),
-              Padding(
-                padding: const EdgeInsets.only(left: 38),
-                child: _statusBadge(cs),
-              ),
-              _endpointRow(cs),
-              if (_error != null) ...[
+                if (_error != null) ...[
+                  const SizedBox(height: 10),
+                  _errorBanner(cs, _error!),
+                ],
+                const SizedBox(height: 14),
+                _configBlock(cs),
+                const SizedBox(height: 18),
+                _divider(cs),
+                const SizedBox(height: 16),
+
+                // ===== Privacy =====
+                Text(l.privacy, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 10),
-                _errorBanner(cs, _error!),
-              ],
-              const SizedBox(height: 14),
-              _configBlock(cs),
-              const SizedBox(height: 18),
-              _divider(cs),
-              const SizedBox(height: 16),
+                _checkRow(
+                  cs,
+                  value: cfg.mcpRedactEnabled,
+                  title: l.mcpRedact,
+                  subtitle: l.mcpRedactDescribe,
+                  onChanged: (v) {
+                    setState(() => cfg.mcpRedactEnabled = v);
+                    cfg.flushConfig();
+                  },
+                ),
+                const SizedBox(height: 16),
+                _divider(cs),
+                const SizedBox(height: 16),
 
-              // ===== Privacy =====
-              Text('Privacy', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 10),
-              _checkRow(
-                cs,
-                value: cfg.mcpRedactEnabled,
-                title: l.mcpRedact,
-                subtitle: l.mcpRedactDescribe,
-                onChanged: (v) {
-                  setState(() => cfg.mcpRedactEnabled = v);
-                  cfg.flushConfig();
-                },
-              ),
-              const SizedBox(height: 16),
-              _divider(cs),
-              const SizedBox(height: 16),
-
-              // ===== 关于 MCP 集成 =====
-              Text(l.mcpAboutTitle,
-                  style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: cs.onSurfaceVariant)),
-              const SizedBox(height: 8),
-              Text(l.mcpAboutText,
-                  style: TextStyle(fontSize: 12, height: 1.5, color: cs.onSurfaceVariant)),
-              const SizedBox(height: 12),
-              _linkAction(Icons.open_in_new_rounded, l.mcpLearnMore, () => openMcpDoc(context), cs),
-            ]),
-          ),
+                // ===== 关于 MCP 集成 =====
+                Text(l.mcpAboutTitle,
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: cs.onSurfaceVariant)),
+                const SizedBox(height: 8),
+                Text(l.mcpAboutText, style: TextStyle(fontSize: 12, height: 1.5, color: cs.onSurfaceVariant)),
+                const SizedBox(height: 12),
+                _linkAction(Icons.open_in_new_rounded, l.mcpLearnMore, () => openMcpDoc(context), cs),
+              ]),
+            ),
           ),
           Positioned(
             left: 0,
@@ -540,8 +552,7 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
     );
   }
 
-  Widget _divider(ColorScheme cs) =>
-      Divider(height: 1, thickness: 1, color: cs.outlineVariant.withValues(alpha: 0.5));
+  Widget _divider(ColorScheme cs) => Divider(height: 1, thickness: 1, color: cs.outlineVariant.withValues(alpha: 0.5));
 
   // ------------------------------------------------------------- enable / status
   Widget _enableRow(ColorScheme cs) {
@@ -550,65 +561,12 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
       SwitchWidget(value: _running || (cfg.mcpEnabled && _busy), scale: 0.7, onChanged: _busy ? (_) {} : _toggle),
       const SizedBox(width: 6),
       Text(l.mcpEnable,
-          style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-              color: on ? cs.onSurface : cs.onSurfaceVariant)),
+          style:
+              TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: on ? cs.onSurface : cs.onSurfaceVariant)),
       const Spacer(),
       // 未启用时显示挂锁，与 Proxyman 一致
       if (!on) Icon(Icons.lock_rounded, size: 15, color: Colors.orange.shade400),
     ]);
-  }
-
-  /// 接入地址行：Streamable HTTP 端点（AI 客户端直接连，不需要 stdio 桥）。
-  /// 端口可点右侧按钮修改（复用 PortEditDialog，改完重启服务）。
-  Widget _endpointRow(ColorScheme cs) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 38, top: 2),
-      child: Row(children: [
-        Flexible(
-            child: SelectableText(_mcpUrl,
-                maxLines: 1,
-                style: TextStyle(fontSize: 12, fontFamily: 'monospace', color: cs.onSurfaceVariant))),
-        IconButton(
-            tooltip: l.copy,
-            visualDensity: VisualDensity.compact,
-            iconSize: 15,
-            splashRadius: 14,
-            onPressed: () => _copy(_mcpUrl),
-            icon: Icon(Icons.copy_rounded, size: 15, color: cs.onSurfaceVariant)),
-        IconButton(
-            tooltip: l.mcpPort,
-            visualDensity: VisualDensity.compact,
-            iconSize: 15,
-            splashRadius: 14,
-            onPressed: _busy ? null : _editPort,
-            icon: Icon(Icons.settings_ethernet, size: 15, color: cs.onSurfaceVariant)),
-      ]),
-    );
-  }
-
-  /// 修改 MCP 监听端口：写回配置后重启服务（运行中才重启，避免无谓启停）。
-  /// 当前生效端口：服务在跑读实际监听端口，否则读配置
-  int get _mcpPortNow => McpServer().isRunning ? McpServer().port : _configuredPort;
-
-  Future<void> _editPort() async {
-    var configuration = await Configuration.instance;
-    if (!mounted) return;
-    var port = await PortEditDialog.show(context, initialPort: _mcpPortNow, defaultPort: 9010);
-    if (port == null || port == _mcpPortNow) return;
-    configuration.mcpPort = port;
-    await configuration.flushConfig();
-    if (!mounted) return;
-    setState(() => _busy = true);
-    try {
-      if (McpServer().isRunning) await McpServer().restart();
-    } catch (e) {
-      if (mounted) setState(() => _error = '${l.mcpStartFailed}: $e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-      _toast(l.mcpSetupDone);
-    }
   }
 
   Widget _statusBadge(ColorScheme cs) {
@@ -618,7 +576,7 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
       return Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(Icons.check_circle_rounded, size: 15, color: color),
         const SizedBox(width: 6),
-        Text(l.mcpStatusRunning, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: color)),
+        Text(l.statusRunning, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: color)),
       ]);
     }
     return Row(mainAxisSize: MainAxisSize.min, children: [
@@ -629,9 +587,52 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
         child: Icon(Icons.close_rounded, size: 10, color: cs.surface),
       ),
       const SizedBox(width: 6),
-      Text(l.mcpStatusStopped,
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: cs.onSurfaceVariant)),
+      Text(l.statusStopped, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: cs.onSurfaceVariant)),
     ]);
+  }
+
+  /// 监听端口行：显示实际端口，可点击修改（被占用时回退随机端口）
+  Widget _portRow(ColorScheme cs) {
+    var current = McpServer().port;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Text('${l.mcpPort}: ', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+      Text('$current', style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+      IconButton(
+        tooltip: l.edit,
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.only(left: 4),
+        constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+        icon: Icon(Icons.edit_rounded, size: 13, color: cs.onSurfaceVariant),
+        onPressed: _busy ? null : _editPort,
+      ),
+    ]);
+  }
+
+  /// 修改监听端口：校验通过后写入配置，运行中则重启服务并回填抓包列表
+  Future<void> _editPort() async {
+    var newPort = await PortEditDialog.show(
+      context,
+      initialPort: cfg.mcpPort ?? McpServer.defaultPort,
+      defaultPort: McpServer.defaultPort,
+    );
+    if (newPort == null || newPort == (cfg.mcpPort ?? McpServer.defaultPort)) return;
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    cfg.mcpPort = newPort;
+    cfg.flushConfig();
+    try {
+      if (_running) {
+        await McpServer().stop();
+        // stop() 已清空索引，重启前回填，避免改端口后历史请求对 AI 不可见
+        await McpServer().start(force: true);
+      }
+    } catch (e) {
+      _error = '${l.mcpStartFailed}: $e';
+    }
+    if (mounted) setState(() => _busy = false);
   }
 
   // ------------------------------------------------------------- config block
@@ -642,8 +643,7 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
       curve: Curves.easeOut,
       alignment: Alignment.topCenter,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(l.mcpConfig,
-            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: cs.onSurfaceVariant)),
+        Text(l.mcpConfig, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: cs.onSurfaceVariant)),
         const SizedBox(height: 8),
         _modeSegmented(cs),
         if (_mode == 'manual') ...[
@@ -764,7 +764,7 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
         Padding(
           padding: const EdgeInsets.only(right: 34),
           child: SelectableText(_currentCommand,
-              style: mono.copyWith(color: cs.onSurface.withValues(alpha: 0.9))),
+              minLines: 2, style: mono.copyWith(color: cs.onSurface.withValues(alpha: 0.9))),
         ),
         Positioned(
           top: 2,
@@ -829,10 +829,7 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
 
   // ------------------------------------------------------------- privacy
   Widget _checkRow(ColorScheme cs,
-      {required bool value,
-      required String title,
-      required String subtitle,
-      required ValueChanged<bool> onChanged}) {
+      {required bool value, required String title, required String subtitle, required ValueChanged<bool> onChanged}) {
     return InkWell(
       onTap: () => onChanged(!value),
       borderRadius: BorderRadius.circular(8),
@@ -858,8 +855,7 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
             children: [
               Padding(
                   padding: const EdgeInsets.only(top: 1),
-                  child: Text(title,
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: cs.onSurface))),
+                  child: Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: cs.onSurface))),
               const SizedBox(height: 2),
               Text(subtitle, style: TextStyle(fontSize: 11.5, height: 1.4, color: cs.onSurfaceVariant)),
             ],
@@ -868,7 +864,6 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
       ]),
     );
   }
-
 
   // ------------------------------------------------------------- banners
   Widget _errorBanner(ColorScheme cs, String message) {

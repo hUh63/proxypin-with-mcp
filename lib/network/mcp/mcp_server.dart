@@ -120,6 +120,9 @@ class McpServer {
 
   factory McpServer() => _instance;
 
+  /// 默认监听端口（配置里的端口非法/被占用时的兜底）。
+  static const int defaultPort = 9010;
+
   McpServer._internal();
 
   io.HttpServer? _server;

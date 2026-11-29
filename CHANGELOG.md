@@ -1,5 +1,45 @@
 # Changelog
 
+## v1.69.00 (2026-11-29) — 继续整合上游：请求行 / 详情页 / MCP 面板 / 应用更新 / 桌面托盘
+
+上一轮明确「不跟」的几项，这一轮逐个整合。
+
+### 请求行重写（Material + InkWell）
+- 行改为 `Material + InkWell`：hover/水波纹由组件自身处理，**不再整行 setState 重建**
+  （旧实现 hover 会让图片缩略图每次都重新解码，闪烁且费性能）
+- 副行颜色统一走 `text3Color(theme)`，选中底色用 `primarySoftBg`
+- 多选态用内联 checkbox（不再靠同时换 leading 图标）
+- 桌面端保留长按进多选；`METHOD` 显示仍走 `methodLabel`（非标准方法不丢）
+
+### 详情页 Overview
+- 取上游的 Overview 卡片骨架（`overviewCard`/`overviewRow`/`primarySoftBg`），
+  把我们的「发起方地址」和桌面端四段耗时（DNS/TLS/等待/接收）挂回去
+- MQTT 分支里的硬编码 `'App'` 改为 `localizations.app`
+
+### MCP 面板
+- 换成上游版：接入地址、按客户端的配置片段（Claude Code / Codex / Cursor / Gemini
+  CLI / Cherry Studio / Copilot…）、一键安装命令、LAN 说明与 token 管理
+- 底层适配到我们自研的 `McpServer`（`isRunning`/`start(force:)`/`stop()`/`port`），
+  不再需要 `McpService.attach`
+
+### 应用更新
+- 取上游的 `GithubReleaseWebsite`：API 配额耗尽（403/429）时改读 releases 页面 /
+  atom feed 兜底
+- **修一个真 bug**：之前声明了一个「直连（绕开自己代理）」的 `HttpClient`，
+  实际请求却走 `http.get()`（用系统代理）—— 开 VPN 抓包时更新检查会被自己的代理拦。
+  现在真的用直连 client
+
+### 桌面托盘迁 nativeapi
+- `tray_manager` 0.7 → **0.8.3**（改用 nativeapi 原生 API），新增 `nativeapi`/
+  `nativeapi_flutter` 依赖
+- `DesktopTrayManager` 换成上游实现（`Menu`/`MenuItem`/`ListenerId`/`TrayIcon`），
+  对外 API 不变（setQuitHandler / ensureInitialized / showToTray / restoreWindow / exitApp）
+
+### 未跟：正文渲染（body）
+我们那版是超集（有界解码 + 截断徽标 + 媒体预览 + HTML 预览），上游这轮主要是把
+`HexViewer`/`FormattedCodeViewer` 拆成独立文件并加了图片解码缓存；我们没有内联
+图片 build 路径（走媒体预览页），拆文件属纯结构改动，不做替换。
+
 ## v1.68.07 (2026-11-29) — kv_store 孤儿清理 + 第 43 批排查（磁盘）
 
 ### 磁盘排查（第 43 批）

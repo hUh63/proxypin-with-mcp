@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/cupertino.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/ui/app_update/remote_version_entity.dart';
 import 'package:proxypin/ui/component/app_dialog.dart';
@@ -11,11 +12,16 @@ import 'package:proxypin/ui/configuration.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'constants.dart';
+import 'github_release_website.dart';
 import 'new_version_dialog.dart';
 
 class AppUpdateRepository {
   // 更新检查直连：避免被自己的代理抓包/规则改写。
-  static final HttpClient httpClient = HttpClient()..findProxy = ((_) => 'DIRECT');
+  //
+  // 注意：以前这里只是「声明了一个直连 HttpClient」，实际请求走的却是 `http.get()`
+  // —— 它默认用系统代理，等于开了 VPN 抓包时更新检查是被自己拦的。现在真的用上。
+  static final HttpClient _rawClient = HttpClient()..findProxy = ((_) => 'DIRECT');
+  static final http.Client _client = IOClient(_rawClient);
 
   /// 最近一次检查时间戳（毫秒）。用于限制自动检查频率，避免每次启动
   /// 都打 GitHub 未认证接口（60 次/小时/IP），从而频繁触发 403 限流。
@@ -109,7 +115,7 @@ class AppUpdateRepository {
     final apiUrl = fork ? Constants.githubForkReleasesApiUrl : Constants.githubReleasesApiUrl;
     late final http.Response response;
     try {
-      response = await http.get(Uri.parse(apiUrl));
+      response = await _client.get(Uri.parse(apiUrl));
     } catch (e) {
       logger.w("[AppUpdate] failed to fetch latest version info($apiUrl): $e");
       return null;
@@ -118,7 +124,16 @@ class AppUpdateRepository {
       if (response.statusCode == 403 || response.statusCode == 429) {
         // GitHub 未认证请求限流（60 次/小时/IP）：可自愈的临时情况，
         // 按 DEBUG 记录，避免每次启动刷 WARNING。
-        logger.d('[AppUpdate] rate limited(status=${response.statusCode}), will retry later');
+        logger.d('[AppUpdate] rate limited(status=${response.statusCode}), fallback to release page');
+        // 上游的兜底：API 配额耗尽时改读 releases 页面 / atom feed（不占 API 配额）。
+        // fork 仓库没有对应页面，只能等下一次。
+        if (!fork) {
+          try {
+            return await GithubReleaseWebsite.fetch(_client, includePreReleases: includePreReleases);
+          } catch (e) {
+            logger.w('[AppUpdate] release page fallback failed: $e');
+          }
+        }
       } else {
         logger.w(
             "[AppUpdate] failed to fetch latest version info($apiUrl): status=${response.statusCode} bodyLen=${response.body.length}");

@@ -628,7 +628,7 @@ class _OverviewState extends State<Overview> {
               overviewRow(context, 'Protocol', 'MQTT over TLS'),
               overviewRow(context, 'Packets', request.messages.length.toString()),
               overviewRow(context, 'Start Time', request.requestTime.formatMillisecond()),
-              if (request.processInfo != null) overviewRow(context, 'App', request.processInfo!.name),
+              if (request.processInfo != null) overviewRow(context, localizations.app, request.processInfo!.name),
             ])
           ]));
     }
