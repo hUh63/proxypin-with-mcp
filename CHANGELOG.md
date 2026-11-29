@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.68.05 (2026-11-29) — 收尾：clearSelection 归位 + 清未用 import
+
+- `RequestWidget.clearSelection()` 上一版错手加进了私有类 `_RequestWidgetState`，
+  调用方要的是公开类的同名方法，挪回 `RequestWidget`
+- 清掉合并带进来的 4 个未使用 import（json_viewer / configuration / search /
+  desktop_support）
+
 ## v1.68.04 (2026-11-29) — 补 RequestWidget.clearSelection
 
 桌面请求列表在切换/清空时会调 `RequestWidget.clearSelection()`（上游新增），

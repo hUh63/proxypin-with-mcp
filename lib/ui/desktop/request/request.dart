@@ -104,19 +104,18 @@ class RequestWidget extends StatefulWidget {
     _RequestWidgetState.removeAutoReadByIds(requestIds);
     _RequestWidgetState.removeManualHighlightByIds(requestIds);
   }
+
+  /// 清除当前选中的请求（列表切 Tab / 清空 / 销毁时调）。
+  ///
+  /// 选中态是静态的，不清就会残留到下一次列表重建，表现为「一进来就有一行是选中的」。
+  static void clearSelection() {
+    _RequestWidgetState.selectedRequestId.value = null;
+  }
 }
 
 class _RequestWidgetState extends State<RequestWidget> {
   //当前选中的请求ID。使用ID而非State保存，避免列表项在新增请求或回收重建后选中状态丢失
   static final ValueNotifier<String?> selectedRequestId = ValueNotifier<String?>(null);
-
-  /// 清除当前选中的请求。
-  ///
-  /// 列表切 Tab / 清空 / 页面销毁时调一次：选中态是静态的，不清就会残留到
-  /// 下一次列表重建，表现为「一进来就有一行是选中的」。
-  static void clearSelection() {
-    selectedRequestId.value = null;
-  }
 
   /// 上游 #915: 以 requestId 记录单击选中行。
   /// 选中状态此前存在 State 实例字段里，列表头部插入新请求会触发
