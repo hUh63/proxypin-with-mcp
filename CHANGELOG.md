@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.69.01 (2026-11-29) — 修 MCP 面板与配置类的字段错位
+
+面板读的是 `AppConfiguration`，而 MCP 的端口字段在我们这套里搬到了
+`network/bin/configuration.dart` 的 `Configuration` 上 —— 面板里三处
+`cfg.mcpPort` 解析不到。改为 `Configuration.loaded?.mcpPort`。
+
 ## v1.69.00 (2026-11-29) — 继续整合上游：请求行 / 详情页 / MCP 面板 / 应用更新 / 桌面托盘
 
 上一轮明确「不跟」的几项，这一轮逐个整合。

@@ -30,6 +30,7 @@ import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/ui/component/mcp_docs.dart';
 import 'package:proxypin/ui/component/port_edit_dialog.dart';
 import 'package:proxypin/ui/component/widgets.dart';
+import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/ui/configuration.dart';
 import 'package:proxypin/ui/desktop/desktop.dart';
 
@@ -612,17 +613,18 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
   Future<void> _editPort() async {
     var newPort = await PortEditDialog.show(
       context,
-      initialPort: cfg.mcpPort ?? McpServer.defaultPort,
+      initialPort: Configuration.loaded?.mcpPort ?? McpServer.defaultPort,
       defaultPort: McpServer.defaultPort,
     );
-    if (newPort == null || newPort == (cfg.mcpPort ?? McpServer.defaultPort)) return;
+    final conf = Configuration.loaded;
+    if (newPort == null || newPort == (conf?.mcpPort ?? McpServer.defaultPort)) return;
 
     setState(() {
       _busy = true;
       _error = null;
     });
-    cfg.mcpPort = newPort;
-    cfg.flushConfig();
+    conf?.mcpPort = newPort;
+    unawaited(conf?.flushConfig() ?? Future<void>.value());
     try {
       if (_running) {
         await McpServer().stop();
