@@ -35,6 +35,7 @@ import 'package:proxypin/network/rules/websocket_rule_manager.dart';
 import 'package:proxypin/network/mcp/mcp_scheduler.dart';
 import 'package:proxypin/network/mcp/mcp_task_executor.dart';
 import 'package:proxypin/network/util/root_proxy.dart';
+import 'package:proxypin/utils/kv_file_store.dart';
 import 'package:proxypin/ui/component/chinese_font.dart';
 import 'package:proxypin/ui/component/multi_window_compat.dart';
 import 'package:proxypin/ui/component/utils.dart';
@@ -62,6 +63,17 @@ void main(List<String> args) async {
   }
 
   WidgetsFlutterBinding.ensureInitialized();
+
+  // 清理 kv_store 里没人引用的文件（键改名/旧版本遗留），失败不影响启动
+  unawaited(KvFileStore.gc(const {
+    'text_diff_content_v1',
+    'text_diff_history_v1',
+    'text_diff_tabs_v1',
+    'text_diff_baseline_v1',
+    'fuzz_dictionaries_v1',
+    'text_editor_ai_history_v1',
+    'text_editor_macros_v1',
+  }));
   try {
     await RustLib.init();
   } catch (e) {

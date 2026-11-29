@@ -89,6 +89,36 @@ class KvFileStore {
     }
   }
 
+  /// 清理目录里没人引用的文件。
+  ///
+  /// 键改名、或者某一版改用别的存储之后，旧文件会留在 `kv_store/` 里再也读不到
+  /// （用户看不到，但占着磁盘）。这里按「当前仍在用的键」反推该保留哪些文件名，
+  /// 其余删掉。[liveKeys] 由调用方给（清单只可能在代码里，不能靠猜）。
+  static Future<void> gc(Iterable<String> liveKeys) async {
+    try {
+      final dir = await _baseDir();
+      final keep = {for (final k in liveKeys) _fileName(k)};
+      await for (final e in dir.list()) {
+        if (e is! File) continue;
+        final name = e.path.split(Platform.pathSeparator).last;
+        if (name.endsWith('.tmp')) {
+          // 上次写到一半被杀留下的临时文件
+          try {
+            await e.delete();
+          } catch (_) {}
+          continue;
+        }
+        if (!keep.contains(name)) {
+          try {
+            await e.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (e, s) {
+      logger.w('KvFileStore.gc failed: $e\n$s');
+    }
+  }
+
   static Future<void> remove(String key) async {
     try {
       final prefs = SharedPreferencesAsync();

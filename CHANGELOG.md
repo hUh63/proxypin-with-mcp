@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.68.07 (2026-11-29) — kv_store 孤儿清理 + 第 43 批排查（磁盘）
+
+### 磁盘排查（第 43 批）
+逐个看了全库 4 处 `openWrite()`（历史落盘 / 桌面更新下载 / 分卷合并 / HAR 导出）和
+`SerialFileWriter` 的原子写：都有 `try/finally` 关闭 + `flush`，不存半截文件。
+唯一的洞是上一轮引入的 `kv_store/`：键改名或改用别的存储后，旧文件留在
+应用目录里再也读不到（用户看不见，纯占磁盘），写到一半被杀的 `.tmp` 也不会自己消失。
+
+### 修
+- `KvFileStore.gc(liveKeys)`：按「当前仍在用的键」反推该保留的文件名，其余删除，
+  顺带清掉 `.tmp`
+- 启动时调一次（`main` 里 `unawaited`，失败不影响启动）
+
 ## v1.68.06 (2026-11-29) — 回退 channel_dispatcher 的 isOpen 改动
 
 上游 #1014 的修法是「channelInactive 里不要预先把 isOpen 置 false，交给
