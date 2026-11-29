@@ -3200,7 +3200,7 @@
   "editorBrowserFilter": "Filter by name",
   "editorBrowserEmpty": "Nothing to open in this folder",
   "editorBrowserNoRoot": "No folder to browse — open a file first",
-  "diffCompareSelection": "Compare selection",
+  "diffCompareSelection": "Bandingkan hanya pilihan",
   "diffSelectFirst": "Select the range to compare on either side first",
   "artexAddrLabel": "Listen address",
   "artexProxyLabel": "Proxy port",
@@ -3872,5 +3872,9 @@
   "hexWindowPrev": "Blok sebelumnya",
   "hexWindowNext": "Blok berikutnya",
   "editorHardLimitPreview": "File lebih dari {mb} MB — dibuka di pratinjau hanya-baca (per blok).",
-  "filePreviewJumpBeyond": "Baru {max} baris dimuat — ketuk “Muat lebih banyak”."
+  "filePreviewJumpBeyond": "Baru {max} baris dimuat — ketuk “Muat lebih banyak”.",
+  "editorAiHistory": "Riwayat AI",
+  "editorAiHistoryEmpty": "Belum ada riwayat",
+  "editorAiReuse": "Pakai lagi pertanyaan",
+  "diffContextLines": "Konteks: {n} baris"
 }

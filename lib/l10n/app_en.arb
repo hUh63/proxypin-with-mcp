@@ -5442,7 +5442,7 @@
   "editorBrowserFilter": "Filter by name",
   "editorBrowserEmpty": "Nothing to open in this folder",
   "editorBrowserNoRoot": "No folder to browse — open a file first",
-  "diffCompareSelection": "Compare selection",
+  "diffCompareSelection": "Compare selection only",
   "diffSelectFirst": "Select the range to compare on either side first",
   "artexAddrLabel": "Listen address",
   "artexProxyLabel": "Proxy port",
@@ -6554,6 +6554,17 @@
   "@filePreviewJumpBeyond": {
     "placeholders": {
       "max": {
+        "type": "int"
+      }
+    }
+  },
+  "editorAiHistory": "AI history",
+  "editorAiHistoryEmpty": "No history yet",
+  "editorAiReuse": "Reuse prompt",
+  "diffContextLines": "Context: {n} lines",
+  "@diffContextLines": {
+    "placeholders": {
+      "n": {
         "type": "int"
       }
     }

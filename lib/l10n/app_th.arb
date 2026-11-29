@@ -3200,7 +3200,7 @@
   "editorBrowserFilter": "Filter by name",
   "editorBrowserEmpty": "Nothing to open in this folder",
   "editorBrowserNoRoot": "No folder to browse — open a file first",
-  "diffCompareSelection": "Compare selection",
+  "diffCompareSelection": "เปรียบเทียบเฉพาะที่เลือก",
   "diffSelectFirst": "Select the range to compare on either side first",
   "artexAddrLabel": "Listen address",
   "artexProxyLabel": "Proxy port",
@@ -3872,5 +3872,9 @@
   "hexWindowPrev": "บล็อกก่อนหน้า",
   "hexWindowNext": "บล็อกถัดไป",
   "editorHardLimitPreview": "ไฟล์ใหญ่กว่า {mb} MB — เปิดในโหมดอ่านอย่างเดียว (โหลดเป็นช่วง)",
-  "filePreviewJumpBeyond": "โหลดแล้ว {max} บรรทัด — กด \"โหลดเพิ่มเติม\" ก่อน"
+  "filePreviewJumpBeyond": "โหลดแล้ว {max} บรรทัด — กด \"โหลดเพิ่มเติม\" ก่อน",
+  "editorAiHistory": "ประวัติ AI",
+  "editorAiHistoryEmpty": "ยังไม่มีประวัติ",
+  "editorAiReuse": "ใช้คำถามเดิม",
+  "diffContextLines": "บริบท: {n} บรรทัด"
 }

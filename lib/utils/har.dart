@@ -26,6 +26,8 @@ import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/network/util/process_info.dart';
 import 'package:proxypin/ui/configuration.dart';
 
+import 'text_file_reader.dart';
+
 class Har {
   static int maxBodyLength = 1024 * 1024 * 4;
 
@@ -196,28 +198,44 @@ class Har {
     return jsonEncode(har);
   }
 
-  /// 流式写入 HAR 文件：逐条序列化 entry 并追加到 StringBuffer，
-  /// 避免大列表时「entries 全量 Map + 完整 JSON 字符串」双份驻留内存（OOM 风险）。
+  /// 流式写入 HAR 文件：逐条序列化 entry 直接写盘。
+  ///
+  /// 原来先攒进 StringBuffer 再一次 `writeAsString` —— 攒的过程和最终字符串
+  /// 各驻留一份，十万级请求的 HAR 轻松几百 MB，导出时最容易 OOM 的就是这里。
+  /// 现在边序列化边写，内存只留当前这一条。
   static Future<File> writeFile(List<HttpRequest> list, File file, {String title = ''}) async {
     title = title.contains("ProxyPin") ? title : "[ProxyPin]$title";
-    final buf = StringBuffer();
-    buf.write('{"log":{"version":"1.2",');
-    buf.write('"creator":{"name":"ProxyPin","version":${jsonEncode(AppConfiguration.version)}},');
-    buf.write('"pages":[{"title":${jsonEncode(title)},"id":"ProxyPin",');
-    buf.write('"startedDateTime":${jsonEncode(list.firstOrNull?.requestTime.toUtc().toIso8601String())},');
-    buf.write('"pageTimings":{"onContentLoad":-1,"onLoad":-1}}],');
-    buf.write('"entries":[');
-    for (var i = 0; i < list.length; i++) {
-      if (i > 0) buf.write(',');
-      buf.write(jsonEncode(toHar(list[i])));
+    final sink = file.openWrite();
+    try {
+      sink.write('{"log":{"version":"1.2",');
+      sink.write('"creator":{"name":"ProxyPin","version":${jsonEncode(AppConfiguration.version)}},');
+      sink.write('"pages":[{"title":${jsonEncode(title)},"id":"ProxyPin",');
+      sink.write('"startedDateTime":${jsonEncode(list.firstOrNull?.requestTime.toUtc().toIso8601String())},');
+      sink.write('"pageTimings":{"onContentLoad":-1,"onLoad":-1}}],');
+      sink.write('"entries":[');
+      for (var i = 0; i < list.length; i++) {
+        if (i > 0) sink.write(',');
+        sink.write(jsonEncode(toHar(list[i])));
+      }
+      sink.write(']}}');
+      await sink.flush();
+    } finally {
+      await sink.close();
     }
-    buf.write(']}}');
-    return file.writeAsString(buf.toString());
+    return file;
   }
 
   //读取文件
   static Future<List<HttpRequest>> readFile(File file) async {
-    final text = await file.readAsString();
+    // 严格 UTF-8 读有个坑：第三方 HAR 里只要有一个 GBK 字符（中文接口名、
+    // 老系统导出的头），readAsString 直接抛，用户看到的就是「导入失败」。
+    // 走公共的容错解码（BOM → UTF-8 → GBK → Latin-1），顺便挡掉超大文件。
+    final bytes = await file.readAsBytes();
+    if (bytes.length > 512 * 1024 * 1024) {
+      logger.w('HAR 文件过大（${bytes.length ~/ (1024 * 1024)} MB），跳过导入');
+      return [];
+    }
+    final text = decodeTextBytesLenient(bytes);
     final trimmed = text.trim();
     if (trimmed.isEmpty) return [];
 

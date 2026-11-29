@@ -2165,6 +2165,10 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 超大文本只自动紧凑一次（不反复覆盖用户后来的选择）。
   bool _autoCompact = false;
 
+  /// 「只显示差异」时每块保留多少行上下文（0 只看改动行，5 看一整段）。
+  /// Beyond Compare 的 context lines，大文件 review 时特别有用。
+  int _diffContext = 1;
+
   /// 恢复会话时读到的折叠状态，等 [_applyDiffResult] 落地后再套上去。
   /// 大文件走 isolate 时结果比存档读得晚，直接 setState 会被那次 clear 抹掉。
   ({int fp, Set<int> folds})? _pendingFoldRestore;
@@ -2190,6 +2194,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
         'unified': _unified,
         'typeFilter': _typeFilter,
         'pairSimilarity': _pairSimilarityPct,
+        'diffContext': _diffContext,
         'regionBegin': _regionBeginText,
         'regionEnd': _regionEndText,
         'ignoreLineText': _ignoreLineText,
@@ -2219,6 +2224,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _typeFilter = tf is String ? tf : _typeFilter;
     final ps = d['pairSimilarity'];
     if (ps is int) _pairSimilarityPct = ps.clamp(10, 100);
+    final dc = d['diffContext'];
+    if (dc is int) _diffContext = dc < 0 ? 0 : (dc > 20 ? 20 : dc);
     final rb = d['regionBegin'];
     if (rb is String) {
       final re = d['regionEnd'];
@@ -2640,6 +2647,17 @@ class _TextDiffPageState extends State<TextDiffPage> {
             _expandAllFolds();
           case 'collapseAll':
             _collapseAllFolds();
+          case 'diffContext':
+            // 0 → 1 → 3 → 5 → 0：看改动行 / 看上下文 / 看整段
+            setState(() {
+              _diffContext = _diffContext == 0
+                  ? 1
+                  : _diffContext == 1
+                      ? 3
+                      : _diffContext == 3
+                          ? 5
+                          : 0;
+            });
           case 'saveLeft':
             unawaited(_saveSide(left: true));
           case 'merge':
@@ -2755,6 +2773,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
           PopupMenuItem(value: 'expandAll', child: Text(localizations.diffExpandAllFolds)),
           PopupMenuItem(value: 'collapseAll', child: Text(localizations.diffCollapseAllFolds)),
         ],
+        PopupMenuItem(
+            value: 'diffContext', child: Text(localizations.diffContextLines(_diffContext))),
         CheckedPopupMenuItem(
             value: 'showSpace',
             checked: _showSpace,
@@ -6033,7 +6053,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 只显示差异时：保留每个差异块前后各一行上下文，其余折成一行占位。
   List<DiffRow> _visibleRows(List<DiffRow> rows) {
     final key = '${_rowsCacheKey()}|${identityHashCode(rows)}|$_focusBlock|$_onlyDiff|'
-        '$_typeFilter|$_foldUnchanged|${_expandedFolds.join(',')}|'
+        '$_typeFilter|$_foldUnchanged|$_diffContext|${_expandedFolds.join(',')}|'
         '${localizations.diffUnchangedLines}';
     if (_visCache != null && _visKey == key) return _visCache!;
     final out = _computeVisibleRows(rows);
@@ -6062,7 +6082,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
           continue;
         }
       }
-      for (var d = -1; d <= 1; d++) {
+      for (var d = -_diffContext; d <= _diffContext; d++) {
         final j = i + d;
         if (j >= 0 && j < rows.length) keep.add(j);
       }

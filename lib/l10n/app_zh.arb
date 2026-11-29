@@ -4994,7 +4994,7 @@
   "editorBrowserFilter": "筛选文件名",
   "editorBrowserEmpty": "这个目录里没有可打开的文件",
   "editorBrowserNoRoot": "没有可浏览的目录：先打开一个文件",
-  "diffCompareSelection": "比较选中段落",
+  "diffCompareSelection": "只比较选中部分",
   "diffSelectFirst": "先在左侧或右侧选中要比的段落",
   "artexAddrLabel": "监听地址",
   "artexProxyLabel": "代理端口",
@@ -5562,5 +5562,9 @@
   "hexWindowPrev": "上一段",
   "hexWindowNext": "下一段",
   "editorHardLimitPreview": "文件超过 {mb} MB，已用只读预览打开（分段加载）",
-  "filePreviewJumpBeyond": "目前只加载了 {max} 行，请先点「加载更多」"
+  "filePreviewJumpBeyond": "目前只加载了 {max} 行，请先点「加载更多」",
+  "editorAiHistory": "AI 历史",
+  "editorAiHistoryEmpty": "还没有历史记录",
+  "editorAiReuse": "填入问题框",
+  "diffContextLines": "上下文：{n} 行"
 }

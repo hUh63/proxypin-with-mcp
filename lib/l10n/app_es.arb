@@ -3200,7 +3200,7 @@
   "editorBrowserFilter": "Filter by name",
   "editorBrowserEmpty": "Nothing to open in this folder",
   "editorBrowserNoRoot": "No folder to browse — open a file first",
-  "diffCompareSelection": "Compare selection",
+  "diffCompareSelection": "Comparar solo la selección",
   "diffSelectFirst": "Select the range to compare on either side first",
   "artexAddrLabel": "Listen address",
   "artexProxyLabel": "Proxy port",
@@ -3872,5 +3872,9 @@
   "hexWindowPrev": "Bloque anterior",
   "hexWindowNext": "Bloque siguiente",
   "editorHardLimitPreview": "El archivo supera {mb} MB: abierto en vista previa de solo lectura (por bloques).",
-  "filePreviewJumpBeyond": "Solo {max} líneas cargadas: pulsa «Cargar más»."
+  "filePreviewJumpBeyond": "Solo {max} líneas cargadas: pulsa «Cargar más».",
+  "editorAiHistory": "Historial de IA",
+  "editorAiHistoryEmpty": "Sin historial",
+  "editorAiReuse": "Reutilizar pregunta",
+  "diffContextLines": "Contexto: {n} líneas"
 }

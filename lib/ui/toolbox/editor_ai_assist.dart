@@ -22,10 +22,13 @@
 // 五个固定动作（解释/注释/审查/测试/优化）+ 自由提问；结果可复制、
 // 插入到光标或替换选区。选中为空时对整篇（截断 12000 字符）处理。
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/components/ai_analyzer.dart';
+import 'package:proxypin/utils/editor_ai_history.dart';
 import 'package:proxypin/utils/text_diff.dart';
 
 enum EditorAiAction { explain, comment, review, tests, improve, ask }
@@ -246,6 +249,15 @@ class _EditorAiAssistDialogState extends State<EditorAiAssistDialog> {
           _history.removeRange(0, _history.length - 12);
         }
       });
+      // 关掉弹层之后还想翻回来：存一份到偏好里。
+      // 只存「用户的问题 / 动作名」，不存整段 prompt（那里面带着全文代码）。
+      unawaited(AiHistoryStore.add(AiHistoryEntry(
+        time: DateTime.now().millisecondsSinceEpoch,
+        action: _action.name,
+        language: widget.language,
+        ask: _action == EditorAiAction.ask ? _ask.text.trim() : _label(loc, _action),
+        answer: r,
+      )));
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = '$e');
@@ -264,6 +276,130 @@ class _EditorAiAssistDialogState extends State<EditorAiAssistDialog> {
     final last = body.lastIndexOf('```');
     if (last >= 0) body = body.substring(0, last);
     return body.trimRight();
+  }
+
+  /// 历史记录面板：点开看完整答案，可复制或把问题填回输入框。
+  Future<void> _showHistory() async {
+    final loc = AppLocalizations.of(context)!;
+    final entries = await AiHistoryStore.load();
+    if (!mounted) return;
+    if (entries.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(loc.editorAiHistoryEmpty), duration: const Duration(seconds: 2)));
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.7),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                child: Row(children: [
+                  Expanded(
+                      child: Text(loc.editorAiHistory,
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
+                  TextButton(
+                    onPressed: () async {
+                      await AiHistoryStore.clear();
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+                    child: Text(loc.clear),
+                  ),
+                ]),
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: ListView.builder(
+                  itemCount: entries.length,
+                  itemBuilder: (_, i) {
+                    final e = entries[i];
+                    final first = e.answer.trim().split('\n').first;
+                    return ListTile(
+                      dense: true,
+                      title: Text('${_actionName(e.action)} · ${e.language}',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      subtitle: Text(
+                        first.length > 90 ? '${first.substring(0, 90)}…' : first,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 11.5, color: theme.textTheme.bodySmall?.color),
+                      ),
+                      trailing: Text(_fmtTime(e.at),
+                          style: TextStyle(fontSize: 10.5, color: theme.hintColor)),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showEntry(e);
+                      },
+                      // 长按删掉这一条：历史里夹着一次误点的结果很正常。
+                      onLongPress: () async {
+                        await AiHistoryStore.remove(e.time);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) unawaited(_showHistory());
+                      },
+                    );
+                  },
+                ),
+              ),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showEntry(AiHistoryEntry e) {
+    final loc = AppLocalizations.of(context)!;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${_actionName(e.action)} · ${e.language}',
+            style: const TextStyle(fontSize: 14)),
+        content: SizedBox(
+          width: 560,
+          height: 420,
+          child: SingleChildScrollView(
+            child: SelectableText(e.answer, style: const TextStyle(fontSize: 12, height: 1.55)),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _ask.text = e.ask;
+              setState(() => _action = EditorAiAction.ask);
+            },
+            child: Text(loc.editorAiReuse),
+          ),
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: e.answer));
+              if (!ctx.mounted) return;
+              Navigator.pop(ctx);
+            },
+            child: Text(loc.copy),
+          ),
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(loc.close)),
+        ],
+      ),
+    );
+  }
+
+  static String _fmtTime(DateTime t) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
+  }
+
+  String _actionName(String action) {
+    for (final a in EditorAiAction.values) {
+      if (a.name == action) return _label(AppLocalizations.of(context)!, a);
+    }
+    return action;
   }
 
   void _insert() {
@@ -331,6 +467,11 @@ class _EditorAiAssistDialogState extends State<EditorAiAssistDialog> {
           const Icon(Icons.auto_awesome, size: 20),
           const SizedBox(width: 8),
           Expanded(child: Text(loc.editorAiAssist, style: const TextStyle(fontSize: 16))),
+          IconButton(
+            tooltip: loc.editorAiHistory,
+            icon: const Icon(Icons.history, size: 20),
+            onPressed: () => unawaited(_showHistory()),
+          ),
           IconButton(
             tooltip: loc.close,
             icon: const Icon(Icons.close, size: 20),

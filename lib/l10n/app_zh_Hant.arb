@@ -4994,7 +4994,7 @@
   "editorBrowserFilter": "篩選檔名",
   "editorBrowserEmpty": "這個目錄裡沒有可開啟的檔案",
   "editorBrowserNoRoot": "沒有可瀏覽的目錄：先開啟一個檔案",
-  "diffCompareSelection": "比較選取段落",
+  "diffCompareSelection": "只比較選取部分",
   "diffSelectFirst": "先在左側或右側選取要比的段落",
   "artexAddrLabel": "監聽位址",
   "artexProxyLabel": "代理連接埠",
@@ -5562,5 +5562,9 @@
   "hexWindowPrev": "上一段",
   "hexWindowNext": "下一段",
   "editorHardLimitPreview": "檔案超過 {mb} MB，已用唯讀預覽開啟（分段載入）",
-  "filePreviewJumpBeyond": "目前只載入了 {max} 行，請先點「載入更多」"
+  "filePreviewJumpBeyond": "目前只載入了 {max} 行，請先點「載入更多」",
+  "editorAiHistory": "AI 歷史",
+  "editorAiHistoryEmpty": "還沒有歷史紀錄",
+  "editorAiReuse": "填入問題框",
+  "diffContextLines": "內容脈絡：{n} 行"
 }
