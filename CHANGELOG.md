@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.68.06 (2026-11-29) — 回退 channel_dispatcher 的 isOpen 改动
+
+上游 #1014 的修法是「channelInactive 里不要预先把 isOpen 置 false，交给
+Channel.close() 置位」。我们的 Channel 实现在 close() 里没有兜底置位，
+照搬之后 h2 多流场景连接不再被判定关闭，4 个 `h2_stream_mux` 用例超时。
+
+整个文件回退到我们的版本（这条修复等我们把 Channel.close 的所有权理顺
+再跟）。
+
 ## v1.68.05 (2026-11-29) — 收尾：clearSelection 归位 + 清未用 import
 
 - `RequestWidget.clearSelection()` 上一版错手加进了私有类 `_RequestWidgetState`，
