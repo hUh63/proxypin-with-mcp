@@ -12777,21 +12777,52 @@ class _TextEditorPageState extends State<TextEditorPage> {
         color: scheme.surfaceContainer,
         border: Border(top: BorderSide(color: scheme.outlineVariant, width: 0.4)),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      // 抽屉只有 300 左右的宽度：两个图标按钮 + 一个带文字的主按钮刚好排得下，
+      // 三个都带文字会直接把 Row 挤爆。
       child: Row(children: [
-        OutlinedButton.icon(
-          icon: const Icon(Icons.close, size: 16),
-          label: Text(localizations.docBatchClose),
+        IconButton(
+          icon: const Icon(Icons.save_outlined, size: 19),
+          tooltip: localizations.docSaveSelected,
+          onPressed: n == 0 ? null : () => unawaited(_saveSelectedDocs()),
+        ),
+        IconButton(
+          icon: const Icon(Icons.close, size: 19),
+          tooltip: localizations.docBatchClose,
           onPressed: n == 0 ? null : () => unawaited(_closeSelectedDocs()),
         ),
         const Spacer(),
         FilledButton.icon(
-          icon: const Icon(Icons.drive_file_rename_outline, size: 17),
-          label: Text(localizations.batchRename),
+          icon: const Icon(Icons.drive_file_rename_outline, size: 16),
+          label: Text(localizations.batchRename, style: const TextStyle(fontSize: 12.5)),
           onPressed: n == 0 ? null : () => unawaited(_renameSelectedDocs()),
         ),
       ]),
     );
+  }
+
+  /// 批量保存选中的文档。
+  ///
+  /// 未命名的文档没法批量落盘（每份都要单独走「另存为」），跳过并汇报数量。
+  Future<void> _saveSelectedDocs() async {
+    final targets = _selectedDocs.where((d) => d.dirty).toList();
+    if (targets.isEmpty) {
+      _toast(localizations.editorNoDirtyDoc);
+      return;
+    }
+    var saved = 0;
+    var skipped = 0;
+    for (final doc in targets) {
+      if (doc.path?.isNotEmpty ?? false) {
+        if (await _saveDoc(doc)) saved++;
+      } else {
+        skipped++;
+      }
+    }
+    if (!mounted) return;
+    _toast(skipped == 0
+        ? localizations.docSavedCount(saved)
+        : localizations.docSavedCountSkipped(saved, skipped));
   }
 
   Widget _docSelectTile(EditorDocument doc) {

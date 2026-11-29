@@ -233,10 +233,12 @@ class _BatchRenameSheetState extends State<_BatchRenameSheet> {
     if (applied.isNotEmpty) unawaited(EditorDocuments.instance.persist());
     if (!mounted) return;
     widget.onDone?.call();
+    // 先取好文字与 messenger 再 pop：pop 之后这个 State 的 element 会 deactivate，
+    // 再去 `of(context)` 就是「查找已失效节点的祖先」。
+    final done = localizations.batchRenameDone(applied.length);
+    final messenger = ScaffoldMessenger.of(context);
     Navigator.pop(context);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(localizations.batchRenameDone(applied.length))),
-    );
+    messenger.showSnackBar(SnackBar(content: Text(done)));
   }
 
   @override
