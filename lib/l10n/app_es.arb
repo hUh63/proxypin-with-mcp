@@ -3910,5 +3910,7 @@
   "batchRenameDone": "Se renombraron {n} documento(s)",
   "batchRenameNoChange": "El patrón no produce cambios.",
   "batchRenameConflict": "Nombre ya en uso",
-  "batchRenameInvalid": "Nombre de archivo no válido"
+  "batchRenameInvalid": "Nombre de archivo no válido",
+  "timePatternHelp": "Patrón de fecha",
+  "timePatternHelpBody": "y / yy / yyyy — año (2026 / 26 / 2026)\nM / MM — mes (1 / 01)\nMMM / MMMM — mes abreviado / completo (Nov / November)\nd / dd — día (3 / 03)\nEEE / EEEE — día de la semana abreviado / completo (Mon / Monday)\nH / HH — hora, 24 h (9 / 09)\nh / hh — hora, 12 h (9 / 09)\nmm / ss — minuto / segundo (05)\nSSS — milisegundos (007)\na — AM / PM\nQ — trimestre (4)\nz / Z — zona horaria (CST / +0800)\nLos demás caracteres se mantienen."
 }

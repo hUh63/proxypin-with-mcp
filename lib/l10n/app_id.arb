@@ -3910,5 +3910,7 @@
   "batchRenameDone": "{n} dokumen diganti nama",
   "batchRenameNoChange": "Pola tidak menghasilkan perubahan.",
   "batchRenameConflict": "Nama sudah dipakai",
-  "batchRenameInvalid": "Nama file tidak valid"
+  "batchRenameInvalid": "Nama file tidak valid",
+  "timePatternHelp": "Pola waktu",
+  "timePatternHelpBody": "y / yy / yyyy — tahun (2026 / 26 / 2026)\nM / MM — bulan (1 / 01)\nMMM / MMMM — bulan singkat / lengkap (Nov / November)\nd / dd — tanggal (3 / 03)\nEEE / EEEE — hari singkat / lengkap (Mon / Monday)\nH / HH — jam 24 (9 / 09)\nh / hh — jam 12 (9 / 09)\nmm / ss — menit / detik (05)\nSSS — milidetik (007)\na — AM / PM\nQ — kuartal (4)\nz / Z — zona waktu (CST / +0800)\nKarakter lain dibiarkan."
 }

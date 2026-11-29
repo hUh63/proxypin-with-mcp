@@ -5629,5 +5629,7 @@
   "batchRenameDone": "已重命名 {n} 个文档",
   "batchRenameNoChange": "模板没有产生任何变化",
   "batchRenameConflict": "名称已被占用",
-  "batchRenameInvalid": "文件名非法（含 \\ / : * ? \" < > | 等字符）"
+  "batchRenameInvalid": "文件名非法（含 \\ / : * ? \" < > | 等字符）",
+  "timePatternHelp": "时间格式说明",
+  "timePatternHelpBody": "y / yy / yyyy —— 年（2026 / 26 / 2026）\nM / MM —— 月（1 / 01）\nMMM / MMMM —— 月份缩写 / 全名（Nov / November）\nd / dd —— 日（3 / 03）\nEEE / EEEE —— 星期缩写 / 全名（Mon / Monday）\nH / HH —— 24 小时制（9 / 09）\nh / hh —— 12 小时制（9 / 09）\nmm / ss —— 分 / 秒（05）\nSSS —— 毫秒（007）\na —— 上午 / 下午（AM / PM）\nQ —— 季度（4）\nz / Z —— 时区（CST / +0800）\n其余字符原样保留"
 }

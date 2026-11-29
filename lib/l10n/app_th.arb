@@ -3910,5 +3910,7 @@
   "batchRenameDone": "เปลี่ยนชื่อแล้ว {n} เอกสาร",
   "batchRenameNoChange": "รูปแบบไม่มีการเปลี่ยนแปลง",
   "batchRenameConflict": "ชื่อถูกใช้แล้ว",
-  "batchRenameInvalid": "ชื่อไฟล์ไม่ถูกต้อง"
+  "batchRenameInvalid": "ชื่อไฟล์ไม่ถูกต้อง",
+  "timePatternHelp": "รูปแบบเวลา",
+  "timePatternHelpBody": "y / yy / yyyy — ปี (2026 / 26 / 2026)\nM / MM — เดือน (1 / 01)\nMMM / MMMM — ชื่อเดือนแบบย่อ / เต็ม (Nov / November)\nd / dd — วันที่ (3 / 03)\nEEE / EEEE — วันในสัปดาห์แบบย่อ / เต็ม (Mon / Monday)\nH / HH — ชั่วโมง 24 ชม. (9 / 09)\nh / hh — ชั่วโมง 12 ชม. (9 / 09)\nmm / ss — นาที / วินาที (05)\nSSS — มิลลิวินาที (007)\na — AM / PM\nQ — ไตรมาส (4)\nz / Z — เขตเวลา (CST / +0800)\nอักขระอื่นคงเดิม"
 }

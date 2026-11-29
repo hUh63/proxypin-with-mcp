@@ -301,6 +301,12 @@ class _BatchRenameSheetState extends State<_BatchRenameSheet> {
                   decoration: InputDecoration(
                     labelText: localizations.batchRenameTimeFmt,
                     isDense: true,
+                    // 格式说明单独一页（y/MM/dd/HH… 这些不查一下真的记不住）。
+                    suffixIcon: IconButton(
+                      icon: const Icon(Icons.help_outline, size: 18),
+                      tooltip: localizations.timePatternHelp,
+                      onPressed: _showTimePatternHelp,
+                    ),
                     border: const OutlineInputBorder(),
                   ),
                 ),
@@ -361,6 +367,32 @@ class _BatchRenameSheetState extends State<_BatchRenameSheet> {
             ]),
           ),
         ]),
+      ),
+    );
+  }
+
+  void _showTimePatternHelp() {
+    final sample = RenameTemplate.formatTime(_sessionTime, _timeFmt.text);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(localizations.timePatternHelp),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SelectableText(
+              localizations.timePatternHelpBody,
+              style: const TextStyle(fontSize: 12.5, height: 1.7, fontFamily: 'monospace'),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '${_timeFmt.text}  →  $sample',
+              style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace', fontWeight: FontWeight.w600),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(localizations.confirm)),
+        ],
       ),
     );
   }

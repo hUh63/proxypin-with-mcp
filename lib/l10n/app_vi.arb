@@ -3910,5 +3910,7 @@
   "batchRenameDone": "Đã đổi tên {n} tài liệu",
   "batchRenameNoChange": "Mẫu không tạo ra thay đổi nào.",
   "batchRenameConflict": "Tên đã được dùng",
-  "batchRenameInvalid": "Tên tệp không hợp lệ"
+  "batchRenameInvalid": "Tên tệp không hợp lệ",
+  "timePatternHelp": "Mẫu thời gian",
+  "timePatternHelpBody": "y / yy / yyyy — năm (2026 / 26 / 2026)\nM / MM — tháng (1 / 01)\nMMM / MMMM — tháng viết tắt / đầy đủ (Nov / November)\nd / dd — ngày (3 / 03)\nEEE / EEEE — thứ viết tắt / đầy đủ (Mon / Monday)\nH / HH — giờ 24h (9 / 09)\nh / hh — giờ 12h (9 / 09)\nmm / ss — phút / giây (05)\nSSS — mili giây (007)\na — AM / PM\nQ — quý (4)\nz / Z — múi giờ (CST / +0800)\nCác ký tự khác giữ nguyên."
 }
