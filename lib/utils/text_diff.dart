@@ -687,49 +687,101 @@ class CharDiff {
 /// 直接用 String.codeUnits 比较避免 emoji / 中文之类多字节字符被中间切开（Dart String
 /// 索引本就是 utf16，所以 codeUnits 跟 substring 索引天然一致）。
 CharDiff diffChars(String left, String right) {
+  if (left == right) {
+    return const CharDiff(
+      leftRanges: <({int start, int end})>[],
+      rightRanges: <({int start, int end})>[],
+    );
+  }
   final a = left.codeUnits;
   final b = right.codeUnits;
   final m = a.length;
   final n = b.length;
 
-  final dp = List.generate(m + 1, (_) => List<int>.filled(n + 1, 0));
-  for (var i = 0; i < m; i++) {
-    for (var j = 0; j < n; j++) {
-      if (a[i] == b[j]) {
-        dp[i + 1][j + 1] = dp[i][j] + 1;
-      } else {
-        dp[i + 1][j + 1] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
-      }
-    }
+  // 1) 先剥掉公共前缀 / 后缀，只对中间真正不同的部分做 LCS。
+  //    改一个变量的行（`var count = 1;` → `var count = 2;`）能砍掉九成以上的 DP 单元格，
+  //    而「整行都没变」的极端情况（只差行尾空白）几乎瞬间返回。
+  final maxAffix = m < n ? m : n;
+  var pre = 0;
+  while (pre < maxAffix && a[pre] == b[pre]) {
+    pre++;
   }
+  var suf = 0;
+  while (suf < maxAffix - pre && a[m - 1 - suf] == b[n - 1 - suf]) {
+    suf++;
+  }
+  final am = m - pre - suf; // 左中段长度
+  final bn = n - pre - suf; // 右中段长度
 
-  // 回溯收集 delete/insert 单字符位置；相邻位置合并成区间。
   final leftPos = <int>[];
   final rightPos = <int>[];
-  var i = m, j = n;
-  while (i > 0 && j > 0) {
-    if (a[i - 1] == b[j - 1]) {
+
+  if (am == 0 || bn == 0) {
+    // 一侧中段是空的：整段都是纯删除或纯新增，不用跑 DP。
+    for (var i = 0; i < am; i++) {
+      leftPos.add(pre + i);
+    }
+    for (var j = 0; j < bn; j++) {
+      rightPos.add(pre + j);
+    }
+  } else if (am * bn > _diffCharsMaxCells) {
+    // 2) 中段还是太大（两行都接近 3000 字符）：退化成「整段替换」。
+    //    这种规模下继续做 LCS 要几百毫秒，字符级高亮反而不值得。
+    for (var i = 0; i < am; i++) {
+      leftPos.add(pre + i);
+    }
+    for (var j = 0; j < bn; j++) {
+      rightPos.add(pre + j);
+    }
+  } else {
+    // 3) 扁平 Int32List：原来 `List.generate(m+1, List.filled(n+1))` 是「列表的列表」，
+    //    3000 字符的行要 3001 个 List 对象 + 9M 个装箱 int（几十 MB），且缓存极不友好。
+    final stride = bn + 1;
+    final dp = Int32List((am + 1) * stride);
+    for (var i = 0; i < am; i++) {
+      final ai = a[pre + i];
+      final rowBase = (i + 1) * stride;
+      final prevBase = i * stride;
+      for (var j = 0; j < bn; j++) {
+        if (ai == b[pre + j]) {
+          dp[rowBase + j + 1] = dp[prevBase + j] + 1;
+        } else {
+          final up = dp[prevBase + j + 1];
+          final leftValue = dp[rowBase + j];
+          dp[rowBase + j + 1] = up >= leftValue ? up : leftValue;
+        }
+      }
+    }
+    var i = am, j = bn;
+    while (i > 0 && j > 0) {
+      if (a[pre + i - 1] == b[pre + j - 1]) {
+        i--;
+        j--;
+      } else if (dp[(i - 1) * stride + j] >= dp[i * stride + j - 1]) {
+        leftPos.add(pre + i - 1);
+        i--;
+      } else {
+        rightPos.add(pre + j - 1);
+        j--;
+      }
+    }
+    while (i > 0) {
+      leftPos.add(pre + i - 1);
       i--;
-      j--;
-    } else if (dp[i - 1][j] >= dp[i][j - 1]) {
-      leftPos.add(i - 1);
-      i--;
-    } else {
-      rightPos.add(j - 1);
+    }
+    while (j > 0) {
+      rightPos.add(pre + j - 1);
       j--;
     }
-  }
-  while (i > 0) {
-    leftPos.add(i - 1);
-    i--;
-  }
-  while (j > 0) {
-    rightPos.add(j - 1);
-    j--;
   }
 
   return CharDiff(leftRanges: _mergeAdjacent(leftPos), rightRanges: _mergeAdjacent(rightPos));
 }
+
+/// 字符级 LCS 的单元格上限（中段 m×n）。超过就退化成整段替换。
+///
+/// 4M 个 Int32 单元格 = 16MB 临时内存、手机上几十毫秒；再大就不值当了。
+const int _diffCharsMaxCells = 4000000;
 
 /// 把递减的位置列表合并成连续区间。`positions` 由回溯产生，是降序排列的索引。
 List<({int start, int end})> _mergeAdjacent(List<int> positions) {

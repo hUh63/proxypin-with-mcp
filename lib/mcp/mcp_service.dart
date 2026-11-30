@@ -130,6 +130,19 @@ class McpService {
       configuredAddress: cfg.mcpBindAddress,
       authEnabled: cfg.mcpAuthEnabled,
     );
+    // 和自研端点同一套安全兜底（cfg.mcpAuthFallback）：
+    // 「局域网 + 不鉴权」等于同网段任何设备都能读到全部流量，默认把监听收回 loopback。
+    // 上游这份实现没有这一步，直接照搬会在关掉 token 时把 0.0.0.0 暴露出去。
+    if (listen.address == InternetAddress.anyIPv4 &&
+        !listen.requiresBearerToken &&
+        cfg.mcpAuthFallback) {
+      logger.w('MCP legacy stack: LAN without auth, falling back to loopback');
+      listen = McpListenOptions.resolve(
+        isMobile: true,
+        configuredAddress: McpListenOptions.loopbackAddress,
+        authEnabled: true,
+      );
+    }
     String? token;
     if (listen.requiresBearerToken) {
       token = (cfg.mcpToken?.isNotEmpty ?? false) ? cfg.mcpToken : generateToken();

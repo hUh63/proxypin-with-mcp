@@ -25,7 +25,12 @@ class _McpLegacyStackTileState extends State<McpLegacyStackTile> {
 
   Future<void> _toggle(bool on) async {
     final conf = Configuration.loaded;
-    if (conf == null) return;
+    if (conf == null) {
+      // 配置还没加载完就点了：给个明确提示，别让人以为开关坏了。
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(localizations.mcpLegacyStackHint)));
+      return;
+    }
     setState(() => _busy = true);
     try {
       if (on) {
@@ -42,6 +47,13 @@ class _McpLegacyStackTileState extends State<McpLegacyStackTile> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// 这套端点的 token 是它自己生成的，和内置端点不是同一个 —— 用的时候得知道。
+  String _tokenSuffix() {
+    final token = McpService.instance.token;
+    if (token == null || token.isEmpty) return '';
+    return ' · token ${token.substring(0, 8)}…';
   }
 
   @override
@@ -68,7 +80,10 @@ class _McpLegacyStackTileState extends State<McpLegacyStackTile> {
         ],
       ]),
       subtitle: Text(
-        running ? localizations.mcpLegacyStackRunning('127.0.0.1:$port') : localizations.mcpLegacyStackHint,
+        running
+            ? '${localizations.mcpLegacyStackRunning('127.0.0.1:$port')}'
+                '${_tokenSuffix()}'
+            : localizations.mcpLegacyStackHint,
         style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
       ),
     );
