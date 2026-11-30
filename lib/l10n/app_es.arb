@@ -3917,5 +3917,8 @@
   "docSaveSelected": "Guardar seleccionados",
   "editorNoDirtyDoc": "Nada que guardar",
   "docSavedCount": "Guardados {n} documento(s)",
-  "docSavedCountSkipped": "Guardados {saved}, omitidos {skipped} sin ruta"
+  "docSavedCountSkipped": "Guardados {saved}, omitidos {skipped} sin ruta",
+  "mcpLegacyStack": "Pila de protocolo upstream (puerto 9127)",
+  "mcpLegacyStackHint": "Implementación upstream (MCP 2024-11-05 + streamable HTTP). Independiente del endpoint integrado; desactivado por defecto.",
+  "mcpLegacyStackRunning": "Escuchando en {endpoint}"
 }

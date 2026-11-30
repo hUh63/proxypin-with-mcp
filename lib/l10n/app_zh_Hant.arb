@@ -5623,5 +5623,8 @@
   "docSaveSelected": "儲存選取",
   "editorNoDirtyDoc": "沒有需要儲存的文件",
   "docSavedCount": "已儲存 {n} 個文件",
-  "docSavedCountSkipped": "已儲存 {saved} 個，略過 {skipped} 個（沒有檔案路徑）"
+  "docSavedCountSkipped": "已儲存 {saved} 個，略過 {skipped} 個（沒有檔案路徑）",
+  "mcpLegacyStack": "上游協定堆疊端點（連接埠 9127）",
+  "mcpLegacyStackHint": "上游原版實作（MCP 2024-11-05 + Streamable HTTP），與內建端點各自獨立；預設關閉以省記憶體",
+  "mcpLegacyStackRunning": "正在監聽 {endpoint}"
 }

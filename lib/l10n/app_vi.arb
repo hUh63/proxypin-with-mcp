@@ -3917,5 +3917,8 @@
   "docSaveSelected": "Lưu mục đã chọn",
   "editorNoDirtyDoc": "Không có gì cần lưu",
   "docSavedCount": "Đã lưu {n} tài liệu",
-  "docSavedCountSkipped": "Đã lưu {saved}, bỏ qua {skipped} không có đường dẫn"
+  "docSavedCountSkipped": "Đã lưu {saved}, bỏ qua {skipped} không có đường dẫn",
+  "mcpLegacyStack": "Ngăn xếp giao thức gốc (cổng 9127)",
+  "mcpLegacyStackHint": "Bản gốc upstream (MCP 2024-11-05 + streamable HTTP), tách biệt với endpoint tích hợp; mặc định tắt.",
+  "mcpLegacyStackRunning": "Đang chạy tại {endpoint}"
 }

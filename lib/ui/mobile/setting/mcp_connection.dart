@@ -12,6 +12,7 @@ import 'package:proxypin/mcp/mcp_names.dart';
 import 'package:proxypin/network/mcp/mcp_server.dart';
 import 'package:proxypin/native/mcp_screen.dart';
 import 'package:proxypin/utils/ip.dart';
+import 'package:proxypin/ui/component/mcp_legacy_stack_tile.dart';
 import 'package:proxypin/ui/mobile/setting/mcp_automation.dart';
 
 /// MCP 设置页面
@@ -697,6 +698,9 @@ class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindi
                           ],
                         ),
                       ),
+                      const Divider(height: 0),
+                      // 上游原版协议栈（另一个独立端点，默认端口 9127）
+                      const McpLegacyStackTile(),
                       const Divider(height: 0),
                       ExpansionTile(
                         leading: const Icon(Icons.terminal),

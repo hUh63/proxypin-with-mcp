@@ -23,6 +23,7 @@ import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/bin/server.dart';
 import 'package:proxypin/network/mcp/mcp_server.dart';
 import 'package:proxypin/ui/desktop/toolbar/mcp_panel.dart';
+import 'package:proxypin/ui/component/mcp_legacy_stack_tile.dart';
 import 'package:proxypin/ui/component/multi_window.dart';
 
 /// 桌面端 MCP 连接设置页面
@@ -318,6 +319,9 @@ class _DesktopMcpConnectionState extends State<DesktopMcpConnection> {
                         value: _mcpEnabled,
                         onChanged: _toggleMcpService,
                       ),
+                      const Divider(height: 0),
+                      // 上游原版协议栈（另一个独立端点，默认端口 9127）
+                      const McpLegacyStackTile(),
                       const Divider(height: 0),
                       SwitchListTile(
                         title: Text(loc.mcpConnAutoStart),

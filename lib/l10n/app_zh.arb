@@ -5636,5 +5636,8 @@
   "docSaveSelected": "保存选中",
   "editorNoDirtyDoc": "没有需要保存的文档",
   "docSavedCount": "已保存 {n} 个文档",
-  "docSavedCountSkipped": "已保存 {saved} 个，跳过 {skipped} 个（没有文件路径）"
+  "docSavedCountSkipped": "已保存 {saved} 个，跳过 {skipped} 个（没有文件路径）",
+  "mcpLegacyStack": "上游协议栈端点（端口 9127）",
+  "mcpLegacyStackHint": "上游原版实现（MCP 2024-11-05 + Streamable HTTP），与内置端点各自独立；默认关闭以省内存",
+  "mcpLegacyStackRunning": "正在监听 {endpoint}"
 }

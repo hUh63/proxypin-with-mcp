@@ -3917,5 +3917,8 @@
   "docSaveSelected": "บันทึกที่เลือก",
   "editorNoDirtyDoc": "ไม่มีอะไรต้องบันทึก",
   "docSavedCount": "บันทึกแล้ว {n} เอกสาร",
-  "docSavedCountSkipped": "บันทึก {saved} ข้าม {skipped} ที่ไม่มีพาธ"
+  "docSavedCountSkipped": "บันทึก {saved} ข้าม {skipped} ที่ไม่มีพาธ",
+  "mcpLegacyStack": "สแต็กโปรโตคอลต้นน้ำ (พอร์ต 9127)",
+  "mcpLegacyStackHint": "อิมพลีเมนต์ต้นน้ำ (MCP 2024-11-05 + streamable HTTP) แยกจากเอนด์พอยต์ในตัว ปิดไว้เป็นค่าเริ่มต้น",
+  "mcpLegacyStackRunning": "ทำงานที่ {endpoint}"
 }

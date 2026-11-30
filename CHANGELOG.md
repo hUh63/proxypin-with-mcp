@@ -1,5 +1,41 @@
 # Changelog
 
+## v1.69.10 (2026-12-01) — 上游 MCP 协议栈整套整合进来（可切换的第二端点）
+
+### 整合进来的上游文件（4 个）
+之前只整合过 `lib/mcp` 的旧版（capture / protocol / transport 的一部分），这次补齐上游最新的实现：
+
+- **`lib/mcp/mcp_service.dart`**：MCP 服务编排。`McpService` 单例，start/stop 串行化（自动启动与手动开关并发时不会重复 bind）、
+  固定端口优先 + 被占用回退随机端口、Bearer token 生成、把 `HistoryStorage` 桥接成 `HistoryProvider`
+- **`lib/mcp/protocol/mcp_server.dart`**：MCP 2024-11-05 协议处理器（JSON-RPC 2.0），
+  工具集 = 内置只读流量工具（`get_flow` / `get_flow_body` / `get_flow_messages` / 历史会话 / SSL 列表…）
+  + `extraTools` 注入的 `McpActions` 规则写操作
+- **`lib/mcp/transport/mcp_http_server.dart`**：Streamable HTTP 传输（`/mcp` 端点、Bearer 鉴权、
+  `/mcp/setup.sh` / `/mcp/setup.ps1` 一键安装脚本）
+- **`lib/mcp/mcp_client_config.dart`**：客户端一键配置命令（claude / codex / 一键 shell）
+
+### 适配（不是原样拷，得让它在我们的配置体系里跑）
+- `McpService.start(cfg)` 的参数从上游的 `AppConfiguration` 改成我们的 `Configuration`
+  —— MCP 端口 / token / 脱敏 / 绑定地址都在这里（上游把 MCP 配置放在 AppConfiguration 上，我们不是）
+- **`ToolException` 只留一份**（在 `mcp_tool.dart`）：上游 `mcp_server.dart` 自带了一份同名类，
+  两份并存会让 `McpActions` 抛出的异常在协议层 `catch` 不到（类型不是同一个）
+- `SetupScript` → `McpSetupScript`（我们整合旧版时改过类名）
+- 新增 `Configuration.mcpLegacyStackEnabled`（默认关，持久化）
+
+### 怎么用
+移动端 / 桌面端「MCP 连接」设置页各加了一个开关：
+**上游协议栈端点（端口 9127）**。它和内置端点（9010）是**两个独立服务**，可以同时开：
+自研那套工具更多（官方 + 自研共 100+），这套是上游原版协议实现，用于对照和迁就只认旧协议细节的客户端。
+默认关 —— 多开一个端点就多一份抓包索引（各 1000 条）。
+
+### 没有整合的 6 个上游文件（附理由）
+- `ui/mobile/setting/mcp.dart`（529 行）：上游整页设置，我们的 `mcp_connection.dart` 功能更多，纳入即死代码
+- `ui/content/hex_viewer.dart` / `formatted_code_viewer.dart` / `code_forge/read_only_viewer.dart`：
+  上游从 `body.dart` 拆出来的组件，类名 `HexViewer` 与我们 `body.dart` 里的同名类冲突，
+  且我们的解码/预览路径是它们的超集
+- `ui/component/context_menu_region.dart`：本仓没有调用点（早前评估过）
+- `ui/mobile/setting/video_player.dart`：依赖 `video_player` 插件，本仓没有这个依赖
+
 ## v1.69.09 (2026-11-30) — 多选后直接「保存选中的」
 
 文档列表的多选操作栏重排成「保存选中（图标）/ 关闭（图标）/ 批量重命名（主按钮）」：

@@ -6692,5 +6692,15 @@
         "type": "int"
       }
     }
+  },
+  "mcpLegacyStack": "Upstream protocol stack (port 9127)",
+  "mcpLegacyStackHint": "Upstream implementation (MCP 2024-11-05 + streamable HTTP). Independent of the built-in endpoint; off by default to save memory.",
+  "mcpLegacyStackRunning": "Running on {endpoint}",
+  "@mcpLegacyStackRunning": {
+    "placeholders": {
+      "endpoint": {
+        "type": "String"
+      }
+    }
   }
 }
