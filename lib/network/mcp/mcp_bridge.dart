@@ -486,7 +486,35 @@ class McpBridge implements EventListener {
     return json;
   }
 
+  /// 已编码 body 的 LRU：同一个 HttpMessage 被反复 `get_request_details` /
+  /// `get_flow` 时不重复解压 + 转码 + base64。
+  ///
+  /// 上限 32 条、单条 body ≤ 256KB —— 再大就每次现算（缓存比解码还占内存）。
+  static final Map<int, Map<String, dynamic>> _bodyCache = <int, Map<String, dynamic>>{};
+  static const int _bodyCacheMax = 32;
+
   static Future<Map<String, dynamic>> _decodedBody(HttpMessage message) async {
+    final body = message.body;
+    // key 里必须带上 body 自己的 identity：断点/重写/重放都可能把同一个
+    // HttpMessage 的 body 换成新对象（长度还可能一样），只按 message 缓存会读到旧内容。
+    final cacheKey = (body != null && body.isNotEmpty && body.length <= 256 * 1024)
+        ? Object.hash(identityHashCode(message), identityHashCode(body), body.length)
+        : null;
+    if (cacheKey != null) {
+      final hit = _bodyCache[cacheKey];
+      if (hit != null) return hit;
+    }
+    final result = await _decodedBodyUncached(message);
+    if (cacheKey != null) {
+      if (_bodyCache.length >= _bodyCacheMax) {
+        _bodyCache.remove(_bodyCache.keys.first);
+      }
+      _bodyCache[cacheKey] = result;
+    }
+    return result;
+  }
+
+  static Future<Map<String, dynamic>> _decodedBodyUncached(HttpMessage message) async {
     final size = message.originalBodyLength ?? message.body?.length ?? 0;
     final meta = <String, dynamic>{'bodySize': size};
     if (message.bodyTruncated && message.originalBodyLength != null) {

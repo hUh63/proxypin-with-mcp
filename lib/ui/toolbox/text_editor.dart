@@ -12709,8 +12709,18 @@ class _TextEditorPageState extends State<TextEditorPage> {
       padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
       child: Row(children: [
         Expanded(
-          child: Text(localizations.editorDocuments,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(localizations.editorDocuments,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            // 一眼看出「开了几份、几份还没存」——多开的时候这比一个个数快。
+            Text(
+              localizations.editorDocSummary(
+                _docs.docs.length,
+                _docs.docs.where((d) => d.dirty).length,
+              ),
+              style: TextStyle(fontSize: 10.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ),
+          ]),
         ),
         IconButton(
           icon: const Icon(Icons.add),

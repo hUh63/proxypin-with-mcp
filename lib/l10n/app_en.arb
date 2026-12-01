@@ -6703,5 +6703,16 @@
       }
     }
   },
-  "mcpUpstreamSettingsPage": "Upstream settings page"
+  "mcpUpstreamSettingsPage": "Upstream settings page",
+  "editorDocSummary": "{total} documents · {dirty} unsaved",
+  "@editorDocSummary": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      },
+      "dirty": {
+        "type": "int"
+      }
+    }
+  }
 }

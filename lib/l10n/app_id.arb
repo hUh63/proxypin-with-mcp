@@ -3921,5 +3921,6 @@
   "mcpLegacyStack": "Stack protokol upstream (port 9127)",
   "mcpLegacyStackHint": "Implementasi upstream (MCP 2024-11-05 + streamable HTTP). Terpisah dari endpoint bawaan; nonaktif secara default.",
   "mcpLegacyStackRunning": "Berjalan di {endpoint}",
-  "mcpUpstreamSettingsPage": "Halaman pengaturan upstream"
+  "mcpUpstreamSettingsPage": "Halaman pengaturan upstream",
+  "editorDocSummary": "{total} dokumen · {dirty} belum disimpan"
 }

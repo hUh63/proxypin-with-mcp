@@ -3921,5 +3921,6 @@
   "mcpLegacyStack": "Ngăn xếp giao thức gốc (cổng 9127)",
   "mcpLegacyStackHint": "Bản gốc upstream (MCP 2024-11-05 + streamable HTTP), tách biệt với endpoint tích hợp; mặc định tắt.",
   "mcpLegacyStackRunning": "Đang chạy tại {endpoint}",
-  "mcpUpstreamSettingsPage": "Trang cài đặt gốc"
+  "mcpUpstreamSettingsPage": "Trang cài đặt gốc",
+  "editorDocSummary": "{total} tài liệu · {dirty} chưa lưu"
 }
