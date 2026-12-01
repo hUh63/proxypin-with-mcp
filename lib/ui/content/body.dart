@@ -18,6 +18,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:proxypin/ui/component/html_preview.dart';
+import 'package:proxypin/ui/content/hex_viewer.dart';
 import 'package:proxypin/ui/component/svg_icon.dart';
 import 'package:proxypin/ui/component/multi_window_compat.dart';
 import 'package:file_picker/file_picker.dart';
@@ -944,7 +945,14 @@ class _BodyState extends State<_Body> {
     }
 
     if (type == ViewType.image) {
-      return Center(child: Image.memory(Uint8List.fromList(message.body ?? []), fit: BoxFit.scaleDown));
+      // 同一份 body 每次 build 都 `Uint8List.fromList` 一遍 = 每帧拷一份整图（动辄几 MB）。
+      // 复用同一个实例还有个额外好处：MemoryImage 的相等性比的是 bytes 的 **同一性**，
+      // 实例稳定才能命中 Flutter 的 imageCache，不用每次重建都重新解码。
+      final raw = message.body!;
+      final data = raw is Uint8List ? raw : Uint8List.fromList(raw);
+      return Center(
+        child: Image.memory(data, fit: BoxFit.scaleDown, gaplessPlayback: true),
+      );
     }
     if (type == ViewType.video) {
       return const Center(child: Text("video not support preview"));
@@ -1201,70 +1209,8 @@ enum ViewType {
   }
 }
 
-class HexViewer extends StatelessWidget {
-  final Uint8List data;
-  final int bytesPerRow;
-  final SearchTextController searchController;
-
-  const HexViewer({super.key, required this.data, this.bytesPerRow = 16, required this.searchController});
-
-  /// 超过这个字节数就用虚拟化渲染（hex 文本是原始数据的 4~5 倍，全量构建
-  /// TextSpan 会直接把界面卡住 —— 上游 #986 的 80KB body 就是这里最慢）。
-  static const int _virtualizeAbove = 8 * 1024;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = _formatHex(data, bytesPerRow);
-    if (data.length > _virtualizeAbove) {
-      return VirtualizedHighlightText(
-        text: text,
-        style: const TextStyle(fontFamily: 'Courier', fontSize: 14),
-        searchController: searchController,
-      );
-    }
-    return HighlightTextWidget(
-        style: const TextStyle(fontFamily: 'Courier', fontSize: 14),
-        text: text,
-        searchController: searchController,
-        contextMenuBuilder: bodyContextMenu);
-  }
-
-  String _formatHex(Uint8List data, int bytesPerRow) {
-    final StringBuffer buffer = StringBuffer();
-    for (int i = 0; i < data.length; i += bytesPerRow) {
-      // Address
-      // buffer.write(i.toRadixString(16).padLeft(8, '0'));
-      // buffer.write('  ');
-
-      // Hex values
-      for (int j = 0; j < bytesPerRow; j++) {
-        if (i + j < data.length) {
-          buffer.write(data[i + j].toRadixString(16).padLeft(2, '0'));
-        } else {
-          buffer.write('  ');
-        }
-        buffer.write(' ');
-      }
-
-      buffer.write('    ');
-
-      // ASCII representation
-      for (int j = 0; j < bytesPerRow; j++) {
-        if (i + j < data.length) {
-          final byte = data[i + j];
-          if (byte >= 32 && byte <= 126) {
-            buffer.write(String.fromCharCode(byte));
-          } else {
-            buffer.write('.');
-          }
-        }
-      }
-
-      buffer.writeln();
-    }
-    return buffer.toString();
-  }
-}
+// HexViewer 改用上游实现（lib/ui/content/hex_viewer.dart）：基于 code_forge 只读视图，
+// 虚拟化渲染 + 「复制格式化后的 hex」。原来这里那份只做纯文本虚拟化。
 
 /// gRPC 消息视图：把长度前缀帧与 protobuf 字段摊开。
 ///

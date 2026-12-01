@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.69.14 (2026-12-01) — 3 个上游视图组件终于纳进来了（不动内核）
+
+上一轮卡住的原因是这三个文件用了上游内核 11.x 才有的一堆参数。这次换个改法：
+**在调用侧改**，不动我们的内核。
+
+- `lib/ui/component/code_forge/read_only_viewer.dart`（737 行，上游只读代码视图 + `LineIndexer` + `formatHex`）
+  - 去掉 `enableMinimap` / `minimapStyle`（我们 10.14.3 内核没有 minimap 参数；编辑器页的 minimap 本来就是宿主侧自己画的），
+    只读视图不带缩略图
+  - 其余参数（`scrollbarDecoration` 的 thickness / minThumbLength / thumbColor、`gutterBuilder`、
+    `gutterStyle`、`innerPadding`、`matchHighlightStyle`）我们内核都有，原样保留
+- `lib/ui/content/hex_viewer.dart`（203 行）：hex 视图，带「复制格式化后的 hex」和 isolate 格式化
+- `lib/ui/content/formatted_code_viewer.dart`（302 行）：格式化代码视图（css/js/json 走 re_highlight + 虚拟化）
+
+**接入**：`body.dart` 里 response body 的 hex 视图换成上游这版
+（原来那份是纯文本虚拟化，能力是它的子集）。
+注意：`formatted_code_viewer` 已纳入但**暂未接管结构化文本视图** —— 我们那条路径有「有界解码 + 截断徽标 + isolate 美化 + 指纹缓存」，
+换过去要重做这部分，下一轮单独做。
+
 ## v1.69.13 (2026-12-01) — 修上游设置页的集成错误
 
 `MobileMcpSetting`（上游整页）拷进来后有两处对不上我们的工程结构：
