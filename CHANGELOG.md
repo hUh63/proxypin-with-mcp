@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.69.17 (2026-12-02) — 修 gzip 那处的编译错误
+
+`io.HttpResponse` 上没有 `request` getter（那是 `HttpRequest` 的），
+`_writeJsonBody` 改成由调用方把 `request` 传进来（三个 handler 都拿得到）。
+APK/DEB 构建就是卡在这一行。
+
 ## v1.69.16 (2026-12-02) — MCP 响应体 gzip + 工具表缓存（「飞秒级」第二批）
 
 ### MCP 响应路径

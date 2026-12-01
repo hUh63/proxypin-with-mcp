@@ -515,12 +515,12 @@ class McpServer {
         if (results.isEmpty) {
           response.statusCode = 202;
         } else {
-          await _writeJsonBody(response, results);
+          await _writeJsonBody(response, results, request: request);
         }
       } else if (decoded is Map) {
         final result = await _processJsonRpc(Map<String, dynamic>.from(decoded));
         if (result != null) {
-          await _writeJsonBody(response, result);
+          await _writeJsonBody(response, result, request: request);
         } else {
           // 通知类消息不需要返回内容，返回 202 Accepted
           response.statusCode = 202;
@@ -618,13 +618,13 @@ class McpServer {
           // 纯通知批：按规范不返回响应体
           response.statusCode = 202;
         } else {
-          await _writeJsonBody(response, results);
+          await _writeJsonBody(response, results, request: request);
         }
       } else if (decoded is Map) {
         final result = await _processJsonRpc(Map<String, dynamic>.from(decoded));
 
         if (result != null) {
-          await _writeJsonBody(response, result);
+          await _writeJsonBody(response, result, request: request);
         } else {
           response.statusCode = 202;
         }
@@ -720,9 +720,9 @@ class McpServer {
       if (responses.isEmpty) {
         response.statusCode = io.HttpStatus.accepted;
       } else if (decoded is List) {
-        await _writeJsonBody(response, responses);
+        await _writeJsonBody(response, responses, request: request);
       } else {
-        await _writeJsonBody(response, responses.first);
+        await _writeJsonBody(response, responses.first, request: request);
       }
       await response.close();
     } catch (e) {
@@ -1768,9 +1768,11 @@ class McpServer {
   ///
   /// `tools/list` 的完整 schema 有 60~100KB，压完只剩一成多；局域网反复拉工具表、
   /// 或者取大 body 时，这是最直接的一笔传输量/耗时节省。客户端不支持就原样发。
-  static Future<void> _writeJsonBody(io.HttpResponse response, Object data) async {
+  static Future<void> _writeJsonBody(io.HttpResponse response, Object data,
+      {io.HttpRequest? request}) async {
     final bytes = utf8.encode(jsonEncode(data));
-    final accept = (response.request?.headers.value('accept-encoding') ?? '').toLowerCase();
+    // HttpResponse 上没有 request getter（那是 HttpRequest 的），只能由调用方传进来。
+    final accept = (request?.headers.value('accept-encoding') ?? '').toLowerCase();
     response.headers.contentType = io.ContentType.json;
     if (bytes.length > 1024 && accept.contains('gzip')) {
       final gz = io.gzip.encode(bytes);
