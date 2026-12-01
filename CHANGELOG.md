@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.69.16 (2026-12-02) — MCP 响应体 gzip + 工具表缓存（「飞秒级」第二批）
+
+### MCP 响应路径
+- **JSON 响应体走 gzip**：超过 1KB 且客户端声明 `Accept-Encoding: gzip` 时压缩。
+  `tools/list` 的完整 schema 是 **60~100KB**，压完只剩一成多 —— 客户端每次连上都要拉一次工具表，
+  局域网里这是最直接的一笔传输量/耗时节省。6 个 JSON 响应点统一走 `_writeJsonBody`
+  （正确设置 `Content-Length` 与 `Content-Encoding`，客户端不支持就原样发）
+- **`tools/list` 结果缓存**：工具定义是静态的，唯一会变的是「用户在设置页关了哪些」——
+  以前每次请求都把 100+ 条过滤一遍，现在按启用配置的指纹缓存，关了/开了立刻失效
+
+### MCP 现有性能设施（这轮顺手核了一遍，都已就位）
+- `McpMetrics`：每工具调用次数 / 平均耗时 / 失败率 / 并发峰值，`/health` 里直接能看到
+- 并发闸 + 单工具超时（`McpToolRuntime.run`）
+- `_schemaIndex`（100+ 工具的 schema 索引）一次构建即缓存
+- `_decodedBody` 的 LRU（v1.69.15）、`FlowStore` 的历史窗口 LRU
+
 ## v1.69.15 (2026-12-01) — MCP body 编码加 LRU · 文档列表统计 · 自查缓存脏读
 
 ### MCP 性能

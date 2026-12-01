@@ -515,12 +515,12 @@ class McpServer {
         if (results.isEmpty) {
           response.statusCode = 202;
         } else {
-          response.write(jsonEncode(results));
+          await _writeJsonBody(response, results);
         }
       } else if (decoded is Map) {
         final result = await _processJsonRpc(Map<String, dynamic>.from(decoded));
         if (result != null) {
-          response.write(jsonEncode(result));
+          await _writeJsonBody(response, result);
         } else {
           // 通知类消息不需要返回内容，返回 202 Accepted
           response.statusCode = 202;
@@ -618,13 +618,13 @@ class McpServer {
           // 纯通知批：按规范不返回响应体
           response.statusCode = 202;
         } else {
-          response.write(jsonEncode(results));
+          await _writeJsonBody(response, results);
         }
       } else if (decoded is Map) {
         final result = await _processJsonRpc(Map<String, dynamic>.from(decoded));
 
         if (result != null) {
-          response.write(jsonEncode(result));
+          await _writeJsonBody(response, result);
         } else {
           response.statusCode = 202;
         }
@@ -720,9 +720,9 @@ class McpServer {
       if (responses.isEmpty) {
         response.statusCode = io.HttpStatus.accepted;
       } else if (decoded is List) {
-        response.write(jsonEncode(responses));
+        await _writeJsonBody(response, responses);
       } else {
-        response.write(jsonEncode(responses.first));
+        await _writeJsonBody(response, responses.first);
       }
       await response.close();
     } catch (e) {
@@ -984,11 +984,7 @@ class McpServer {
           return null;
 
         case 'tools/list':
-          return response({
-            'tools': _getToolsList()
-                .where((t) => _isToolEnabled(t['name'] as String))
-                .toList(),
-          });
+          return response({'tools': _enabledTools()});
 
         case 'tools/call':
           final params = request['params'] as Map<String, dynamic>?;
@@ -1768,11 +1764,49 @@ class McpServer {
     throw Exception('Unknown tool: $name');
   }
 
+  /// 写 JSON 响应体：超过 1KB 且客户端支持时走 gzip。
+  ///
+  /// `tools/list` 的完整 schema 有 60~100KB，压完只剩一成多；局域网反复拉工具表、
+  /// 或者取大 body 时，这是最直接的一笔传输量/耗时节省。客户端不支持就原样发。
+  static Future<void> _writeJsonBody(io.HttpResponse response, Object data) async {
+    final bytes = utf8.encode(jsonEncode(data));
+    final accept = (response.request?.headers.value('accept-encoding') ?? '').toLowerCase();
+    response.headers.contentType = io.ContentType.json;
+    if (bytes.length > 1024 && accept.contains('gzip')) {
+      final gz = io.gzip.encode(bytes);
+      response.headers.set('content-encoding', 'gzip');
+      response.contentLength = gz.length;
+      response.add(gz);
+    } else {
+      response.contentLength = bytes.length;
+      response.add(bytes);
+    }
+  }
+
   /// 工具表构建结果（纯静态定义，构建一次即可，避免每次 tools/list 都重建 90+ 条长描述）
   List<Map<String, dynamic>>? _toolsListCache;
 
   List<Map<String, dynamic>> _getToolsList() =>
       _toolsListCache ??= _buildToolsList();
+
+  /// 启用状态过滤后的工具表（按「启用配置」指纹缓存）。
+  ///
+  /// 工具定义是静态的，唯一会变的是「哪些被用户在设置页关掉」。以前每次 tools/list
+  /// 都把 100+ 条过滤一遍，客户端刷新工具表频繁时纯属白做。
+  List<Map<String, dynamic>>? _enabledToolsCache;
+  int? _enabledToolsKey;
+
+  List<Map<String, dynamic>> _enabledTools() {
+    final key = (Configuration.loaded?.mcpToolsEnabled ?? const <String, bool>{}).hashCode;
+    final cached = _enabledToolsCache;
+    if (cached != null && _enabledToolsKey == key) return cached;
+    final list = _getToolsList()
+        .where((t) => _isToolEnabled(t['name'] as String))
+        .toList(growable: false);
+    _enabledToolsCache = list;
+    _enabledToolsKey = key;
+    return list;
+  }
 
   List<Map<String, dynamic>> _buildToolsList() {
     final raw = <Map<String, dynamic>>[
