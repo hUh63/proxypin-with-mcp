@@ -5628,5 +5628,6 @@
   "mcpLegacyStackHint": "上游原版實作（MCP 2024-11-05 + Streamable HTTP），與內建端點各自獨立；預設關閉以省記憶體",
   "mcpLegacyStackRunning": "正在監聽 {endpoint}",
   "mcpUpstreamSettingsPage": "上游版設定頁（對照）",
-  "editorDocSummary": "{total} 個文件 · {dirty} 個未儲存"
+  "editorDocSummary": "{total} 個文件 · {dirty} 個未儲存",
+  "docSelectDirty": "全選未儲存"
 }

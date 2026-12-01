@@ -12576,6 +12576,21 @@ class _TextEditorPageState extends State<TextEditorPage> {
     });
   }
 
+  /// 只把「有未保存改动」的文档选中：改了一堆、想一次性存掉时最省事。
+  void _selectDirtyDocs() {
+    final dirty = _docs.docs.where((d) => d.dirty).map((d) => d.id).toList(growable: false);
+    if (dirty.isEmpty) {
+      _toast(localizations.editorNoDirtyDoc);
+      return;
+    }
+    setState(() {
+      _docSelectMode = true;
+      _docSelected
+        ..clear()
+        ..addAll(dirty);
+    });
+  }
+
   void _selectAllDocs() {
     final all = _docs.docs;
     setState(() {
@@ -12742,12 +12757,15 @@ class _TextEditorPageState extends State<TextEditorPage> {
                   _docSelectMode = true;
                   _docSelected.clear();
                 });
+              case 'selectDirty':
+                _selectDirtyDocs();
             }
           },
           itemBuilder: (_) => [
             PopupMenuItem(value: 'saveAll', child: Text(localizations.editorSaveAll)),
             PopupMenuItem(value: 'closeOthers', child: Text(localizations.editorCloseOthers)),
             PopupMenuItem(value: 'select', child: Text(localizations.docSelectAll)),
+            PopupMenuItem(value: 'selectDirty', child: Text(localizations.docSelectDirty)),
           ],
         ),
       ]),

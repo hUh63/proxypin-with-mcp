@@ -6714,5 +6714,6 @@
         "type": "int"
       }
     }
-  }
+  },
+  "docSelectDirty": "Select unsaved"
 }

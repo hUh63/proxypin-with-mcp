@@ -3922,5 +3922,6 @@
   "mcpLegacyStackHint": "อิมพลีเมนต์ต้นน้ำ (MCP 2024-11-05 + streamable HTTP) แยกจากเอนด์พอยต์ในตัว ปิดไว้เป็นค่าเริ่มต้น",
   "mcpLegacyStackRunning": "ทำงานที่ {endpoint}",
   "mcpUpstreamSettingsPage": "หน้าตั้งค่าต้นน้ำ",
-  "editorDocSummary": "{total} เอกสาร · {dirty} ยังไม่บันทึก"
+  "editorDocSummary": "{total} เอกสาร · {dirty} ยังไม่บันทึก",
+  "docSelectDirty": "เลือกที่ยังไม่บันทึก"
 }

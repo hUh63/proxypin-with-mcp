@@ -3922,5 +3922,6 @@
   "mcpLegacyStackHint": "Implementación upstream (MCP 2024-11-05 + streamable HTTP). Independiente del endpoint integrado; desactivado por defecto.",
   "mcpLegacyStackRunning": "Escuchando en {endpoint}",
   "mcpUpstreamSettingsPage": "Página de ajustes upstream",
-  "editorDocSummary": "{total} documentos · {dirty} sin guardar"
+  "editorDocSummary": "{total} documentos · {dirty} sin guardar",
+  "docSelectDirty": "Seleccionar sin guardar"
 }

@@ -5641,5 +5641,6 @@
   "mcpLegacyStackHint": "上游原版实现（MCP 2024-11-05 + Streamable HTTP），与内置端点各自独立；默认关闭以省内存",
   "mcpLegacyStackRunning": "正在监听 {endpoint}",
   "mcpUpstreamSettingsPage": "上游版设置页（对照）",
-  "editorDocSummary": "{total} 个文档 · {dirty} 个未保存"
+  "editorDocSummary": "{total} 个文档 · {dirty} 个未保存",
+  "docSelectDirty": "全选未保存"
 }
