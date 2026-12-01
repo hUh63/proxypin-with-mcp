@@ -6702,5 +6702,6 @@
         "type": "String"
       }
     }
-  }
+  },
+  "mcpUpstreamSettingsPage": "Upstream settings page"
 }

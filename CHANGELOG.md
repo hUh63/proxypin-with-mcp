@@ -1,5 +1,37 @@
 # Changelog
 
+## v1.69.12 (2026-12-01) — 上游 UI 组件继续整合 · 内核 11.7.1 移植开工
+
+### MCP 相关 6 个文件：3 个纳入、3 个卡在内核 API
+
+**纳入（可用）**：
+- `lib/ui/mobile/setting/mcp_upstream.dart`：上游整页 MCP 设置（`MobileMcpSetting`）。
+  移动端 MCP 设置页标题栏加了一个「上游版设置页（对照）」入口 ——
+  排查「客户端连上但工具不认」这类问题时，能直接对着上游那套看协议细节
+- `lib/ui/component/context_menu_region.dart`：上游的右键/长按菜单区域组件（供后续替换请求列表右键菜单）
+- `lib/ui/mobile/setting/video_player.dart`：上游文件整份是注释掉的 demo（167 行全注释），纳入后不影响编译
+
+**暂不能纳入（编译不过，不是偷懒）**：
+- `ui/content/hex_viewer.dart` / `formatted_code_viewer.dart` / `ui/component/code_forge/read_only_viewer.dart`
+  —— 这三个是配套的（hex 和格式化代码视图都建在 `read_only_viewer` 上），而它们调用 `CodeForge(...)` 时用了
+  **上游内核 11.x 才有的参数**：`enableMinimap` / `minimapStyle` / `forceNoWrap` / `scrollbar` 样式
+  （`alpha` / `thickness` / `thumbColor` / `minOverlay`…）/ `matchHighlightStyle`。我们 fork 是 10.14.3 + 自研 patch，
+  这些参数一个都没有 → 直接拷进来是编译错误。
+  **等内核 11.7.1 移植完成（下面这条）这 3 个文件一起进来**。
+  body 里那份 `HexViewer` 已按上一版恢复（它做的是纯文本虚拟化，能力是上游那版的子集，但能跑）。
+
+### 内核 11.7.1 移植（B 方案）开工进度
+- 11.7.1 已落盘到工作区，锚点逐个核对：`searchHighlightsChanged` / `_drawSearchHighlights` /
+  `_handleInsertion` / `_handleDeletion` / `_debounceTimer` 结构都在
+- **`controller.dart` 的 patch 已全部移植完成**：多选区（`_multiSelections` + `addMultiSelection` /
+  `clearMultiSelections` / `_editTargets` / `_insertReplacingMultiSelections` / `deleteMultiSelections`）、
+  `extraHighlights` 通道、`requestSuggestions()` + 抽出的 `_runLocalSuggestions({force})`、
+  `extraSuggestions` / `contextSuggestionProvider` / `_contextualRank` / `_camelMatch` /
+  `LocalSuggestionContext` / `onSuggestionAccepted`、插入/删除的多选区前置分支
+- 还剩 `code_area.dart` 的 8 处（`InvisibleCharsStyle` 整个类、extraHighlights 绘制、多选区绘制、
+  行号栏长按、autoIndent / enterSuggestion / suggestionMaxHeight、以及把这些参数透传的 4 个类）+ `styling.dart` 1 处
+- 11.7.1 还改用了 `package:universal_io/io.dart` 替代 `dart:io`，切 ref 时要同步加依赖
+
 ## v1.69.11 (2026-12-01) — 字符级 diff 算法重写 · 上游 MCP 栈补安全兜底
 
 ### 算法 / 性能（`diffChars`）

@@ -3920,5 +3920,6 @@
   "docSavedCountSkipped": "Guardados {saved}, omitidos {skipped} sin ruta",
   "mcpLegacyStack": "Pila de protocolo upstream (puerto 9127)",
   "mcpLegacyStackHint": "Implementación upstream (MCP 2024-11-05 + streamable HTTP). Independiente del endpoint integrado; desactivado por defecto.",
-  "mcpLegacyStackRunning": "Escuchando en {endpoint}"
+  "mcpLegacyStackRunning": "Escuchando en {endpoint}",
+  "mcpUpstreamSettingsPage": "Página de ajustes upstream"
 }
