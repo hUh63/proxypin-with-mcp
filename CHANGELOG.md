@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.69.13 (2026-12-01) — 修上游设置页的集成错误
+
+`MobileMcpSetting`（上游整页）拷进来后有两处对不上我们的工程结构：
+- 它 import 的客户端配置工具在 `ui/mobile/setting/mcp_client_config.dart`，我们放在 `lib/mcp/` → 改 import
+- 它用 `AppConfiguration.current!.mcpPort / mcpToken / mcpBindAddress / mcpAuthEnabled / mcpRedactEnabled`
+  —— 这些字段在我们这套里都在 `network/bin/configuration.dart` 的 `Configuration` 上
+  （上游把它们放在 AppConfiguration），改成 `Configuration.loaded`
+
 ## v1.69.12 (2026-12-01) — 上游 UI 组件继续整合 · 内核 11.7.1 移植开工
 
 ### MCP 相关 6 个文件：3 个纳入、3 个卡在内核 API

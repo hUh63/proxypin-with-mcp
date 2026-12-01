@@ -19,12 +19,13 @@ import 'package:flutter/services.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/mcp/mcp_listen_options.dart';
 import 'package:proxypin/mcp/mcp_service.dart';
+import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/bin/server.dart';
 import 'package:proxypin/ui/configuration.dart';
 import 'package:proxypin/ui/component/mcp_docs.dart';
 import 'package:proxypin/ui/component/port_edit_dialog.dart';
 import 'package:proxypin/ui/mobile/mobile.dart';
-import 'package:proxypin/ui/mobile/setting/mcp_client_config.dart';
+import 'package:proxypin/mcp/mcp_client_config.dart';
 import 'package:proxypin/utils/ip.dart';
 
 /// 移动端 MCP 设置：本机或局域网内的 AI 客户端可选择是否通过 Bearer token 连接。
@@ -40,7 +41,8 @@ class MobileMcpSetting extends StatefulWidget {
 }
 
 class _MobileMcpSettingState extends State<MobileMcpSetting> {
-  final AppConfiguration cfg = AppConfiguration.current!;
+  // MCP 的端口/token/绑定地址/脱敏/鉴权都在 Configuration 上（上游放在 AppConfiguration）。
+  final Configuration cfg = Configuration.loaded!;
 
   bool _busy = false;
   String? _error;
