@@ -65,23 +65,49 @@ class McpCallRecord {
 }
 
 class _ToolStat {
+  /// 每工具保留的耗时样本数（环形）。128 个 int 只占 1KB，
+  /// 但足以让 p95 不被个别极值带偏。
+  static const int kSampleSize = 128;
+
   int calls = 0;
   int failed = 0;
   int totalMs = 0;
   int maxMs = 0;
+
+  final List<int> _samples = List<int>.filled(kSampleSize, 0);
+  int _sampleCount = 0;
+  int _sampleCursor = 0;
 
   void record(int ms, bool ok) {
     calls++;
     if (!ok) failed++;
     totalMs += ms;
     if (ms > maxMs) maxMs = ms;
+    _samples[_sampleCursor] = ms;
+    _sampleCursor = (_sampleCursor + 1) % kSampleSize;
+    if (_sampleCount < kSampleSize) _sampleCount++;
+  }
+
+  /// 最近样本的 [p] 分位耗时（毫秒）。没有样本时返回 0。
+  int percentile(double p) {
+    if (_sampleCount == 0) return 0;
+    // 只对有效区间排序，避免把环形缓冲里的 0 也算进去。
+    final list = <int>[
+      for (var i = 0; i < _sampleCount; i++) _samples[i],
+    ]..sort();
+    var idx = ((list.length - 1) * p / 100).round();
+    if (idx < 0) idx = 0;
+    if (idx >= list.length) idx = list.length - 1;
+    return list[idx];
   }
 
   Map<String, dynamic> toJson() => {
         'calls': calls,
         'failed': failed,
         'avg_ms': calls == 0 ? 0 : (totalMs / calls).round(),
+        'p95_ms': percentile(95),
         'max_ms': maxMs,
+        'samples': _sampleCount,
       };
 }
 
@@ -104,6 +130,23 @@ class McpMetrics {
   int _peakInflight = 0;
   final Map<String, _ToolStat> _byTool = {};
 
+  /// 全局最近耗时样本（跨工具），用于整机 p95。
+  static const int _kSampleSize = 256;
+  final List<int> _samples = List<int>.filled(_kSampleSize, 0);
+  int _sampleCount = 0;
+  int _sampleCursor = 0;
+
+  int _percentile(double p) {
+    if (_sampleCount == 0) return 0;
+    final list = <int>[
+      for (var i = 0; i < _sampleCount; i++) _samples[i],
+    ]..sort();
+    var idx = ((list.length - 1) * p / 100).round();
+    if (idx < 0) idx = 0;
+    if (idx >= list.length) idx = list.length - 1;
+    return list[idx];
+  }
+
   void markStarted() {
     _startedAt = DateTime.now();
   }
@@ -118,6 +161,9 @@ class McpMetrics {
     _totalCalls++;
     if (!ok) _failedCalls++;
     (_byTool[tool] ??= _ToolStat()).record(durationMs, ok);
+    _samples[_sampleCursor] = durationMs;
+    _sampleCursor = (_sampleCursor + 1) % _kSampleSize;
+    if (_sampleCount < _kSampleSize) _sampleCount++;
   }
 
   void recordRejected() => _rejectedCalls++;
@@ -138,6 +184,8 @@ class McpMetrics {
     _inflight = 0;
     _peakInflight = 0;
     _byTool.clear();
+    _sampleCount = 0;
+    _sampleCursor = 0;
   }
 
   Map<String, dynamic> toJson() {
@@ -162,6 +210,9 @@ class McpMetrics {
           : double.parse((_failedCalls / _totalCalls).toStringAsFixed(4)),
       'inflight': _inflight,
       'peak_inflight': _peakInflight,
+      'p50_ms': _percentile(50),
+      'p95_ms': _percentile(95),
+      'p99_ms': _percentile(99),
       'tools_reported': tools.length,
       'by_tool': tools,
     };

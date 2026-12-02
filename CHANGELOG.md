@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.69.20 (2026-12-02) — 内核 11.7.1 收尾（编译错误清零）
+
+第一轮 rebase 编译报出来的几处都补上了：
+
+- `SearchHighlight.color`（我们自己加的按高亮单独上色）重新加回；
+- `CodeForgeController.suggestionDetails`（候选词的中文说明）与 `autoIndent`
+  开关补回，回车缩进仍可关；
+- 补上 `_isCamelBoundary`（CamelCase 补全匹配漏了它，`WLi → WriteLine` 靠这个）；
+- 上游 11.7.1 已把 Rust 引擎整段去掉（纯 Dart rope），主仓启动时的
+  `RustLib.init()` 一并删掉——顺带少了 iOS 上的初始化失败告警。
+
 ## v1.69.19 (2026-12-02) — 编辑器内核 rebase 到上游 11.7.1（B 方案落地）
 
 内核 fork 从 10.14.3 整体升级到上游 11.7.1，把我们的 11 类 patch 全部重打上去：

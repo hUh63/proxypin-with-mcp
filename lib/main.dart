@@ -18,7 +18,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:code_forge/code_forge.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:proxypin/ui/dynamic_color_bridge.dart';
 import 'package:flutter/material.dart';
@@ -74,15 +73,6 @@ void main(List<String> args) async {
     'text_editor_ai_history_v1',
     'text_editor_macros_v1',
   }));
-  try {
-    await RustLib.init();
-  } catch (e) {
-    // code_forge Rust FFI initialization may fail on iOS 14.x due to
-    // deployment-target / cargokit-build incompatibilities. Degrade
-    // gracefully instead of crashing the whole app at startup.
-    logger.w('RustLib.init failed: $e');
-  }
-
   // 上游 #839 FR2：清理上次异常退出遗留的 root 抓包重定向规则。
   // 残留规则的表现是“连着 WiFi 但所有 App 上不了网”，必须在启动时兜住；
   // 没开过 root 模式的用户不会被唤起 su 授权框（内部有标记判断）。
