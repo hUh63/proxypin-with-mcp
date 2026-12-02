@@ -4498,7 +4498,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
               matchHighlightStyle: matchStyle,
               findController: isLeft ? _findLeft : _findRight,
               selectionStyle: CodeSelectionStyle(cursorColor: Theme.of(context).colorScheme.primary),
-            ),
+            
+              enableMinimap: false,),
           ),
         ),
       ),
@@ -6626,6 +6627,17 @@ class _TextDiffPageState extends State<TextDiffPage> {
     final line = left ? r.leftLine : r.rightLine;
     final raw = (left ? r.leftText : r.rightText) ?? '';
     final text = _renderText(raw);
+    // 缺失侧（这一侧本来就没有这一行）绝不能涂「新增绿 / 删除红」：
+    // 否则「新增」会在**原文件**栏里凭空多出一条绿行、「删除」会在**新文件**栏里
+    // 多出一条红行 —— 看上去就是「增删标反了」。缺失侧只给一层极淡的中性底，
+    // 表示「这里空着」，颜色含义只挂在真正有内容的那一侧。
+    final bool present = line != null;
+    final bool nonRow = r.type == DiffRowType.equal && r.leftLine == null && r.rightLine == null;
+    final Color? sideBg = nonRow
+        ? null
+        : present
+            ? bg
+            : Colors.grey.withValues(alpha: isDark ? 0.085 : 0.05);
     // 语法高亮：按行号取 token（tokens 是 0-based 行数组）。
     final tokens = _syntaxActive ? (left ? _leftTokens : _rightTokens) : null;
     final tokenLine =
@@ -6634,6 +6646,26 @@ class _TextDiffPageState extends State<TextDiffPage> {
             : null;
     final numStyle = TextStyle(fontSize: _fontSize - 2, color: Colors.grey[600], height: 1.0);
     final textStyle = TextStyle(fontSize: _fontSize, fontFamily: 'monospace', height: 1.0);
+
+    // 行号左边的 +/-/~ 符号：和 git diff 一样，一眼看出「这一侧是什么变化」。
+    // 缺失侧不画符号 —— 增删的颜色与符号只出现在真正有内容的那一栏。
+    String sign = '';
+    Color? signColor;
+    if (present) {
+      switch (r.type) {
+        case DiffRowType.added:
+          sign = '+';
+          signColor = Colors.green;
+        case DiffRowType.deleted:
+          sign = '-';
+          signColor = Colors.red;
+        case DiffRowType.modified:
+          sign = '~';
+          signColor = formatOnly ? Colors.blueGrey : Colors.orange;
+        case DiffRowType.equal:
+          break;
+      }
+    }
 
     // 配对行里「具体改了哪几个词」：只有 modified 行有意义；且显示文本必须仍与原始行
     // 逐字符对齐（Tab 展开会改变长度，那时放弃逐字高亮，整行底色仍在）。
@@ -6649,18 +6681,41 @@ class _TextDiffPageState extends State<TextDiffPage> {
         ? Colors.red.withValues(alpha: isDark ? 0.34 : 0.26)
         : Colors.green.withValues(alpha: isDark ? 0.30 : 0.22);
     final hasDiff = diffRanges != null && diffRanges.isNotEmpty;
+    // 左边缘竖条：当前行用主题色，其余用它自己的类型色（新增绿 / 删除红 / 修改橙），
+    // 缺失侧不画 —— 让「哪一侧真的变了」在扫视时一眼可见。
+    final Color? typeEdge = switch (r.type) {
+      DiffRowType.added => Colors.green,
+      DiffRowType.deleted => Colors.red,
+      DiffRowType.modified => formatOnly ? Colors.blueGrey : Colors.orange,
+      DiffRowType.equal => null,
+    };
+    final Color edge = isCurrent
+        ? Theme.of(context).colorScheme.primary
+        : (present && typeEdge != null
+            ? typeEdge.withValues(alpha: isDark ? 0.85 : 0.75)
+            : Colors.transparent);
     return Container(
       decoration: BoxDecoration(
-        color: bg,
-        border: Border(
-          left: BorderSide(
-              color: isCurrent ? Theme.of(context).colorScheme.primary : Colors.transparent,
-              width: 2),
-        ),
+        color: sideBg,
+        border: Border(left: BorderSide(color: edge, width: 2)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (sign.isNotEmpty)
+            SizedBox(
+              width: 9,
+              child: Text(sign,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  style: TextStyle(
+                      fontSize: _fontSize - 3,
+                      height: 1.0,
+                      fontWeight: FontWeight.w700,
+                      color: signColor)),
+            )
+          else
+            const SizedBox(width: 9),
           SizedBox(
             width: 34,
             child: Text(line?.toString() ?? '',

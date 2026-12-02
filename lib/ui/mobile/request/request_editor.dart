@@ -647,7 +647,8 @@ class _HttpState extends State<_HttpWidget> with SingleTickerProviderStateMixin,
                   editorTheme: editorTheme,
                   textStyle: const TextStyle(fontSize: 13),
                   finderBuilder: (c, controller) => FindPanelView(controller: controller),
-                ),
+                
+                  enableMinimap: false,),
               ),
       ),
     ]);

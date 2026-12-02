@@ -717,7 +717,8 @@ class CodeForgeReadOnlyViewerState extends State<CodeForgeReadOnlyViewer> {
                 ),
                 // 仅桌面端菜单会渲染这些自定义项（见 code_forge _buildContextMenu）。
                 customContextMenuItems: widget.contextMenuItemsBuilder?.call(controller),
-              ),
+              
+                enableMinimap: false,),
             );
           },
         ),

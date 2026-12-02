@@ -255,7 +255,8 @@ class RewriteReplaceState extends State<MobileRewriteReplace> {
                 editorTheme: editorThemeOf(context),
                 textStyle: const TextStyle(fontSize: 14),
                 finderBuilder: (c, controller) => FindPanelView(controller: controller),
-              );
+              
+                enableMinimap: false,);
             }))
     ]);
   }

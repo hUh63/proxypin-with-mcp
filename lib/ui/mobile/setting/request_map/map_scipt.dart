@@ -61,7 +61,8 @@ async function onRequest(context, request) {
         enableGuideLines: false,
         autoFocus: true,
         textStyle: const TextStyle(fontSize: 13),
-      ),
+      
+        enableMinimap: false,),
     );
   }
 }

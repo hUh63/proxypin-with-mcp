@@ -810,7 +810,8 @@ class _ScriptEditState extends State<ScriptEdit> {
                                         readOnly: _useRemote,
                                         enableGuideLines: false,
                                         textStyle: const TextStyle(fontSize: 13, color: Colors.white),
-                                      )),
+                                      
+                                        enableMinimap: false,)),
                                   if (_useRemote && script.text.trim().isEmpty)
                                     Positioned.fill(
                                       child: Center(

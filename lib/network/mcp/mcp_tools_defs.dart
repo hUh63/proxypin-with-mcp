@@ -5,6 +5,37 @@ part of 'mcp_server.dart';
 List<Map<String, dynamic>> _nativeToolsJson() {
   return [
       {
+        'name': 'batch_call',
+        'description':
+            'Run several tools in ONE round-trip. Call this when you need results of '
+            'multiple tools (for example list_flows then replay_request) and do not want '
+            'to pay one network round-trip per call. Each entry is {"tool": name, '
+            '"args": {...}}; results come back in the same order and one failing tool '
+            'does not abort the rest.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'calls': {
+              'type': 'array',
+              'maxItems': 50,
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'tool': {'type': 'string', 'description': 'Tool name to invoke'},
+                  'args': {
+                    'type': 'object',
+                    'description': 'Arguments passed to that tool',
+                  },
+                },
+                'required': ['tool'],
+              },
+              'description': 'Up to 50 {tool, args} entries, executed in order',
+            },
+          },
+          'required': ['calls'],
+        },
+      },
+      {
         'name': 'set_config',
         'description':
             'Update ProxyPin configuration (system proxy, SSL capture). Call this when ' 

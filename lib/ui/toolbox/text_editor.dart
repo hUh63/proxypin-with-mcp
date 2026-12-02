@@ -4555,9 +4555,15 @@ class _TextEditorPageState extends State<TextEditorPage> {
         onTapDown: (d) => jumpTo(d.localPosition.dy),
         onVerticalDragUpdate: (d) => jumpTo(d.localPosition.dy),
         child: Container(
+          margin: const EdgeInsets.only(left: 4),
           decoration: BoxDecoration(
-            color: color.surfaceContainerHighest.withValues(alpha: 0.45),
-            border: Border(left: BorderSide(color: Theme.of(ctx).dividerColor, width: 0.5)),
+            // 缩略图是「辅助视图」：底色比正文沉一档 + 一条清晰的左边界，
+            // 才有主次之分，不会和正文糊成一片。
+            color: color.surfaceContainerHighest.withValues(alpha: 0.85),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
+            border: Border(
+                left: BorderSide(
+                    color: color.outlineVariant.withValues(alpha: 0.8), width: 0.8)),
           ),
           child: ValueListenableBuilder<int>(
             valueListenable: _scrollTick,
@@ -11707,7 +11713,9 @@ class _TextEditorPageState extends State<TextEditorPage> {
             if (mounted) _scrollToActiveDoc();
           });
         },
-        appBar: isNewWindows
+        // 专注模式：连 AppBar 一起让位，正文真正占满；退出按钮以悬浮胶囊覆盖在右上角，
+        // 始终可点（以前它跟着 Column 走，被挤压/滚出后用户就"卡在专注模式里出不来"）。
+        appBar: (isNewWindows || _zen)
             ? null
             : PreferredSize(
                 preferredSize: Platforms.isDesktop() ? const Size.fromHeight(23) : const Size.fromHeight(36),
@@ -11715,10 +11723,11 @@ class _TextEditorPageState extends State<TextEditorPage> {
                     title: Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w300)),
                     centerTitle: true),
               ),
-        body: Column(children: [
-          if (_zen)
-            _zenBar()
-          else ...[
+        body: Stack(children: [
+          Column(children: [
+          // 专注模式没有 AppBar 了，手动让出状态栏高度，别让首行贴到刘海/状态栏底下。
+          if (_zen) SizedBox(height: MediaQuery.paddingOf(context).top),
+          if (!_zen) ...[
             _toolbar(),
             // 状态栏放顶部时贴住工具栏（Sora 的 Line Info Panel Position）。
             if (_prefs.statusBarTop && doc != null) _statusBar(doc),
@@ -11836,41 +11845,33 @@ class _TextEditorPageState extends State<TextEditorPage> {
           // 状态栏（学 VS Code）：光标行列、选中字符数、缩进、语言。
           // 选「放顶部」时挪到工具栏下面（见上面的 `_prefs.statusBarTop` 分支）。
           if (!_zen && doc != null && !_prefs.statusBarTop) _statusBar(doc),
+          ]),
+          // 专注模式的退出胶囊：覆盖在右上角，永远可点，不参与编辑区布局。
+          if (_zen) Positioned(top: 2, right: 6, child: SafeArea(child: _zenFab())),
         ]),
       ),
     );
   }
 
-  /// 专注模式的顶部薄条：只留退出。其余一切让位给代码。
-  Widget _zenBar() {
+  /// 专注模式右上角的悬浮退出按钮（只留一个入口，别让用户"出不来"）。
+  Widget _zenFab() {
     final cs = Theme.of(context).colorScheme;
-    return Container(
-      height: 30,
-      padding: const EdgeInsets.only(left: 10, right: 4),
-      color: cs.surfaceContainerHighest.withValues(alpha: 0.35),
-      child: MediaQuery.withClampedTextScaling(
-        maxScaleFactor: 1.15,
-        child: Row(children: [
-          Icon(Icons.fullscreen, size: 15, color: cs.onSurfaceVariant),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              localizations.editorZenMode,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-            ),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              minimumSize: const Size(0, 28),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            onPressed: () => setState(() => _zen = false),
-            child: Text(localizations.editorExitZen, style: const TextStyle(fontSize: 12)),
-          ),
-        ]),
+    return Material(
+      color: cs.surfaceContainerHighest.withValues(alpha: 0.92),
+      borderRadius: BorderRadius.circular(16),
+      elevation: 2,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => setState(() => _zen = false),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.close_fullscreen, size: 14, color: cs.onSurfaceVariant),
+            const SizedBox(width: 5),
+            Text(localizations.editorExitZen,
+                style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+          ]),
+        ),
       ),
     );
   }
@@ -14440,7 +14441,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
       customContextMenuItems: _floatMenuItems(),
       verticalScrollController: vScroll,
       onGutterLineLongPress: _handleGutterLongPress,
-    );
+    
+      enableMinimap: false,);
   }
 
   Widget _textView() {
@@ -15593,7 +15595,7 @@ class _MiniMapPainter extends CustomPainter {
           start = i + 1;
         }
       }
-      final paint = Paint()..color = fg.withValues(alpha: 0.42);
+      final paint = Paint()..color = fg.withValues(alpha: 0.52);
       final usable = size.width - 4;
       for (var y = 0; y < rows && y < size.height; y++) {
         final w = widths[y];
@@ -15601,7 +15603,7 @@ class _MiniMapPainter extends CustomPainter {
         // 长行按比例压缩：一行 300 字符不该把整条涂满。
         final ratio = w <= 40 ? w / 40 : (0.55 + 0.45 * (w / maxLen));
         canvas.drawRect(
-          Rect.fromLTWH(2, y.toDouble(), (usable * ratio).clamp(1.0, usable).toDouble(), 1),
+          Rect.fromLTWH(2, y.toDouble(), (usable * ratio).clamp(1.0, usable).toDouble(), 1.2),
           paint,
         );
       }
@@ -15612,13 +15614,13 @@ class _MiniMapPainter extends CustomPainter {
     final room = (size.height - top).clamp(0.0, size.height).toDouble();
     final boxH = (viewportH / totalPx * size.height).clamp(room >= 6 ? 6.0 : room, room).toDouble();
     final box = Rect.fromLTWH(0, top, size.width, boxH);
-    canvas.drawRect(box, Paint()..color = accent.withValues(alpha: 0.14));
+    canvas.drawRect(box, Paint()..color = accent.withValues(alpha: 0.10));
     canvas.drawRect(
       box,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.8
-        ..color = accent.withValues(alpha: 0.5),
+        ..strokeWidth = 1.1
+        ..color = accent.withValues(alpha: 0.7),
     );
   }
 

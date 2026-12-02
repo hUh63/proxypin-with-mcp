@@ -63,6 +63,7 @@ async function onRequest(context, request) {
           editorTheme: monokaiSublimeTheme,
           finderBuilder: (c, controller) => FindPanelView(controller: controller),
           textStyle: const TextStyle(fontSize: 13),
-        ));
+        
+          enableMinimap: false,));
   }
 }

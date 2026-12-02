@@ -299,7 +299,8 @@ class _RewriteUpdateAddState extends State<RewriteUpdateAddDialog> {
                             editorThemeOf(context),
                         enableGuideLines: false,
                         textStyle: const TextStyle(fontSize: 14),
-                      )),
+                      
+                        enableMinimap: false,)),
                 ]))));
   }
 

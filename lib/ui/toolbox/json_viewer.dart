@@ -453,7 +453,8 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
           textStyle: const TextStyle(fontSize: 13),
           findController: _find,
           selectionStyle: CodeSelectionStyle(cursorColor: Theme.of(context).colorScheme.primary),
-        ),
+        
+          enableMinimap: false,),
       ),
     );
   }

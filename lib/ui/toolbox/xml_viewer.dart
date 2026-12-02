@@ -371,7 +371,8 @@ class _XmlViewerPageState extends State<XmlViewerPage> {
           textStyle: const TextStyle(fontSize: 13),
           findController: _find,
           selectionStyle: CodeSelectionStyle(cursorColor: Theme.of(context).colorScheme.primary),
-        ),
+        
+          enableMinimap: false,),
       ),
     );
   }

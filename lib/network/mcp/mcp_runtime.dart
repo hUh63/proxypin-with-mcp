@@ -188,6 +188,22 @@ class McpMetrics {
     _sampleCursor = 0;
   }
 
+  /// 按 p95 排的 Top 5 慢工具：让「哪个工具在拖后腿」自己浮出来，
+  /// 不用挨个猜（调用少于 3 次的样本没统计意义，不参与排名）。
+  List<Map<String, dynamic>> _slowestTools() {
+    final entries = _byTool.entries.where((e) => e.value.calls >= 3).toList()
+      ..sort((a, b) => b.value.percentile(95).compareTo(a.value.percentile(95)));
+    return [
+      for (final e in entries.take(5))
+        {
+          'tool': e.key,
+          'p95_ms': e.value.percentile(95),
+          'avg_ms': e.value.calls == 0 ? 0 : (e.value.totalMs / e.value.calls).round(),
+          'calls': e.value.calls,
+        }
+    ];
+  }
+
   Map<String, dynamic> toJson() {
     final started = _startedAt;
     final tools = <String, dynamic>{};
@@ -214,6 +230,7 @@ class McpMetrics {
       'p95_ms': _percentile(95),
       'p99_ms': _percentile(99),
       'tools_reported': tools.length,
+      'slowest_tools': _slowestTools(),
       'by_tool': tools,
     };
   }

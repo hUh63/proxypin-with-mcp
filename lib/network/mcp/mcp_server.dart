@@ -267,6 +267,11 @@ class McpServer {
       // 运行期开关同步到工具运行时
       McpToolRuntime.strictValidation = config.mcpStrictValidation;
       McpMetrics.instance.markStarted();
+      // 预热：工具表 / 参数索引 / 启用集合提前构建好。首次 tools/list 与首次调用
+      // 不必再付「拼 100+ 条长描述 + 建索引」的成本（手机上也是几毫秒）。
+      _getToolsList();
+      _enabledTools();
+      _schemaIndex();
       _authEnabled = config.mcpAuthEnabled;
       if (_lanMode && _authEnabled) {
         _token = (config.mcpToken?.isNotEmpty ?? false) ? config.mcpToken : generateToken();
@@ -2151,6 +2156,42 @@ class McpServer {
       };
     }
     switch (name) {
+      case 'batch_call': {
+        // 一次 HTTP 往返执行多个工具：局域网/跨进程场景下 RTT 是主要耗时，
+        // 把 N 次调用合成 1 次，实测能把一串「查 → 改 → 验」从 N*R 降到 R+本地执行。
+        final raw = args['calls'];
+        if (raw is! List || raw.isEmpty) {
+          return {'error': 'calls must be a non-empty array of {tool, args}'};
+        }
+        final entries = raw.length > 50 ? raw.sublist(0, 50) : raw;
+        final results = <Map<String, dynamic>>[];
+        for (final entry in entries) {
+          if (entry is! Map) {
+            results.add({'error': 'invalid call entry (expected an object)'});
+            continue;
+          }
+          final tool = entry['tool']?.toString() ?? '';
+          if (tool.isEmpty) {
+            results.add({'error': 'tool name is required'});
+            continue;
+          }
+          if (tool == 'batch_call') {
+            results.add({'tool': tool, 'error': 'batch_call cannot be nested'});
+            continue;
+          }
+          final sub = entry['args'];
+          final subArgs = sub is Map ? Map<String, dynamic>.from(sub) : <String, dynamic>{};
+          try {
+            // acquireSlot: false —— 外层这次 batch_call 已占一个并发名额，子调用串行
+            // 执行，再去抢闸会在批量稍大时被自己的闸卡住（父等子、子等名额）。
+            final r = await _runTool(tool, subArgs, caller: 'batch', acquireSlot: false);
+            results.add({'tool': tool, 'result': r});
+          } catch (e) {
+            results.add({'tool': tool, 'error': '$e'});
+          }
+        }
+        return {'count': results.length, 'results': results};
+      }
       case 'set_config':
         var config = await Configuration.instance;
         var changed = false;

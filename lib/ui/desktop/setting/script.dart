@@ -695,7 +695,8 @@ class _ScriptEditState extends State<ScriptEdit> {
                                     enableGuideLines: false,
                                     finderBuilder: (c, controller) => FindPanelView(controller: controller),
                                     textStyle: const TextStyle(fontSize: 13, color: Colors.white),
-                                  ),
+                                  
+                                    enableMinimap: false,),
                                   if (_useRemote && script.text.trim().isEmpty)
                                     Positioned.fill(
                                       child: Center(

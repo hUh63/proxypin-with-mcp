@@ -171,7 +171,8 @@ class _JavaScriptState extends State<JavaScript> {
                     enableGuideLines: false,
                     finderBuilder: (c, controller) => FindPanelView(controller: controller),
                     textStyle: const TextStyle(fontSize: 13),
-                  )),
+                  
+                    enableMinimap: false,)),
               Row(children: [
                 const SizedBox(width: 10),
                 Text("${localizations.output}:",

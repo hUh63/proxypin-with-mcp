@@ -650,7 +650,8 @@ class _HttpState extends State<_HttpWidget> {
                     editorTheme: editorTheme,
                     textStyle: const TextStyle(fontSize: 14.2),
                     finderBuilder: (c, controller) => FindPanelView(controller: controller),
-                  ),
+                  
+                    enableMinimap: false,),
                 ),
         ),
       ]),
