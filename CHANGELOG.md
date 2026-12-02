@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.69.27 (2026-12-03) — close-delimited 兜底里的类型提升改成显式 cast
+
+`_onCloseDelimitedTimeout` 里对 `late Decoder` 的局部副本做 `is! ... return;` 之后的
+getter 访问，Dart 在这里不做类型提升（实测编译期报 `getter isn't defined for Decoder`）。
+改成显式 `as CloseDelimitedBodyFinalizer`，不依赖流分析。
+
 ## v1.69.26 (2026-12-03) — 修证书链目录 / 编译错 / 上游端点自启；缩略图计数与对比页标题打磨
 
 ### 修复

@@ -344,11 +344,12 @@ class ChannelDispatcher extends ChannelHandler<Uint8List> {
       channel.close();
       return;
     }
-    final decoder = this.decoder;
-    if (decoder is! CloseDelimitedBodyFinalizer) return;
-    // 先单独判类型：Dart 的类型提升只跟着 `is!` 之后的 `&&`，写在 `||`
-    // 的后续操作数里不会被提升（会报 getter 未定义）。
-    if (!decoder.awaitingCloseDelimitedBody ||
+    // 显式 cast，不依赖 Dart 的类型提升：`decoder` 声明为 `late Decoder`，
+    // 对 late 字段派生的局部变量做 `is!` 提升在这里不可靠（实测报 getter 未定义）。
+    final raw = this.decoder;
+    if (raw is! CloseDelimitedBodyFinalizer) return;
+    final CloseDelimitedBodyFinalizer finalizer = raw as CloseDelimitedBodyFinalizer;
+    if (!finalizer.awaitingCloseDelimitedBody ||
         !identical(channel, channelContext.serverChannel)) {
       return;
     }
