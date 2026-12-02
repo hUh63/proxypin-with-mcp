@@ -3986,9 +3986,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 左上角图例：三行「颜色 + 文本」的小号示例，固定显示（不横向滑动）。
   Widget _legend() {
     Widget item(Color c, String label) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 1),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
+      return Row(mainAxisSize: MainAxisSize.min, children: [
           Container(
             width: 7,
             height: 7,
@@ -3996,17 +3994,23 @@ class _TextDiffPageState extends State<TextDiffPage> {
           ),
           const SizedBox(width: 4),
           Text(label, style: const TextStyle(fontSize: 9.5, height: 1.05)),
-        ]),
-      );
+        ]);
     }
 
+    // 单行排（窄屏自动换行）：三行竖排要 36dp，把上面的工具栏一起顶高，
+    // 在手机上等于白占一行代码的位置。
     return Padding(
-      padding: const EdgeInsets.only(left: 8, top: 3, bottom: 3),
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        item(Colors.green, localizations.diffAdded),
-        item(Colors.orange, localizations.diffModified),
-        item(Colors.red, localizations.diffDeleted),
-      ]),
+      padding: const EdgeInsets.only(left: 8, top: 2, bottom: 2),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 1,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          item(Colors.green, localizations.diffAdded),
+          item(Colors.orange, localizations.diffModified),
+          item(Colors.red, localizations.diffDeleted),
+        ],
+      ),
     );
   }
 

@@ -1803,6 +1803,10 @@ class McpServer {
   List<Map<String, dynamic>>? _enabledToolsCache;
   int? _enabledToolsKey;
 
+  /// `get_tool_catalog` 的分组结果缓存（按启用指纹失效）。
+  Map<String, dynamic>? _catalogCache;
+  int? _catalogKey;
+
   List<Map<String, dynamic>> _enabledTools() {
     final key = (Configuration.loaded?.mcpToolsEnabled ?? const <String, bool>{}).hashCode;
     final cached = _enabledToolsCache;
@@ -3809,6 +3813,14 @@ class McpServer {
 
       case 'get_tool_catalog':
         {
+          // 分组结果是纯静态的（只跟「哪些工具被启用」有关）：按启用指纹缓存，
+          // 客户端反复拉目录时不再每次重排 88 条。
+          // 用「当前配置」算指纹，不能复用 _enabledToolsKey —— 那个只在
+          // tools/list 里更新，用户改了启用项后先调 catalog 会拿到旧分组。
+          final catalogKey =
+              (Configuration.loaded?.mcpToolsEnabled ?? const <String, bool>{}).hashCode;
+          final cached = _catalogCache;
+          if (cached != null && _catalogKey == catalogKey) return cached;
           final groups = <String, List<String>>{};
           for (final t in _getToolsList()) {
             final name = t['name']?.toString() ?? '';
@@ -3819,11 +3831,14 @@ class McpServer {
             v.sort();
           }
           final sortedKeys = groups.keys.toList()..sort();
-          return {
+          final catalog = <String, dynamic>{
             'total': groups.values.fold<int>(0, (a, b) => a + b.length),
             'groups': {for (final k in sortedKeys) k: groups[k]},
             'note': '按能力分组；完整 JSON Schema 请调用 tools/list。',
           };
+          _catalogCache = catalog;
+          _catalogKey = catalogKey;
+          return catalog;
         }
 
       case 'get_client_setup':
