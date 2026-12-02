@@ -3923,5 +3923,8 @@
   "mcpLegacyStackRunning": "Đang chạy tại {endpoint}",
   "mcpUpstreamSettingsPage": "Trang cài đặt gốc",
   "editorDocSummary": "{total} tài liệu · {dirty} chưa lưu",
-  "docSelectDirty": "Chọn mục chưa lưu"
+  "docSelectDirty": "Chọn mục chưa lưu",
+  "diffCharPrev": "Thay đổi ký tự trước",
+  "diffCharNext": "Thay đổi ký tự tiếp theo",
+  "diffNoCharDiff": "Khối này không có khác biệt ở mức ký tự"
 }

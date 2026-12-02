@@ -3921,5 +3921,8 @@
   "mcpLegacyStackRunning": "Em execução em {endpoint}",
   "mcpUpstreamSettingsPage": "Página de configurações upstream",
   "editorDocSummary": "{total} documentos · {dirty} não salvos",
-  "docSelectDirty": "Selecionar não salvos"
+  "docSelectDirty": "Selecionar não salvos",
+  "diffCharPrev": "Alteração anterior de caractere",
+  "diffCharNext": "Próxima alteração de caractere",
+  "diffNoCharDiff": "Este bloco não tem alterações no nível do caractere"
 }

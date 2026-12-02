@@ -3923,5 +3923,8 @@
   "mcpLegacyStackRunning": "Escuchando en {endpoint}",
   "mcpUpstreamSettingsPage": "Página de ajustes upstream",
   "editorDocSummary": "{total} documentos · {dirty} sin guardar",
-  "docSelectDirty": "Seleccionar sin guardar"
+  "docSelectDirty": "Seleccionar sin guardar",
+  "diffCharPrev": "Cambio anterior de carácter",
+  "diffCharNext": "Siguiente cambio de carácter",
+  "diffNoCharDiff": "Este bloque no tiene cambios a nivel de carácter"
 }

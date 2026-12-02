@@ -34,6 +34,7 @@ import 'package:proxypin/network/http/http.dart';
 import 'package:proxypin/network/http/websocket.dart';
 import 'package:proxypin/network/mcp/mcp_bridge.dart';
 import 'package:proxypin/network/mcp/mcp_server.dart';
+import 'package:proxypin/mcp/mcp_service.dart';
 import 'package:proxypin/network/util/system_proxy.dart';
 import 'package:proxypin/network/util/windows_takeover.dart';
 import 'package:proxypin/storage/histories.dart';
@@ -155,6 +156,15 @@ class _DesktopHomePagePageState extends State<DesktopHomePage> implements EventL
     // MCP 服务：默认启用且自动启动，应用启动即运行（可在 MCP 设置页关闭）
     if (widget.configuration.mcpEnabled && widget.configuration.mcpAutoStart) {
       McpServer().start();
+    // 上游协议栈端点（可选，默认关）：开着就一起起来，
+    // 别出现「开关显示 ON、重启后服务其实没跑」。
+    if (widget.configuration.mcpLegacyStackEnabled) {
+      unawaited(McpService.instance
+          .start(widget.configuration)
+          .catchError((Object e) {
+        logger.w('McpService (upstream stack) start failed: $e');
+      }));
+    }
     }
 
     if (widget.appConfiguration.upgradeNoticeV32) {

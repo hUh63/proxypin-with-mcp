@@ -5629,5 +5629,8 @@
   "mcpLegacyStackRunning": "正在監聽 {endpoint}",
   "mcpUpstreamSettingsPage": "上游版設定頁（對照）",
   "editorDocSummary": "{total} 個文件 · {dirty} 個未儲存",
-  "docSelectDirty": "全選未儲存"
+  "docSelectDirty": "全選未儲存",
+  "diffCharPrev": "上一處字元差異",
+  "diffCharNext": "下一處字元差異",
+  "diffNoCharDiff": "本區塊沒有字元級差異"
 }

@@ -5642,5 +5642,8 @@
   "mcpLegacyStackRunning": "正在监听 {endpoint}",
   "mcpUpstreamSettingsPage": "上游版设置页（对照）",
   "editorDocSummary": "{total} 个文档 · {dirty} 个未保存",
-  "docSelectDirty": "全选未保存"
+  "docSelectDirty": "全选未保存",
+  "diffCharPrev": "上一处字符差异",
+  "diffCharNext": "下一处字符差异",
+  "diffNoCharDiff": "本块没有字符级差异"
 }

@@ -3923,5 +3923,8 @@
   "mcpLegacyStackRunning": "ทำงานที่ {endpoint}",
   "mcpUpstreamSettingsPage": "หน้าตั้งค่าต้นน้ำ",
   "editorDocSummary": "{total} เอกสาร · {dirty} ยังไม่บันทึก",
-  "docSelectDirty": "เลือกที่ยังไม่บันทึก"
+  "docSelectDirty": "เลือกที่ยังไม่บันทึก",
+  "diffCharPrev": "การเปลี่ยนอักขระก่อนหน้า",
+  "diffCharNext": "การเปลี่ยนอักขระถัดไป",
+  "diffNoCharDiff": "บล็อกนี้ไม่มีความแตกต่างระดับอักขระ"
 }

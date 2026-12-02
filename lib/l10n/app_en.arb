@@ -6715,5 +6715,8 @@
       }
     }
   },
-  "docSelectDirty": "Select unsaved"
+  "docSelectDirty": "Select unsaved",
+  "diffCharPrev": "Previous character change",
+  "diffCharNext": "Next character change",
+  "diffNoCharDiff": "No character-level change in this block"
 }

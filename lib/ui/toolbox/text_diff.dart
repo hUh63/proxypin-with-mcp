@@ -450,6 +450,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
   String _lastDiffsKey = '';
   int _navIndex = -1;
 
+  /// 当前差异块内已跳到第几处字符级差异（0 基）。换块时归零。
+  int _charStep = 0;
+
   /// 撤销 / 重做作用的对象：最近一次触摸的编辑器。
   bool _leftActive = true;
 
@@ -1171,6 +1174,70 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _jumpToBlock(index);
   }
 
+  /// 当前差异块里所有字符级差异的位置（左侧行号 + 列），按从上到下、从左到右排序。
+  ///
+  /// 一行的字符差异可能有几十处（压缩过的 JS / 单行 JSON），块级导航只能把你
+  /// 带到这一行，还得自己横向找 —— 这个列表就是给「块内上一处/下一处」用的。
+  List<({int line, int col})> _charSpotsInBlock(int index) {
+    if (index < 0 || index >= _blocks.length) return const [];
+    final b = _blocks[index];
+    if (!b.isModify) return const [];
+    final leftLines = _left.text.isEmpty ? const <String>[] : _left.text.split('\n');
+    final rightLines =
+        _right.text.isEmpty ? const <String>[] : _right.text.split('\n');
+    final out = <({int line, int col})>[];
+    for (final p in b.pairs) {
+      if (p.left >= b.leftLines.length || p.right >= b.rightLines.length) {
+        continue;
+      }
+      final li = b.leftLines[p.left];
+      final ri = b.rightLines[p.right];
+      if (li < 0 || li >= leftLines.length || ri < 0 || ri >= rightLines.length) {
+        continue;
+      }
+      final cd = _charDiffOf(leftLines[li], rightLines[ri]);
+      if (cd == null) continue;
+      if (cd.leftRanges.isEmpty) {
+        // 纯新增行：光标放在行首就够看了。
+        out.add((line: li, col: 0));
+        continue;
+      }
+      for (final r in cd.leftRanges) {
+        out.add((line: li, col: r.start));
+      }
+    }
+    out.sort((a, b) => a.line != b.line ? a.line - b.line : a.col - b.col);
+    return out;
+  }
+
+  /// 在当前块内跳到上一处（[delta] < 0）/ 下一处（[delta] > 0）字符级差异。
+  void _navigateChar(int delta) {
+    if (_navIndex < 0 || _navIndex >= _blocks.length) {
+      _navigate(delta);
+      return;
+    }
+    final spots = _charSpotsInBlock(_navIndex);
+    if (spots.isEmpty) {
+      _toastText(localizations.diffNoCharDiff);
+      return;
+    }
+    if (!_wordDiff) {
+      // 关掉了逐字差异就没有可跳的位置，顺手打开再说。
+      setState(() => _wordDiff = true);
+    }
+    if (delta > 0) {
+      _charStep = _charStep >= spots.length - 1 ? 0 : _charStep + 1;
+    } else {
+      _charStep = _charStep <= 0 ? spots.length - 1 : _charStep - 1;
+    }
+    final spot = spots[_charStep.clamp(0, spots.length - 1)];
+    final lines =
+        _left.text.isEmpty ? const <String>[] : _left.text.split('\n');
+    if (spot.line >= 0 && spot.line < lines.length) {
+      _jumpHorizontal(_leftH, lines[spot.line], spot.col);
+    }
+  }
+
   /// 跳到第 [i] 块：两侧编辑器定位 + 对齐视图滚动。
   ///
   /// 「上一处/下一处」「差异列表点击」「跳到下一处未看」三处共用一份实现，
@@ -1249,6 +1316,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
     final b = _blocks[i];
     setState(() {
       _navIndex = i;
+      _charStep = 0;
       if (_focusBlock != null) _focusBlock = i;
     });
     _gotoLine(_left, b.leftStart);
@@ -2760,6 +2828,10 @@ class _TextDiffPageState extends State<TextDiffPage> {
             unawaited(_gotoBlockDialog());
           case 'markBlock':
             _toggleMark();
+          case 'charPrev':
+            _navigateChar(-1);
+          case 'charNext':
+            _navigateChar(1);
           case 'prevMark':
             _gotoMark(-1);
           case 'nextMark':
@@ -2898,6 +2970,12 @@ class _TextDiffPageState extends State<TextDiffPage> {
             child: Text(_marks.isEmpty
                 ? localizations.diffMarkBlock
                 : localizations.diffMarkBlockCount(_marks.length))),
+        PopupMenuItem(
+            value: 'charPrev',
+            child: Text(localizations.diffCharPrev)),
+        PopupMenuItem(
+            value: 'charNext',
+            child: Text(localizations.diffCharNext)),
         PopupMenuItem(value: 'prevMark', child: Text(localizations.diffPrevMark)),
         if (_marks.isNotEmpty) ...[
           PopupMenuItem(value: 'nextMark', child: Text(localizations.diffNextMark)),

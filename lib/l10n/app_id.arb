@@ -3923,5 +3923,8 @@
   "mcpLegacyStackRunning": "Berjalan di {endpoint}",
   "mcpUpstreamSettingsPage": "Halaman pengaturan upstream",
   "editorDocSummary": "{total} dokumen · {dirty} belum disimpan",
-  "docSelectDirty": "Pilih yang belum disimpan"
+  "docSelectDirty": "Pilih yang belum disimpan",
+  "diffCharPrev": "Perubahan karakter sebelumnya",
+  "diffCharNext": "Perubahan karakter berikutnya",
+  "diffNoCharDiff": "Tidak ada perubahan tingkat karakter di blok ini"
 }
