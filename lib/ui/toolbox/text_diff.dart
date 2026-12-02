@@ -6655,6 +6655,10 @@ class _TextDiffPageState extends State<TextDiffPage> {
         (tokens != null && line != null && line >= 1 && line <= tokens.length)
             ? tokens[line - 1]
             : null;
+    // 窄屏两栏每栏只有 ~175dp：符号列 + 行号列要收窄，别把正文挤成一条缝。
+    final tiny = MediaQuery.sizeOf(context).width < 420;
+    final signW = tiny ? 7.0 : 9.0;
+    final numW = tiny ? 28.0 : 34.0;
     final numStyle = TextStyle(fontSize: _fontSize - 2, color: Colors.grey[600], height: 1.0);
     final textStyle = TextStyle(fontSize: _fontSize, fontFamily: 'monospace', height: 1.0);
 
@@ -6715,7 +6719,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
         children: [
           if (sign.isNotEmpty)
             SizedBox(
-              width: 9,
+              width: signW,
               child: Text(sign,
                   textAlign: TextAlign.center,
                   maxLines: 1,
@@ -6726,9 +6730,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
                       color: signColor)),
             )
           else
-            const SizedBox(width: 9),
+            SizedBox(width: signW),
           SizedBox(
-            width: 34,
+            width: numW,
             child: Text(line?.toString() ?? '',
                 textAlign: TextAlign.right, maxLines: 1, style: numStyle),
           ),
