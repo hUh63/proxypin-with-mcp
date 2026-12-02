@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.69.19 (2026-12-02) — 编辑器内核 rebase 到上游 11.7.1（B 方案落地）
+
+内核 fork 从 10.14.3 整体升级到上游 11.7.1，把我们的 11 类 patch 全部重打上去：
+
+- **多选区**：`addMultiSelection` / `clearMultiSelections` / `multiSelections` /
+  `hasMultiSelections` / `deleteMultiSelections`，矩形块选与 Ctrl+D 选中所有出现处
+  都能直接打字替换。
+- **`extraHighlights` 通道**：宿主自己的底色高亮（括号配对、当前词、块选）不再和
+  查找高亮抢同一条通道。
+- **本地补全**：`extraSuggestions` / `contextSuggestionProvider` /
+  `requestSuggestions()`（光标移动后重新弹窗）/ `onSuggestionAccepted`。
+- **`InvisibleCharsStyle`**：空格、制表符、零宽字符的叠加绘制（ASCII / Unicode 两套
+  颜色，可只显示其一，隐藏单个空格，软换行处画回车箭头）。
+- **`onGutterLineLongPress`**：行号栏 420ms 长按回调（区间选中）——纯手势层，不碰文本。
+- **`autoIndent`**（回车延续缩进，可关）/ **`enterSuggestion`**（回车接受候选）/
+  **`SuggestionStyle.maxHeight`**（补全弹窗高度，默认 400）。
+- **`setCustomFoldRanges`**：宿主注入折叠范围，`#region` / `#endregion` 折叠照旧可用。
+
+顺带：`CodeForge` 的 50 个参数与主仓所有调用点逐一对齐过，没有参数缺失。
+
 ## v1.69.18 (2026-12-02) — 文档列表「全选未保存」
 
 抽屉右上「⋮」菜单里加了 **全选未保存**：改了七八份、想一次性存掉时，

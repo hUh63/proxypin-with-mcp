@@ -2,7 +2,7 @@ name: proxypin
 description: ProxyPin
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 
-version: 1.4.1+532
+version: 1.4.1+533
 
 environment:
   # 与 pubspec.lock 的 sdks 段保持一致（code_forge 10.14.0 起要求 Dart ^3.13.2）
@@ -52,7 +52,7 @@ dependencies:
   tray_manager: ^0.8.3
   nativeapi: ^0.5.9
   nativeapi_flutter: ^0.5.9
-  code_forge: ^10.14.0
+  code_forge: ^11.7.1
   charset: ^2.0.1
   charset_converter: ^2.5.1
   archive: ^4.2.0
@@ -127,11 +127,13 @@ flutter:
     - AGENTS.md
 
 dependency_overrides:
-  # 本 fork 版内核：多选区（addMultiSelection / multiSelections，矩形块编辑）、
-  # 行号长按回调（onGutterLineLongPress）、
-  # 不可见字符真实叠加绘制（InvisibleCharsStyle），
+  # 本 fork 版内核（已 rebase 到上游 11.7.1）：多选区（addMultiSelection /
+  # multiSelections，矩形块编辑）、行号长按回调（onGutterLineLongPress）、
+  # 不可见字符真实叠加绘制（InvisibleCharsStyle）、补全弹窗高度（suggestionMaxHeight）、
+  # 回车接受候选（enterSuggestion）、自动缩进开关（autoIndent）、
+  # 宿主注入折叠范围（setCustomFoldRanges，用于 #region）、
   # 以及本地补全的额外候选注入点（extraSuggestions）。
   code_forge:
     git:
       url: https://github.com/hUh63/code_forge.git
-      ref: f03ab44cdb5482cd114040f6d1bfddeb66bc8cfc
+      ref: 756fecb528dda128cad25051d15525fb7aa619fb
