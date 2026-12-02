@@ -3367,6 +3367,19 @@ class _TextDiffPageState extends State<TextDiffPage> {
           icon: const Icon(Icons.keyboard_arrow_down, size: 19),
           onPressed: () => _navigate(1),
         ),
+        // 窄屏塞不下这两颗（7 个按钮 + 计数会在 360dp 上溢出），宽屏才给。
+        if (MediaQuery.sizeOf(context).width >= 420) ...[
+          IconButton(
+            tooltip: localizations.diffCharPrev,
+            icon: const Icon(Icons.arrow_left, size: 19),
+            onPressed: () => _navigateChar(-1),
+          ),
+          IconButton(
+            tooltip: localizations.diffCharNext,
+            icon: const Icon(Icons.arrow_right, size: 19),
+            onPressed: () => _navigateChar(1),
+          ),
+        ],
         const Spacer(),
         ..._useSideButtons(idx),
         IconButton(
