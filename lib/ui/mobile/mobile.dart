@@ -177,15 +177,14 @@ class MobileHomeState extends State<MobileHomePage> implements EventListener, Li
     // MCP 服务：默认启用且自动启动，应用启动即运行（可在 MCP 设置页关闭）
     if (widget.configuration.mcpEnabled && widget.configuration.mcpAutoStart) {
       McpServer().start();
-    // 上游协议栈端点（可选，默认关）：开着就一起起来，
-    // 别出现「开关显示 ON、重启后服务其实没跑」。
+    }
+    // 上游协议栈端点（可选，默认关）：它是**独立服务**，与内置端点的启用/自动启动
+    // 互不影响。以前它被套在上面那个 if 里 —— 关掉「自动启动」后开关还显示 ON，
+    // 重启后其实根本没跑（典型「开关假状态」）。
     if (widget.configuration.mcpLegacyStackEnabled) {
-      unawaited(McpService.instance
-          .start(widget.configuration)
-          .catchError((Object e) {
+      unawaited(McpService.instance.start(widget.configuration).catchError((Object e) {
         logger.w('McpService (upstream stack) start failed: $e');
       }));
-    }
     }
 
       if (widget.appConfiguration.upgradeNoticeV32) {

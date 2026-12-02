@@ -4128,7 +4128,10 @@ class _TextDiffPageState extends State<TextDiffPage> {
     final pos = total == 0 ? 0 : (_navIndex < 0 ? 1 : _navIndex + 1);
     final color = Theme.of(context).colorScheme;
 
-    Widget label(String base, String name, {TextAlign align = TextAlign.left}) {
+    // 左栏（原文件）用中性色、右栏（新文件）用主题色：两条文件名并排时，
+    // 「哪边是新」不靠猜（尤其交换过左右、或从编辑器进来时两边内容很像）。
+    Widget label(String base, String name,
+        {TextAlign align = TextAlign.left, Color? tint}) {
       return Expanded(
         child: Text(
           name.isEmpty ? base : '$base · $name',
@@ -4136,7 +4139,10 @@ class _TextDiffPageState extends State<TextDiffPage> {
           maxLines: 1,
           softWrap: false,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 11.5, color: color.onSurfaceVariant),
+          style: TextStyle(
+              fontSize: 11.5,
+              color: tint ?? color.onSurfaceVariant,
+              fontWeight: tint == null ? FontWeight.w400 : FontWeight.w600),
         ),
       );
     }
@@ -4182,7 +4188,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
             ),
           ],
           const SizedBox(width: 6),
-          label(localizations.diffChanged, _rightName, align: TextAlign.right),
+          label(localizations.diffChanged, _rightName,
+              align: TextAlign.right, tint: color.primary),
         ]),
       ),
     );

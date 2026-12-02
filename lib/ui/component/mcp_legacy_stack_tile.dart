@@ -53,7 +53,8 @@ class _McpLegacyStackTileState extends State<McpLegacyStackTile> {
   String _tokenSuffix() {
     final token = McpService.instance.token;
     if (token == null || token.isEmpty) return '';
-    return ' · token ${token.substring(0, 8)}…';
+    final shown = token.length <= 8 ? token : token.substring(0, 8);
+    return ' · token $shown…';
   }
 
   @override

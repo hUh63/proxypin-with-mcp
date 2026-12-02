@@ -359,8 +359,11 @@ class CertificateManager {
   }
 
   /// 证书链文件(自定义 CA 的中间证书, 导入时写入)
+  ///
+  /// 必须和 [certificateFile] 放在同一目录（便携模式下随程序目录），
+  /// 否则「导入链」写在 A 目录、导出时从 B 目录读，等于没存。
   static Future<File> certificateChainFile() async {
-    final String appPath = await getApplicationSupportDirectory().then((value) => value.path);
+    final String appPath = await Paths.homePath();
     return File("$appPath${Platform.pathSeparator}ca_chain.pem");
   }
 

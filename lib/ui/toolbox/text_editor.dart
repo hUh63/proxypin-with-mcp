@@ -4542,9 +4542,12 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final color = Theme.of(context).colorScheme;
     return LayoutBuilder(builder: (ctx, c) {
       final h = c.maxHeight;
+      // 行数走 _totalLinesOf 的缓存：拖缩略图时这里会被连续调用，
+      // 每个 pointer move 全文数一遍换行是纯浪费。
+      final totalLines = _totalLinesOf(text);
       void jumpTo(double dy) {
         if (h <= 0 || text.isEmpty) return;
-        final total = _lineCountOf(text);
+        final total = totalLines;
         if (total <= 1) return;
         final line = (dy / h * total).floor().clamp(0, total - 1).toInt();
         _controller?.scrollToLine(line);
@@ -4570,6 +4573,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
             builder: (ctx2, _, __) => CustomPaint(
               painter: _MiniMapPainter(
                 text: text,
+                totalLines: totalLines,
                 lineH: _linePixelHeight,
                 offset: _vOffset,
                 viewportH: _vViewportH,
@@ -4581,14 +4585,6 @@ class _TextEditorPageState extends State<TextEditorPage> {
         ),
       );
     });
-  }
-
-  static int _lineCountOf(String text) {
-    var n = 1;
-    for (var i = 0; i < text.length; i++) {
-      if (text.codeUnitAt(i) == 10) n++;
-    }
-    return n;
   }
 
   // ------------------------------ 参数签名提示 ------------------------------
@@ -15544,6 +15540,7 @@ class _RefHit {
 class _MiniMapPainter extends CustomPainter {
   _MiniMapPainter({
     required this.text,
+    required this.totalLines,
     required this.lineH,
     required this.offset,
     required this.viewportH,
@@ -15552,24 +15549,20 @@ class _MiniMapPainter extends CustomPainter {
   });
 
   final String text;
+
+  /// 行数由外部算好传进来（`_totalLinesOf` 带缓存），别在这里每帧全文数一遍。
+  final int totalLines;
   final double lineH;
   final double offset;
   final double viewportH;
   final Color fg;
   final Color accent;
 
-  int get _lines {
-    var n = 1;
-    for (var i = 0; i < text.length; i++) {
-      if (text.codeUnitAt(i) == 10) n++;
-    }
-    return n;
-  }
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.height <= 0 || size.width <= 0) return;
-    final total = _lines;
+    final total = totalLines;
     final totalPx = lineH * total;
     if (totalPx <= 0) return;
 
@@ -15627,6 +15620,7 @@ class _MiniMapPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _MiniMapPainter old) =>
       !identical(old.text, text) ||
+      old.totalLines != totalLines ||
       old.lineH != lineH ||
       old.offset != offset ||
       old.viewportH != viewportH ||
