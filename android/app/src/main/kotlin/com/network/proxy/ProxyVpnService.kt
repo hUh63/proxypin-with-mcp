@@ -447,6 +447,69 @@ class ProxyVpnService : VpnService(), ProtectSocket {
     }
 
 
+    /** 把一个 IPv4 地址转成无符号 32 位 Long（与 TunAddressSelector 同一表示）。 */
+    private fun ipv4Value(address: Inet4Address): Long {
+        val b = address.address
+        return ((b[0].toLong() and 0xff) shl 24) or
+            ((b[1].toLong() and 0xff) shl 16) or
+            ((b[2].toLong() and 0xff) shl 8) or
+            (b[3].toLong() and 0xff)
+    }
+
+    /**
+     * 采集「除 VPN 之外」的所有 IPv4 信息：接口网段、静态路由网段、精确地址（网关/DNS/本机）。
+     *
+     * 任一环节失败都返回 null（调用方回退默认 TUN 地址），绝不因为采集失败而不建 VPN。
+     */
+    private fun collectPhysicalIpv4Snapshot(proxyHost: String): PhysicalIpv4Snapshot? {
+        val cm = connectivityManager ?: return null
+        val linkPrefixes = mutableSetOf<Ipv4Prefix>()
+        val routes = mutableSetOf<Ipv4Prefix>()
+        val exactAddresses = mutableSetOf<Long>()
+
+        try {
+            for (address in InetAddress.getAllByName(proxyHost)) {
+                if (address is Inet4Address) exactAddresses.add(ipv4Value(address))
+            }
+        } catch (e: Exception) {
+            Log.w("ProxyVpnService", "Failed to resolve upstream proxy $proxyHost", e)
+            return null
+        }
+
+        return try {
+            for (network in cm.allNetworks) {
+                val capabilities = cm.getNetworkCapabilities(network)
+                if (capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) continue
+                val linkProperties = cm.getLinkProperties(network) ?: continue
+
+                for (linkAddress in linkProperties.linkAddresses) {
+                    val address = linkAddress.address as? Inet4Address ?: continue
+                    if (address.isAnyLocalAddress || address.isLoopbackAddress) continue
+                    val value = ipv4Value(address)
+                    exactAddresses.add(value)
+                    Ipv4Prefix.create(value, linkAddress.prefixLength)?.let(linkPrefixes::add)
+                }
+                for (address in linkProperties.dnsServers) {
+                    if (address is Inet4Address) exactAddresses.add(ipv4Value(address))
+                }
+                for (route in linkProperties.routes) {
+                    val gateway = route.gateway
+                    if (gateway is Inet4Address) exactAddresses.add(ipv4Value(gateway))
+
+                    val destination = route.destination
+                    val address = destination.address as? Inet4Address ?: continue
+                    // 默认路由覆盖所有地址，不能当作前缀冲突；它的网关已记进精确集合。
+                    if (destination.prefixLength == 0) continue
+                    Ipv4Prefix.create(ipv4Value(address), destination.prefixLength)?.let(routes::add)
+                }
+            }
+            PhysicalIpv4Snapshot(linkPrefixes, routes, exactAddresses)
+        } catch (e: Exception) {
+            Log.w("ProxyVpnService", "Failed to collect physical IPv4 networks", e)
+            null
+        }
+    }
+
     private fun createVpnInterface(
         proxyHost: String,
         proxyPort: Int,
@@ -456,9 +519,17 @@ class ProxyVpnService : VpnService(), ProtectSocket {
         proxyPassDomains: ArrayList<String>? = null
     ):
             ParcelFileDescriptor? {
+        // TUN 的 /32 主机地址一旦与物理网络网段重叠（企业网 10.0.0.0/8、家用
+        // 192.168.0.0/16 都很常见），那部分目的地址就会被错误地送进 tun 黑洞。
+        // 这里先采集当前物理网络的网段/地址，挑一个不冲突的候选；采不到就回退默认。
+        val snapshot = collectPhysicalIpv4Snapshot(proxyHost)
+        val virtualHost = (snapshot?.let { TunAddressSelector.select(it) })
+            ?: TunAddressSelector.parseIpv4(VIRTUAL_HOST)!!
+        Log.i("ProxyVpnService", "TUN address ${TunAddressSelector.formatIpv4(virtualHost)}/32")
+
         val build = Builder()
             .setMtu(MAX_PACKET_LEN)
-            .addAddress(VIRTUAL_HOST, 32)
+            .addAddress(TunAddressSelector.formatIpv4(virtualHost), 32)
             .addRoute("0.0.0.0", 0)
             .setSession(baseContext.applicationInfo.name)
             .setBlocking(true)

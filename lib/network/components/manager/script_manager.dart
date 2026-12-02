@@ -102,7 +102,11 @@ async function onResponse(context, request, response) {
   bool enabled = true;
   List<ScriptItem> list = [];
 
-  final ExpiringCache<ScriptItem, String> _scriptMap = ExpiringCache<ScriptItem, String>(duration: Duration(minutes: 15));
+  // 缓存 24 小时（上游同款）：脚本正文极少变，15 分钟就让内存缓存过期意味着
+  // 「切页/执行一次」就要重新读盘（远端脚本还会触发网络），纯浪费。
+  // 所有写入/删除路径都会显式失效对应的 key，不必靠短 TTL 兜底。
+  final ExpiringCache<ScriptItem, String> _scriptMap =
+      ExpiringCache<ScriptItem, String>(duration: const Duration(hours: 24));
 
   static late JavaScriptRuntimePool flutterJsPool;
 

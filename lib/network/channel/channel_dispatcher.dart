@@ -31,6 +31,13 @@ class ChannelDispatcher extends ChannelHandler<Uint8List> {
 
   final ByteBuf buffer = ByteBuf();
 
+  // TLS close_notify 不会单独触发 Dart SecureSocket 的 onDone，于是「无 Content-Length /
+  // 无 chunked」的响应只能靠连接真正断开才收尾 —— 对端不关就一直挂着。
+  // 这个总超时只是**有界等待**的兜底，不是空闲超时：后续数据不会延长截止时间。
+  static const Duration closeDelimitedResponseTimeout = Duration(seconds: 30);
+  Timer? _closeDelimitedTimer;
+  bool _finishingCloseDelimitedBody = false;
+
   //h2 stream dependency Sequential exec
   SequentialTaskQueue taskQueue = SequentialTaskQueue();
 
@@ -54,6 +61,8 @@ class ChannelDispatcher extends ChannelHandler<Uint8List> {
   final Set<Completer<void>> _pendingReads = {};
 
   void handle(Decoder decoder, Encoder encoder, ChannelHandler handler) {
+    _closeDelimitedTimer?.cancel();
+    _closeDelimitedTimer = null;
     this.encoder = encoder;
     this.decoder = decoder;
     this.handler = handler;
@@ -196,6 +205,11 @@ class ChannelDispatcher extends ChannelHandler<Uint8List> {
           return;
         }
 
+        // 上游响应改用「连接关闭」定界时挂一个兜底超时（TLS 下 onDone 可能不来）。
+        if (decoder is CloseDelimitedBodyFinalizer) {
+          _armCloseDelimitedTimeout(channelContext, channel);
+        }
+
         if (decodeResult.forward != null) {
           buffer.clearRead();
 
@@ -305,6 +319,69 @@ class ChannelDispatcher extends ChannelHandler<Uint8List> {
     }
   }
 
+  /// 上游响应还在等「连接关闭」定界时，挂一个有界兜底超时。
+  ///
+  /// 只在「确实是上游 TLS 连接、且解码器还在等关闭」时才挂；条件不再成立就撤掉。
+  /// 用 `??=` 是因为条件可能在多个读事件里反复成立，只保留第一个截止时间。
+  void _armCloseDelimitedTimeout(ChannelContext channelContext, Channel channel) {
+    if (_finishingCloseDelimitedBody) return;
+    final decoder = this.decoder as CloseDelimitedBodyFinalizer;
+    if (!decoder.awaitingCloseDelimitedBody ||
+        !identical(channel, channelContext.serverChannel) ||
+        !channel.isSsl) {
+      _closeDelimitedTimer?.cancel();
+      _closeDelimitedTimer = null;
+      return;
+    }
+    _closeDelimitedTimer ??= Timer(closeDelimitedResponseTimeout, () {
+      _onCloseDelimitedTimeout(channelContext, channel);
+    });
+  }
+
+  Future<void> _onCloseDelimitedTimeout(ChannelContext channelContext, Channel channel) async {
+    _closeDelimitedTimer = null;
+    if (channelContext.clientChannel?.isClosed == true) {
+      channel.close();
+      return;
+    }
+    final decoder = this.decoder;
+    if (decoder is! CloseDelimitedBodyFinalizer ||
+        !decoder.awaitingCloseDelimitedBody ||
+        !identical(channel, channelContext.serverChannel)) {
+      return;
+    }
+
+    _finishingCloseDelimitedBody = true;
+    final pending = Completer<void>();
+    _pendingReads.add(pending);
+    logger.w("[$channel] close-delimited response exceeded $closeDelimitedResponseTimeout, "
+        "deliver received body and close upstream");
+    try {
+      await _finishCloseDelimitedBody(channelContext, channel);
+    } finally {
+      _finishingCloseDelimitedBody = false;
+      _pendingReads.remove(pending);
+      pending.complete();
+      channel.close();
+    }
+  }
+
+  /// 把「等关闭」的响应收尾并交付给 handler（channelInactive 与超时路径共用）。
+  Future<void> _finishCloseDelimitedBody(ChannelContext channelContext, Channel channel) async {
+    if (decoder is! CloseDelimitedBodyFinalizer) return;
+    final finalized = (decoder as CloseDelimitedBodyFinalizer).finishCloseDelimitedBody();
+    final data = finalized?.data;
+    if (data is! HttpResponse) return;
+
+    _fillMessageMeta(channelContext, channel, data, buffer.length);
+    buffer.clear();
+    try {
+      await handler.channelRead(channelContext, channel, data);
+    } catch (error, trace) {
+      onError(channelContext, channel, error, trace: trace);
+    }
+  }
+
   Future<void> prepareRequest(ChannelContext channelContext, Channel channel, HttpRequest data) async {
     channelContext.currentRequest = data;
     ConnectionRegistry.instance.noteRequest(channelContext, data);
@@ -363,6 +440,8 @@ class ChannelDispatcher extends ChannelHandler<Uint8List> {
   }
 
   void onError(ChannelContext channelContext, Channel channel, dynamic error, {StackTrace? trace}) {
+    _closeDelimitedTimer?.cancel();
+    _closeDelimitedTimer = null;
     // 只打印缓冲区前缀：出错的连接可能已经攒了几 MB 二进制 body，
     // 整段转字符串既慢又可能把日志/内存打爆（而且对定位没有帮助）。
     const previewLimit = 512;
@@ -617,7 +696,8 @@ class ChannelDispatcher extends ChannelHandler<Uint8List> {
     final pattern = RegExp(r'([Cc]ontent-[Ll]ength:\s*)\d+');
     if (!pattern.hasMatch(text)) return null;
     final replaced = text.replaceFirstMapped(pattern, (m) => '${m.group(1)}$newLength');
-    return Uint8List.fromList(latin1.encode(replaced));
+    // latin1.encode 返回的就是 Uint8List，再包一层 fromList 等于把整段头部多拷一次。
+    return latin1.encode(replaced);
   }
 
   @override
@@ -627,6 +707,8 @@ class ChannelDispatcher extends ChannelHandler<Uint8List> {
 
   @override
   channelInactive(ChannelContext channelContext, Channel channel) async {
+    _closeDelimitedTimer?.cancel();
+    _closeDelimitedTimer = null;
     if (identical(channel, channelContext.clientChannel)) channelContext.http2Requests.close();
     await taskQueue.waitForAll();
     // 等待已排队的读事件处理完成（读事件串行化队列），再判断是否还有在途读事件。
@@ -643,18 +725,11 @@ class ChannelDispatcher extends ChannelHandler<Uint8List> {
 
     // 上游关闭：冲刷被缓冲的 close 定界响应（无 Content-Length / 无 chunked），
     // 让它照常进入响应拦截器链并被写回客户端（issue #956）。
-    if (identical(channel, channelContext.serverChannel) && decoder is CloseDelimitedBodyFinalizer) {
-      final finalized = (decoder as CloseDelimitedBodyFinalizer).finishCloseDelimitedBody();
-      final data = finalized?.data;
-      if (data is HttpResponse) {
-        _fillMessageMeta(channelContext, channel, data, buffer.length);
-        buffer.clear();
-        try {
-          await handler.channelRead(channelContext, channel, data);
-        } catch (error, trace) {
-          onError(channelContext, channel, error, trace: trace);
-        }
-      }
+    // 已在超时路径里收尾时不再重入（否则同一响应会被交付两次）。
+    if (identical(channel, channelContext.serverChannel) &&
+        decoder is CloseDelimitedBodyFinalizer &&
+        !_finishingCloseDelimitedBody) {
+      await _finishCloseDelimitedBody(channelContext, channel);
     }
 
     // 连接结束：释放 h2↔h1 协议转换的串行屏障，避免排队的 stream 永久等待。

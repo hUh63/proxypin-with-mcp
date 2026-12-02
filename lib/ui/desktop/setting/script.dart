@@ -497,7 +497,8 @@ class _ScriptEditState extends State<ScriptEdit> {
                 widget.scriptItem?.urls = urls;
                 widget.scriptItem?.urlRegs = null;
                 widget.scriptItem?.remoteUrl = _useRemote ? remoteUrl : null;
-                (await ScriptManager.instance).updateScript(widget.scriptItem!, script.text);
+                // 必须 await：紧接着的 _refreshScript() 会读内存/磁盘，不 await 可能读到旧内容。
+                await (await ScriptManager.instance).updateScript(widget.scriptItem!, script.text);
               }
               _refreshScript();
               if (context.mounted) {

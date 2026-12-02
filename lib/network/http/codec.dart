@@ -81,6 +81,10 @@ abstract interface class Decoder<T> {
 
 /// 支持在连接关闭时收尾 close-delimited 响应体的解码器。
 abstract interface class CloseDelimitedBodyFinalizer {
+  /// 当前是否还在等对端关闭来定界响应体（无 Content-Length / 无 chunked）。
+  /// 连接层用它决定要不要挂一个「等关闭」的兜底超时。
+  bool get awaitingCloseDelimitedBody;
+
   DecoderResult? finishCloseDelimitedBody();
 }
 
@@ -373,6 +377,9 @@ abstract class HttpCodec<T extends HttpMessage> implements Codec<T, T>, CloseDel
 
   /// 上游连接关闭时调用：把缓冲中的 close-delimited body 产出为完整消息。
   @override
+  bool get awaitingCloseDelimitedBody => _state == State.body && bodyReader?.closeDelimited == true;
+
+  @override
   DecoderResult<T>? finishCloseDelimitedBody() {
     var reader = bodyReader;
     if (reader == null || _state != State.body) {
@@ -484,6 +491,9 @@ class HttpClientCodec extends Codec<HttpResponse, HttpRequest> implements CloseD
   /// 上游连接用的就是这个 codec（`channelHandle(HttpClientCodec(), handler)`），
   /// 解码器本身不是 HttpCodec 子类，必须显式转发到内部的响应解码器，
   /// 否则 close-delimited 的收尾在真实链路里永远不会被触发。
+  @override
+  bool get awaitingCloseDelimitedBody => responseCodec.awaitingCloseDelimitedBody;
+
   @override
   DecoderResult? finishCloseDelimitedBody() => responseCodec.finishCloseDelimitedBody();
 
