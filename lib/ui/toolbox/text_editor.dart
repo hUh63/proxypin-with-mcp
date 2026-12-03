@@ -8444,6 +8444,102 @@ class _TextEditorPageState extends State<TextEditorPage> {
     return items;
   }
 
+  /// Markdown / 纯文本的标题行：`# 标题` ~ `###### 标题`。
+  static final RegExp _outlineHeadingRe = RegExp(r'^(#{1,6})\s+(.+?)\s*#*$');
+
+  /// 注释标记：`// MARK: xxx` / `# TODO: xxx` / `<!-- FIXME: xxx -->` / `-- SECTION` / `#region 名称`。
+  static final RegExp _outlineMarkerRe = RegExp(
+    r'^(?://+|#+|<!--|--|;|\*+|/+)\s*(MARK|TODO|FIXME|NOTE|HACK|SECTION|REGION)\b[:：]?\s*(.*?)\s*(?:-->)?$',
+    caseSensitive: false,
+  );
+
+  String? _outlineCacheText;
+  List<_SymbolItem> _outlineCacheItems = const <_SymbolItem>[];
+
+  /// 大纲条目：代码符号 + Markdown 标题 + 注释标记（MARK/TODO/…）+ `#region`，
+  /// 一条都没有时退化成「按行首非空行列的目录」。
+  ///
+  /// 以前大纲只认代码声明：纯文本 / 日志 / Markdown 打开后是空列表，
+  /// 看着就是「大纲坏了、点不了」。
+  List<_SymbolItem> _outlineItems(String text) {
+    final cached = _outlineCacheText;
+    if (cached != null && identical(cached, text)) return _outlineCacheItems;
+
+    final items = <_SymbolItem>[..._collectSymbols(text)];
+    final takenLines = <int>{for (final it in items) it.line};
+
+    var line = 0;
+    var lineStart = 0;
+    var totalLines = 1;
+    final topLevel = <_SymbolItem>[];
+
+    for (var i = 0; i <= text.length; i++) {
+      final atEnd = i == text.length;
+      if (!atEnd && text.codeUnitAt(i) != 10) continue;
+      final raw = text.substring(lineStart, i);
+      final trimmed = raw.trimLeft();
+      if (trimmed.isNotEmpty) {
+        final indent = raw.length - trimmed.length;
+        final h = _outlineHeadingRe.firstMatch(trimmed);
+        if (h != null) {
+          final level = h.group(1)!.length;
+          if (!takenLines.contains(line)) {
+            takenLines.add(line);
+            items.add((
+              name: (h.group(2) ?? '').trim(),
+              kind: 'h$level',
+              line: line,
+              offset: lineStart + indent,
+              indent: level - 1,
+            ));
+          }
+        } else {
+          final m = _outlineMarkerRe.firstMatch(trimmed);
+          if (m != null && !takenLines.contains(line)) {
+            final kw = (m.group(1) ?? '').toUpperCase();
+            final body = (m.group(2) ?? '').trim();
+            takenLines.add(line);
+            items.add((
+              name: body.isEmpty ? kw : '$kw: $body',
+              kind: kw == 'REGION' ? 'region' : (kw == 'MARK' ? 'mark' : 'todo'),
+              line: line,
+              offset: lineStart + indent,
+              indent: 0,
+            ));
+          }
+          // 目录兜底用：缩进为 0 的行（空行已排除）。
+          if (indent == 0 && topLevel.length < 300) {
+            topLevel.add((
+              name: trimmed.length > 48 ? trimmed.substring(0, 48) : trimmed,
+              kind: 'dir',
+              line: line,
+              offset: lineStart,
+              indent: 0,
+            ));
+          }
+        }
+      }
+      line++;
+      totalLines++;
+      lineStart = i + 1;
+      if (items.length > 600) break;
+    }
+
+    // 一个符号/标题/标记都没有时，至少给个「目录」：按行首非空行列出来。
+    if (items.length < 3 && totalLines >= 8 && topLevel.isNotEmpty) {
+      for (final it in topLevel) {
+        if (takenLines.contains(it.line)) continue;
+        takenLines.add(it.line);
+        items.add(it);
+      }
+    }
+
+    items.sort((a, b) => a.line.compareTo(b.line));
+    _outlineCacheText = text;
+    _outlineCacheItems = items;
+    return items;
+  }
+
   /// 缓存：文本对象没换就直接复用（TextEditingController.text 未编辑时是同一实例）。
   String? _symbolCacheText;
   List<_SymbolItem> _symbolCacheItems = const <_SymbolItem>[];
@@ -8614,8 +8710,10 @@ class _TextEditorPageState extends State<TextEditorPage> {
 
     return <Widget>[
       // 触摸区 14dp、实际只画右侧 3px：3dp 宽点不准，14dp 又会让开滚动条。
+      // 开着缩略图时整条往左让开 56dp —— 否则这层 opaque 的手势区会盖在
+      // 缩略图上面，缩略图既拖不动、点一下还会被当成「跳到那一行」。
       Positioned(
-        right: 8,
+        right: _minimapOn ? 60 : 8,
         top: 0,
         bottom: 0,
         width: 14,
@@ -8641,7 +8739,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
       ),
       if (_rulerLine != null)
         Positioned(
-          right: 26,
+          right: _minimapOn ? 78 : 26,
           top: 6,
           child: IgnorePointer(
             child: Container(
@@ -8697,8 +8795,21 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final controller = _controller;
     if (controller == null) return;
     final len = controller.text.length;
-    controller.selection = TextSelection.collapsed(offset: item.offset.clamp(0, len));
+    final offset = item.offset.clamp(0, len);
+    // 记进导航栈：大纲跳转也支持「后退回上一个位置」。
+    _pushNav(offset);
+    controller.selection = TextSelection.collapsed(offset: offset);
     controller.scrollToLine(item.line);
+    setState(() {});
+  }
+
+  /// 从抽屉里跳转：先关抽屉，等一帧让编辑区恢复尺寸再滚 ——
+  /// 抽屉还开着时滚动的视口可能不是最终高度，关掉后会「跳歪」。
+  void _jumpFromDrawer(_SymbolItem item) {
+    Navigator.of(context).pop();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _jumpToSymbol(item);
+    });
   }
 
   Widget _breadcrumb() {
@@ -8990,6 +9101,22 @@ class _TextEditorPageState extends State<TextEditorPage> {
         return Icons.list_alt;
       case 'namespace':
         return Icons.folder_outlined;
+      case 'h1':
+        return Icons.title;
+      case 'h2':
+      case 'h3':
+      case 'h4':
+      case 'h5':
+      case 'h6':
+        return Icons.short_text;
+      case 'mark':
+        return Icons.bookmark_outline;
+      case 'region':
+        return Icons.expand_more;
+      case 'todo':
+        return Icons.checklist;
+      case 'dir':
+        return Icons.notes;
       default:
         return Icons.functions;
     }
@@ -12151,16 +12278,19 @@ class _TextEditorPageState extends State<TextEditorPage> {
   ///
   /// 长文件在手机上翻起来很累，书签是「我待会儿还要回到这里」的最省事表达。
   /// 状态挂在文档上，切走再回来还在。
-  void _toggleBookmark() {
+  void _toggleBookmark() => _toggleBookmarkLine(_caretLine);
+
+  /// 切换某一行的书签（大纲面板里的星标按钮也用这个）。
+  void _toggleBookmarkLine(int line) {
     final doc = _doc;
     final controller = doc?.controller;
-    if (doc == null || controller == null || _caretLine < 0) return;
+    if (doc == null || controller == null || line < 0) return;
     final text = controller.text;
     // 用「行首偏移」当锚点：同一行点两次就是去掉。
-    final anchor = _offsetOfLine(text, _caretLine);
+    final anchor = _offsetOfLine(text, line);
     int? existing;
     for (final offset in doc.bookmarks) {
-      if (_lineOfOffset(text, offset) == _caretLine) {
+      if (_lineOfOffset(text, offset) == line) {
         existing = offset;
         break;
       }
@@ -12176,6 +12306,34 @@ class _TextEditorPageState extends State<TextEditorPage> {
     _toast(existing != null
         ? localizations.editorBookmarkRemoved
         : localizations.editorBookmarkAdded);
+  }
+
+  /// 在当前行上方插入一个「大纲能识别」的标记，插完光标停在名字处。
+  ///
+  /// 纯文本 / Markdown 用 `# MARK: `（Markdown 里也是标题语法），
+  /// 其它语言用该语言的行注释符。这样「想加个跳转点」不用记语法。
+  void _insertMarker() {
+    final c = _controller;
+    if (c == null) return;
+    final line = _caretLine < 0 ? 0 : _caretLine;
+    final text = c.text;
+    final lineStart = _offsetOfLine(text, line);
+    var indentEnd = lineStart;
+    while (indentEnd < text.length &&
+        (text[indentEnd] == ' ' || text[indentEnd] == '\t')) {
+      indentEnd++;
+    }
+    final indent = text.substring(lineStart, indentEnd);
+    final token = _programming ? (_lineCommentToken() ?? '//') : '#';
+    final body = '$token MARK: ';
+    c.replaceRange(lineStart, lineStart, '$indent$body\n');
+    _outlineCacheText = null;
+    _symbolCacheText = null;
+    final caret = lineStart + indent.length + body.length;
+    c.selection = TextSelection.collapsed(offset: caret);
+    c.scrollToLine(line);
+    setState(() {});
+    _toast(localizations.editorMarkerInserted);
   }
 
   /// 跳到下一个 / 上一个书签（到头会绕回去）。
@@ -12410,7 +12568,12 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final controller = _controller;
     final all = controller == null || controller.text.length > 2000000
         ? const <_SymbolItem>[]
-        : _collectSymbols(controller.text);
+        : _outlineItems(controller.text);
+    // 已加书签的行（面板里每项的星标状态）
+    final markedLines = <int>{};
+    for (final o in (_doc?.bookmarks ?? const <int>{})) {
+      markedLines.add(_lineOfOffset(controller?.text ?? '', o));
+    }
     final q = _outlineQuery.trim().toLowerCase();
     final items = q.isEmpty
         ? all
@@ -12465,6 +12628,41 @@ class _TextEditorPageState extends State<TextEditorPage> {
               onChanged: (v) => setState(() => _outlineQuery = v.trim()),
             ),
           ),
+          // 两个动作：在当前行上方插入可跳转的标记；打开书签列表。
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: Row(children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    _insertMarker();
+                    Navigator.of(context).pop();
+                  },
+                  icon: const Icon(Icons.add_location_alt_outlined, size: 16),
+                  label: Text(localizations.editorOutlineInsertMarker,
+                      style: const TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 8)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    _showBookmarks();
+                  },
+                  icon: const Icon(Icons.bookmarks_outlined, size: 16),
+                  label: Text(localizations.editorBookmarks,
+                      style: const TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 8)),
+                ),
+              ),
+            ]),
+          ),
           const Divider(height: 1, thickness: 0.3),
           Expanded(
             child: items.isEmpty
@@ -12484,10 +12682,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
                       final it = items[i];
                       final current = i == currentIndex;
                       return InkWell(
-                        onTap: () {
-                          _jumpToSymbol(it);
-                          Navigator.of(context).pop();
-                        },
+                        onTap: () => _jumpFromDrawer(it),
                         child: Container(
                           color: current
                               ? Theme.of(ctx).colorScheme.primary.withValues(alpha: 0.10)
@@ -12512,6 +12707,27 @@ class _TextEditorPageState extends State<TextEditorPage> {
                                 style: TextStyle(
                                     fontSize: 10.5,
                                     color: Theme.of(ctx).colorScheme.onSurfaceVariant)),
+                            const SizedBox(width: 2),
+                            // 星标：给这一行加/去书签（书签同样能跳转）。
+                            InkResponse(
+                              radius: 15,
+                              onTap: () {
+                                _toggleBookmarkLine(it.line);
+                                setState(() {});
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.all(2),
+                                child: Icon(
+                                  markedLines.contains(it.line)
+                                      ? Icons.star
+                                      : Icons.star_border,
+                                  size: 16,
+                                  color: markedLines.contains(it.line)
+                                      ? Colors.amber
+                                      : Theme.of(ctx).colorScheme.outlineVariant,
+                                ),
+                              ),
+                            ),
                           ]),
                         ),
                       );
@@ -12525,10 +12741,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
 
   /// 打开大纲抽屉。
   void _openOutline() {
-    if (!_programming) {
-      _toast(localizations.editorSymbolsEmpty);
-      return;
-    }
+    // 不再要求「编程语言」：纯文本 / 日志 / Markdown 一样有大纲（标题、标记、
+    // 目录），以前直接 toast「没有符号」拒绝打开，看着就是功能坏了。
     _scaffoldKey.currentState?.openEndDrawer();
   }
 
@@ -15566,39 +15780,61 @@ class _MiniMapPainter extends CustomPainter {
     final totalPx = lineH * total;
     if (totalPx <= 0) return;
 
-    if (total <= 50000 && text.length <= 200000) {
-      // 每个像素行只记「这一格里最长的非空行」，避免逐行画几万个矩形。
-      final rows = size.height.ceil() + 1;
-      final widths = List<double>.filled(rows, 0);
-      var line = 0;
-      var start = 0;
-      var maxLen = 1.0;
-      for (var i = 0; i <= text.length; i++) {
-        if (i == text.length || text.codeUnitAt(i) == 10) {
-          final len = (i - start).toDouble();
-          if (len > 0) {
-            var y = (line / total * size.height).floor();
-            if (y < 0) y = 0;
-            if (y < rows && len > widths[y]) {
-              widths[y] = len;
-              if (len > maxLen) maxLen = len;
+    if (text.isNotEmpty && total <= 200000) {
+      final paint = Paint()..color = fg.withValues(alpha: 0.55);
+      final usable = (size.width - 4).clamp(1.0, size.width).toDouble();
+      // 宽度按「最多 120 字符」压缩：一行 300 字符不该把整条涂满，
+      // 而一条 30 字符的行也不该只剩一个点。
+      double ratioOf(double w) =>
+          w <= 40 ? w / 40 : (0.55 + 0.45 * (w > 120 ? 1.0 : w / 120));
+
+      final step = size.height / total;
+      if (step >= 1.0) {
+        // 行数少（常见的小文件）：逐行画成「文字块」。
+        // 以前不论行数多少都用 1.2px 固定高度 —— 20 行的文件在 600px 高里
+        // 只剩 20 条 1.2px 的细线、间距 30px，看上去就是「空的」。
+        final barH = (step * 0.7).clamp(1.4, 3.2).toDouble();
+        var line = 0;
+        var start = 0;
+        for (var i = 0; i <= text.length && line < total; i++) {
+          if (i == text.length || text.codeUnitAt(i) == 10) {
+            final len = (i - start).toDouble();
+            if (len > 0) {
+              canvas.drawRect(
+                Rect.fromLTWH(2, line * step, (usable * ratioOf(len)).clamp(1.0, usable).toDouble(), barH),
+                paint,
+              );
             }
+            line++;
+            start = i + 1;
           }
-          line++;
-          start = i + 1;
         }
-      }
-      final paint = Paint()..color = fg.withValues(alpha: 0.52);
-      final usable = size.width - 4;
-      for (var y = 0; y < rows && y < size.height; y++) {
-        final w = widths[y];
-        if (w <= 0) continue;
-        // 长行按比例压缩：一行 300 字符不该把整条涂满。
-        final ratio = w <= 40 ? w / 40 : (0.55 + 0.45 * (w / maxLen));
-        canvas.drawRect(
-          Rect.fromLTWH(2, y.toDouble(), (usable * ratio).clamp(1.0, usable).toDouble(), 1.2),
-          paint,
-        );
+      } else {
+        // 行数远多于像素高：每个像素行只记「这一格里最长的非空行」，避免画几十万个矩形。
+        final rows = size.height.ceil() + 1;
+        final widths = List<double>.filled(rows, 0);
+        var line = 0;
+        var start = 0;
+        for (var i = 0; i <= text.length; i++) {
+          if (i == text.length || text.codeUnitAt(i) == 10) {
+            final len = (i - start).toDouble();
+            if (len > 0) {
+              var y = (line * step).floor();
+              if (y < 0) y = 0;
+              if (y < rows && len > widths[y]) widths[y] = len;
+            }
+            line++;
+            start = i + 1;
+          }
+        }
+        for (var y = 0; y < rows && y < size.height; y++) {
+          final w = widths[y];
+          if (w <= 0) continue;
+          canvas.drawRect(
+            Rect.fromLTWH(2, y.toDouble(), (usable * ratioOf(w)).clamp(1.0, usable).toDouble(), 1.2),
+            paint,
+          );
+        }
       }
     }
 

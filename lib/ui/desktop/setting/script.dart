@@ -958,6 +958,11 @@ class _ScriptListState extends State<ScriptList> {
       // 远程脚本也要显示本地缓存（#973）：以前这里刻意跳过远程脚本，编辑器
       // 每次都是空白，用户只能先点「下载」再点「保存」，重启后又回到空白。
       script = await scriptManager.readCachedScript(scriptItem);
+      if (script == null && scriptItem.isRemote) {
+        // 本地没有缓存时补一次（会下载并落盘）——只读缓存的话编辑器就是空白，
+        // 与上游行为对齐；有缓存时仍然零网络。
+        script = await scriptManager.getScript(scriptItem);
+      }
     }
     if (!mounted) {
       return;

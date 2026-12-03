@@ -22,6 +22,7 @@ import 'package:proxypin/ui/component/multi_window_compat.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:proxypin/ui/component/context_menu.dart';
+import 'package:proxypin/ui/component/context_menu_region.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/network/bin/server.dart';
@@ -216,7 +217,11 @@ class _RequestWidgetState extends State<RequestWidget> {
     // 内容沿用旧版（类型图标 + 「METHOD path」标题 + 「#编号 时间 - [状态] 类型 大小 耗时」副行 + 右侧 app 图标）。
     // Material+InkWell：hover/水波纹由组件自身处理，不触发整行 setState 重建
     //（之前 MouseRegion+setState 会让图片缩略图每次 hover 都重新解码，闪烁且费性能）。
-    return Material(
+    return ContextMenuRegion(
+        // 长按留给「进多选」：组件只接管桌面右键（移动端长按仍由下面 InkWell 处理）。
+        enableLongPress: false,
+        menuBuilder: _showRowMenu,
+        child: Material(
         color: selected ? primarySoftBg(theme) : Colors.transparent,
         child: InkWell(
             onTap: onClick,
@@ -226,7 +231,6 @@ class _RequestWidgetState extends State<RequestWidget> {
                 widget.multiSelectController.enterSelectionMode(widget.request.requestId);
               }
             },
-            onSecondaryTapDown: (details) => contextualMenu(details),
             hoverColor: rowHoverColor(theme),
             child: Container(
                 padding: EdgeInsets.only(
@@ -265,7 +269,7 @@ class _RequestWidgetState extends State<RequestWidget> {
                         ])),
                   ])),
                   if (widget.trailing != null) ...[const SizedBox(width: 8), widget.trailing!],
-                ]))));
+                ])))));
   }
 
   Color? color(String url) {
@@ -284,10 +288,13 @@ class _RequestWidgetState extends State<RequestWidget> {
     return autoReadRequests.contains(widget.request.requestId) ? Colors.grey : null;
   }
 
-  void contextualMenu(TapDownDetails details) {
+  /// 在给定位置弹出行菜单（右键走 [ContextMenuRegion]，旧调用点走 [contextualMenu]）。
+  void _showRowMenu(Offset globalPosition) {
     var menu = selectionMode && selectionCount > 1 ? _batchMenu() : _requestMenu();
-    showCustomContextMenu(context, details.globalPosition, menu);
+    showCustomContextMenu(context, globalPosition, menu);
   }
+
+  void contextualMenu(TapDownDetails details) => _showRowMenu(details.globalPosition);
 
   List<ContextMenuItem> _batchMenu() {
     return [

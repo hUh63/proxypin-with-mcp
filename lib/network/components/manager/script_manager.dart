@@ -296,8 +296,15 @@ async function onResponse(context, request, response) {
   /// 每个远程地址上次尝试刷新的时间（热路径上的节流，避免反复重试）
   final Map<String, DateTime> _remoteRefreshAt = {};
 
-  Future<String?> getScript(ScriptItem item) async {
-    if (_scriptMap.containsKey(item)) {
+  /// 取脚本正文。
+  ///
+  /// [refresh] 为 true 时**忽略内存缓存**、强制重新取（远端脚本会重新下载并落盘）。
+  /// 与上游同名参数对齐：编辑器里的「重新下载」按钮走 refresh，普通执行走缓存。
+  Future<String?> getScript(ScriptItem item, {bool refresh = false}) async {
+    if (refresh) {
+      _scriptMap.remove(item);
+      if (item.isRemote) _remoteRefreshAt.remove(item.remoteUrl);
+    } else if (_scriptMap.containsKey(item)) {
       return _scriptMap[item]!;
     }
 

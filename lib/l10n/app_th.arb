@@ -3208,8 +3208,8 @@
   "editorRainbowBrackets": "Rainbow brackets",
   "editorRainbowBracketsDesc": "Color every bracket by nesting depth (VS bracket pair colorization). Large files (>200k chars) keep only the current level.",
   "diffUnifiedView": "Unified view (single column)",
-  "editorMinimap": "Minimap",
-  "editorMinimapDesc": "Show a whole-file minimap on the right; tap or drag to scroll. Turn off on narrow screens",
+  "editorMinimap": "แผนที่ข้อความ",
+  "editorMinimapDesc": "แสดงแผนที่ข้อความทางขวา แตะหรือลากเพื่อเลื่อน แนะนำให้ปิดบนหน้าจอแคบ",
   "editorStickyScroll": "Sticky scroll",
   "editorStickyScrollDesc": "Pin the enclosing class / function name to the top while scrolling; tap to jump back",
   "diffCopyPatch": "Copy diff as patch",
@@ -3926,5 +3926,7 @@
   "docSelectDirty": "เลือกที่ยังไม่บันทึก",
   "diffCharPrev": "การเปลี่ยนอักขระก่อนหน้า",
   "diffCharNext": "การเปลี่ยนอักขระถัดไป",
-  "diffNoCharDiff": "บล็อกนี้ไม่มีความแตกต่างระดับอักขระ"
+  "diffNoCharDiff": "บล็อกนี้ไม่มีความแตกต่างระดับอักขระ",
+  "editorOutlineInsertMarker": "แทรกเครื่องหมาย",
+  "editorMarkerInserted": "แทรกเครื่องหมายแล้ว พิมพ์ชื่อเรื่องได้เลย"
 }

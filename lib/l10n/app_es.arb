@@ -3208,8 +3208,8 @@
   "editorRainbowBrackets": "Rainbow brackets",
   "editorRainbowBracketsDesc": "Color every bracket by nesting depth (VS bracket pair colorization). Large files (>200k chars) keep only the current level.",
   "diffUnifiedView": "Unified view (single column)",
-  "editorMinimap": "Minimap",
-  "editorMinimapDesc": "Show a whole-file minimap on the right; tap or drag to scroll. Turn off on narrow screens",
+  "editorMinimap": "Minimapa de texto",
+  "editorMinimapDesc": "Muestra un minimapa del texto a la derecha; toca o arrastra para desplazarte. Mejor desactivarlo en pantallas estrechas",
   "editorStickyScroll": "Sticky scroll",
   "editorStickyScrollDesc": "Pin the enclosing class / function name to the top while scrolling; tap to jump back",
   "diffCopyPatch": "Copy diff as patch",
@@ -3926,5 +3926,7 @@
   "docSelectDirty": "Seleccionar sin guardar",
   "diffCharPrev": "Cambio anterior de carácter",
   "diffCharNext": "Siguiente cambio de carácter",
-  "diffNoCharDiff": "Este bloque no tiene cambios a nivel de carácter"
+  "diffNoCharDiff": "Este bloque no tiene cambios a nivel de carácter",
+  "editorOutlineInsertMarker": "Insertar marcador",
+  "editorMarkerInserted": "Marcador insertado: escribe un título"
 }

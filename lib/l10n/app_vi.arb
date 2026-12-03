@@ -3208,8 +3208,8 @@
   "editorRainbowBrackets": "Rainbow brackets",
   "editorRainbowBracketsDesc": "Color every bracket by nesting depth (VS bracket pair colorization). Large files (>200k chars) keep only the current level.",
   "diffUnifiedView": "Unified view (single column)",
-  "editorMinimap": "Minimap",
-  "editorMinimapDesc": "Show a whole-file minimap on the right; tap or drag to scroll. Turn off on narrow screens",
+  "editorMinimap": "Bản đồ văn bản",
+  "editorMinimapDesc": "Hiển thị bản đồ văn bản bên phải; chạm hoặc kéo để cuộn. Nên tắt trên màn hình hẹp",
   "editorStickyScroll": "Sticky scroll",
   "editorStickyScrollDesc": "Pin the enclosing class / function name to the top while scrolling; tap to jump back",
   "diffCopyPatch": "Copy diff as patch",
@@ -3926,5 +3926,7 @@
   "docSelectDirty": "Chọn mục chưa lưu",
   "diffCharPrev": "Thay đổi ký tự trước",
   "diffCharNext": "Thay đổi ký tự tiếp theo",
-  "diffNoCharDiff": "Khối này không có khác biệt ở mức ký tự"
+  "diffNoCharDiff": "Khối này không có khác biệt ở mức ký tự",
+  "editorOutlineInsertMarker": "Chèn điểm đánh dấu",
+  "editorMarkerInserted": "Đã chèn điểm đánh dấu — nhập tiêu đề"
 }

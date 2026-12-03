@@ -20,6 +20,7 @@ import 'dart:io';
 import 'package:code_forge/code_forge.dart';
 import 'package:proxypin/ui/component/multi_window_compat.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:proxypin/ui/component/editor_theme.dart';
 import 'package:flutter/services.dart';
@@ -144,9 +145,19 @@ class _XmlViewerPageState extends State<XmlViewerPage> {
   // ---------- 操作 ----------
 
   /// 不复用 [XML.pretty]：那个工具吞掉解析错误，我们这里希望失败有反馈。
-  void _format() {
+  Future<void> _format() async {
     final text = _controller.text;
     if (text.trim().isEmpty) return;
+    // 大 XML 建树 + 重新序列化很贵，超过 256KB 挪到 isolate。
+    if (text.length > 262144) {
+      final pretty = await compute(_prettyXmlIsolate, text);
+      if (pretty == null) {
+        _toast('${localizations.fail}: invalid XML');
+        return;
+      }
+      if (mounted && pretty != _controller.text) _controller.text = pretty;
+      return;
+    }
     try {
       final pretty = XmlDocument.parse(text).toXmlString(pretty: true, indent: '  ');
       if (pretty != text) _controller.text = pretty;
@@ -375,5 +386,14 @@ class _XmlViewerPageState extends State<XmlViewerPage> {
           enableMinimap: false,),
       ),
     );
+  }
+}
+
+/// isolate 入口：美化 XML。解析失败返回 null。
+String? _prettyXmlIsolate(String text) {
+  try {
+    return XmlDocument.parse(text).toXmlString(pretty: true, indent: '  ');
+  } catch (_) {
+    return null;
   }
 }

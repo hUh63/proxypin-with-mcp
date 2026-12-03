@@ -9,11 +9,22 @@ class ContextMenuRegion extends StatefulWidget {
   const ContextMenuRegion({
     super.key,
     required this.child,
-    required this.contextMenuBuilder,
-  });
+    this.contextMenuBuilder,
+    this.menuBuilder,
+    this.enableLongPress,
+  }) : assert(contextMenuBuilder != null || menuBuilder != null,
+            'provide contextMenuBuilder or menuBuilder');
 
-  /// Builds the context menu.
-  final ContextMenuBuilder contextMenuBuilder;
+  /// 上游原 API：返回一组 [ContextMenuButtonItem]（无图标、无子菜单）。
+  final ContextMenuBuilder? contextMenuBuilder;
+
+  /// 本项目扩展：直接给定点击位置，由调用方弹自己的菜单
+  /// （图标 / 子菜单 / 分隔符都能用，避免为了「接入组件」而降级菜单）。
+  final void Function(Offset globalPosition)? menuBuilder;
+
+  /// 是否接管长按。默认按平台：移动端接管、桌面端只管右键。
+  /// 传 false 可把长按留给子级（例如请求列表「长按进多选」）。
+  final bool? enableLongPress;
 
   /// The child widget that will be listened to for gestures.
   final Widget child;
@@ -62,15 +73,25 @@ class _ContextMenuRegionState extends State<ContextMenuRegion> {
   }
 
   void _show(Offset position) {
+    final custom = widget.menuBuilder;
+    if (custom != null) {
+      // 交给调用方自己的菜单（能力与不接入组件时完全一致）。
+      custom(position);
+      return;
+    }
+    final builder = widget.contextMenuBuilder;
+    if (builder == null) return;
     _contextMenuController.show(
       context: context,
       contextMenuBuilder: (context) {
         return AdaptiveTextSelectionToolbar.buttonItems(
-            buttonItems: widget.contextMenuBuilder.call(),
+            buttonItems: builder.call(),
             anchors: TextSelectionToolbarAnchors(primaryAnchor: position));
       },
     );
   }
+
+  bool get _longPressOn => widget.enableLongPress ?? _longPressEnabled;
 
   void _hide() {
     _contextMenuController.remove();
@@ -88,8 +109,8 @@ class _ContextMenuRegionState extends State<ContextMenuRegion> {
       behavior: HitTestBehavior.opaque,
       onSecondaryTapUp: _onSecondaryTapUp,
       onTap: _onTap,
-      onLongPress: _longPressEnabled ? _onLongPress : null,
-      onLongPressStart: _longPressEnabled ? _onLongPressStart : null,
+      onLongPress: _longPressOn ? _onLongPress : null,
+      onLongPressStart: _longPressOn ? _onLongPressStart : null,
       child: widget.child,
     );
   }

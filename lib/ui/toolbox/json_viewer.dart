@@ -20,6 +20,7 @@ import 'dart:io';
 import 'package:code_forge/code_forge.dart';
 import 'package:proxypin/ui/component/multi_window_compat.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:proxypin/ui/component/editor_theme.dart';
 import 'package:flutter/services.dart';
@@ -168,6 +169,12 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
       }
       return;
     }
+    // 树视图要遍历整棵树建 widget，超大 JSON 建完就是几万个节点、必卡。
+    if (text.length > 524288) {
+      _parsed = null;
+      _parseError = localizations.editorTooLargeToProcess;
+      return;
+    }
     try {
       final value = jsonDecode(text);
       _parsed = value;
@@ -183,9 +190,19 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
   }
 
   // ---------- 操作 ----------
-  void _format() {
+  Future<void> _format() async {
     final text = _controller.text;
     if (text.trim().isEmpty) return;
+    // 大 JSON 在主线程 jsonDecode + 重新编码会把 UI 卡住几百毫秒，挪到 isolate。
+    if (text.length > 262144) {
+      final pretty = await compute(_prettyJsonIsolate, text);
+      if (pretty == null) {
+        _toast('${localizations.fail}: invalid JSON');
+        return;
+      }
+      if (mounted && pretty != _controller.text) _controller.text = pretty;
+      return;
+    }
     try {
       final pretty = const JsonEncoder.withIndent('  ').convert(jsonDecode(text));
       if (pretty != text) _controller.text = pretty;
@@ -194,9 +211,18 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
     }
   }
 
-  void _compact() {
+  Future<void> _compact() async {
     final text = _controller.text;
     if (text.trim().isEmpty) return;
+    if (text.length > 262144) {
+      final compact = await compute(_compactJsonIsolate, text);
+      if (compact == null) {
+        _toast('${localizations.fail}: invalid JSON');
+        return;
+      }
+      if (mounted && compact != _controller.text) _controller.text = compact;
+      return;
+    }
     try {
       final compact = jsonEncode(jsonDecode(text));
       if (compact != text) _controller.text = compact;
@@ -484,5 +510,23 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
       padding: const EdgeInsets.all(8),
       child: SelectionArea(child: proxy_json.JsonViewer(_parsed, colorTheme: ColorTheme.of(context))),
     );
+  }
+}
+
+/// isolate 入口：美化 JSON。解析失败返回 null（异常不能跨 isolate 传）。
+String? _prettyJsonIsolate(String text) {
+  try {
+    return const JsonEncoder.withIndent('  ').convert(jsonDecode(text));
+  } catch (_) {
+    return null;
+  }
+}
+
+/// isolate 入口：压缩 JSON。
+String? _compactJsonIsolate(String text) {
+  try {
+    return jsonEncode(jsonDecode(text));
+  } catch (_) {
+    return null;
   }
 }

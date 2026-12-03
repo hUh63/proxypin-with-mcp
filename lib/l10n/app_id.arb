@@ -3208,8 +3208,8 @@
   "editorRainbowBrackets": "Rainbow brackets",
   "editorRainbowBracketsDesc": "Color every bracket by nesting depth (VS bracket pair colorization). Large files (>200k chars) keep only the current level.",
   "diffUnifiedView": "Unified view (single column)",
-  "editorMinimap": "Minimap",
-  "editorMinimapDesc": "Show a whole-file minimap on the right; tap or drag to scroll. Turn off on narrow screens",
+  "editorMinimap": "Minimap teks",
+  "editorMinimapDesc": "Tampilkan minimap teks di kanan; ketuk atau seret untuk menggulir. Sebaiknya matikan di layar sempit",
   "editorStickyScroll": "Sticky scroll",
   "editorStickyScrollDesc": "Pin the enclosing class / function name to the top while scrolling; tap to jump back",
   "diffCopyPatch": "Copy diff as patch",
@@ -3926,5 +3926,7 @@
   "docSelectDirty": "Pilih yang belum disimpan",
   "diffCharPrev": "Perubahan karakter sebelumnya",
   "diffCharNext": "Perubahan karakter berikutnya",
-  "diffNoCharDiff": "Tidak ada perubahan tingkat karakter di blok ini"
+  "diffNoCharDiff": "Tidak ada perubahan tingkat karakter di blok ini",
+  "editorOutlineInsertMarker": "Sisipkan penanda",
+  "editorMarkerInserted": "Penanda disisipkan — ketik judul"
 }
