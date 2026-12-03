@@ -8470,11 +8470,14 @@ class _TextEditorPageState extends State<TextEditorPage> {
 
     var line = 0;
     var lineStart = 0;
-    var totalLines = 1;
     final topLevel = <_SymbolItem>[];
 
-    for (var i = 0; i <= text.length; i++) {
-      final atEnd = i == text.length;
+    // 逐行 substring + 4 个正则，几 MB 的文件会吃掉几十毫秒且全在首帧。
+    // 只扫前 1MB：再往后的标题/标记本来也没人会去大纲里点。
+    final scanLen = text.length > 1048576 ? 1048576 : text.length;
+
+    for (var i = 0; i <= scanLen; i++) {
+      final atEnd = i == scanLen;
       if (!atEnd && text.codeUnitAt(i) != 10) continue;
       final raw = text.substring(lineStart, i);
       final trimmed = raw.trimLeft();
@@ -8522,13 +8525,12 @@ class _TextEditorPageState extends State<TextEditorPage> {
         }
       }
       line++;
-      totalLines++;
       lineStart = i + 1;
       if (items.length > 600) break;
     }
 
     // 一个符号/标题/标记都没有时，至少给个「目录」：按行首非空行列出来。
-    if (items.length < 3 && totalLines >= 8 && topLevel.isNotEmpty) {
+    if (items.length < 3 && line >= 7 && topLevel.isNotEmpty) {
       for (final it in topLevel) {
         if (takenLines.contains(it.line)) continue;
         takenLines.add(it.line);
@@ -8805,13 +8807,21 @@ class _TextEditorPageState extends State<TextEditorPage> {
     setState(() {});
   }
 
-  /// 从抽屉里跳转：先关抽屉，等一帧让编辑区恢复尺寸再滚 ——
-  /// 抽屉还开着时滚动的视口可能不是最终高度，关掉后会「跳歪」。
+  /// 从抽屉里跳转：先关抽屉，等关合动画结束再滚 ——
+  /// 抽屉开着时编辑区视口不是最终高度，直接滚会「跳歪」。
+  ///
+  /// 用 `closeEndDrawer()` 而不是 `Navigator.pop()`：pop 靠的是 drawer 注册的
+  /// LocalHistoryEntry，一旦那层没挂上就会把编辑器整页 pop 掉。
   void _jumpFromDrawer(_SymbolItem item) {
-    Navigator.of(context).pop();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _jumpToSymbol(item);
-    });
+    final scaffold = _scaffoldKey.currentState;
+    if (scaffold != null && scaffold.isEndDrawerOpen) {
+      scaffold.closeEndDrawer();
+      Future<void>.delayed(const Duration(milliseconds: 260), () {
+        if (mounted) _jumpToSymbol(item);
+      });
+    } else {
+      _jumpToSymbol(item);
+    }
   }
 
   Widget _breadcrumb() {
@@ -12333,7 +12343,16 @@ class _TextEditorPageState extends State<TextEditorPage> {
     _symbolCacheText = null;
     final caret = lineStart + indent.length + body.length;
     c.selection = TextSelection.collapsed(offset: caret);
-    c.scrollToLine(line);
+    // 从抽屉里点的时候抽屉还开着，此时滚会歪；先关，等动画结束再滚。
+    final scaffold = _scaffoldKey.currentState;
+    if (scaffold != null && scaffold.isEndDrawerOpen) {
+      scaffold.closeEndDrawer();
+      Future<void>.delayed(const Duration(milliseconds: 260), () {
+        if (mounted) _controller?.scrollToLine(line);
+      });
+    } else {
+      c.scrollToLine(line);
+    }
     setState(() {});
     _toast(localizations.editorMarkerInserted);
   }
@@ -12616,8 +12635,10 @@ class _TextEditorPageState extends State<TextEditorPage> {
                 tooltip: localizations.editorSymbolsFilter,
                 icon: const Icon(Icons.refresh, size: 20),
                 onPressed: () => setState(() {
-                  // 清缓存后重扫（文件被外部改动时用得上）。
+                  // 两个缓存都要清：_collectSymbols 与 _outlineItems 各有一份，
+                  // 只清前者的话「刷新」在文本没变时点了毫无反应。
                   _symbolCacheText = null;
+                  _outlineCacheText = null;
                   _outlineQuery = '';
                 }),
               ),

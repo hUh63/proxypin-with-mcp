@@ -11,7 +11,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'multiple tools (for example list_flows then replay_request) and do not want '
             'to pay one network round-trip per call. Each entry is {"tool": name, '
             '"args": {...}}; results come back in the same order and one failing tool '
-            'does not abort the rest.',
+            'does not abort the rest. Set parallel=true for read-only batches to run '
+            'them 4-at-a-time.',
         'inputSchema': {
           'type': 'object',
           'properties': {
@@ -30,6 +31,14 @@ List<Map<String, dynamic>> _nativeToolsJson() {
                 'required': ['tool'],
               },
               'description': 'Up to 50 {tool, args} entries, executed in order',
+            },
+            'parallel': {
+              'type': 'boolean',
+              'default': false,
+              'description':
+                  'Run entries concurrently (4 at a time, results still returned in '
+                  'input order). Only use for read-only batches: ordering is part of '
+                  'the semantics for write tools.',
             },
           },
           'required': ['calls'],

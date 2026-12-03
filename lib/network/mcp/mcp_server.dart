@@ -2169,32 +2169,50 @@ class McpServer {
         }
         final entries = raw.length > 50 ? raw.sublist(0, 50) : raw;
         final results = <Map<String, dynamic>>[];
-        for (final entry in entries) {
+
+        Future<Map<String, dynamic>> runOne(dynamic entry) async {
           if (entry is! Map) {
-            results.add({'error': 'invalid call entry (expected an object)'});
-            continue;
+            return {'error': 'invalid call entry (expected an object)'};
           }
           final tool = entry['tool']?.toString() ?? '';
           if (tool.isEmpty) {
-            results.add({'error': 'tool name is required'});
-            continue;
+            return {'error': 'tool name is required'};
           }
           if (tool == 'batch_call') {
-            results.add({'tool': tool, 'error': 'batch_call cannot be nested'});
-            continue;
+            return {'tool': tool, 'error': 'batch_call cannot be nested'};
           }
           final sub = entry['args'];
-          final subArgs = sub is Map ? Map<String, dynamic>.from(sub) : <String, dynamic>{};
+          final subArgs =
+              sub is Map ? Map<String, dynamic>.from(sub) : <String, dynamic>{};
           try {
-            // acquireSlot: false —— 外层这次 batch_call 已占一个并发名额，子调用串行
-            // 执行，再去抢闸会在批量稍大时被自己的闸卡住（父等子、子等名额）。
-            final r = await _runTool(tool, subArgs, caller: 'batch', acquireSlot: false);
-            results.add({'tool': tool, 'result': r});
+            // acquireSlot: false —— 外层这次 batch_call 已占一个并发名额，
+            // 子调用再去抢闸会在批量稍大时被自己的闸卡住（父等子、子等名额）。
+            final r = await _runTool(tool, subArgs,
+                caller: 'batch', acquireSlot: false);
+            return {'tool': tool, 'result': r};
           } catch (e) {
-            results.add({'tool': tool, 'error': '$e'});
+            return {'tool': tool, 'error': '$e'};
           }
         }
-        return {'count': results.length, 'results': results};
+
+        // parallel: true 才并行 —— 工具有副作用时执行顺序本身就是语义的一部分，
+        // 默认串行。宽度 4：再高对单进程的查询类工具收益递减，还会和并发闸抢。
+        if (args['parallel'] == true && entries.length > 1) {
+          const width = 4;
+          for (var i = 0; i < entries.length; i += width) {
+            final end = i + width < entries.length ? i + width : entries.length;
+            results.addAll(await Future.wait(entries.sublist(i, end).map(runOne)));
+          }
+        } else {
+          for (final entry in entries) {
+            results.add(await runOne(entry));
+          }
+        }
+        return {
+          'count': results.length,
+          'parallel': args['parallel'] == true,
+          'results': results,
+        };
       }
       case 'set_config':
         var config = await Configuration.instance;

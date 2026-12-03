@@ -66,6 +66,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// - 退出时询问是否保留内容，保留后下次进入自动恢复。
 ///
 /// @author Hongen Wang
+
+/// 路径分隔符（顶层：多处使用，避免每处各建一个正则）。
+final RegExp _kPathSepRe = RegExp(r'[/\\]');
+
 class TextDiffPage extends StatefulWidget {
   final String? windowId;
   final String? initialLeft;
@@ -4962,7 +4966,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
     final path = _rightPath;
     if (path.isEmpty) return;
     final name = _rightName.isEmpty
-        ? path.split(RegExp(r'[/\\]')).last
+        ? path.split(_kPathSepRe).last
         : _rightName;
     final ok = await showDialog<bool>(
       context: context,
@@ -6622,10 +6626,13 @@ class _TextDiffPageState extends State<TextDiffPage> {
     return v;
   }
 
+  /// 归一化用的空白正则：以前每行每次判定都新建一次（一行两个）。
+  static final RegExp _wsRunRe = RegExp(r'\s+');
+
   static bool _isFormatOnly(DiffRow r) {
     if (r.type != DiffRowType.modified) return false;
     String norm(String? s) =>
-        (s ?? '').trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+        (s ?? '').trim().replaceAll(_wsRunRe, ' ').toLowerCase();
     final a = norm(r.leftText);
     final b = norm(r.rightText);
     return a.isNotEmpty && a == b;

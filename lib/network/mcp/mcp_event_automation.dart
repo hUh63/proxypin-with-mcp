@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+import 'dart:async';
+import 'dart:io';
+
 import 'package:proxypin/network/http/http.dart';
 import 'package:proxypin/network/util/logger.dart';
 
@@ -59,6 +62,12 @@ class McpEventAutomation {
     if (eventName.startsWith('capture_threshold:')) {
       final n = int.tryParse(eventName.substring('capture_threshold:'.length));
       if (n != null && n > 0) _captureThresholds.add(n);
+    }
+    if (eventName.startsWith('network_status:')) {
+      // 网络状态事件在此之前没有触发源（UI 能配、配了永远不响）。
+      // 监听器一出现就启动本地探测，见 NetworkStatusWatcher。
+      NetworkStatusWatcher.instance
+          .ensureStarted((s) => triggerNetworkStatusChange(s));
     }
     _listeners.putIfAbsent(eventName, () => []);
     _listeners[eventName]!.add(callback);
@@ -354,5 +363,101 @@ class McpEventAutomationExample {
     automation.onProxyStatusChange(ProxyStatus.stopped, (_) {
       logger.i('代理已停止');
     });
+  }
+}
+
+/// 本地网络状态探测：只读 [NetworkInterface] 的地址集合，不产生任何流量。
+///
+/// MCP 的 `network_status` 事件此前没有触发源 —— UI 上能配「断网 / 连上 WiFi /
+/// 切到移动网络」，但没有任何地方触发，等于摆设。这里不引 connectivity_plus
+/// （要新增原生插件、还要处理它的权限），改用「本机地址集合变化」这个免费信号：
+/// 断网 → 地址清空；换网 → 接口名或地址变了。
+class NetworkStatusWatcher {
+  NetworkStatusWatcher._();
+
+  static final NetworkStatusWatcher instance = NetworkStatusWatcher._();
+
+  static const Duration _interval = Duration(seconds: 20);
+
+  Timer? _timer;
+  String? _signature;
+  bool _busy = false;
+  void Function(NetworkStatus)? _onChanged;
+
+  /// 幂等启动：只有在真的有人监听 `network_status:*` 时才会被调用。
+  void ensureStarted(void Function(NetworkStatus) onChanged) {
+    _onChanged = onChanged;
+    if (_timer != null) return;
+    unawaited(_tick(initial: true));
+    _timer = Timer.periodic(_interval, (_) => unawaited(_tick()));
+  }
+
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+    _signature = null;
+  }
+
+  Future<void> _tick({bool initial = false}) async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      final sig = await _signatureOf();
+      final prev = _signature;
+      _signature = sig;
+      // 首次只建立基线，不触发：否则一启动就报「刚连上网络」。
+      if (initial || prev == null || prev == sig) return;
+      for (final st in _statusesBetween(prev, sig)) {
+        _onChanged?.call(st);
+      }
+    } catch (e) {
+      logger.w('[network] status watcher failed: $e');
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// 接口名 + IPv4 地址；排序后拼成签名，便于直接字符串比较。
+  Future<String> _signatureOf() async {
+    final ifaces = await NetworkInterface.list(
+      includeLoopback: false,
+      includeLinkLocal: false,
+      type: InternetAddressType.IPv4,
+    );
+    final parts = <String>[];
+    for (final i in ifaces) {
+      if (i.addresses.isEmpty) continue;
+      parts.add('${i.name}=${i.addresses.map((a) => a.address).join(",")}');
+    }
+    parts.sort();
+    return parts.join('|');
+  }
+
+  static bool _hasWifi(String sig) {
+    final s = sig.toLowerCase();
+    return s.contains('wlan') || s.contains('wifi') || s.contains('en0');
+  }
+
+  static bool _hasMobile(String sig) {
+    final s = sig.toLowerCase();
+    return s.contains('rmnet') ||
+        s.contains('ccmni') ||
+        s.contains('pdp') ||
+        s.contains('cellular') ||
+        s.contains('wwan');
+  }
+
+  List<NetworkStatus> _statusesBetween(String prev, String next) {
+    final out = <NetworkStatus>[];
+    if (prev.isEmpty && next.isNotEmpty) {
+      out.add(NetworkStatus.connected);
+    } else if (prev.isNotEmpty && next.isEmpty) {
+      out.add(NetworkStatus.disconnected);
+    }
+    if (next.isNotEmpty) {
+      if (_hasWifi(next) && !_hasWifi(prev)) out.add(NetworkStatus.wifi);
+      if (_hasMobile(next) && !_hasMobile(prev)) out.add(NetworkStatus.mobile);
+    }
+    return out;
   }
 }
