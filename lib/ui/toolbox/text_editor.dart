@@ -8480,43 +8480,45 @@ class _TextEditorPageState extends State<TextEditorPage> {
       final trimmed = raw.trimLeft();
       if (trimmed.isNotEmpty) {
         final indent = raw.length - trimmed.length;
-        final h = _outlineHeadingRe.firstMatch(trimmed);
-        if (h != null) {
-          final level = h.group(1)!.length;
-          if (!takenLines.contains(line)) {
-            takenLines.add(line);
-            items.add((
-              name: (h.group(2) ?? '').trim(),
-              kind: 'h$level',
-              line: line,
-              offset: lineStart + indent,
-              indent: level - 1,
-            ));
-          }
+        // 先判「标记」，再判 Markdown 标题：`# MARK: xxx` 在 Markdown 里两种都成立，
+        // 用户插入它就是要一个跳转标记，不该显示成一级标题。
+        final m = _outlineMarkerRe.firstMatch(trimmed);
+        if (m != null && !takenLines.contains(line)) {
+          final kw = (m.group(1) ?? '').toUpperCase();
+          final body = (m.group(2) ?? '').trim();
+          takenLines.add(line);
+          items.add((
+            name: body.isEmpty ? kw : '$kw: $body',
+            kind: kw == 'REGION' ? 'region' : (kw == 'MARK' ? 'mark' : 'todo'),
+            line: line,
+            offset: lineStart + indent,
+            indent: 0,
+          ));
         } else {
-          final m = _outlineMarkerRe.firstMatch(trimmed);
-          if (m != null && !takenLines.contains(line)) {
-            final kw = (m.group(1) ?? '').toUpperCase();
-            final body = (m.group(2) ?? '').trim();
-            takenLines.add(line);
-            items.add((
-              name: body.isEmpty ? kw : '$kw: $body',
-              kind: kw == 'REGION' ? 'region' : (kw == 'MARK' ? 'mark' : 'todo'),
-              line: line,
-              offset: lineStart + indent,
-              indent: 0,
-            ));
+          final h = _outlineHeadingRe.firstMatch(trimmed);
+          if (h != null) {
+            final level = h.group(1)!.length;
+            if (!takenLines.contains(line)) {
+              takenLines.add(line);
+              items.add((
+                name: (h.group(2) ?? '').trim(),
+                kind: 'h$level',
+                line: line,
+                offset: lineStart + indent,
+                indent: level - 1,
+              ));
+            }
           }
-          // 目录兜底用：缩进为 0 的行（空行已排除）。
-          if (indent == 0 && topLevel.length < 300) {
-            topLevel.add((
-              name: trimmed.length > 48 ? trimmed.substring(0, 48) : trimmed,
-              kind: 'dir',
-              line: line,
-              offset: lineStart,
-              indent: 0,
-            ));
-          }
+        }
+        // 目录兜底用：缩进为 0 的行（空行已排除）。
+        if (indent == 0 && topLevel.length < 300) {
+          topLevel.add((
+            name: trimmed.length > 48 ? trimmed.substring(0, 48) : trimmed,
+            kind: 'dir',
+            line: line,
+            offset: lineStart,
+            indent: 0,
+          ));
         }
       }
       line++;

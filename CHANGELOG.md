@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.69.31 (2026-12-03) — Android VPN 生命周期重构（整合上游）+ 大纲标记优先级
+
+### Android VPN（整合上游完整重构）
+- **生命周期锁**：`connect`/`disconnect` 统一在 `synchronized(lifecycleLock)` 里，重复点
+  「开启」直接忽略（不再靠调用方判断），停止与启动不会交叉。
+- **stopTunnelLocked / awaitTermination**：停止时先停 worker、关 TUN，等旧 worker 真正退出
+  （2 秒上限）再允许启动下一代替换，避免旧线程继续操作共享连接表。
+- **网络切换重建隧道**：WiFi ↔ 移动数据时不再粗暴重建整个 VPN，而是
+  `replaceTunnelLocked` 换新 TUN + `updateUnderlyingNetwork`（告诉系统新的物理网络）
+  + `updateLocalProxyAddress`（本机代理地址跟着物理地址走）。
+- **地址冲突自动改**：网络变化导致原 TUN 地址与物理网段冲突时，自动选新地址并替换。
+- `stopSelf()` 保留（旧实现停完线程后 Service 仍 started，进程不回收、复用到旧实例）。
+- QUIC 拦截/首包抄送（`blockQuic` / `quicProbeEnabled` / `forwardQuicProbe`）全部保留，
+  并继续通过 intent extra 传给服务。
+
+### 文本编辑器
+- 大纲里 `# MARK: xxx` 归为「标记」而不是一级标题（先判标记、再判 Markdown 标题）。
+
 ## v1.69.30 (2026-12-03) — 文本缩略图看得见了 / 大纲能用 / JSON·XML 不卡 / 补齐刻意跳过的整合
 
 ### 文本编辑器：缩略图
