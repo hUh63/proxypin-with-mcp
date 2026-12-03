@@ -23,6 +23,7 @@ import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/js_deobfuscator.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/ui/toolbox/text_editor.dart';
 
 /// JS 还原（内置 jsrestore）：把混淆的 JS 反混淆 / 反编译成可读代码。
 ///
@@ -145,6 +146,13 @@ class _JsRestorePageState extends State<JsRestorePage> {
     if (mounted) FlutterToastr.show(localizations.jsRestoreCopied, context);
   }
 
+  /// 把还原结果送进文本编辑器继续改（以前只能复制/另存）。
+  Future<void> _openInEditor() async {
+    if (_output.isEmpty) return;
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => TextEditorPage(initialText: _output)));
+  }
+
   Future<void> _saveOutput() async {
     if (_output.isEmpty) return;
     try {
@@ -169,6 +177,11 @@ class _JsRestorePageState extends State<JsRestorePage> {
         title: Text(localizations.jsRestore),
         actions: [
           if (_output.isNotEmpty) ...[
+            IconButton(
+              tooltip: localizations.textEditor,
+              onPressed: _openInEditor,
+              icon: const Icon(Icons.edit_note_outlined, size: 20),
+            ),
             IconButton(
               tooltip: localizations.jsRestoreCopy,
               onPressed: _copyOutput,

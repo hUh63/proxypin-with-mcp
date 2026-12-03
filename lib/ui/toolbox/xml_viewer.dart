@@ -166,6 +166,27 @@ class _XmlViewerPageState extends State<XmlViewerPage> {
     }
   }
 
+  /// 压缩 XML（去掉缩进 / 换行）—— 与 JSON 页的「压缩」对称。
+  Future<void> _compact() async {
+    final text = _controller.text;
+    if (text.trim().isEmpty) return;
+    if (text.length > 262144) {
+      final compact = await compute(_compactXmlIsolate, text);
+      if (compact == null) {
+        _toast('${localizations.fail}: invalid XML');
+        return;
+      }
+      if (mounted && compact != _controller.text) _controller.text = compact;
+      return;
+    }
+    try {
+      final compact = XmlDocument.parse(text).toXmlString(pretty: false);
+      if (compact != text) _controller.text = compact;
+    } on XmlException catch (e) {
+      _toast('${localizations.fail}: ${e.message}');
+    }
+  }
+
   void _copy() {
     final text = _controller.text;
     if (text.isEmpty) return;
@@ -264,6 +285,7 @@ class _XmlViewerPageState extends State<XmlViewerPage> {
           _iconBtn(Icons.folder_open, localizations.selectFile, _openFile),
           _iconBtn(Icons.delete_outline, localizations.clear, _clear),
           _iconBtn(Icons.auto_fix_high, localizations.format, _format),
+          _iconBtn(Icons.compress, localizations.compact, _compact),
           _iconBtn(
             Icons.wrap_text,
             localizations.wordWrap,
@@ -393,6 +415,15 @@ class _XmlViewerPageState extends State<XmlViewerPage> {
 String? _prettyXmlIsolate(String text) {
   try {
     return XmlDocument.parse(text).toXmlString(pretty: true, indent: '  ');
+  } catch (_) {
+    return null;
+  }
+}
+
+/// isolate 入口：压缩 XML（去掉缩进）。解析失败返回 null。
+String? _compactXmlIsolate(String text) {
+  try {
+    return XmlDocument.parse(text).toXmlString(pretty: false);
   } catch (_) {
     return null;
   }

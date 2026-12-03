@@ -3285,7 +3285,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
       final b = _blocks[bi];
       if (ln < b.leftStart + 1) continue;
       if (!b.isModify) continue;
-      if (_isFormatOnly(r)) {
+      if (_isFormatOnlyCached(r)) {
         ok.add(bi);
       } else {
         bad.add(bi);
@@ -6304,7 +6304,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
       if (_typeFilter != null) {
         // 'format' 不是 DiffRowType 的名字，而是「只差空白/大小写」这一类
         if (_typeFilter == 'format') {
-          if (!_isFormatOnly(rows[i])) continue;
+          if (!_isFormatOnlyCached(rows[i])) continue;
         } else if (type.name != _typeFilter) {
           continue;
         }
@@ -6607,6 +6607,21 @@ class _TextDiffPageState extends State<TextDiffPage> {
   ///
   /// 这一类在代码里通常是重新格式化、对齐缩进、补删尾随空格造成的 ——
   /// 值得知道，但不该跟「逻辑变了」一个醒目度。
+  /// 「只差空白/大小写」判定的缓存：对齐视图每帧对每个可见行都要判一次，
+  /// 大文件滚动时是纯重复劳动（两次 trim + regex）。
+  final Map<int, bool> _formatOnlyCache = <int, bool>{};
+
+  bool _isFormatOnlyCached(DiffRow r) {
+    if (r.type != DiffRowType.modified) return false;
+    final key = Object.hash(r.leftText, r.rightText);
+    final hit = _formatOnlyCache[key];
+    if (hit != null) return hit;
+    final v = _isFormatOnly(r);
+    if (_formatOnlyCache.length > 4000) _formatOnlyCache.clear();
+    _formatOnlyCache[key] = v;
+    return v;
+  }
+
   static bool _isFormatOnly(DiffRow r) {
     if (r.type != DiffRowType.modified) return false;
     String norm(String? s) =>
@@ -6621,7 +6636,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
     final isDark = Theme.brightnessOf(context) == Brightness.dark;
     // 只差空白/大小写的「修改」（Beyond Compare 叫 Unimportant difference）：
     // 内容确实不一致，但改的不是逻辑。用灰蓝把这类降级，别把真正改逻辑的行淹掉。
-    final formatOnly = _isFormatOnly(r);
+    final formatOnly = _isFormatOnlyCached(r);
     Color? bg;
     switch (r.type) {
       case DiffRowType.added:
