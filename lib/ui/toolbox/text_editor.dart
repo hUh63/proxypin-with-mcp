@@ -12571,10 +12571,23 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final all = controller == null || controller.text.length > 2000000
         ? const <_SymbolItem>[]
         : _outlineItems(controller.text);
-    // 已加书签的行（面板里每项的星标状态）
+    // 已加书签的行（面板里每项的星标状态）。
+    // 单遍扫描换算行号：书签多时逐个 `_lineOfOffset` 是 N 次全文扫描。
     final markedLines = <int>{};
-    for (final o in (_doc?.bookmarks ?? const <int>{})) {
-      markedLines.add(_lineOfOffset(controller?.text ?? '', o));
+    final outlineText = controller?.text ?? '';
+    final marks = (_doc?.bookmarks ?? const <int>{}).toList()..sort();
+    if (outlineText.isNotEmpty && marks.isNotEmpty) {
+      var mi = 0;
+      var lineNo = 0;
+      for (var i = 0; i <= outlineText.length && mi < marks.length; i++) {
+        if (i == outlineText.length || outlineText.codeUnitAt(i) == 10) {
+          while (mi < marks.length && marks[mi] <= i) {
+            markedLines.add(lineNo);
+            mi++;
+          }
+          lineNo++;
+        }
+      }
     }
     final q = _outlineQuery.trim().toLowerCase();
     final items = q.isEmpty
