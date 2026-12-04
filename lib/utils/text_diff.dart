@@ -942,7 +942,13 @@ class DiffStats {
 DiffStats diffStats(List<DiffBlock> blocks) {
   var added = 0, deleted = 0, modified = 0;
   for (final b in blocks) {
-    final paired = b.pairedCount;
+    // 配对数是「块内相似度配对成功的行数」，理论上不超过两侧行数里的较小者。
+    // 忽略开关、超长行退化配对等路径下它有可能被算多，一旦算多
+    // `rightLines.length - paired` 就成了负数 —— 界面上会显示「新增 -1」这种鬼东西。
+    final cap = b.leftLines.length < b.rightLines.length
+        ? b.leftLines.length
+        : b.rightLines.length;
+    final paired = b.pairedCount > cap ? cap : b.pairedCount;
     modified += paired;
     added += b.rightLines.length - paired;
     deleted += b.leftLines.length - paired;

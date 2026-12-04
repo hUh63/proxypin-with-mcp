@@ -3928,5 +3928,6 @@
   "diffCharNext": "การเปลี่ยนอักขระถัดไป",
   "diffNoCharDiff": "บล็อกนี้ไม่มีความแตกต่างระดับอักขระ",
   "editorOutlineInsertMarker": "แทรกเครื่องหมาย",
-  "editorMarkerInserted": "แทรกเครื่องหมายแล้ว พิมพ์ชื่อเรื่องได้เลย"
+  "editorMarkerInserted": "แทรกเครื่องหมายแล้ว พิมพ์ชื่อเรื่องได้เลย",
+  "diffStatsShort": "{added} เพิ่ม · {deleted} ลบ · {modified} แก้ไข"
 }

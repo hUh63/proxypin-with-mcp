@@ -6720,5 +6720,20 @@
   "diffCharNext": "Next character change",
   "diffNoCharDiff": "No character-level change in this block",
   "editorOutlineInsertMarker": "Insert marker",
-  "editorMarkerInserted": "Marker inserted — type a title"
+  "editorMarkerInserted": "Marker inserted — type a title",
+  "diffStatsShort": "{added} added · {deleted} removed · {modified} changed",
+  "@diffStatsShort": {
+    "description": "Compact diff counters shown above the compare panes",
+    "placeholders": {
+      "added": {
+        "type": "int"
+      },
+      "deleted": {
+        "type": "int"
+      },
+      "modified": {
+        "type": "int"
+      }
+    }
+  }
 }

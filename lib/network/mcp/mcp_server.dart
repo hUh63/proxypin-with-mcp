@@ -611,14 +611,40 @@ class McpServer {
       final decoded = jsonDecode(content);
 
       if (decoded is List) {
-        // 批量请求
-        final results = <Map<String, dynamic>>[];
-        for (var item in decoded) {
-          final result = await _processJsonRpc(Map<String, dynamic>.from(item as Map));
-          if (result != null) {
-            results.add(result);
+        // 批量请求。
+        // JSON-RPC 规范允许批量响应与请求顺序不同（客户端按 id 配对），
+        // 所以连续的只读 tools/call 可以并发跑：客户端一次发 10 个查询，
+        // 从 10 轮串行变成 3 轮。写操作（set_/create_/replay_…）仍保持原顺序 ——
+        // 「先建规则再启用」这种顺序是语义的一部分。
+        final reqs = <Map<String, dynamic>>[];
+        for (final item in decoded) {
+          if (item is Map) reqs.add(Map<String, dynamic>.from(item));
+        }
+        final slots = List<Map<String, dynamic>?>.filled(reqs.length, null);
+        var ri = 0;
+        while (ri < reqs.length) {
+          if (_isParallelizableRpc(reqs[ri])) {
+            final chunk = <int>[];
+            while (ri < reqs.length &&
+                chunk.length < 4 &&
+                _isParallelizableRpc(reqs[ri])) {
+              chunk.add(ri);
+              ri++;
+            }
+            final done =
+                await Future.wait(chunk.map((j) => _processJsonRpc(reqs[j])));
+            for (var k = 0; k < chunk.length; k++) {
+              slots[chunk[k]] = done[k];
+            }
+          } else {
+            slots[ri] = await _processJsonRpc(reqs[ri]);
+            ri++;
           }
         }
+        final results = <Map<String, dynamic>>[
+          for (final r in slots)
+            if (r != null) r
+        ];
         if (results.isEmpty) {
           // 纯通知批：按规范不返回响应体
           response.statusCode = 202;
@@ -928,6 +954,23 @@ class McpServer {
       'timestamp': DateTime.now().toIso8601String(),
       if (details != null) ...details,
     });
+  }
+
+  /// 只读的 `tools/call` 才能在 JSON-RPC 批量里并发：写操作之间往往有因果。
+  static bool _isParallelizableRpc(Map<String, dynamic> req) {
+    if (req['method'] != 'tools/call') return false;
+    final params = req['params'];
+    if (params is! Map) return false;
+    final name = params['name'];
+    if (name is! String) return false;
+    return name.startsWith('get_') ||
+        name.startsWith('list_') ||
+        name.startsWith('search_') ||
+        name.startsWith('find_') ||
+        name.startsWith('compare_') ||
+        name.startsWith('decode_') ||
+        name.startsWith('calculate') ||
+        name.startsWith('generate_code');
   }
 
   Future<Map<String, dynamic>?> _processJsonRpc(

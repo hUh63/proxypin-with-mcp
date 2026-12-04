@@ -3928,5 +3928,6 @@
   "diffCharNext": "Thay đổi ký tự tiếp theo",
   "diffNoCharDiff": "Khối này không có khác biệt ở mức ký tự",
   "editorOutlineInsertMarker": "Chèn điểm đánh dấu",
-  "editorMarkerInserted": "Đã chèn điểm đánh dấu — nhập tiêu đề"
+  "editorMarkerInserted": "Đã chèn điểm đánh dấu — nhập tiêu đề",
+  "diffStatsShort": "{added} thêm · {deleted} xóa · {modified} sửa"
 }

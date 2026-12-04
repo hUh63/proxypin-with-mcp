@@ -2206,8 +2206,12 @@ class _McpAutomationPageState extends State<McpAutomationPage>
                   logger.w('sendRequest prompts/get 失败，回退 getPrompt', error: e);
                 }
                 result ??= _mcpServer.getPrompt(name);
-                if (context.mounted) Navigator.pop(context);
-                _showPromptResult(context, name, result);
+                if (!context.mounted) return;
+                // 先取 Navigator 再 pop：pop 之后 dialog 的 context 已 deactivate，
+                // 直接拿它去开下一个 sheet 会被丢掉（或抛 used-after-dispose）。
+                final nav = Navigator.of(context);
+                nav.pop();
+                _showPromptResult(nav.context, name, result);
               },
               child: Text(AppLocalizations.of(context)!.mcpAutoInvoke),
             ),

@@ -5634,5 +5634,6 @@
   "diffCharNext": "下一處字元差異",
   "diffNoCharDiff": "本區塊沒有字元級差異",
   "editorOutlineInsertMarker": "插入標記",
-  "editorMarkerInserted": "已插入標記，輸入標題即可"
+  "editorMarkerInserted": "已插入標記，輸入標題即可",
+  "diffStatsShort": "{added} 新增 · {deleted} 刪除 · {modified} 修改"
 }

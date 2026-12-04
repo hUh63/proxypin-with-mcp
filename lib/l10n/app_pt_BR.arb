@@ -3928,5 +3928,6 @@
   "diffCharNext": "Próxima alteração de caractere",
   "diffNoCharDiff": "Este bloco não tem alterações no nível do caractere",
   "editorOutlineInsertMarker": "Inserir marcador",
-  "editorMarkerInserted": "Marcador inserido — escreva um título"
+  "editorMarkerInserted": "Marcador inserido — escreva um título",
+  "diffStatsShort": "{added} adicionados · {deleted} removidos · {modified} alterados"
 }

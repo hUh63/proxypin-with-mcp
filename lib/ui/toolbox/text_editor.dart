@@ -1713,7 +1713,12 @@ class _TextEditorPageState extends State<TextEditorPage> {
     }
     final base = _doc?.diskBaseline;
     if (base == null || base.isEmpty) return const <int, int>{};
-    if (text.length > 80000 || base.length > 80000) return const <int, int>{};
+    // 15 万字符以内同步算（Patience 前后缀剥离 + 归一化快路径，通常几毫秒）；
+    // 再大就丢给 isolate —— 以前这里是 8 万字符以上直接放弃，等于对大文件丢掉整个功能。
+    if (text.length > 150000 || base.length > 150000) {
+      _startAsyncInlineDiff(base, text);
+      return _diffMarks;
+    }
     final h = text.hashCode * 31 + base.hashCode;
     if (h == _diffCacheHash && identical(_diffCacheBase, base)) return _diffMarks;
     _diffCacheHash = h;
@@ -1737,6 +1742,28 @@ class _TextEditorPageState extends State<TextEditorPage> {
     }
     _diffMarks = marks;
     return marks;
+  }
+
+  /// 大文件的内联差异标记在后台算；算完再刷一次装饰。
+  bool _diffAsyncRunning = false;
+  int _diffAsyncHash = 0;
+
+  void _startAsyncInlineDiff(String base, String text) {
+    final h = text.hashCode * 31 + base.hashCode;
+    if (_diffAsyncRunning || h == _diffAsyncHash) return;
+    _diffAsyncHash = h;
+    _diffAsyncRunning = true;
+    compute(computeInlineDiffMarks, {'base': base, 'text': text}).then((m) {
+      _diffAsyncRunning = false;
+      if (!mounted) return;
+      // 这期间用户又改了内容：这份结果已经过期，丢掉，下一轮会重算。
+      if ((_doc?.text.hashCode ?? 0) * 31 + (_doc?.diskBaseline?.hashCode ?? 0) != h) return;
+      if (m.isEmpty && _diffMarks.isEmpty) return;
+      setState(() => _diffMarks = m);
+    }).catchError((Object e) {
+      _diffAsyncRunning = false;
+      logger.w('inline diff isolate failed: $e');
+    });
   }
 
   int _todoTextHash = 0;
@@ -4317,7 +4344,9 @@ class _TextEditorPageState extends State<TextEditorPage> {
   /// 断点行（0-based）。只对 JS 有意义（内置引擎），其它语言点了会提示没有运行时。
   final Set<int> _breakpoints = <int>{};
 
-  bool get _minimapOn => _prefs.minimap && !_smooth;
+  // 缩略图不再跟流畅模式联动：它只需要「行数 + 行高」，不依赖语法高亮，
+  // 而以前 `&& !_smooth` 让大文件一进流畅模式缩略图就消失，用户以为功能坏了。
+  bool get _minimapOn => _prefs.minimap;
   bool get _stickyOn => _prefs.stickyScroll && !_smooth;
 
   /// 单行像素高：CodeForge 的 _lineHeight = fontSize × textStyle.height。
@@ -4541,7 +4570,10 @@ class _TextEditorPageState extends State<TextEditorPage> {
   Widget _minimap(String text) {
     final color = Theme.of(context).colorScheme;
     return LayoutBuilder(builder: (ctx, c) {
-      final h = c.maxHeight;
+      // 高度必须在这里定死。外层是 Row 的 loose 约束（cross 轴是 0..maxHeight），
+      // SizedBox 只给了 width，CustomPaint 没有 child 时会被量成 0 高 ——
+      // 结果就是「画不出来」+「点不中」（手势区高度 0，滑不动）。
+      final h = c.maxHeight.isFinite ? c.maxHeight : 0.0;
       // 行数走 _totalLinesOf 的缓存：拖缩略图时这里会被连续调用，
       // 每个 pointer move 全文数一遍换行是纯浪费。
       final totalLines = _totalLinesOf(text);
@@ -4557,7 +4589,9 @@ class _TextEditorPageState extends State<TextEditorPage> {
         behavior: HitTestBehavior.opaque,
         onTapDown: (d) => jumpTo(d.localPosition.dy),
         onVerticalDragUpdate: (d) => jumpTo(d.localPosition.dy),
-        child: Container(
+        child: SizedBox(
+          height: h,
+          child: Container(
           margin: const EdgeInsets.only(left: 4),
           decoration: BoxDecoration(
             // 缩略图是「辅助视图」：底色比正文沉一档 + 一条清晰的左边界，
@@ -4571,16 +4605,22 @@ class _TextEditorPageState extends State<TextEditorPage> {
           child: ValueListenableBuilder<int>(
             valueListenable: _scrollTick,
             builder: (ctx2, _, __) => CustomPaint(
+              // size 必须显式给：CustomPaint 没有 child 时默认 Size.zero，
+              // 在 loose 约束里不会被撑开。
+              size: Size.infinite,
               painter: _MiniMapPainter(
                 text: text,
                 totalLines: totalLines,
                 lineH: _linePixelHeight,
                 offset: _vOffset,
-                viewportH: _vViewportH,
+                // 首帧滚动回调还没拿到 position，视口高度还是 0 ——
+                // 用控件高度兜底，至少画出一个「占满」的框。
+                viewportH: _vViewportH > 0 ? _vViewportH : h,
                 fg: color.onSurface,
                 accent: color.primary,
               ),
             ),
+          ),
           ),
         ),
       );
@@ -8815,6 +8855,14 @@ class _TextEditorPageState extends State<TextEditorPage> {
     setState(() {});
   }
 
+  /// 关大纲抽屉。
+  ///
+  /// **绝不能用 `Navigator.pop()`**：抽屉不是 route（它是 Scaffold 的 overlay），
+  /// pop 会把 TextEditorPage 整页退掉 —— 用户点「插入标记」直接掉回工具箱。
+  void _closeOutlineDrawer() {
+    _scaffoldKey.currentState?.closeEndDrawer();
+  }
+
   /// 从抽屉里跳转：先关抽屉，等关合动画结束再滚 ——
   /// 抽屉开着时编辑区视口不是最终高度，直接滚会「跳歪」。
   ///
@@ -12653,7 +12701,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
               IconButton(
                 tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
                 icon: const Icon(Icons.close, size: 20),
-                onPressed: () => Navigator.of(context).pop(),
+                onPressed: _closeOutlineDrawer,
               ),
             ]),
           ),
@@ -12678,10 +12726,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
             child: Row(children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () {
-                    _insertMarker();
-                    Navigator.of(context).pop();
-                  },
+                  // _insertMarker 内部会关抽屉并等动画结束再滚，这里不要再 pop。
+                  onPressed: _insertMarker,
                   icon: const Icon(Icons.add_location_alt_outlined, size: 16),
                   label: Text(localizations.editorOutlineInsertMarker,
                       style: const TextStyle(fontSize: 12)),
@@ -12694,8 +12740,10 @@ class _TextEditorPageState extends State<TextEditorPage> {
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: () {
-                    Navigator.of(context).pop();
-                    _showBookmarks();
+                    _closeOutlineDrawer();
+                    Future<void>.delayed(const Duration(milliseconds: 260), () {
+                      if (mounted) _showBookmarks();
+                    });
                   },
                   icon: const Icon(Icons.bookmarks_outlined, size: 16),
                   label: Text(localizations.editorBookmarks,
@@ -14721,10 +14769,15 @@ class _TextEditorPageState extends State<TextEditorPage> {
 
     Widget body = editor;
     if (_minimapOn) {
-      body = Row(children: [
-        Expanded(child: editor),
-        SizedBox(width: 56, child: _minimap(controller.text)),
-      ]);
+      body = Row(
+        // stretch：让缩略图列拿到 tight 高度。默认 center 只给 loose 约束，
+        // 里面的 SizedBox/CustomPaint 会塌成 0 高。
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: editor),
+          SizedBox(width: 56, child: _minimap(controller.text)),
+        ],
+      );
     }
 
     final pane = Padding(
@@ -15925,4 +15978,27 @@ class _TagRef {
     required this.closing,
     required this.selfClosing,
   });
+}
+
+/// 相对磁盘基线的内联差异标记（纯计算，可跨 isolate）：行号 → 0 新增 / 1 修改 / 2 删除。
+Map<int, int> computeInlineDiffMarks(Map<String, String> args) {
+  final base = args['base'] ?? '';
+  final text = args['text'] ?? '';
+  final marks = <int, int>{};
+  if (base.isEmpty) return marks;
+  final diffs = diffLines(base, text);
+  if (diffs.isEmpty) return marks;
+  for (final b in buildDiffBlocks(diffs)) {
+    if (b.rightLines.isEmpty && b.leftLines.isEmpty) continue;
+    for (var j = 0; j < b.rightLines.length; j++) {
+      // 配对上的算「改写」，没配上的算「纯新增」。
+      marks[b.rightLines[j]] = b.leftLocalOfRight(j) == null ? 0 : 1;
+    }
+    // 纯删除：标在删除发生处的上一行（和 VS Code 一样表示「这里少了几行」）。
+    if (b.leftLines.length > b.pairs.length) {
+      final at = b.rightStart > 0 ? b.rightStart - 1 : 0;
+      marks.putIfAbsent(at, () => 2);
+    }
+  }
+  return marks;
 }

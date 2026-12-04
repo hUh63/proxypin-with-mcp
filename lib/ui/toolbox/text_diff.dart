@@ -5752,7 +5752,10 @@ class _TextDiffPageState extends State<TextDiffPage> {
     if (!identical(_statsFor, _blocks)) {
       _statsFor = _blocks;
       final st = diffStats(_blocks);
-      var label = '+${st.added} −${st.deleted} ~${st.modified}';
+      // 以前是 `+3 −2 ~1`：全角减号在窄栏里读起来就是「负数」，
+      // 换成明确的中文/本地化文案，数字本身也夹到非负。
+      int nn(int v) => v < 0 ? 0 : v;
+      var label = localizations.diffStatsShort(nn(st.added), nn(st.deleted), nn(st.modified));
       // 相似度 = 相同行 / 较多一侧的行数。两段文本是同一份文件的两个版本时，
       // 这个数字比「+3 −2 ~1」更直观（Beyond Compare 也把它放在摘要里）。
       final total = _left.lineCount > _right.lineCount

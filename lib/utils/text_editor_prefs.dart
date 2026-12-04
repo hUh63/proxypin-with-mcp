@@ -60,7 +60,10 @@ class TextEditorPrefs {
   /// 关掉的话只保留「包住光标的那几层」的配对高亮。
   final bool rainbowBrackets;
 
-  /// 右侧代码缩略图（minimap）：整篇压缩成一条，点哪跳哪。
+  /// 右侧文本缩略图（minimap）：整篇压缩成一条，点哪跳哪。
+  ///
+  /// 默认**开**：以前默认关，开关又埋在设置里，多数人根本不知道有这个功能，
+  /// 反馈就变成「看不到缩略图」。现在绘制按像素桶聚合，几万行也只画屏高的矩形数。
   /// 手机窄屏默认关，桌面/平板可以打开。
   final bool minimap;
 
@@ -213,7 +216,7 @@ class TextEditorPrefs {
     this.styleLint = false,
     this.highlightOccurrences = true,
     this.rainbowBrackets = true,
-    this.minimap = false,
+    this.minimap = true,
     this.stickyScroll = true,
     this.inlineDiff = true,
     this.formatOnSave = false,
@@ -423,7 +426,7 @@ class TextEditorPrefs {
       styleLint: json['styleLint'] as bool? ?? false,
       highlightOccurrences: json['highlightOccurrences'] as bool? ?? true,
       rainbowBrackets: json['rainbowBrackets'] as bool? ?? true,
-      minimap: json['minimap'] as bool? ?? false,
+      minimap: json['minimap'] as bool? ?? true,
       stickyScroll: json['stickyScroll'] as bool? ?? true,
       inlineDiff: json['inlineDiff'] as bool? ?? true,
       formatOnSave: json['formatOnSave'] as bool? ?? false,

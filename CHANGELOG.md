@@ -1,5 +1,37 @@
 # Changelog
 
+## v1.69.36 (2026-12-05) — 缩略图真正能看能滑 / 插入标记不再退页 / 统计不再像负数
+
+### 文本缩略图（用户连报两轮的那个）
+三个叠加的根因，这次一起修：
+1. **画不出来也点不中**：`Row` 的 cross 轴是 loose 约束，`SizedBox(width: 56)` 没给高度，
+   里面的 `CustomPaint` 又没有 child → 被量成 0 高。画布 0 高 = 看不到，
+   手势区 0 高 = 滑不动（`jumpTo` 里 `h <= 0` 直接 return）。
+   现在：`Row.crossAxisAlignment = stretch` + `SizedBox(height: h)` + `CustomPaint(size: Size.infinite)`。
+2. **默认关着 + 埋得深**：`TextEditorPrefs.minimap` 默认 false，多数人压根不知道有这功能。
+   改成默认开（绘制已按像素桶聚合，几万行也只画屏高那么多矩形）。
+3. **流畅模式把它关掉**：`_minimapOn` 原来是 `prefs.minimap && !_smooth`，
+   大文件一动就进流畅模式，缩略图随之消失。缩略图只需要行数和行高、不依赖语法高亮，
+   去掉这个联动。
+首帧视口框高度用控件高度兜底（滚动回调拿到 position 之前是 0）。
+
+### 文本编辑页：点「插入标记」直接退出了编辑器
+大纲抽屉里的按钮用了 `Navigator.of(context).pop()` 关抽屉 ——
+**抽屉不是 route**（它是 Scaffold 的 overlay），pop 就是 pop 掉 TextEditorPage 整页。
+关闭按钮 / 插入标记 / 书签三个入口全部改用 `ScaffoldState.closeEndDrawer()`，
+并等关合动画（260ms）结束再做后续动作（滚动 / 开书签面板）。
+顺带修掉 `mcp_automation` 里「pop 之后拿已 deactivate 的 context 开下一个 sheet」。
+
+### 文本对比页：统计里像负数
+- 顶部胶囊原来是 `+3 −2 ~1`：全角减号在窄栏里读起来就是「负数」。换成明确的
+  本地化文案 `3 新增 · 2 删除 · 1 修改`（新增 key `diffStatsShort`，9 语言）。
+- `diffStats` 加防御：块内配对数若超过两侧行数的较小者（忽略开关 / 超长行退化配对的
+  边角情况），`side.length - paired` 会变成负数 —— 现在夹住，界面上不可能再出现负计数。
+
+### 性能
+- 内联差异标记（gutter 上的改动条）：以前 8 万字符以上直接放弃，等于大文件丢功能。
+  现在 15 万字符以内同步算，超过丢给 isolate 后台算完再刷（带过期校验，内容变了就丢弃）。
+
 ## v1.69.35 (2026-12-04) — 大纲不再把 `#` 注释当标题
 
 `#` 只有对 Markdown / 纯文本才是标题。上一版对所有语言都按 `#`~`######` 解析，

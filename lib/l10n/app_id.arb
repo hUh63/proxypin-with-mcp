@@ -3928,5 +3928,6 @@
   "diffCharNext": "Perubahan karakter berikutnya",
   "diffNoCharDiff": "Tidak ada perubahan tingkat karakter di blok ini",
   "editorOutlineInsertMarker": "Sisipkan penanda",
-  "editorMarkerInserted": "Penanda disisipkan — ketik judul"
+  "editorMarkerInserted": "Penanda disisipkan — ketik judul",
+  "diffStatsShort": "{added} ditambah · {deleted} dihapus · {modified} diubah"
 }
