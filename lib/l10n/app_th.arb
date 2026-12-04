@@ -2989,7 +2989,6 @@
   "hexDiffTitle": "Hex compare",
   "hexDiffPickTwo": "Pick two files to compare",
   "hexDiffRows": "diff rows",
-  "hexTooLarge": "File too large (max {n} MB)",
   "devSignature": "Signature",
   "diffThreeWay": "Three-way merge",
   "diffFoldUnchanged": "Fold unchanged regions",
@@ -3929,5 +3928,17 @@
   "diffNoCharDiff": "บล็อกนี้ไม่มีความแตกต่างระดับอักขระ",
   "editorOutlineInsertMarker": "แทรกเครื่องหมาย",
   "editorMarkerInserted": "แทรกเครื่องหมายแล้ว พิมพ์ชื่อเรื่องได้เลย",
-  "diffStatsShort": "{added} เพิ่ม · {deleted} ลบ · {modified} แก้ไข"
+  "diffStatsShort": "{added} เพิ่ม · {deleted} ลบ · {modified} แก้ไข",
+  "privacy": "ความเป็นส่วนตัว",
+  "mcpEndpoint": "ปลายทาง MCP",
+  "mcpListenAddress": "ที่อยู่รับการเชื่อมต่อ",
+  "mcpListenAddressDescribe": "127.0.0.1 อนุญาตเฉพาะไคลเอนต์บนอุปกรณ์นี้; 0.0.0.0 อนุญาตการเชื่อมต่อจากเครือข่ายท้องถิ่น",
+  "mcpAuthEnabledDescribe": "เมื่อปิด ไคลเอนต์จะเชื่อมต่อได้โดยไม่ต้องใช้ข้อมูลรับรอง ปิดเฉพาะบนอุปกรณ์หรือเครือข่ายที่เชื่อถือได้",
+  "mcpLanGuide": "ให้โทรศัพท์และคอมพิวเตอร์อยู่ใน Wi-Fi เดียวกัน แล้วรันคำสั่งด้านล่างในเทอร์มินัลของคอมพิวเตอร์ หรือวางการตั้งค่าลงใน MCP ของไคลเอนต์ AI",
+  "mcpLanTokenNote": "โทเค็นให้สิทธิ์เข้าถึงเครื่องมือ MCP ทั้งหมด แตะปุ่มรีเฟรชข้างโทเค็นเพื่อเพิกถอนและออกใหม่",
+  "mcpOtherClients": "ไคลเอนต์ AI อื่น ๆ",
+  "mcpOtherClientsHint": "การตั้งค่า HTTP Streamable แบบสากลสำหรับ Cursor, Cline, Gemini CLI, Cherry Studio, VS Code Copilot และไคลเอนต์ MCP อื่น ๆ วาง URL และโทเค็น Bearer หรือ JSON ทั้งหมดลงในการตั้งค่า MCP ของไคลเอนต์",
+  "mcpOneClick": "ตั้งค่าคลิกเดียว",
+  "mcpOneClickHint": "คัดลอกคำสั่งที่ตรงกันแล้วรันบนคอมพิวเตอร์: Terminal สำหรับ macOS/Linux, PowerShell สำหรับ Windows ตรวจจับไคลเอนต์ AI ที่ติดตั้งไว้โดยอัตโนมัติ (Claude Code, Codex, Cursor, Gemini CLI) และตั้งค่าผ่าน Wi-Fi",
+  "mcpRegenerateToken": "รีเซ็ตโทเค็น"
 }

@@ -2990,7 +2990,6 @@
   "hexDiffTitle": "Hex compare",
   "hexDiffPickTwo": "Pick two files to compare",
   "hexDiffRows": "diff rows",
-  "hexTooLarge": "File too large (max {n} MB)",
   "devSignature": "Signature",
   "diffThreeWay": "Three-way merge",
   "diffFoldUnchanged": "Fold unchanged regions",
@@ -3929,5 +3928,18 @@
   "diffNoCharDiff": "Este bloco não tem alterações no nível do caractere",
   "editorOutlineInsertMarker": "Inserir marcador",
   "editorMarkerInserted": "Marcador inserido — escreva um título",
-  "diffStatsShort": "{added} adicionados · {deleted} removidos · {modified} alterados"
+  "diffStatsShort": "{added} adicionados · {deleted} removidos · {modified} alterados",
+  "privacy": "Privacidade",
+  "mcpEndpoint": "Endpoint MCP",
+  "mcpListenAddress": "Endereço de escuta",
+  "mcpListenAddressDescribe": "127.0.0.1 permite apenas clientes deste dispositivo; 0.0.0.0 permite conexões da rede local.",
+  "mcpAuthEnabledDescribe": "Quando desativado, os clientes podem se conectar sem credenciais. Desative apenas em um dispositivo ou rede confiável.",
+  "mcpLanGuide": "Mantenha o telefone e o computador na mesma Wi-Fi e execute um dos comandos abaixo no terminal do computador, ou cole a configuração nas definições MCP do seu cliente de IA.",
+  "mcpLanTokenNote": "O token autoriza acesso total às ferramentas MCP. Toque no botão de atualizar ao lado do token para revogá-lo e emitir um novo.",
+  "mcpOtherClients": "Outros clientes de IA",
+  "mcpOtherClientsHint": "Configuração HTTP Streamable universal para Cursor, Cline, Gemini CLI, Cherry Studio, VS Code Copilot e outros clientes MCP. Cole a URL e o token Bearer, ou o JSON completo, nas definições MCP do cliente.",
+  "mcpOneClick": "Configuração em um clique",
+  "mcpOneClickHint": "Copie o comando correspondente e execute no computador: Terminal para macOS/Linux, PowerShell para Windows. Detecta automaticamente os clientes de IA instalados (Claude Code, Codex, Cursor, Gemini CLI) e os configura por Wi-Fi.",
+  "mcpRegenerateToken": "Redefinir token",
+  "mcpAuthEnabled": "Exigir token de acesso"
 }

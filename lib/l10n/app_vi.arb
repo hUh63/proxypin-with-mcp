@@ -2989,7 +2989,6 @@
   "hexDiffTitle": "Hex compare",
   "hexDiffPickTwo": "Pick two files to compare",
   "hexDiffRows": "diff rows",
-  "hexTooLarge": "File too large (max {n} MB)",
   "devSignature": "Signature",
   "diffThreeWay": "Three-way merge",
   "diffFoldUnchanged": "Fold unchanged regions",
@@ -3929,5 +3928,17 @@
   "diffNoCharDiff": "Khối này không có khác biệt ở mức ký tự",
   "editorOutlineInsertMarker": "Chèn điểm đánh dấu",
   "editorMarkerInserted": "Đã chèn điểm đánh dấu — nhập tiêu đề",
-  "diffStatsShort": "{added} thêm · {deleted} xóa · {modified} sửa"
+  "diffStatsShort": "{added} thêm · {deleted} xóa · {modified} sửa",
+  "privacy": "Quyền riêng tư",
+  "mcpEndpoint": "Điểm cuối MCP",
+  "mcpListenAddress": "Địa chỉ lắng nghe",
+  "mcpListenAddressDescribe": "127.0.0.1 chỉ cho phép máy khách trên thiết bị này; 0.0.0.0 cho phép kết nối từ mạng nội bộ.",
+  "mcpAuthEnabledDescribe": "Khi tắt, máy khách có thể kết nối mà không cần thông tin xác thực. Chỉ tắt trên thiết bị hoặc mạng tin cậy.",
+  "mcpLanGuide": "Giữ điện thoại và máy tính trong cùng một Wi-Fi, sau đó chạy một trong các lệnh dưới đây trong terminal của máy tính, hoặc dán cấu hình vào phần cài đặt MCP của ứng dụng AI.",
+  "mcpLanTokenNote": "Token cấp toàn quyền truy cập các công cụ MCP. Nhấn nút làm mới cạnh token để thu hồi và cấp token mới.",
+  "mcpOtherClients": "Các ứng dụng AI khác",
+  "mcpOtherClientsHint": "Cấu hình HTTP Streamable dùng chung cho Cursor, Cline, Gemini CLI, Cherry Studio, VS Code Copilot và các ứng dụng MCP khác. Dán URL và token Bearer, hoặc toàn bộ JSON, vào cài đặt MCP của ứng dụng.",
+  "mcpOneClick": "Cấu hình một chạm",
+  "mcpOneClickHint": "Sao chép lệnh tương ứng và chạy trên máy tính: Terminal cho macOS/Linux, PowerShell cho Windows. Tự động phát hiện các ứng dụng AI đã cài (Claude Code, Codex, Cursor, Gemini CLI) và cấu hình qua Wi-Fi.",
+  "mcpRegenerateToken": "Đặt lại token"
 }

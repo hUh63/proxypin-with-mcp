@@ -5118,14 +5118,6 @@
   "hexDiffTitle": "Hex compare",
   "hexDiffPickTwo": "Pick two files to compare",
   "hexDiffRows": "diff rows",
-  "hexTooLarge": "File too large (max {n} MB)",
-  "@hexTooLarge": {
-    "placeholders": {
-      "n": {
-        "type": "String"
-      }
-    }
-  },
   "devSignature": "Signature",
   "diffThreeWay": "Three-way merge",
   "diffFoldUnchanged": "Fold unchanged regions",
@@ -6579,23 +6571,10 @@
   },
   "navRequests": "Requests",
   "amoledBlack": "AMOLED Black",
-  "dragSort": "Drag to Sort",
   "selectedItems": "{count} selected",
   "@selectedItems": {
     "placeholders": {
       "count": {
-        "type": "int"
-      }
-    }
-  },
-  "certHashShort": "CA Hash",
-  "diffSummary": "+{added} −{removed}",
-  "@diffSummary": {
-    "placeholders": {
-      "added": {
-        "type": "int"
-      },
-      "removed": {
         "type": "int"
       }
     }

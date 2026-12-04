@@ -2989,7 +2989,6 @@
   "hexDiffTitle": "Hex compare",
   "hexDiffPickTwo": "Pick two files to compare",
   "hexDiffRows": "diff rows",
-  "hexTooLarge": "File too large (max {n} MB)",
   "devSignature": "Signature",
   "diffThreeWay": "Three-way merge",
   "diffFoldUnchanged": "Fold unchanged regions",
@@ -3929,5 +3928,17 @@
   "diffNoCharDiff": "Este bloque no tiene cambios a nivel de carácter",
   "editorOutlineInsertMarker": "Insertar marcador",
   "editorMarkerInserted": "Marcador insertado: escribe un título",
-  "diffStatsShort": "{added} añadidos · {deleted} eliminados · {modified} cambiados"
+  "diffStatsShort": "{added} añadidos · {deleted} eliminados · {modified} cambiados",
+  "privacy": "Privacidad",
+  "mcpEndpoint": "Punto de conexión MCP",
+  "mcpListenAddress": "Dirección de escucha",
+  "mcpListenAddressDescribe": "127.0.0.1 solo permite clientes de este dispositivo; 0.0.0.0 permite conexiones desde la red local.",
+  "mcpAuthEnabledDescribe": "Si se desactiva, los clientes pueden conectarse sin credenciales. Desactívalo solo en un dispositivo o red de confianza.",
+  "mcpLanGuide": "Mantén este teléfono y tu ordenador en la misma Wi-Fi y ejecuta uno de los comandos siguientes en la terminal del ordenador, o pega la configuración en los ajustes MCP de tu cliente de IA.",
+  "mcpLanTokenNote": "El token autoriza acceso completo a las herramientas MCP. Toca el botón de actualizar junto al token para revocarlo y emitir uno nuevo.",
+  "mcpOtherClients": "Otros clientes de IA",
+  "mcpOtherClientsHint": "Configuración HTTP Streamable universal para Cursor, Cline, Gemini CLI, Cherry Studio, VS Code Copilot y otros clientes MCP. Pega la URL y el token Bearer, o el JSON completo, en los ajustes MCP del cliente.",
+  "mcpOneClick": "Configuración en un clic",
+  "mcpOneClickHint": "Copia el comando correspondiente y ejecútalo en el ordenador: Terminal para macOS/Linux, PowerShell para Windows. Detecta automáticamente los clientes de IA instalados (Claude Code, Codex, Cursor, Gemini CLI) y los configura por Wi-Fi.",
+  "mcpRegenerateToken": "Restablecer token"
 }

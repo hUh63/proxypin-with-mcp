@@ -4783,7 +4783,6 @@
   "hexDiffTitle": "十六進位對比",
   "hexDiffPickTwo": "選兩個檔案開始對比",
   "hexDiffRows": "差異行",
-  "hexTooLarge": "檔案太大（最多 {n} MB）",
   "devSignature": "簽章",
   "diffThreeWay": "三方合併",
   "diffFoldUnchanged": "摺疊未變區域",
@@ -5572,7 +5571,6 @@
   "navRequests": "請求",
   "amoledBlack": "純黑模式",
   "selectedItems": "已選 {count} 項",
-  "certHashShort": "憑證Hash",
   "mcpAuthEnabled": "啟用存取權杖驗證",
   "mcpAuthEnabledDescribe": "關閉後用戶端無需憑證即可連線，請僅在可信裝置或網路環境中關閉。",
   "@statusEnabledRules": {
@@ -5635,5 +5633,16 @@
   "diffNoCharDiff": "本區塊沒有字元級差異",
   "editorOutlineInsertMarker": "插入標記",
   "editorMarkerInserted": "已插入標記，輸入標題即可",
-  "diffStatsShort": "{added} 新增 · {deleted} 刪除 · {modified} 修改"
+  "diffStatsShort": "{added} 新增 · {deleted} 刪除 · {modified} 修改",
+  "privacy": "隱私",
+  "mcpEndpoint": "MCP 端點",
+  "mcpListenAddress": "監聽位址",
+  "mcpListenAddressDescribe": "127.0.0.1 僅允許本機的用戶端；0.0.0.0 允許來自區域網路的連線。",
+  "mcpLanGuide": "讓手機與電腦連上同一個 Wi-Fi，然後在電腦終端機執行下列指令之一，或把設定貼進你的 AI 用戶端 MCP 設定。",
+  "mcpLanTokenNote": "權杖可完整存取 MCP 工具。點權杖旁的重新整理按鈕可撤銷並重新簽發。",
+  "mcpOtherClients": "其他 AI 用戶端",
+  "mcpOtherClientsHint": "通用 Streamable HTTP 設定，適用 Cursor、Cline、Gemini CLI、Cherry Studio、VS Code Copilot 等 MCP 用戶端。把網址與 Bearer 權杖，或整份 JSON，貼進用戶端的 MCP 設定。",
+  "mcpOneClick": "一鍵設定",
+  "mcpOneClickHint": "複製對應指令並在電腦上執行：macOS/Linux 用 Terminal，Windows 用 PowerShell。會自動偵測已安裝的 AI 用戶端（Claude Code、Codex、Cursor、Gemini CLI）並透過 Wi-Fi 完成設定。",
+  "mcpRegenerateToken": "重設權杖"
 }

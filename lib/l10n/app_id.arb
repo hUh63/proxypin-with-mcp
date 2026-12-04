@@ -2989,7 +2989,6 @@
   "hexDiffTitle": "Hex compare",
   "hexDiffPickTwo": "Pick two files to compare",
   "hexDiffRows": "diff rows",
-  "hexTooLarge": "File too large (max {n} MB)",
   "devSignature": "Signature",
   "diffThreeWay": "Three-way merge",
   "diffFoldUnchanged": "Fold unchanged regions",
@@ -3929,5 +3928,17 @@
   "diffNoCharDiff": "Tidak ada perubahan tingkat karakter di blok ini",
   "editorOutlineInsertMarker": "Sisipkan penanda",
   "editorMarkerInserted": "Penanda disisipkan — ketik judul",
-  "diffStatsShort": "{added} ditambah · {deleted} dihapus · {modified} diubah"
+  "diffStatsShort": "{added} ditambah · {deleted} dihapus · {modified} diubah",
+  "privacy": "Privasi",
+  "mcpEndpoint": "Endpoint MCP",
+  "mcpListenAddress": "Alamat listen",
+  "mcpListenAddressDescribe": "127.0.0.1 hanya mengizinkan klien di perangkat ini; 0.0.0.0 mengizinkan koneksi dari jaringan lokal.",
+  "mcpAuthEnabledDescribe": "Jika dimatikan, klien dapat terhubung tanpa kredensial. Matikan hanya pada perangkat atau jaringan tepercaya.",
+  "mcpLanGuide": "Pastikan ponsel dan komputer berada di Wi-Fi yang sama, lalu jalankan salah satu perintah berikut di terminal komputer, atau tempel konfigurasinya ke pengaturan MCP klien AI Anda.",
+  "mcpLanTokenNote": "Token memberi akses penuh ke alat MCP. Ketuk tombol muat ulang di samping token untuk mencabutnya dan menerbitkan yang baru.",
+  "mcpOtherClients": "Klien AI lain",
+  "mcpOtherClientsHint": "Konfigurasi HTTP Streamable universal untuk Cursor, Cline, Gemini CLI, Cherry Studio, VS Code Copilot dan klien MCP lainnya. Tempel URL dan token Bearer, atau JSON lengkap, ke pengaturan MCP klien.",
+  "mcpOneClick": "Konfigurasi sekali klik",
+  "mcpOneClickHint": "Salin perintah yang sesuai dan jalankan di komputer: Terminal untuk macOS/Linux, PowerShell untuk Windows. Otomatis mendeteksi klien AI yang terpasang (Claude Code, Codex, Cursor, Gemini CLI) dan mengonfigurasinya lewat Wi-Fi.",
+  "mcpRegenerateToken": "Setel ulang token"
 }
