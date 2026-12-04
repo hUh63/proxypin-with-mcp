@@ -8468,6 +8468,14 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final items = <_SymbolItem>[..._collectSymbols(text)];
     final takenLines = <int>{for (final it in items) it.line};
 
+    // `#` 只对 Markdown / 纯文本才是标题。Python、Shell、gitignore 里 `#` 是注释，
+    // 一律当标题的话，一个带注释的 .py 会在大纲里堆出一串「一级标题」。
+    final langLabel = (_doc?.langLabel ?? '').toLowerCase();
+    final headingsEnabled = langLabel.isEmpty ||
+        langLabel.contains('markdown') ||
+        langLabel.contains('plain') ||
+        langLabel.contains('text');
+
     var line = 0;
     var lineStart = 0;
     final topLevel = <_SymbolItem>[];
@@ -8497,7 +8505,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
             offset: lineStart + indent,
             indent: 0,
           ));
-        } else {
+        } else if (headingsEnabled) {
           final h = _outlineHeadingRe.firstMatch(trimmed);
           if (h != null) {
             final level = h.group(1)!.length;
