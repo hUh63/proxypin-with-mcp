@@ -304,6 +304,12 @@ List<Map<String, dynamic>> _nativeToolsJson() {
               'type': 'string',
               'description': 'Only requests at/before this time (YYYY-MM-DD or YYYY-MM-DD HH:mm)',
             },
+            'since_id': {
+              'type': 'string',
+              'description':
+                  'Incremental poll: only return flows newer than this flow id. '
+                  'Pass the id of the newest flow you already saw instead of re-reading it.',
+            },
             'page': {
               'type': 'integer',
               'description': 'Page index (0-based) to page through older data (default 0)',

@@ -5746,11 +5746,15 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   /// 增 / 删 / 改的行数，常显在顶部（`+3 −2 ~1`）。按 blocks 缓存，别每次 build 重算。
   List<DiffBlock>? _statsFor;
+  /// 语言也要进缓存 key：只按块缓存的话，切语言后统计文案还是旧语言的。
+  String? _statsLang;
   String _statsLabel = '';
 
   String _statsText() {
-    if (!identical(_statsFor, _blocks)) {
+    final lang = Localizations.localeOf(context).toString();
+    if (!identical(_statsFor, _blocks) || _statsLang != lang) {
       _statsFor = _blocks;
+      _statsLang = lang;
       final st = diffStats(_blocks);
       // 以前是 `+3 −2 ~1`：全角减号在窄栏里读起来就是「负数」，
       // 换成明确的中文/本地化文案，数字本身也夹到非负。

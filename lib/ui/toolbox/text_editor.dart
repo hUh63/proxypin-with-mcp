@@ -452,6 +452,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
     _docScroll.dispose();
     _tabScroll.dispose();
     _scrollTick.dispose();
+    _mapDragClear?.cancel();
+    _mapDragLine.dispose();
     _stickyTrail.dispose();
     SmartCompletion.enabled.removeListener(_onSmartCompletionChanged);
     TextEditorPrefsStore.notifier.removeListener(_onEditorPrefsChanged);
@@ -4285,6 +4287,10 @@ class _TextEditorPageState extends State<TextEditorPage> {
   double _vViewportH = 0;
   // 每滚一点就递增，驱动 minimap 局部重绘（不走 setState，否则整页重建会卡）。
   final ValueNotifier<int> _scrollTick = ValueNotifier<int>(0);
+
+  /// 拖缩略图时显示的「L123」提示（用 notifier 是因为拖动中不能 setState —— 那会整页重建）。
+  final ValueNotifier<int?> _mapDragLine = ValueNotifier<int?>(null);
+  Timer? _mapDragClear;
   // 粘性滚动当前钉住的那条符号链。只在「顶部行变了」时更新。
   final ValueNotifier<List<_SymbolItem>> _stickyTrail = ValueNotifier<List<_SymbolItem>>(const []);
   int _stickyLine = -1;
@@ -4347,6 +4353,10 @@ class _TextEditorPageState extends State<TextEditorPage> {
   // 缩略图不再跟流畅模式联动：它只需要「行数 + 行高」，不依赖语法高亮，
   // 而以前 `&& !_smooth` 让大文件一进流畅模式缩略图就消失，用户以为功能坏了。
   bool get _minimapOn => _prefs.minimap;
+
+  /// 缩略图列宽：手机上 56dp 会吃掉正文近六分之一，窄屏收到 40dp。
+  double get _minimapWidth =>
+      MediaQuery.sizeOf(context).width < 400 ? 40.0 : 56.0;
   bool get _stickyOn => _prefs.stickyScroll && !_smooth;
 
   /// 单行像素高：CodeForge 的 _lineHeight = fontSize × textStyle.height。
@@ -4566,6 +4576,53 @@ class _TextEditorPageState extends State<TextEditorPage> {
     );
   }
 
+  String? _mapBarsKey;
+  ({List<double> bars, double barH})? _mapBarsVal;
+
+  /// 缩略图的条带：每个像素行一条，值是该行内容的宽度（已乘可用宽度）。
+  ///
+  /// 缓存 key 带上文本、行数、控件尺寸 —— 滚动时每帧都会重建 painter，
+  /// 没有缓存就等于每帧扫一遍全文。
+  ({List<double> bars, double barH}) _minimapBars(
+      String text, int total, double h, double w) {
+    final key = '${text.length}|${text.hashCode}|$total|${h.round()}|${w.round()}';
+    final cached = _mapBarsVal;
+    if (cached != null && key == _mapBarsKey) return cached;
+
+    final rows = h <= 0 ? 0 : h.ceil() + 1;
+    final bars = List<double>.filled(rows, 0);
+    final step = total <= 0 ? 0.0 : h / total;
+    // 行数少时画成「文字块」；行数远多于像素高时压成 1.2px 细条。
+    final barH = step >= 1.0 ? (step * 0.7).clamp(1.4, 3.2).toDouble() : 1.2;
+    // 宽度按「最多 120 字符」压缩：一行 300 字符不该把整条涂满，
+    // 一条 30 字符的行也不该只剩一个点。
+    double ratioOf(double len) =>
+        len <= 40 ? len / 40 : (0.55 + 0.45 * (len > 120 ? 1.0 : len / 120));
+
+    if (rows > 0 && text.isNotEmpty) {
+      var line = 0;
+      var start = 0;
+      for (var i = 0; i <= text.length; i++) {
+        if (i == text.length || text.codeUnitAt(i) == 10) {
+          final len = (i - start).toDouble();
+          if (len > 0) {
+            final y = step >= 1.0 ? line : (line * step).floor();
+            if (y >= 0 && y < rows) {
+              final v = (w * ratioOf(len)).clamp(1.0, w).toDouble();
+              if (v > bars[y]) bars[y] = v;
+            }
+          }
+          line++;
+          start = i + 1;
+        }
+      }
+    }
+    final val = (bars: bars, barH: barH);
+    _mapBarsKey = key;
+    _mapBarsVal = val;
+    return val;
+  }
+
   /// 右侧代码缩略图：整篇压成一条，点哪滚哪，拖动也能滚。
   Widget _minimap(String text) {
     final color = Theme.of(context).colorScheme;
@@ -4577,11 +4634,19 @@ class _TextEditorPageState extends State<TextEditorPage> {
       // 行数走 _totalLinesOf 的缓存：拖缩略图时这里会被连续调用，
       // 每个 pointer move 全文数一遍换行是纯浪费。
       final totalLines = _totalLinesOf(text);
+      // 条带数组在这里算（缓存），painter 只负责画 —— 滚动时每帧重绘也不会扫全文。
+      final geo = _minimapBars(text, totalLines, h, (c.maxWidth - 4).clamp(1.0, c.maxWidth).toDouble());
       void jumpTo(double dy) {
         if (h <= 0 || text.isEmpty) return;
         final total = totalLines;
         if (total <= 1) return;
         final line = (dy / h * total).floor().clamp(0, total - 1).toInt();
+        // 拖动中只更新 notifier（局部重绘一个气泡），绝不 setState。
+        _mapDragLine.value = line;
+        _mapDragClear?.cancel();
+        _mapDragClear = Timer(const Duration(milliseconds: 900), () {
+          if (mounted) _mapDragLine.value = null;
+        });
         _controller?.scrollToLine(line);
       }
 
@@ -4609,13 +4674,13 @@ class _TextEditorPageState extends State<TextEditorPage> {
               // 在 loose 约束里不会被撑开。
               size: Size.infinite,
               painter: _MiniMapPainter(
-                text: text,
-                totalLines: totalLines,
-                lineH: _linePixelHeight,
+                bars: geo.bars,
+                barH: geo.barH,
                 offset: _vOffset,
                 // 首帧滚动回调还没拿到 position，视口高度还是 0 ——
                 // 用控件高度兜底，至少画出一个「占满」的框。
                 viewportH: _vViewportH > 0 ? _vViewportH : h,
+                totalPx: _linePixelHeight * totalLines,
                 fg: color.onSurface,
                 accent: color.primary,
               ),
@@ -8765,7 +8830,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
       // 开着缩略图时整条往左让开 56dp —— 否则这层 opaque 的手势区会盖在
       // 缩略图上面，缩略图既拖不动、点一下还会被当成「跳到那一行」。
       Positioned(
-        right: _minimapOn ? 60 : 8,
+        right: _minimapOn ? _minimapWidth + 4 : 8,
         top: 0,
         bottom: 0,
         width: 14,
@@ -8791,7 +8856,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
       ),
       if (_rulerLine != null)
         Positioned(
-          right: _minimapOn ? 78 : 26,
+          right: _minimapOn ? _minimapWidth + 22 : 26,
           top: 6,
           child: IgnorePointer(
             child: Container(
@@ -14775,7 +14840,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(child: editor),
-          SizedBox(width: 56, child: _minimap(controller.text)),
+          SizedBox(width: _minimapWidth, child: _minimap(controller.text)),
         ],
       );
     }
@@ -14787,7 +14852,38 @@ class _TextEditorPageState extends State<TextEditorPage> {
         child: Stack(children: [
           Positioned.fill(child: body),
           // 粘性滚动钉在最上层：覆盖式，和 VS Code 一样让正文从下面穿过去。
-          if (_stickyOn) Positioned(left: 0, right: _minimapOn ? 56 : 0, top: 0, child: _stickyBar()),
+          if (_stickyOn) Positioned(left: 0, right: _minimapOn ? _minimapWidth : 0, top: 0, child: _stickyBar()),
+          // 拖缩略图时飘一个行号，让人知道拖到第几行（拖动结束 0.9s 后自动消失）。
+          if (_minimapOn)
+            Positioned(
+              top: 8,
+              right: _minimapWidth + 10,
+              child: IgnorePointer(
+                child: ValueListenableBuilder<int?>(
+                  valueListenable: _mapDragLine,
+                  builder: (_, line, __) {
+                    if (line == null) return const SizedBox.shrink();
+                    final c = Theme.of(context).colorScheme;
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: c.inverseSurface.withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        'L${line + 1}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w600,
+                          color: c.onInverseSurface,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
           // 超大文本缩放：手势过程不重排，只飘一个字号气泡，给点实时反馈。
           if (_pinchPendingFontSize != null)
             Positioned(
@@ -15844,101 +15940,54 @@ class _RefHit {
   });
 }
 
-/// 右侧缩略图（minimap）的画笔：把整篇按行压成竖条。
+/// 右侧缩略图（minimap）的画笔。
 ///
-/// 两个上限：行数 > 5 万或文本 > 20 万字符时只画视口框——那种规模逐行画
-/// 不比不画更清楚，还会吃掉滚动帧率。
+/// **只画**：条带数组与视口框都由外部算好传进来。
+/// 以前这里在 paint 里逐行扫全文 —— 而滚动时每帧都会重绘，
+/// 二十万行的文件等于每帧扫二十万行，白烧 CPU。
 class _MiniMapPainter extends CustomPainter {
   _MiniMapPainter({
-    required this.text,
-    required this.totalLines,
-    required this.lineH,
+    required this.bars,
+    required this.barH,
     required this.offset,
     required this.viewportH,
+    required this.totalPx,
     required this.fg,
     required this.accent,
   });
 
-  final String text;
+  /// 每个像素行对应的条宽（已乘过可用宽度；0 表示该格没有内容）。
+  final List<double> bars;
 
-  /// 行数由外部算好传进来（`_totalLinesOf` 带缓存），别在这里每帧全文数一遍。
-  final int totalLines;
-  final double lineH;
+  /// 单条高度：行数少时是「文字块」（>1px），行数多时压成 1.2px。
+  final double barH;
+
   final double offset;
   final double viewportH;
+  final double totalPx;
   final Color fg;
   final Color accent;
-
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.height <= 0 || size.width <= 0) return;
-    final total = totalLines;
-    final totalPx = lineH * total;
-    if (totalPx <= 0) return;
 
-    if (text.isNotEmpty && total <= 200000) {
-      final paint = Paint()..color = fg.withValues(alpha: 0.55);
-      final usable = (size.width - 4).clamp(1.0, size.width).toDouble();
-      // 宽度按「最多 120 字符」压缩：一行 300 字符不该把整条涂满，
-      // 而一条 30 字符的行也不该只剩一个点。
-      double ratioOf(double w) =>
-          w <= 40 ? w / 40 : (0.55 + 0.45 * (w > 120 ? 1.0 : w / 120));
-
-      final step = size.height / total;
-      if (step >= 1.0) {
-        // 行数少（常见的小文件）：逐行画成「文字块」。
-        // 以前不论行数多少都用 1.2px 固定高度 —— 20 行的文件在 600px 高里
-        // 只剩 20 条 1.2px 的细线、间距 30px，看上去就是「空的」。
-        final barH = (step * 0.7).clamp(1.4, 3.2).toDouble();
-        var line = 0;
-        var start = 0;
-        for (var i = 0; i <= text.length && line < total; i++) {
-          if (i == text.length || text.codeUnitAt(i) == 10) {
-            final len = (i - start).toDouble();
-            if (len > 0) {
-              canvas.drawRect(
-                Rect.fromLTWH(2, line * step, (usable * ratioOf(len)).clamp(1.0, usable).toDouble(), barH),
-                paint,
-              );
-            }
-            line++;
-            start = i + 1;
-          }
-        }
-      } else {
-        // 行数远多于像素高：每个像素行只记「这一格里最长的非空行」，避免画几十万个矩形。
-        final rows = size.height.ceil() + 1;
-        final widths = List<double>.filled(rows, 0);
-        var line = 0;
-        var start = 0;
-        for (var i = 0; i <= text.length; i++) {
-          if (i == text.length || text.codeUnitAt(i) == 10) {
-            final len = (i - start).toDouble();
-            if (len > 0) {
-              var y = (line * step).floor();
-              if (y < 0) y = 0;
-              if (y < rows && len > widths[y]) widths[y] = len;
-            }
-            line++;
-            start = i + 1;
-          }
-        }
-        for (var y = 0; y < rows && y < size.height; y++) {
-          final w = widths[y];
-          if (w <= 0) continue;
-          canvas.drawRect(
-            Rect.fromLTWH(2, y.toDouble(), (usable * ratioOf(w)).clamp(1.0, usable).toDouble(), 1.2),
-            paint,
-          );
-        }
-      }
+    final paint = Paint()..color = fg.withValues(alpha: 0.55);
+    for (var y = 0; y < bars.length && y < size.height; y++) {
+      final w = bars[y];
+      if (w <= 0) continue;
+      canvas.drawRect(
+        Rect.fromLTWH(2, y.toDouble(), w.clamp(1.0, size.width), barH),
+        paint,
+      );
     }
 
     // 视口框：不管内容画没画，位置指示都要有。
+    if (totalPx <= 0) return;
     final top = (offset / totalPx * size.height).clamp(0.0, size.height).toDouble();
     final room = (size.height - top).clamp(0.0, size.height).toDouble();
-    final boxH = (viewportH / totalPx * size.height).clamp(room >= 6 ? 6.0 : room, room).toDouble();
+    final boxH =
+        (viewportH / totalPx * size.height).clamp(room >= 6 ? 6.0 : room, room).toDouble();
     final box = Rect.fromLTWH(0, top, size.width, boxH);
     canvas.drawRect(box, Paint()..color = accent.withValues(alpha: 0.10));
     canvas.drawRect(
@@ -15952,11 +16001,11 @@ class _MiniMapPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _MiniMapPainter old) =>
-      !identical(old.text, text) ||
-      old.totalLines != totalLines ||
-      old.lineH != lineH ||
+      !identical(old.bars, bars) ||
+      old.barH != barH ||
       old.offset != offset ||
       old.viewportH != viewportH ||
+      old.totalPx != totalPx ||
       old.fg != fg ||
       old.accent != accent;
 }

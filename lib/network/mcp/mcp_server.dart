@@ -2798,6 +2798,7 @@ class McpServer {
         final compact = args['compact'] == true;
         final since = _parseTimeArg(mcpAsString(args['since_time']));
         final until = _parseTimeArg(mcpAsString(args['end_time']));
+        final sinceId = mcpAsString(args['since_id']);
 
         // 取到目标页所需的最大条数，再按时间范围过滤 + 分页（借鉴 MCP4HttpCanary 的 AI 友好输出）
         var requests = McpBridge().getRecentRequests(
@@ -2806,6 +2807,18 @@ class McpServer {
           method: method,
           domain: domain,
         );
+
+        // 增量拉取：只返回比 since_id 更新（更晚）的流。
+        // 轮询型用法（看一眼有没有新请求）不必每次重复解析同样的 20 条 —— 省 token 也省时间。
+        if (sinceId != null && sinceId.isNotEmpty) {
+          final anchor = McpBridge().getRequestById(sinceId);
+          if (anchor != null) {
+            final t = anchor.requestTime;
+            requests = requests
+                .where((r) => r.requestId != sinceId && r.requestTime.isAfter(t))
+                .toList();
+          }
+        }
 
         if (since != null || until != null) {
           requests = requests.where((r) {
