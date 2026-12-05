@@ -4170,18 +4170,23 @@ class _TextDiffPageState extends State<TextDiffPage> {
                 ? ''
                 : '${localizations.diffElapsed(_lastDiffMs!)} · '
                     '${_left.lineCount + _right.lineCount} lines',
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-              decoration: BoxDecoration(
-                color: color.primary.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(9),
+            child: InkWell(
+              // 点胶囊直接看统计详情（原来只能从「更多」菜单进）。
+              onTap: () => unawaited(_showDiffStats()),
+              borderRadius: BorderRadius.circular(9),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                decoration: BoxDecoration(
+                  color: color.primary.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Text('$pos/$total',
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                        color: color.primary,
+                        fontWeight: FontWeight.w600)),
               ),
-              child: Text('$pos/$total',
-                  style: TextStyle(
-                      fontSize: 11,
-                      fontFamily: 'monospace',
-                      color: color.primary,
-                      fontWeight: FontWeight.w600)),
             ),
           ),
           if (_blocks.isNotEmpty) ...[
