@@ -4579,6 +4579,45 @@ class _TextEditorPageState extends State<TextEditorPage> {
   String? _mapBarsKey;
   ({List<double> bars, double barH})? _mapBarsVal;
 
+  String? _mapMarksKey;
+  List<int> _mapMarks = const <int>[];
+
+  /// 缩略图上要打点的行（现在只有书签）。一次线性扫描把 offset 换算成行号，
+  /// 不要每个书签各扫一遍全文。
+  List<int> _minimapMarkLines(String text) {
+    final marks = _doc?.bookmarks ?? const <int>{};
+    if (marks.isEmpty || text.isEmpty) {
+      if (_mapMarks.isNotEmpty) {
+        _mapMarks = const <int>[];
+        _mapMarksKey = null;
+      }
+      return _mapMarks;
+    }
+    var sig = 0;
+    for (final m in marks) {
+      sig = sig ^ (m + 0x9e3779b9);
+    }
+    final key = '${text.hashCode}|${marks.length}|$sig';
+    if (key == _mapMarksKey) return _mapMarks;
+
+    final sorted = marks.toList()..sort();
+    final out = <int>[];
+    var mi = 0;
+    var line = 0;
+    for (var i = 0; i <= text.length && mi < sorted.length; i++) {
+      if (i == text.length || text.codeUnitAt(i) == 10) {
+        while (mi < sorted.length && sorted[mi] <= i) {
+          out.add(line);
+          mi++;
+        }
+        line++;
+      }
+    }
+    _mapMarksKey = key;
+    _mapMarks = out;
+    return out;
+  }
+
   /// 缩略图的条带：每个像素行一条，值是该行内容的宽度（已乘可用宽度）。
   ///
   /// 缓存 key 带上文本、行数、控件尺寸 —— 滚动时每帧都会重建 painter，
@@ -4676,6 +4715,9 @@ class _TextEditorPageState extends State<TextEditorPage> {
               painter: _MiniMapPainter(
                 bars: geo.bars,
                 barH: geo.barH,
+                markLines: _minimapMarkLines(text),
+                markColor: const Color(0xFFFFB300),
+                totalLines: totalLines,
                 offset: _vOffset,
                 // 首帧滚动回调还没拿到 position，视口高度还是 0 ——
                 // 用控件高度兜底，至少画出一个「占满」的框。
@@ -15954,6 +15996,9 @@ class _MiniMapPainter extends CustomPainter {
     required this.totalPx,
     required this.fg,
     required this.accent,
+    required this.markLines,
+    required this.markColor,
+    required this.totalLines,
   });
 
   /// 每个像素行对应的条宽（已乘过可用宽度；0 表示该格没有内容）。
@@ -15968,6 +16013,11 @@ class _MiniMapPainter extends CustomPainter {
   final Color fg;
   final Color accent;
 
+  /// 要打点的行号（书签），画成左边缘的琥珀色小段。
+  final List<int> markLines;
+  final Color markColor;
+  final int totalLines;
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.height <= 0 || size.width <= 0) return;
@@ -15980,6 +16030,15 @@ class _MiniMapPainter extends CustomPainter {
         Rect.fromLTWH(2, y.toDouble(), w.clamp(1.0, size.width), barH),
         paint,
       );
+    }
+
+    // 书签：画在左边缘，扫一眼就知道书签散在文件的哪一段。
+    if (markLines.isNotEmpty && totalLines > 0) {
+      final mp = Paint()..color = markColor;
+      for (final ln in markLines) {
+        final y = (ln / totalLines * size.height).clamp(0.0, size.height - 2);
+        canvas.drawRect(Rect.fromLTWH(0, y, 3, 2), mp);
+      }
     }
 
     // 视口框：不管内容画没画，位置指示都要有。
@@ -16002,6 +16061,8 @@ class _MiniMapPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _MiniMapPainter old) =>
       !identical(old.bars, bars) ||
+      !identical(old.markLines, markLines) ||
+      old.totalLines != totalLines ||
       old.barH != barH ||
       old.offset != offset ||
       old.viewportH != viewportH ||

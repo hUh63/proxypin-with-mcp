@@ -4139,18 +4139,26 @@ class _TextDiffPageState extends State<TextDiffPage> {
     // 左栏（原文件）用中性色、右栏（新文件）用主题色：两条文件名并排时，
     // 「哪边是新」不靠猜（尤其交换过左右、或从编辑器进来时两边内容很像）。
     Widget label(String base, String name,
-        {TextAlign align = TextAlign.left, Color? tint}) {
+        {TextAlign align = TextAlign.left, Color? tint, String? path}) {
+      final text = name.isEmpty ? base : '$base · $name';
+      // 这条栏一行要塞两个文件名 + 统计，长名字必然被 ellipsis 截掉 ——
+      // 挂个 tooltip，长按（桌面悬停）能看到完整名字和磁盘路径。
+      final full = (path == null || path.isEmpty) ? text : '$text\n$path';
       return Expanded(
-        child: Text(
-          name.isEmpty ? base : '$base · $name',
-          textAlign: align,
-          maxLines: 1,
-          softWrap: false,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-              fontSize: 11.5,
-              color: tint ?? color.onSurfaceVariant,
-              fontWeight: tint == null ? FontWeight.w400 : FontWeight.w600),
+        child: Tooltip(
+          message: full,
+          waitDuration: const Duration(milliseconds: 600),
+          child: Text(
+            text,
+            textAlign: align,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: 11.5,
+                color: tint ?? color.onSurfaceVariant,
+                fontWeight: tint == null ? FontWeight.w400 : FontWeight.w600),
+          ),
         ),
       );
     }
@@ -4161,7 +4169,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
       child: MediaQuery.withClampedTextScaling(
         maxScaleFactor: 1.15,
         child: Row(children: [
-          label(localizations.diffOriginal, _leftName),
+          label(localizations.diffOriginal, _leftName, path: _leftPath),
           const SizedBox(width: 6),
           Tooltip(
             // 耗时不好直接放进这条窄栏（一行要塞两个文件名 + 统计），挂在胶囊上：
@@ -4202,7 +4210,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
           ],
           const SizedBox(width: 6),
           label(localizations.diffChanged, _rightName,
-              align: TextAlign.right, tint: color.primary),
+              align: TextAlign.right, tint: color.primary, path: _rightPath),
         ]),
       ),
     );

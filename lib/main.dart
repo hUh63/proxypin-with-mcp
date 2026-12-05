@@ -206,20 +206,24 @@ void main(List<String> args) async {
   }());
   //移动端
   if (Platforms.isMobile()) {
+    // 两份配置是两个独立文件，一起发出去读：顺序 await 等于白等一次磁盘往返。
+    final configF = configuration;
     var appConfiguration = await instance;
-    var config = await configuration;
+    var config = await configF;
     runApp(FluentApp(
         SplashGate(child: MobileHomePage(config, appConfiguration), appConfiguration: appConfiguration),
         appConfiguration));
     return;
   }
 
+  // 桌面：主配置读取与 DesktopSupport.initialize 并行（后者只依赖 AppConfiguration）。
+  final configF = configuration;
   var appConfiguration = await instance;
   if (Platforms.isDesktop()) {
     await DesktopSupport.initialize(appConfiguration);
   }
 
-  runApp(FluentApp(DesktopHomePage(await configuration, appConfiguration), appConfiguration));
+  runApp(FluentApp(DesktopHomePage(await configF, appConfiguration), appConfiguration));
 }
 
 /// 启动页门控：先展示 SplashBanner（Logo 动画 + 版本信息），完成后切换到主页面。
