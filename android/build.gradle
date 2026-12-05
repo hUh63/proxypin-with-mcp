@@ -4,6 +4,22 @@ allprojects {
         mavenCentral()
     }
 
+    // integration_test 把测试依赖写成 `androidx.test:runner:1.2+` 这种动态版本，
+    // 每次构建都要去 Maven Central 拉 maven-metadata.xml 才能定版本。
+    // CI 上这一步经常被 Maven 返回 429 Too Many Requests，直接把 APK 构建打挂
+    // （代码没问题，白等十几分钟）。这里只钉住「动态版本」，静态版本一律不动。
+    configurations.all {
+        resolutionStrategy.eachDependency { details ->
+            def req = details.requested
+            if (req.version == null || !req.version.contains('+')) return
+            if (req.group == 'androidx.test' && req.name == 'runner') {
+                details.useVersion '1.6.1'
+            } else if (req.group == 'androidx.test.espresso') {
+                details.useVersion '3.6.1'
+            }
+        }
+    }
+
     subprojects {
         afterEvaluate { project ->
             if (project.hasProperty('android')) {

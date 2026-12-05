@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.69.39 (2026-12-05) — 钉住 androidx.test 动态版本，不再被 Maven 429 打挂
+
+`integration_test` 把测试依赖写成 `androidx.test:runner:1.2+` 这种动态版本，
+每次构建都要去 Maven Central 拉 `maven-metadata.xml` 才能定版本。CI 上这一步
+经常返回 429 Too Many Requests，直接把 `:integration_test:extractReleaseAnnotations`
+打挂 —— APK 构建失败，但代码一点问题都没有。
+
+`android/build.gradle` 里只对**动态版本**做 resolutionStrategy：
+`androidx.test:runner` → 1.6.1，`androidx.test.espresso:*` → 3.6.1。静态版本不动。
+少一次网络查询，也不再受 Maven 限流影响。
+
 ## v1.69.38 (2026-12-05) — 缩略图不再每帧扫全文 / 拖动显示行号 / MCP 增量拉取
 
 ### 文本缩略图
