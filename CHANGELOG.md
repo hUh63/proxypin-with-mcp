@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.69.46 (2026-12-06) — 整合上游 MCP 协议层的 9 个官方工具
+
+之前只接了上游的 `McpActions`（改规则 / 抓包控制那层），**协议层自带的读流量工具一个都没注册**。
+用官方文档或官方客户端配置的模型调 `list_flows` 会直接 Unknown tool。
+
+现在把 `McpServer.builtinTools(...)` 原样并进工具源（语义、参数全按上游实现，不重新发明）：
+
+| 官方名 | 作用 |
+|---|---|
+| `list_flows` | 列出流（支持 history_id / limit / offset / host / method / status_from-to / keyword / since_ms） |
+| `search_flows` | 全字段搜索 |
+| `get_flow_detail` | 单条详情（头 + 概览） |
+| `get_flow_body` | 请求/响应 body 分页 |
+| `get_flow_messages` | WebSocket / SSE 帧分页（include_binary 可拿 base64） |
+| `export_flow_curl` | 导出可运行的 cURL |
+| `get_ssl_proxying_list` | SSL 拦截白/黑名单 |
+| `get_proxy_status` / `list_histories` | 与 fork 同名 → 保留 fork 版（`_nativeToolNames` 隐藏官方版） |
+
+同名工具留我们的实现（我们的 `get_proxy_status` 带 metrics、`list_histories` 带稳定 id 与分页）。
+`_toolGroup` 把 `*flow*` 归到 capture，`initialize` 的 instructions 里也说明了「两套名字读的是同一份数据」。
+
 ## v1.69.45 (2026-12-06) — 缩略图真的能跳了 / 统计换行显示 / 计算器对齐 calculate-mcp
 
 ### 文本缩略图：之前修的全是「画」，没修「跳」

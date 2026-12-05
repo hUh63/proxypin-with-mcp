@@ -20,6 +20,7 @@ import 'package:proxypin/mcp/capture/curl_builder.dart';
 import 'package:proxypin/mcp/capture/flow_store.dart';
 import 'package:proxypin/mcp/capture/flow_view.dart';
 import 'package:proxypin/mcp/capture/sensitive_data.dart';
+import 'package:proxypin/mcp/protocol/mcp_server.dart' show McpServer;
 import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/bin/server.dart';
 import 'package:proxypin/network/channel/host_port.dart';
@@ -61,7 +62,22 @@ class McpActions {
   /// 生效脱敏状态：开启时工具参数无法关闭；关闭后遵循参数，与 McpServer 保持一致。
   bool _effectiveRedact(dynamic arg) => (redactEnabled ?? () => true)() || arg == true;
 
+  List<McpTool>? _builtinCache;
+
+  /// 上游 proxypin 官方 MCP 协议层自带的 9 个工具：
+  /// `get_proxy_status` / `list_histories` / `list_flows` / `search_flows` /
+  /// `get_flow_detail` / `get_flow_body` / `get_flow_messages` /
+  /// `get_ssl_proxying_list` / `export_flow_curl`。
+  ///
+  /// 之前只接了 [McpActions] 这一层（改规则/抓包控制），协议层这批「读流量」的工具
+  /// 一个都没注册 —— 用官方文档或官方客户端配置的模型调 `list_flows` 会直接报
+  /// Unknown tool。这里把它们原样并进来：语义、参数（history_id / status_from /
+  /// keyword / since_ms / include_binary …）全按上游实现，不重新发明。
+  List<McpTool> _builtinFlowTools() => _builtinCache ??=
+      McpServer.builtinTools(store, redactEnabled: () => _effectiveRedact(null));
+
   List<McpTool> tools() => [
+        ..._builtinFlowTools(),
         _listRules(),
         _toggleRecording(),
         _createBreakpoint(),

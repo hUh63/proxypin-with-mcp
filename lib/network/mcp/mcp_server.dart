@@ -1419,7 +1419,17 @@ class McpServer {
   /// 同名工具以本 fork 实现为准，官方同名版本不进入对外工具表。
   /// `list_hosts` 的原生分支（见 `_executeTool`）与官方 `McpActions._listHosts()` 同名，
   /// 若不在此隐藏官方版本，`tools/list` 会返回重复项。
-  static const Set<String> _nativeToolNames = {'generate_code', 'update_script', 'list_hosts'};
+  /// 同名工具以 fork 的实现为准（官方那批里也有同名版本，隐藏掉避免客户端看到两份）。
+  ///
+  /// get_proxy_status / list_histories 都是这种情况：官方版只读几项，我们的带
+  /// metrics / 分页 / 稳定 id，同名时留我们的。
+  static const Set<String> _nativeToolNames = {
+    'generate_code',
+    'update_script',
+    'list_hosts',
+    'get_proxy_status',
+    'list_histories',
+  };
 
   /// 语义与自建工具重复、从工具表隐藏的官方工具（实现保留，可随时恢复）：
   /// clear_session ≡ clear_requests；replay_flow ≡ replay_request。
@@ -1582,6 +1592,8 @@ class McpServer {
     }
     // 历史会话单独成组：list_histories 此前落到 other，与「读抓包」混在一起
     if (name.contains('histories') || name.startsWith('get_history')) return 'history';
+    // 上游协议层那批「读流量」工具（list_flows / search_flows / get_flow_*）
+    if (name.contains('flow')) return 'capture';
     if (name.contains('rewrite') ||
         name.contains('rule') ||
         name.contains('block') ||
@@ -1916,6 +1928,10 @@ class McpServer {
       'Prefer read-only tools first. Before updating or removing a rule, list it and use its exact '
       'id / name / url pattern; never guess an index. Large payloads are paginated - use offset/limit '
       'instead of retrying with a bigger limit. '
+      'Upstream protocol names are available as-is: list_flows / search_flows / get_flow_detail / '
+      'get_flow_body / get_flow_messages / export_flow_curl / get_ssl_proxying_list (pass history_id '
+      'to read a saved session). They read the same data as get_recent_requests / search_requests / '
+      'get_request_details, so use whichever name a client documents. '
       'Token savers: `tools/list` accepts {"group": "<name>"} to return only that group\'s schemas; '
       '`get_recent_requests` accepts since_id for incremental polls; `analyze_traffic` gives a full '
       'traffic summary in one call instead of pulling hundreds of flows; `batch_call` runs up to 50 '
