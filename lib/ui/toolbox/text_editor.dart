@@ -2413,6 +2413,22 @@ class _TextEditorPageState extends State<TextEditorPage> {
   String? _lineCountText;
   int _lineCount = 0;
 
+  String? _lineIndexText;
+  List<int> _lineIndex = const <int>[];
+
+  /// 每行起始偏移（行号 0-based → offset）。缩略图拖动时每个 pointer move 都要落光标，
+  /// 用 `_offsetOfLine` 等于每帧扫一遍全文；这里建一次索引（1ms 级）后续 O(1)。
+  List<int> _lineStarts(String text) {
+    if (identical(_lineIndexText, text)) return _lineIndex;
+    final out = <int>[0];
+    for (var i = 0; i < text.length; i++) {
+      if (text.codeUnitAt(i) == 10) out.add(i + 1);
+    }
+    _lineIndexText = text;
+    _lineIndex = out;
+    return out;
+  }
+
   int _totalLinesOf(String text) {
     if (!identical(_lineCountText, text)) {
       _lineCountText = text;
@@ -4686,7 +4702,15 @@ class _TextEditorPageState extends State<TextEditorPage> {
         _mapDragClear = Timer(const Duration(milliseconds: 900), () {
           if (mounted) _mapDragLine.value = null;
         });
-        _controller?.scrollToLine(line);
+        final c = _controller;
+        if (c == null) return;
+        // **必须先把光标移到那一行**：内核的 scrollToLine 是按「让光标可见」实现的，
+        // 不设 selection 就只是把当前光标位置滚进视野（=原地不动）。
+        // 以前这里只调 scrollToLine，所以缩略图点了/拖了都没反应。
+        final starts = _lineStarts(text);
+        final off = line < starts.length ? starts[line] : text.length;
+        c.selection = TextSelection.collapsed(offset: off);
+        c.scrollToLine(line);
       }
 
       return GestureDetector(
@@ -12194,6 +12218,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
       newline: _newlineLabel().split(' ').first,
       onTapEncoding: _pickEncodingFromStatus,
       onTapNewline: () => unawaited(_pickNewline()),
+      readOnly: _readOnly,
     );
   }
 
@@ -15558,6 +15583,10 @@ class _EditorStatusBar extends StatefulWidget {
   final VoidCallback? onTapEncoding;
   final VoidCallback? onTapNewline;
 
+  /// 只读模式：状态栏挂一把小锁。以前开了只读，界面上没有任何标记，
+  /// 用户只能靠「打字没反应」推断。
+  final bool readOnly;
+
   const _EditorStatusBar({
     required this.controller,
     required this.language,
@@ -15571,6 +15600,7 @@ class _EditorStatusBar extends StatefulWidget {
     this.newline,
     this.onTapEncoding,
     this.onTapNewline,
+    this.readOnly = false,
   });
 
   @override
@@ -15674,6 +15704,14 @@ class _EditorStatusBarState extends State<_EditorStatusBar> {
           ),
           child: Row(children: [
             Text('L${line + 1}:$column', style: style),
+            if (widget.readOnly) ...[
+              const SizedBox(width: 6),
+              Icon(Icons.lock_outline, size: 10.5, color: Colors.orange.shade700),
+              if (!compact) ...[
+                const SizedBox(width: 2),
+                Text('RO', style: TextStyle(fontSize: 10, color: Colors.orange.shade700)),
+              ],
+            ],
             if (selected > 0) ...[
               const SizedBox(width: 6),
               Text('($selected)', style: TextStyle(fontSize: 10.5, color: theme.colorScheme.primary)),

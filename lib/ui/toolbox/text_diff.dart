@@ -4168,7 +4168,10 @@ class _TextDiffPageState extends State<TextDiffPage> {
       color: color.surfaceContainerHighest.withValues(alpha: 0.4),
       child: MediaQuery.withClampedTextScaling(
         maxScaleFactor: 1.15,
-        child: Row(children: [
+        // 两行：第一行放两个文件名 + 位置胶囊，第二行单独放统计。
+        // 以前全挤一行，窄屏上统计必然被 ellipsis 吃掉（用户反馈「修改后面看不全」）。
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [
           label(localizations.diffOriginal, _leftName, path: _leftPath),
           const SizedBox(width: 6),
           Tooltip(
@@ -4197,28 +4200,26 @@ class _TextDiffPageState extends State<TextDiffPage> {
               ),
             ),
           ),
-          if (_blocks.isNotEmpty) ...[
-            const SizedBox(width: 6),
-            // 窄屏上这条要同时放两个文件名 + 位置胶囊 + 统计：
-            // 让统计可被压缩（ellipsis），文件名才不会先被挤没。
-            Flexible(
-              flex: 2,
-              child: Text(
-                _statsText(),
-                maxLines: 1,
-                softWrap: false,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10,
-                  fontFamily: 'monospace',
-                  color: color.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ],
           const SizedBox(width: 6),
           label(localizations.diffChanged, _rightName,
               align: TextAlign.right, tint: color.primary, path: _rightPath),
+          ]),
+          // 统计单独一行：整行宽度可用，不会再被 ellipsis 吃掉。
+          if (_blocks.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  _statsText(),
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: color.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
         ]),
       ),
     );

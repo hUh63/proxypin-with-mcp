@@ -1294,13 +1294,19 @@ request_id from get_recent_requests or search_requests.''',
                 'integer to hex/dec/bin/oct plus 8/16/32/64-bit signed-unsigned complement, '
                 'big/little-endian hex and ASCII), bitwise (and/or/xor/not/shl/shr/sar/rol/ror), '
                 'endian_swap, ieee754 (float32/64 bit layout), crc (crc32/crc16_ccitt/crc16_modbus/'
-                'crc16_xmodem/crc16_ibm), hash (md5/sha1/sha256/sha512), mod_op (mod_pow/mod_inverse/'
-                'gcd/lcm), codec (base64/base64url/hex/url). Arithmetic: add, subtract, multiply, '
-                'division, modulo, sum, floor, ceiling, round (exact for integers via big integers). '
-                'Statistics: mean, median, mode, min, max. Trigonometry: sin, cos, tan, arcsin, '
-                'arccos, arctan, degrees_to_radians, radians_to_degrees. Call this when analysing '
-                'captured traffic and you need to decode an integer field, check a CRC, fix an '
-                'endianness mistake, or do arithmetic the model should not guess at.',
+                'crc16_xmodem/crc16_ibm), hash (md5/sha1/sha256/sha384/sha512), mod_op (mod_pow/'
+                'mod_inverse/gcd/lcm), codec (base64/base64url/hex/url), crypto (one action switch: '
+                'hash/hmac/crc32/crc16/mod_pow/mod_inverse/gcd/lcm). Arithmetic: add, subtract, '
+                'multiply, division, modulo, sum, floor, ceiling, round (exact for integers via big '
+                'integers; round accepts mode: js-round/half-up/half-even/truncate). Statistics: '
+                'mean, median, mode, min, max (mean/median accept precision; min/max stay exact for '
+                'integers above 2^53). Trigonometry: sin, cos, tan, arcsin, arccos, arctan, '
+                'degrees_to_radians, radians_to_degrees. '
+                'Argument names from calculate-mcp are accepted too (firstNumber/secondNumber, '
+                'minuend/subtrahend, numerator/denominator, numbers, number), and op names are '
+                'normalised: degreesToRadians, ieee754_convert, data_codec, crypto_calc all work. '
+                'Call this when analysing captured traffic and you need to decode an integer field, '
+                'check a CRC, fix an endianness mistake, or do arithmetic the model should not guess at.',
         'inputSchema': {
           'type': 'object',
           'properties': {
@@ -1308,10 +1314,12 @@ request_id from get_recent_requests or search_requests.''',
               'type': 'string',
               'enum': [
                 'int_convert', 'bitwise', 'endian_swap', 'ieee754', 'crc', 'hash', 'mod_op', 'codec',
+                'crypto',
                 'add', 'subtract', 'multiply', 'division', 'modulo', 'sum', 'floor', 'ceiling', 'round',
                 'mean', 'median', 'mode', 'min', 'max',
                 'sin', 'cos', 'tan', 'arcsin', 'arccos', 'arctan',
                 'degrees_to_radians', 'radians_to_degrees',
+                'degreesToRadians', 'radiansToDegrees', 'ieee754_convert', 'data_codec', 'crypto_calc',
               ],
               'description': 'Which operation to run',
             },

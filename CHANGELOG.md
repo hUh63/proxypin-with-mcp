@@ -1,5 +1,42 @@
 # Changelog
 
+## v1.69.45 (2026-12-06) — 缩略图真的能跳了 / 统计换行显示 / 计算器对齐 calculate-mcp
+
+### 文本缩略图：之前修的全是「画」，没修「跳」
+`jumpTo` 只调了 `controller.scrollToLine(line)` —— 而内核的 scrollToLine 是
+**按「让光标可见」实现的**。光标不在那一行，它就只是把当前位置滚进视野（=原地不动）。
+所以前几轮无论怎么修布局/绘制/默认值，点了拖了永远没反应。
+
+现在先设光标再滚：
+```dart
+c.selection = TextSelection.collapsed(offset: 行首偏移);
+c.scrollToLine(line);
+```
+行首偏移用新建的「行起始索引」（`_lineStarts`，按文本指纹缓存）——拖动时每个 pointer move
+都要落光标，用 `_offsetOfLine` 等于每帧扫一遍全文。
+
+### 对比页：统计不再被省略
+上一版把统计塞进 `Flexible` 让它可压缩，结果窄屏下它自己先被 ellipsis 吃掉了
+（「修改后面看不全」）。改成**两行**：
+- 第一行：原文 · 文件名 ｜ 位置胶囊 ｜ 修改后 · 文件名
+- 第二行（右对齐）：`3 新增 · 2 删除 · 1 修改 · 92%`
+
+整行宽度可用，永远显示完整。
+
+### 计算器：对齐 upstream calculate-mcp
+参考仓库（MIT，21★）已重新核对，补齐兼容层：
+- **op 名归一化**：camelCase → snake_case，`degreesToRadians`、`ieee754_convert`、
+  `data_codec`、`crypto_calc`、`ceil`、`trunc` 都能直接调。
+- **参数名兼容**：`firstNumber`/`secondNumber`、`minuend`/`subtrahend`、
+  `numerator`/`denominator`、`number`、`numbers` 都认（以前只认 a/b/value/values）。
+- **新增 `crypto` op**（对应 upstream 的 `crypto_calc`）：一个 action 分流到
+  hash / hmac / crc32 / crc16 / mod_pow / mod_inverse / gcd / lcm。
+- **sha384** 补上；`hash` 现在 md5/sha1/sha256/sha384/sha512 全齐。
+- **`round` 支持 mode**：`js-round`（默认）/`half-up`/`half-even`（银行家舍入）/`truncate`。
+- **统计支持 `precision`**（mean/median 保留小数位）；`min`/`max` 对整数用 BigInt 比较，
+  超过 2^53 不再丢精度。
+- `codec` 认 `url_encode`/`url_decode` 写法。
+
 ## v1.69.44 (2026-12-05) — 对比页窄屏：统计可压缩，文件名不被挤没
 
 顶部那条要同时放「原文 · 文件名」+ 位置胶囊 + 统计 + 「修改后 · 文件名」。

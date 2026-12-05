@@ -75,11 +75,51 @@ class CalcEngine {
         ...arithmeticOps,
         ...statisticsOps,
         ...trigonometryOps,
+        // 上游 calculate-mcp 的 crypto_calc：按 action 分流到 hash / hmac / crc / mod_op。
+        'crypto',
       ];
+
+  /// 运算名别名：上游 calculate-mcp 用 camelCase（`degreesToRadians` / `ieee754Convert`），
+  /// 我们内部用 snake_case，工具名也不是一一对应。两边都要能用。
+  static const Map<String, String> _opAliases = {
+    'ieee754_convert': 'ieee754',
+    'data_codec': 'codec',
+    'crypto_calc': 'crypto',
+    'ceil': 'ceiling',
+    'trunc': 'round',
+    'truncate_round': 'round',
+  };
+
+  /// 把运算名归一化成内部写法：分隔符统一成 `_`，camelCase 拆开，再查别名表。
+  static String normalizeOperation(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty) return t;
+    final sb = StringBuffer();
+    for (var i = 0; i < t.length; i++) {
+      final ch = t[i];
+      final code = t.codeUnitAt(i);
+      final isUpper = code >= 65 && code <= 90;
+      if (ch == '-' || ch == ' ' || ch == '.' || ch == '_') {
+        if (sb.length == 0 || sb.toString().endsWith('_')) continue;
+        sb.write('_');
+        continue;
+      }
+      if (isUpper && i > 0) {
+        final prev = t.codeUnitAt(i - 1);
+        if (prev >= 97 && prev <= 122) sb.write('_');
+      }
+      sb.write(ch.toLowerCase());
+    }
+    var out = sb.toString();
+    while (out.endsWith('_')) {
+      out = out.substring(0, out.length - 1);
+    }
+    return _opAliases[out] ?? out;
+  }
 
   /// 统一入口。任何失败都以 `{'error': ...}` 返回，不抛异常。
   static Map<String, dynamic> run(String op, Map<String, dynamic> args) {
-    final name = op.trim().toLowerCase();
+    final name = normalizeOperation(op);
     try {
       switch (name) {
         case 'int_convert':
@@ -94,6 +134,8 @@ class CalcEngine {
           return _crc(args);
         case 'hash':
           return _hash(args);
+        case 'crypto':
+          return _crypto(args);
         case 'mod_op':
           return _modOp(args);
         case 'codec':
@@ -531,6 +573,61 @@ class CalcEngine {
 
   // ================= 6. 哈希 =================
 
+  /// calculate-mcp 的 `crypto_calc`：一个 action 开关覆盖摘要 / HMAC / CRC / 模运算。
+  /// 我们内部本来是分开的 op，这里做一层分流，让上游那套调用方式也能直接跑。
+  static Map<String, dynamic> _crypto(Map<String, dynamic> args) {
+    final action = (args['action'] ?? 'hash').toString().toLowerCase().replaceAll('-', '_');
+    switch (action) {
+      case 'hash':
+        return _hash({...args, 'algorithm': args['algorithm'] ?? 'md5'});
+      case 'hmac': {
+        final fmt = (args['inputFormat'] ?? 'utf8').toString();
+        final key = _bytesFrom(args['key'], fmt);
+        final data = _bytesFrom(args['data'] ?? args['input'], fmt);
+        final alg = (args['algorithm'] ?? 'sha256').toString().toLowerCase();
+        final Hash h = switch (alg) {
+          'md5' => md5,
+          'sha1' => sha1,
+          'sha256' => sha256,
+          'sha384' => sha384,
+          'sha512' => sha512,
+          _ => sha256,
+        };
+        final d = Hmac(h, key).convert(data);
+        return {
+          'action': 'hmac',
+          'algorithm': 'hmac-${alg == 'sha256' ? 'sha256' : alg}',
+          'hex': d.toString(),
+          'base64': base64.encode(d.bytes),
+        };
+      }
+      case 'crc32':
+        return _crc({...args, 'algorithm': 'crc32'});
+      case 'crc16':
+        return _crc({
+          ...args,
+          'algorithm': (args['variant'] ?? 'crc16_ccitt').toString(),
+        });
+      case 'mod_pow':
+      case 'mod_inverse':
+      case 'gcd':
+      case 'lcm':
+        return _modOp({...args, 'action': action});
+      case 'aes_encrypt':
+      case 'aes_decrypt':
+        return {
+          'error': 'AES is not available in calculator; use the crypto toolbox page',
+        };
+      default:
+        return {
+          'error': 'Unknown crypto action: $action',
+          'supported': [
+            'hash', 'hmac', 'crc32', 'crc16', 'mod_pow', 'mod_inverse', 'gcd', 'lcm'
+          ],
+        };
+    }
+  }
+
   static Map<String, dynamic> _hash(Map<String, dynamic> args) {
     final algorithm = (args['algorithm'] ?? 'sha256').toString().toLowerCase();
     final data = _bytesFrom(args['data'] ?? args['input'], (args['inputFormat'] ?? 'utf8').toString());
@@ -545,13 +642,16 @@ class CalcEngine {
       case 'sha256':
         digest = sha256.convert(data);
         break;
+      case 'sha384':
+        digest = sha384.convert(data);
+        break;
       case 'sha512':
         digest = sha512.convert(data);
         break;
       default:
         return {
           'error': 'Unknown hash algorithm: $algorithm',
-          'supported': ['md5', 'sha1', 'sha256', 'sha512'],
+          'supported': ['md5', 'sha1', 'sha256', 'sha384', 'sha512'],
         };
     }
     return {
@@ -623,7 +723,10 @@ class CalcEngine {
   // ================= 8. 数据编解码 =================
 
   static Map<String, dynamic> _codec(Map<String, dynamic> args) {
-    final action = (args['action'] ?? 'to_base64').toString().toLowerCase();
+    var action = (args['action'] ?? 'to_base64').toString().toLowerCase().replaceAll('-', '_');
+    // 上游 data_codec 的写法
+    if (action == 'url_encode') action = 'to_url';
+    if (action == 'url_decode') action = 'from_url';
     final raw = (args['input'] ?? args['value'] ?? '').toString();
     switch (action) {
       case 'to_base64':
@@ -694,13 +797,39 @@ class CalcEngine {
     }
 
     if (op == 'floor' || op == 'ceiling' || op == 'round') {
-      final value = _toDouble(args['value'] ?? args['a']);
-      final result = op == 'floor' ? value.floor() : (op == 'ceiling' ? value.ceil() : value.round());
+      final value = _toDouble(args['value'] ?? args['a'] ?? args['number']);
+      if (op == 'round') {
+        // 上游支持四种平局/截断规则，默认 `js-round`（等价 JS Math.round 与 Dart round）。
+        final mode = (args['mode'] ?? 'js-round').toString().toLowerCase().replaceAll('_', '-');
+        final int result;
+        switch (mode) {
+          case 'half-up':
+            result = value >= 0 ? (value + 0.5).floor() : (value - 0.5).ceil();
+          case 'half-even':
+            result = _roundHalfEven(value);
+          case 'truncate':
+            result = value.truncate();
+          default:
+            result = value.round();
+        }
+        return {'operation': op, 'input': value, 'mode': mode, 'result': result};
+      }
+      final result = op == 'floor' ? value.floor() : value.ceil();
       return {'operation': op, 'input': value, 'result': result};
     }
 
-    final a = _parseNumber(args['a'] ?? args['value']);
-    final b = _parseNumber(args['b'] ?? args['value2']);
+    // 参数名兼容上游：firstNumber/secondNumber、minuend/subtrahend、numerator/denominator。
+    final a = _parseNumber(args['a'] ??
+        args['value'] ??
+        args['number'] ??
+        args['firstNumber'] ??
+        args['minuend'] ??
+        args['numerator']);
+    final b = _parseNumber(args['b'] ??
+        args['value2'] ??
+        args['secondNumber'] ??
+        args['subtrahend'] ??
+        args['denominator']);
     if (a is BigInt && b is BigInt) {
       switch (op) {
         case 'add':
@@ -744,6 +873,15 @@ class CalcEngine {
     return {'error': 'Unsupported arithmetic operation: $op'};
   }
 
+  /// 银行家舍入：0.5 时向偶数靠（-2.5 → -2，2.5 → 2）。
+  static int _roundHalfEven(double v) {
+    final floor = v.floor();
+    final diff = v - floor;
+    if (diff < 0.5) return floor;
+    if (diff > 0.5) return floor + 1;
+    return floor.isEven ? floor : floor + 1;
+  }
+
   static Object _parseNumber(Object? value) {
     if (value is int) return BigInt.from(value);
     if (value is BigInt) return value;
@@ -779,20 +917,30 @@ class CalcEngine {
   // ================= 10. 统计 =================
 
   static Map<String, dynamic> _statistics(String op, Map<String, dynamic> args) {
-    final list = _numberList(args['values'] ?? args['numbers']).map(_toDouble).toList();
-    if (list.isEmpty) return {'error': 'values must be a non-empty array'};
+    final rawList = _numberList(args['values'] ?? args['numbers']);
+    if (rawList.isEmpty) return {'error': 'values must be a non-empty array'};
+    // precision：小数点后保留几位（上游 calculate-mcp 的 mean/median 支持，0~100）。
+    final prec = args['precision'];
+    final precN = prec is int ? prec : (int.tryParse('$prec') ?? -1);
+    double roundTo(double v) {
+      if (precN < 0) return v;
+      final n = precN > 20 ? 20 : precN;
+      return double.parse(v.toStringAsFixed(n));
+    }
+
+    final list = rawList.map(_toDouble).toList();
     switch (op) {
       case 'mean':
         var total = 0.0;
         for (final v in list) {
           total += v;
         }
-        return {'operation': op, 'count': list.length, 'result': total / list.length};
+        return {'operation': op, 'count': list.length, 'result': roundTo(total / list.length)};
       case 'median':
         final sorted = [...list]..sort();
         final mid = sorted.length ~/ 2;
         final median = sorted.length.isOdd ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-        return {'operation': op, 'count': list.length, 'result': median};
+        return {'operation': op, 'count': list.length, 'result': roundTo(median)};
       case 'mode':
         final counts = <double, int>{};
         for (final v in list) {
@@ -809,9 +957,19 @@ class CalcEngine {
           'occurrences': best.value,
         };
       case 'min':
-        return {'operation': op, 'count': list.length, 'result': list.reduce((a, b) => a < b ? a : b)};
-      case 'max':
-        return {'operation': op, 'count': list.length, 'result': list.reduce((a, b) => a > b ? a : b)};
+      case 'max': {
+        // 全是整数时用 BigInt 比较：超过 2^53 的整数转 double 会丢精度。
+        if (rawList.every((e) => e is BigInt)) {
+          var best = rawList.first as BigInt;
+          for (final e in rawList) {
+            final b = e as BigInt;
+            if (op == 'min' ? b < best : b > best) best = b;
+          }
+          return {'operation': op, 'count': rawList.length, 'result': best.toString()};
+        }
+        final v = list.reduce((a, b) => op == 'min' ? (a < b ? a : b) : (a > b ? a : b));
+        return {'operation': op, 'count': list.length, 'result': v};
+      }
     }
     return {'error': 'Unsupported statistics operation: $op'};
   }
@@ -819,7 +977,7 @@ class CalcEngine {
   // ================= 11. 三角函数与角度换算 =================
 
   static Map<String, dynamic> _trigonometry(String op, Map<String, dynamic> args) {
-    final value = _toDouble(args['value'] ?? args['a']);
+    final value = _toDouble(args['value'] ?? args['a'] ?? args['number']);
     switch (op) {
       case 'sin':
         return {'operation': op, 'input': value, 'unit': 'radian', 'result': math.sin(value)};
