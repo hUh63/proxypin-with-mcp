@@ -29,6 +29,7 @@ import 'package:proxypin/mcp/capture/sensitive_data.dart';
 import 'package:proxypin/network/mcp/mcp_bridge.dart';
 import 'package:proxypin/network/mcp/mcp_runtime.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/utils/traffic_stats.dart';
 import 'package:proxypin/network/util/calc_engine.dart';
 import 'package:proxypin/network/util/grpc_decoder.dart';
 import 'package:proxypin/network/util/capture_diagnose.dart';
@@ -2836,6 +2837,42 @@ class McpServer {
           return pageItems.map(_compactRequestJson).toList();
         }
         return pageItems.map((r) => McpBridge.requestToJson(r, redact: _redactEnabled)).toList();
+
+      case 'analyze_traffic': {
+        final limit = _clampLimit(args['limit'], 500);
+        final rawTop = mcpAsInt(args['top_n']) ?? 8;
+        final topN = rawTop < 1 ? 1 : (rawTop > 30 ? 30 : rawTop);
+        final domain = mcpAsString(args['domain']);
+        final reqs = McpBridge().getRecentRequests(limit: limit, domain: domain);
+        if (reqs.isEmpty) return {'analyzed': 0, 'total': 0};
+
+        // 一次聚合就把「哪里慢、哪里大、谁在刷」算好：
+        // 让人（或模型）不必先拉几百条流再自己数 —— 那是十倍的 token 和十倍的时间。
+        final s = TrafficStats.compute(reqs, topN: topN);
+        Map<String, dynamic> ce(CountEntry e) => {'label': e.label, 'count': e.count};
+        Map<String, dynamic> re(RequestEntry e) => {
+              'method': e.method,
+              'url': e.url,
+              'status': e.status,
+              'duration_ms': e.durationMs,
+              'bytes': e.bytes,
+            };
+        return {
+          'analyzed': reqs.length,
+          'total': s.total,
+          'success': s.success,
+          'fail': s.fail,
+          'pending': s.pending,
+          'avg_ms': s.avgDurationMs,
+          'request_bytes': s.totalRequestBytes,
+          'response_bytes': s.totalResponseBytes,
+          'top_hosts': s.topHosts.map(ce).toList(),
+          'status_codes': s.statusCodes.map(ce).toList(),
+          'content_types': s.topContentTypes.map(ce).toList(),
+          'slowest': s.slowest.map(re).toList(),
+          'largest': s.largest.map(re).toList(),
+        };
+      }
 
       case 'get_statistics':
         return McpBridge().getStatistics();

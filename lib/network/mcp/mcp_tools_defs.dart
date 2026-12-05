@@ -455,6 +455,31 @@ request_id from get_recent_requests or search_requests.''',
         'inputSchema': {'type': 'object', 'properties': {}},
       },
       {
+        'name': 'analyze_traffic',
+        'description':
+            'Aggregate the recent flows into a compact summary: totals, success/fail/pending, '
+            'average duration, top hosts, status codes, content types, and the slowest / '
+            'largest requests. Use this instead of pulling hundreds of flows and counting '
+            'them yourself — one call, a few hundred tokens.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'limit': {
+              'type': 'integer',
+              'description': 'How many recent flows to analyze (default 500, max 2000)',
+            },
+            'top_n': {
+              'type': 'integer',
+              'description': 'Entries per bucket (default 8, max 30)',
+            },
+            'domain': {
+              'type': 'string',
+              'description': 'Only analyze flows whose host contains this keyword',
+            },
+          },
+        },
+      },
+      {
         'name': 'get_statistics',
         'description':
             'Get statistics of captured requests (methods, status codes, domains, sizes, ' 
