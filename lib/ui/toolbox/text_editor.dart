@@ -4717,6 +4717,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
                 barH: geo.barH,
                 markLines: _minimapMarkLines(text),
                 markColor: const Color(0xFFFFB300),
+                diffMarks: _diffMarks,
                 totalLines: totalLines,
                 offset: _vOffset,
                 // 首帧滚动回调还没拿到 position，视口高度还是 0 ——
@@ -15999,6 +16000,7 @@ class _MiniMapPainter extends CustomPainter {
     required this.markLines,
     required this.markColor,
     required this.totalLines,
+    this.diffMarks = const <int, int>{},
   });
 
   /// 每个像素行对应的条宽（已乘过可用宽度；0 表示该格没有内容）。
@@ -16017,6 +16019,9 @@ class _MiniMapPainter extends CustomPainter {
   final List<int> markLines;
   final Color markColor;
   final int totalLines;
+
+  /// 与磁盘基线的差异（行 → 0 新增 / 1 修改 / 2 删除），画成书签右边一列的细线。
+  final Map<int, int> diffMarks;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -16041,6 +16046,24 @@ class _MiniMapPainter extends CustomPainter {
       }
     }
 
+    // 与磁盘的差异：书签右侧一列细线（绿=新增 / 蓝=修改 / 红=删除）。
+    if (diffMarks.isNotEmpty && totalLines > 0) {
+      final addP = Paint()..color = const Color(0xFF2E7D32);
+      final modP = Paint()..color = const Color(0xFF1565C0);
+      final delP = Paint()..color = const Color(0xFFC62828);
+      for (final e in diffMarks.entries) {
+        final y = (e.key / totalLines * size.height).clamp(0.0, size.height - 1.5);
+        canvas.drawRect(
+          Rect.fromLTWH(4, y, 2, 1.6),
+          switch (e.value) {
+            0 => addP,
+            1 => modP,
+            _ => delP,
+          },
+        );
+      }
+    }
+
     // 视口框：不管内容画没画，位置指示都要有。
     if (totalPx <= 0) return;
     final top = (offset / totalPx * size.height).clamp(0.0, size.height).toDouble();
@@ -16062,6 +16085,7 @@ class _MiniMapPainter extends CustomPainter {
   bool shouldRepaint(covariant _MiniMapPainter old) =>
       !identical(old.bars, bars) ||
       !identical(old.markLines, markLines) ||
+      !identical(old.diffMarks, diffMarks) ||
       old.totalLines != totalLines ||
       old.barH != barH ||
       old.offset != offset ||

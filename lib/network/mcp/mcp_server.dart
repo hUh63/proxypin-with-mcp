@@ -1032,8 +1032,26 @@ class McpServer {
           logger.i('Received cancellation notification: ${request['params']}');
           return null;
 
-        case 'tools/list':
-          return response({'tools': _enabledTools()});
+        case 'tools/list': {
+          // 非标准但向后兼容的扩展：`params.group` 按能力组过滤。
+          // 完整工具表 schema 几十 KB（约 8K token），只在某个领域干活时
+          // 没必要每次把全部塞给模型 —— 先用 get_tool_catalog 看组，再按组拉 schema。
+          final listParams = request['params'];
+          final group = listParams is Map ? listParams['group'] : null;
+          final tools = _enabledTools();
+          if (group is String && group.isNotEmpty) {
+            final filtered = tools
+                .where((t) => _toolGroup(t['name'] as String) == group)
+                .toList(growable: false);
+            return response({
+              'tools': filtered,
+              'group': group,
+              'total_in_group': filtered.length,
+              'total_tools': tools.length,
+            });
+          }
+          return response({'tools': tools});
+        }
 
         case 'tools/call':
           final params = request['params'] as Map<String, dynamic>?;
@@ -1897,7 +1915,11 @@ class McpServer {
       '[runtime] performance, diagnostics, QUIC and decode helpers; [meta] this MCP server itself. '
       'Prefer read-only tools first. Before updating or removing a rule, list it and use its exact '
       'id / name / url pattern; never guess an index. Large payloads are paginated - use offset/limit '
-      'instead of retrying with a bigger limit.';
+      'instead of retrying with a bigger limit. '
+      'Token savers: `tools/list` accepts {"group": "<name>"} to return only that group\'s schemas; '
+      '`get_recent_requests` accepts since_id for incremental polls; `analyze_traffic` gives a full '
+      'traffic summary in one call instead of pulling hundreds of flows; `batch_call` runs up to 50 '
+      'tools in one round-trip (pass parallel:true for read-only batches).';
 
   /// gRPC 解析：拆长度前缀帧 + protobuf wire format 盲解，不需要 .proto 也能看字段。
   ///

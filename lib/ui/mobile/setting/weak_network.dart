@@ -230,6 +230,7 @@ class _MobileWeakNetworkState extends State<MobileWeakNetwork> {
       MaterialPageRoute(
           builder: (_) => _MobileRuleEditPage(manager: m, rule: r, isNew: true, onCreateProfile: _createProfile)),
     );
+    if (!mounted) return;
     if (saved != null) {
       setState(() => m.rules.add(saved));
       m.flushConfig();
@@ -243,6 +244,7 @@ class _MobileWeakNetworkState extends State<MobileWeakNetwork> {
       MaterialPageRoute(
           builder: (_) => _MobileRuleEditPage(manager: m, rule: draft, isNew: false, onCreateProfile: _createProfile)),
     );
+    if (!mounted) return;
     if (saved != null) {
       setState(() => m.rules[index] = saved);
       m.flushConfig();
@@ -273,6 +275,7 @@ class _MobileWeakNetworkState extends State<MobileWeakNetwork> {
         ),
       ),
     );
+    if (!mounted) return;
     setState(() {}); // 从管理器返回后同步刷新主页面规则绑定状态
   }
 }

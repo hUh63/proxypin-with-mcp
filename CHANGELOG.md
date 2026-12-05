@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.69.43 (2026-12-05) — 缩略图叠差异标记 / MCP 按组拉工具表 / 三处 mounted
+
+### 文本缩略图
+- 与磁盘基线的差异（新增绿 / 修改蓝 / 删除红）画成书签右侧一列细线。
+  现在缩略图上同时有：正文条带、书签（琥珀）、未保存改动（三色）、视口框。
+
+### MCP（继续压 token）
+- `tools/list` 支持 `params.group`：只返回该能力组的 schema。
+  完整工具表几十 KB（约 8K token），只在某个领域干活时没必要全塞给模型。
+  用 `get_tool_catalog` 先看组，再按组拉。不传 group 行为不变。
+- `initialize` 的 instructions 里补了一段「省 token 的四种用法」（按组拉表、since_id 增量、
+  analyze_traffic 一次出摘要、batch_call 批量并行），模型一接上就知道。
+
+### 排查（`await Navigator.push` 之后 setState）
+扫全库「push 返回后 setState 但没有 mounted 检查」，命中 3 处（弱网设置页：
+新增规则 / 编辑规则 / 管理模板返回后刷新）——用户如果在编辑页停留期间主页被销毁，
+返回时会 setState 到已卸载的 State。三处都补了 `if (!mounted) return;`。
+
 ## v1.69.42 (2026-12-05) — MCP 新增 analyze_traffic（一次调用出摘要）
 
 新工具 `analyze_traffic`：把最近 N 条流聚合成一份紧凑摘要 —— 总数 / 成功 / 失败 / 待响应、
