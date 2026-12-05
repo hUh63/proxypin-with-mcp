@@ -4199,12 +4199,20 @@ class _TextDiffPageState extends State<TextDiffPage> {
           ),
           if (_blocks.isNotEmpty) ...[
             const SizedBox(width: 6),
-            Text(
-              _statsText(),
-              style: TextStyle(
-                fontSize: 10,
-                fontFamily: 'monospace',
-                color: color.onSurfaceVariant,
+            // 窄屏上这条要同时放两个文件名 + 位置胶囊 + 统计：
+            // 让统计可被压缩（ellipsis），文件名才不会先被挤没。
+            Flexible(
+              flex: 2,
+              child: Text(
+                _statsText(),
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontFamily: 'monospace',
+                  color: color.onSurfaceVariant,
+                ),
               ),
             ),
           ],
