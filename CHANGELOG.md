@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.69.47 (2026-12-06) — 修 tools/list 重名（get_ssl_proxying_list）
+
+v1.69.46 把上游协议层的 9 个官方工具并进来时，漏登记了一个同名：
+`get_ssl_proxying_list` 我们本来就有 native 实现，于是 tools/list 里出现两份
+（单测「工具名唯一」直接抓到，121 条 120 个唯一）。
+
+`_nativeToolNames` 补上它。现在三个同名项（get_proxy_status / list_histories /
+get_ssl_proxying_list）都以 fork 的实现为准，官方版自动隐藏；其余 6 个官方工具
+（list_flows / search_flows / get_flow_detail / get_flow_body / get_flow_messages /
+export_flow_curl）原样保留。
+
 ## v1.69.46 (2026-12-06) — 整合上游 MCP 协议层的 9 个官方工具
 
 之前只接了上游的 `McpActions`（改规则 / 抓包控制那层），**协议层自带的读流量工具一个都没注册**。

@@ -1429,6 +1429,7 @@ class McpServer {
     'list_hosts',
     'get_proxy_status',
     'list_histories',
+    'get_ssl_proxying_list',
   };
 
   /// 语义与自建工具重复、从工具表隐藏的官方工具（实现保留，可随时恢复）：
