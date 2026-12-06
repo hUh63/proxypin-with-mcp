@@ -430,8 +430,36 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 统一视图（单栏）：像 git / GitHub 的 unified diff，窄屏上比两栏好读。
   bool _unified = false;
 
+  String _threePaneLabel(AppLocalizations l) => switch (_threePaneMode) {
+        'on' => l.diffThreePaneOn,
+        'off' => l.diffThreePaneOff,
+        _ => l.diffThreePaneAuto,
+      };
+
   /// 大屏三栏：右侧常驻差异块列表（对齐视图专用）。
-  bool _threePane = false;
+  ///
+  /// 三态：`auto` 按屏幕自适应（默认，够宽才开，不够给保守）、`on` 强制、
+  /// `off` 关闭。强制开也要求 ≥720dp —— 再窄三栏就没有一栏能读了。
+  String _threePaneMode = 'auto';
+
+  /// 统一视图（不换行时）的横向滚动。
+  final ScrollController _unifiedH = ScrollController();
+
+  /// 三栏当前是否生效。
+  bool get _threePaneActive {
+    if (_unified) return false;
+    final w = MediaQuery.sizeOf(context).width;
+    switch (_threePaneMode) {
+      case 'on':
+        return w >= 720;
+      case 'off':
+        return false;
+      default:
+        // auto：1080 是「两栏各 400+ 且第三栏 236」的舒适线；
+        // 900~1080 之间两栏会掉到 300 以下，宁可不开（保守）。
+        return w >= 1080;
+    }
+  }
 
   /// 忽略行尾空白：只抹掉每行末尾的空格/Tab，行内差异仍然比。
   /// （「忽略空白」是全量抹空白，适合格式化后的对比；这个是更精准的那一档。）
@@ -561,6 +589,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _leftV.dispose();
     _rightV.dispose();
     _leftH.dispose();
+    _unifiedH.dispose();
     _rightH.dispose();
     _persistTimer?.cancel();
     _longPressTimer?.cancel();
@@ -2335,7 +2364,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
         'alignByLine': _alignByLine,
         'onlyDiff': _onlyDiff,
         'unified': _unified,
-        'threePane': _threePane,
+        'threePaneMode': _threePaneMode,
         'typeFilter': _typeFilter,
         'pairSimilarity': _pairSimilarityPct,
         'diffContext': _diffContext,
@@ -2364,7 +2393,13 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _alignByLine = b('alignByLine', _alignByLine);
     _onlyDiff = b('onlyDiff', _onlyDiff);
     _unified = b('unified', _unified);
-    _threePane = b('threePane', _threePane);
+    final tpm = d['threePaneMode'];
+    if (tpm is String && const ['auto', 'on', 'off'].contains(tpm)) {
+      _threePaneMode = tpm;
+    } else if (d['threePane'] is bool) {
+      // 旧版只存了 bool，迁移成三态
+      _threePaneMode = (d['threePane'] as bool) ? 'on' : 'auto';
+    }
     final tf = d['typeFilter'];
     _typeFilter = tf is String ? tf : _typeFilter;
     final ps = d['pairSimilarity'];
@@ -2861,7 +2896,13 @@ class _TextDiffPageState extends State<TextDiffPage> {
           case 'unifiedView':
             setState(() => _unified = !_unified);
           case 'threePane':
-            setState(() => _threePane = !_threePane);
+            setState(() {
+              _threePaneMode = switch (_threePaneMode) {
+                'auto' => 'on',
+                'on' => 'off',
+                _ => 'auto',
+              };
+            });
         }
         _saveOptions();
       },
@@ -2998,8 +3039,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
             child: Text(localizations.diffUnifiedView)),
         CheckedPopupMenuItem(
             value: 'threePane',
-            checked: _threePane,
-            child: Text(localizations.diffThreePane)),
+            checked: _threePaneMode != 'off',
+            child: Text('${localizations.diffThreePane} · '
+                '${_threePaneLabel(localizations)}')),
         PopupMenuItem(value: 'zoomIn', child: Text(localizations.editorZoomIn)),
         PopupMenuItem(value: 'zoomOut', child: Text(localizations.editorZoomOut)),
         PopupMenuItem(value: 'stats', child: Text(localizations.editorStats)),
@@ -4734,10 +4776,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
       _densityBar(rows),
       // 三栏：只有大屏（≥1080dp）且用户在视图菜单里开了才出现 —— 手机上塞
       // 第三栏等于把两栏各挤掉三分之一，长行都没法读了。
-      if (_threePane &&
-          !_unified &&
-          MediaQuery.sizeOf(context).width >= 1080)
-        _threePaneSide(),
+      if (_threePaneActive) _threePaneSide(),
     ]));
     // 悬浮的「上一处 / 下一处」：滚下去之后顶部工具栏看不见了，
     // 手机上想跳到下一处还得先滚回顶部，很别扭（对标 VS Code diff 的右上角那对箭头）。
@@ -4875,9 +4914,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
               ranges: cd?.rightRanges));
       }
     }
-    // 单栏不横向滚动：超长行用省略号截断（统一视图是「快速扫改动」，
-    // 逐字读长行请切回并排视图或直接看编辑器）。
-    return _swipeNav(ListView.builder(
+    final list = ListView.builder(
       // 复用左栏的滚动控制器：两种视图互斥，同一时刻只有一个挂在树上，
       // 这样「跳到某处差异 / 跳到命中」在统一视图里也能滚到位。
       controller: _leftV,
@@ -4885,6 +4922,16 @@ class _TextDiffPageState extends State<TextDiffPage> {
       itemCount: lines.length,
       itemBuilder: (context, i) => _unifiedLine(lines[i]),
       padding: EdgeInsets.zero,
+    );
+    // 不换行时给横向滚动：代码里长行很常见（base64、压缩过的一行 JSON），
+    // 以前统一视图遇到长行只能省略号截断，想看后半段得切回并排视图。
+    if (_wrap) return _swipeNav(list);
+    final screen = MediaQuery.sizeOf(context).width;
+    final content = _unifiedContentWidth();
+    return _swipeNav(SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      controller: _unifiedH,
+      child: SizedBox(width: content > screen ? content : screen, child: list),
     ));
   }
 
@@ -4910,6 +4957,34 @@ class _TextDiffPageState extends State<TextDiffPage> {
         ),
       ),
     );
+  }
+
+  String? _unifiedWKey;
+  double _unifiedW = 0;
+
+  /// 统一视图的内容宽度（不换行时才用）。按**全量**对齐行估算而不是当前可见行 ——
+  /// 筛选/折叠会让可见集反复变化，跟着它算等于每次切换都重扫一遍全文；
+  /// 算宽了只是多出一截可滚区域，没有任何副作用。
+  double _unifiedContentWidth() {
+    final key = '$_alignedRowsKey|${_fontSize.toStringAsFixed(2)}|$_tabWidth'
+        '|$_showSpace|$_syntax|${_diffLang ?? ''}';
+    if (key == _unifiedWKey) return _unifiedW;
+    final rows = _alignedRows();
+    final syntax = _syntaxActive;
+    var maxUnits = 0;
+    for (final r in rows) {
+      final a = _displayUnits(
+          syntax ? (r.leftText ?? '') : _renderText(r.leftText ?? ''));
+      final b = _displayUnits(
+          syntax ? (r.rightText ?? '') : _renderText(r.rightText ?? ''));
+      if (a > maxUnits) maxUnits = a;
+      if (b > maxUnits) maxUnits = b;
+    }
+    final narrow = MediaQuery.sizeOf(context).width < 420;
+    final gutter = narrow ? 52.0 : 68.0;
+    _unifiedW = gutter + 14 + maxUnits * _fontSize * 0.62 + 20;
+    _unifiedWKey = key;
+    return _unifiedW;
   }
 
   Widget _unifiedLine(_UnifiedLine l) {
@@ -4983,9 +5058,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
                             height: 1.0),
                         l.srcRow),
                     maxLines: _wrap ? null : 1,
+                    // 不换行时不省略：外层已经可以横向滚动，省略反而看不到后半段
                     softWrap: _wrap,
-                    overflow:
-                        _wrap ? TextOverflow.clip : TextOverflow.ellipsis),
+                    overflow: TextOverflow.clip),
           ),
         ],
       ),

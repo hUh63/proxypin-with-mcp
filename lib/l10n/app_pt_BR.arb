@@ -3953,5 +3953,8 @@
   "mcpTransportRestartHint": "MCP server restarted to apply.",
   "diffThreePane": "Three-pane (block list on the right)",
   "diffBlockList": "Changes",
-  "mcpUnixSocketWindowsUnsupported": "Not available on Windows: Dart has no AF_UNIX / named-pipe HTTP server."
+  "mcpUnixSocketWindowsUnsupported": "No AF_UNIX on Windows. Use 127.0.0.1 loopback instead (MCP clients only speak TCP).",
+  "diffThreePaneAuto": "Auto",
+  "diffThreePaneOn": "On",
+  "diffThreePaneOff": "Off"
 }

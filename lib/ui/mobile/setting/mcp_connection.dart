@@ -12,10 +12,7 @@ import 'package:proxypin/mcp/mcp_names.dart';
 import 'package:proxypin/network/mcp/mcp_server.dart';
 import 'package:proxypin/native/mcp_screen.dart';
 import 'package:proxypin/utils/ip.dart';
-import 'package:proxypin/ui/component/mcp_legacy_stack_tile.dart';
 import 'package:proxypin/ui/component/mcp_transport_tiles.dart';
-import 'package:proxypin/ui/mobile/setting/mcp_upstream.dart';
-import 'package:proxypin/network/bin/server.dart';
 import 'package:proxypin/ui/mobile/setting/mcp_automation.dart';
 
 /// MCP 设置页面
@@ -568,20 +565,6 @@ class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindi
         title: Text(loc.mcpConnSettingsTitle),
         centerTitle: true,
         actions: [
-          // 上游原版 MCP 设置页（对照用）：功能比本页少，但协议细节与上游一致，
-          // 排查「客户端连上但工具不认」这类问题时能对着看。
-          IconButton(
-            icon: const Icon(Icons.compare_arrows),
-            tooltip: loc.mcpUpstreamSettingsPage,
-            onPressed: () {
-              final server = ProxyServer.current;
-              if (server == null) return;
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => MobileMcpSetting(proxyServer: server)),
-              );
-            },
-          ),
           IconButton(
             icon: const Icon(Icons.auto_awesome),
             onPressed: () {
@@ -720,9 +703,6 @@ class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindi
                           ],
                         ),
                       ),
-                      const Divider(height: 0),
-                      // 上游原版协议栈（另一个独立端点，默认端口 9127）
-                      const McpLegacyStackTile(),
                       const Divider(height: 0),
                       ExpansionTile(
                         leading: const Icon(Icons.terminal),

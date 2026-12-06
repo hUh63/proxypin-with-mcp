@@ -5656,5 +5656,8 @@
   "mcpTransportRestartHint": "已重启 MCP 服务以生效。",
   "diffThreePane": "三栏（右侧差异列表）",
   "diffBlockList": "差异列表",
-  "mcpUnixSocketWindowsUnsupported": "Windows 不可用：Dart 没有 AF_UNIX / 命名管道的 HTTP 服务实现。"
+  "mcpUnixSocketWindowsUnsupported": "Windows 无 AF_UNIX；同机通信用 127.0.0.1 回环即可（MCP 客户端也只支持 TCP）。",
+  "diffThreePaneAuto": "自动",
+  "diffThreePaneOn": "开",
+  "diffThreePaneOff": "关"
 }

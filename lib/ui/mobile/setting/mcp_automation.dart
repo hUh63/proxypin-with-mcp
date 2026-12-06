@@ -422,15 +422,21 @@ class _McpAutomationPageState extends State<McpAutomationPage>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(AppLocalizations.of(context)!.mcpAutoTitle, style: const TextStyle(fontSize: 16)),
-            const SizedBox(width: 10),
-            _buildStatusIndicator(),
-          ],
-        ),
+        // 只放标题：状态胶囊 + 电源开关原来塞在 title 的 Row 里，
+        // 360dp 屏上「标题 80 + 胶囊 90 + 电源 30 + 三个 action 144」直接溢出，
+        // 表现出来就是运行状态和右上角指南按钮叠在一起。移到 AppBar.bottom 后
+        // 两个都不再有宽度竞争，状态还更显眼。
+        title: Text(AppLocalizations.of(context)!.mcpAutoTitle),
         centerTitle: true,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(40),
+          child: Container(
+            height: 40,
+            alignment: Alignment.centerLeft,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: _buildStatusIndicator(),
+          ),
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.help_outline),

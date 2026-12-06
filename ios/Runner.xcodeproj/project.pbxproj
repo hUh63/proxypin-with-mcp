@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C0FFEE012A0000000000000E /* ReachabilityProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE022A00000000000008 /* ReachabilityProbe.swift */; };
 		C0FFEE012A0000000000000A /* GBPing.m in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE022A00000000000002 /* GBPing.m */; };
 		C0FFEE012A0000000000000B /* GBPingSummary.m in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE022A00000000000004 /* GBPingSummary.m */; };
 		C0FFEE012A0000000000000C /* GBPingHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE022A00000000000005 /* GBPingHelper.swift */; };
@@ -94,6 +95,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		C0FFEE022A00000000000008 /* ReachabilityProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReachabilityProbe.swift; sourceTree = "<group>"; };
 		C0FFEE022A00000000000001 /* GBPing.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GBPing.h; sourceTree = "<group>"; };
 		C0FFEE022A00000000000002 /* GBPing.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = GBPing.m; sourceTree = "<group>"; };
 		C0FFEE022A00000000000003 /* GBPingSummary.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GBPingSummary.h; sourceTree = "<group>"; };
@@ -310,6 +312,7 @@
 				C0FFEE022A00000000000004 /* GBPingSummary.m */,
 				C0FFEE022A00000000000005 /* GBPingHelper.swift */,
 				C0FFEE022A00000000000006 /* ICMPHeader.h */,
+				C0FFEE022A00000000000008 /* ReachabilityProbe.swift */,
 			);
 			path = ping;
 			sourceTree = "<group>";
@@ -680,6 +683,7 @@
 				C0FFEE012A0000000000000B /* GBPingSummary.m in Sources */,
 				C0FFEE012A0000000000000C /* GBPingHelper.swift in Sources */,
 				C0FFEE012A0000000000000D /* ClientPacketWriter.swift in Sources */,
+				C0FFEE012A0000000000000E /* ReachabilityProbe.swift in Sources */,
 				9BCA28832C98AA9000C2B46C /* ProxyVpnService.swift in Sources */,
 				9BCA287D2C989A9F00C2B46C /* CloseableConnection.swift in Sources */,
 				9B5125AA2CAEE3350027996E /* ICMPPacket.swift in Sources */,

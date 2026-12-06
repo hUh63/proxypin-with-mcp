@@ -474,7 +474,9 @@ class ConnectionHandler {
     }
 
     private func isReachable(ipAddress: String) -> Bool {
-        return true
-//        return try InetAddress.getByName(ipAddress).isReachable(timeout: 10000)
+        // 真实可达性探测：同步非阻塞（只读缓存，未命中就乐观放行并在后台探测），
+        // 所以这里调用不会给 ICMP 应答 / 转发链路增加任何等待。
+        // 详见 vpn/ping/ReachabilityProbe.swift。
+        return ReachabilityProbe.shared.isReachable(ipAddress)
     }
 }
