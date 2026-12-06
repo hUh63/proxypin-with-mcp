@@ -1,5 +1,67 @@
 # Changelog
 
+## v1.69.48 (2026-12-06) — 上游 builtin 完整整合（不隐藏）+ MCP 传输层与取 body 提速
+
+### 上游 MCP 协议层：9 个工具全部可用，不再"隐藏"
+
+上一版把 9 个 builtin 工具并了进来，但其中 3 个与我们自研工具同名，被
+`_nativeToolNames` 滤掉了官方那份 —— 用户反馈「不要隐藏」。MCP 规范要求工具名
+唯一，同一个名字只能有一条定义，所以改成**合并而不是丢弃**：
+
+- `get_proxy_status` 返回值补齐官方字段：`recording` / `proxyPort` /
+  `sslInterception` / `mcpVersion` / `protocolVersion` / `bufferedFlows`
+  （原有的 `isRunning` / `port` 保留，两套客户端都能读）；
+- `get_ssl_proxying_list` 补 `sslInterception`，白/黑名单每份同时给
+  `rules`（fork 叫法）与 `domains`（官方叫法）；
+- `list_histories` 形状本来就与官方一致；
+- 三个工具的描述里写明「同时是上游 builtin」，信息不丢；
+- 其余 6 个（`list_flows` / `search_flows` / `get_flow_detail` / `get_flow_body` /
+  `get_flow_messages` / `export_flow_curl`）原样注册，全量可见。
+
+原来 `_schemaIndex()` 把工具表与官方源各遍历一遍（官方那批已在工具表里），
+去掉重复的一遍。
+
+### MCP 传输层
+
+- `HttpServer.autoCompress = true`：非 JSON 响应（如 `/mcp/setup.sh`）由
+  dart:io 内建压缩兜底，省掉手写分支；
+- JSON 响应加 `Vary: Accept-Encoding`（同一 URL 会因 Accept-Encoding 变体，
+  不声明会被中间代理缓存错版本）与 `Cache-Control: no-store`；
+- gzip 阈值 1024 → 512 字节，中等响应也走压缩；
+- 并发闸 16/64/5s → **24/96/8s**：本地工具大多是内存查询，24 路不会抢满 CPU；
+  5s 排队超时在 `batch_call(50)` 这种批量下容易误判超时、客户端重试反而更慢。
+
+### get_flow_body / detail 预览：翻页从 O(n²) 变 O(1)
+
+`FlowView.bodySlice` 此前每翻一页都要把整条 body 重新解压 + 全量 UTF-8 编码
++ 再切一段 —— 一个 1MB 响应逐页读完是 O(n²)，内存反复抖动。现在：
+
+- body ≤ 2MB 时整条解码一次，缓存挂在 message 上（`Expando`，message 被
+  FlowStore 淘汰后随对象回收），后续翻页直接切字节；
+- 缓存校验带 `body` 对象指纹与 `bodyDecoded` 标记 —— 同一条 flow 被改写/重放
+  换成**等长的另一份内容**时不会读到旧文本（这是最容易踩的脏读）；
+- 大于 2MB 仍走有界解码（原来的内存保护不变）。
+
+### 文本编辑页
+
+- 缩略图拖动/点选时画一条**目标行实线 + 左端小三角**：真实滚动要等内核下一帧
+  才生效，拖动过程中视口框会滞后，这条线让人一眼看到"我点的是这里"；
+  拖动只重绘这一层（`ValueListenableBuilder`），不重算条带数组；
+- 切文档时清掉拖拽线，避免旧行号在新文件上残留。
+
+### 文本对比页
+
+- 文件名过长改**中间省略**（保留开头 + 扩展名）：`a_very_long_component_name.dart`
+  → `a_very_long_comp…name.dart`。扩展名恰是最能区分两个文件的一截；完整名仍在 tooltip；
+- 统计行加 `overflow: ellipsis`，「仅格式差异 N 处」这类附加项在窄屏不再被裁字。
+
+### 测试
+
+- `test/mcp/upstream_builtin_integration_test.dart`：锁住「9 个 builtin 名都在
+  tools/list 里」「三个同名工具真的返回官方字段」「描述里声明了 builtin 身份」；
+- `test/mcp/flow_view_body_cache_test.dart`：逐页拼接 = 全文、越界 offset 不抛、
+  **等长换 body 不脏读**、`bodyDecoded` 翻转会重算。
+
 ## v1.69.47 (2026-12-06) — 修 tools/list 重名（get_ssl_proxying_list）
 
 v1.69.46 把上游协议层的 9 个官方工具并进来时，漏登记了一个同名：

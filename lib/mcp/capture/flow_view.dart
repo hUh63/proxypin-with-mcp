@@ -41,6 +41,14 @@ class FlowView {
   /// 走「有界解码」的窗口上限：窗口超过它就退回完整解码（此时必然是用户在翻大 body 尾部）
   static const int _maxBoundedDecodeBytes = 512 * 1024;
 
+  /// 小 body 的整条解码缓存（text + UTF-8 字节）。Expando 不阻止 GC：
+  /// message 被 FlowStore 淘汰后缓存自然回收。
+  static const int _sliceCacheMaxBody = 2 * 1024 * 1024;
+  /// 校验位除了长度还要带 body 的对象指纹与「是否已解码」标记：同一条 flow 的
+  /// body 可以被改写/重放换成等长的另一份，只比长度会读到上一次的文本。
+  static final Expando<({int len, int bid, bool decoded, String text, Uint8List? bytes})>
+      _sliceCache = Expando('FlowView.bodySlice');
+
   /// WebSocket 帧最多返回条数
   static const int maxWsFrames = 200;
 
@@ -116,7 +124,7 @@ class FlowView {
       return {'available': false, 'reason': 'message not available'};
     }
     offset = offset < 0 ? 0 : offset;
-    limit = limit.clamp(1, maxBodySliceBytes);
+    limit = limit.clamp(1, maxBodySliceBytes).toInt();
 
     var mime = _mime(message);
     if (isBinary(message)) {
@@ -129,13 +137,57 @@ class FlowView {
       };
     }
 
-    // 只解出 offset+limit 这一小段（bounded）：此前每次都把完整 body 解压 + 全量
-    // UTF-8 编码 + 再复制一份字节，几十 MB 的响应翻几页就有几十 MB 内存抖动。
+    // 小 body（≤2MB）走「整条缓存」：一条响应被逐页翻（也可能是 detail 的
+    // 预览 + 几次 get_flow_body）时，只解压/UTF-8 编码一次，后续翻页 O(1)。
+    // 缓存挂在 message 上（Expando），message 被 FlowStore 淘汰后随对象回收，
+    // 不会拖住内存。
+    final rawBody = message.body;
+    final rawLen = rawBody?.length ?? 0;
+    if (rawLen <= _sliceCacheMaxBody) {
+      final bid = rawBody == null ? 0 : identityHashCode(rawBody);
+      final decoded = message.bodyDecoded;
+      var cached = _sliceCache[message];
+      if (cached == null ||
+          cached.len != rawLen ||
+          cached.bid != bid ||
+          cached.decoded != decoded) {
+        cached = (
+          len: rawLen,
+          bid: bid,
+          decoded: decoded,
+          text: await message.decodeBodyString(),
+        );
+        _sliceCache[message] = cached;
+      }
+      var bytes = cached.bytes;
+      if (bytes == null) {
+        bytes = utf8.encode(cached.text);
+        _sliceCache[message] = (
+          len: rawLen,
+          bid: bid,
+          decoded: decoded,
+          text: cached.text,
+          bytes: bytes,
+        );
+      }
+      return _sliceOf(message, mime, bytes, offset, limit);
+    }
+
+    // 大 body 只解出 offset+limit 这一小段（bounded）：此前每次都把完整 body 解压
+    // + 全量 UTF-8 编码 + 再复制一份字节，几十 MB 的响应翻几页就有几十 MB 抖动。
     final window = offset + limit;
     var full = window <= _maxBoundedDecodeBytes
         ? await message.decodeBodyStringBounded(maxBytes: window)
         : await message.decodeBodyString();
     var bytes = utf8.encode(full);
+    return _sliceOf(message, mime, bytes, offset, limit);
+  }
+
+  /// 在已解码的 UTF-8 字节上切一段。注意 offset/limit 都是**字节**偏移，
+  /// 切点可能落在多字节字符中间 —— 用 allowMalformed 保证不抛，代价是边缘字符
+  /// 变成替换符；宁可显示一个坏字符也不要整个调用失败。
+  static Map<String, dynamic> _sliceOf(HttpMessage message, String? mime,
+      Uint8List bytes, int offset, int limit) {
     var total = bytes.length;
     if (offset > total) {
       offset = total;

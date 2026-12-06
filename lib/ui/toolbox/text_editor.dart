@@ -760,6 +760,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
       _multiWord = '';
       // 「智能扩展」的层级栈存的是上一份文档的偏移，切文档必须清。
       _selStack.clear();
+      // 缩略图拖拽线：切文档后旧行号对新文件毫无意义（不等到 900ms 自动清）。
+      _mapDragLine.value = null;
       _sniffTimer?.cancel();
       if (_smoothAuto) {
         final limit = _prefs.autoPageSize > 0 ? _prefs.autoPageSize : _kSmoothThreshold;
@@ -4732,7 +4734,11 @@ class _TextEditorPageState extends State<TextEditorPage> {
           ),
           child: ValueListenableBuilder<int>(
             valueListenable: _scrollTick,
-            builder: (ctx2, _, __) => CustomPaint(
+            builder: (ctx2, _, __) => ValueListenableBuilder<int?>(
+              // 拖动时只需要重画这一层：气泡与目标线立刻响应手指，
+              // 不必等缩略图条带（可能很大）重新算。
+              valueListenable: _mapDragLine,
+              builder: (ctx3, dragLine, ___) => CustomPaint(
               // size 必须显式给：CustomPaint 没有 child 时默认 Size.zero，
               // 在 loose 约束里不会被撑开。
               size: Size.infinite,
@@ -4750,6 +4756,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
                 totalPx: _linePixelHeight * totalLines,
                 fg: color.onSurface,
                 accent: color.primary,
+                dragLine: dragLine,
+              ),
               ),
             ),
           ),
@@ -16039,6 +16047,7 @@ class _MiniMapPainter extends CustomPainter {
     required this.markColor,
     required this.totalLines,
     this.diffMarks = const <int, int>{},
+    this.dragLine,
   });
 
   /// 每个像素行对应的条宽（已乘过可用宽度；0 表示该格没有内容）。
@@ -16060,6 +16069,10 @@ class _MiniMapPainter extends CustomPainter {
 
   /// 与磁盘基线的差异（行 → 0 新增 / 1 修改 / 2 删除），画成书签右边一列的细线。
   final Map<int, int> diffMarks;
+
+  /// 正在拖动/点选的**目标行**。真实滚动要等内核下一帧才生效，拖动过程中
+  /// 视口框会滞后；这条线让人一眼看到「我点的是这里」，不用等框跟上。
+  final int? dragLine;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -16117,6 +16130,21 @@ class _MiniMapPainter extends CustomPainter {
         ..strokeWidth = 1.1
         ..color = accent.withValues(alpha: 0.7),
     );
+
+    // 拖拽目标线：画在最上层，比视口框更显眼（拖动时框可能还停在旧位置）。
+    final drag = dragLine;
+    if (drag != null && totalLines > 0) {
+      final y = (drag / totalLines * size.height).clamp(0.0, size.height - 1.0);
+      canvas.drawRect(Rect.fromLTWH(0, y, size.width, 1.4),
+          Paint()..color = accent.withValues(alpha: 0.95));
+      // 左端一个小三角，指向「就是这一行」。
+      final tri = Path()
+        ..moveTo(0, y - 3)
+        ..lineTo(4, y)
+        ..lineTo(0, y + 3)
+        ..close();
+      canvas.drawPath(tri, Paint()..color = accent);
+    }
   }
 
   @override
@@ -16127,6 +16155,7 @@ class _MiniMapPainter extends CustomPainter {
       old.totalLines != totalLines ||
       old.barH != barH ||
       old.offset != offset ||
+      old.dragLine != dragLine ||
       old.viewportH != viewportH ||
       old.totalPx != totalPx ||
       old.fg != fg ||

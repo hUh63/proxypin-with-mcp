@@ -259,6 +259,9 @@ class McpServer {
       }
       final bindAddress = allowLan ? io.InternetAddress.anyIPv4 : io.InternetAddress.loopbackIPv4;
       _server = await io.HttpServer.bind(bindAddress, _port!);
+      // 内建压缩兜底：JSON 响应由 _writeJsonBody 自己 gzip（带阈值与 Vary），
+      // 这条覆盖 /mcp/setup.sh 这类纯文本响应，省掉手写压缩分支。
+      _server!.autoCompress = true;
       _lastError = null; // 清除之前的错误
       logger.i('MCP Server listening on http://${bindAddress.address}:$_port '
           '(allowLan=${config.mcpAllowLan})');
@@ -1414,15 +1417,16 @@ class McpServer {
   // 本 fork 的 MCP 是唯一服务主体（协议 2026-07-28 + Streamable HTTP / SSE）。
   // 官方那套（规则 CRUD、脚本、Hosts、SSL、重放构造、收藏等）在这里作为
   // 「官方工具源」注册进来，与自有工具合成同一张工具表，对外只有一套工具清单。
-  // 同名工具（generate_code / update_script / list_hosts）以本 fork 实现为准。
-
-  /// 同名工具以本 fork 实现为准，官方同名版本不进入对外工具表。
-  /// `list_hosts` 的原生分支（见 `_executeTool`）与官方 `McpActions._listHosts()` 同名，
-  /// 若不在此隐藏官方版本，`tools/list` 会返回重复项。
-  /// 同名工具以 fork 的实现为准（官方那批里也有同名版本，隐藏掉避免客户端看到两份）。
-  ///
-  /// get_proxy_status / list_histories 都是这种情况：官方版只读几项，我们的带
-  /// metrics / 分页 / 稳定 id，同名时留我们的。
+  //
+  // 同名工具怎么办：MCP 规范要求工具名在 tools/list 里唯一，所以同一个名字
+  // 只能有一条定义。约定是「由 fork 侧实现承载，官方那份不再单列」——
+  // 参数与返回字段已经并集（官方用空 schema 的那几个，我们补齐了它返回的
+  // 全部字段），所以官方客户端按官方文档调用同样能拿到它要的字段。
+  //
+  // 与上游 builtin **同名**的工具：由 fork 侧实现承载（参数与返回字段已并集），
+  /// 官方那份不再单独列出，避免 tools/list 出现重名（MCP 规范要求唯一）。
+  /// 官方工具的存在与语义通过 _upstreamBuiltinNotes 写进描述的，不算隐藏。
+  /// 除这 3 个之外，上游 builtin 的其余 6 个工具全部原样注册。
   static const Set<String> _nativeToolNames = {
     'generate_code',
     'update_script',
@@ -1552,6 +1556,24 @@ class McpServer {
     _officialToolCache = _officialActions!.tools();
     return _officialToolCache!;
   }
+
+  /// 与上游 builtin 同名、但由 fork 侧实现承载的 3 个工具。
+  ///
+  /// 这不是「隐藏官方工具」：官方版的参数（都是空 schema）与返回字段已经
+  /// 全部并入我们这一条（见 _executeTool 的 get_proxy_status /
+  /// get_ssl_proxying_list / list_histories 分支），名字也一致，模型按官方
+  /// 文档写出来的调用直接可用。MCP 规范要求工具名唯一，所以同一个名字只能
+  /// 有一条定义 —— 这里把「官方版存在」这件事写进描述，信息不丢、也不重复。
+  static const Map<String, String> _upstreamBuiltinNotes = {
+    'get_proxy_status':
+        'Also the upstream MCP builtin get_proxy_status: the result carries '
+            'recording / proxyPort / sslInterception / mcpVersion / protocolVersion / '
+            'bufferedFlows in addition to isRunning / port.',
+    'list_histories': 'Also the upstream MCP builtin list_histories (identical result shape).',
+    'get_ssl_proxying_list':
+        'Also the upstream MCP builtin get_ssl_proxying_list: the result carries '
+            'sslInterception plus blacklist / whitelist, each with both rules and domains.',
+  };
 
   List<Map<String, dynamic>> _officialToolsJson() {
     try {
@@ -1854,7 +1876,14 @@ class McpServer {
     // HttpResponse 上没有 request getter（那是 HttpRequest 的），只能由调用方传进来。
     final accept = (request?.headers.value('accept-encoding') ?? '').toLowerCase();
     response.headers.contentType = io.ContentType.json;
-    if (bytes.length > 1024 && accept.contains('gzip')) {
+    // 同一 URL 的响应内容会随 Accept-Encoding 变化，必须声明 Vary，
+    // 否则中间代理/客户端可能缓存住未压缩版本再发给支持 gzip 的调用方。
+    response.headers.set('Vary', 'Accept-Encoding');
+    // 状态类端点不应被缓存，避免客户端拿到过期的 inflight / 工具表。
+    response.headers.set('Cache-Control', 'no-store');
+    final acceptsGzip = accept.contains('gzip');
+    // 512B 以上才值得压：gzip 头约 20B，小响应压完反而更大。
+    if (bytes.length > 512 && acceptsGzip) {
       final gz = io.gzip.encode(bytes);
       response.headers.set('content-encoding', 'gzip');
       response.contentLength = gz.length;
@@ -1897,7 +1926,8 @@ class McpServer {
   List<Map<String, dynamic>> _buildToolsList() {
     final raw = <Map<String, dynamic>>[
       ..._nativeToolsJson(),
-      // 官方工具源（同名者已在本表中提供，见 _nativeToolNames）
+      // 官方工具源。同名者（get_proxy_status / list_histories /
+      // get_ssl_proxying_list）由 fork 侧承载、不重复列出（见 _upstreamBuiltinNotes）
       ..._officialToolsJson(),
     ];
     // 描述前面挂上能力分组（与 get_tool_catalog 的分组同一套判据）：
@@ -1907,9 +1937,22 @@ class McpServer {
       for (final tool in raw)
         {
           ...tool,
-          'description': '[${_toolGroup(tool['name'] as String? ?? '')}] ${tool['description'] ?? ''}'.trim(),
+          'description': _describeTool(tool),
         }
     ];
+  }
+
+  /// 工具描述 = [能力分组] + 原始描述 + （同名上游 builtin 的存在声明）。
+  /// 构建一次即缓存，热路径无额外开销。
+  String _describeTool(Map<String, dynamic> tool) {
+    final name = tool['name'] as String? ?? '';
+    final buffer = StringBuffer('[')
+      ..write(_toolGroup(name))
+      ..write('] ')
+      ..write(tool['description'] ?? '');
+    final note = _upstreamBuiltinNotes[name];
+    if (note != null) buffer.write(' $note');
+    return buffer.toString().trim();
   }
 
   /// initialize 返回给模型的服务端说明。
@@ -2210,7 +2253,8 @@ class McpServer {
     final cached = _schemaIndexCache;
     if (cached != null) return cached;
     final index = <String, Map<String, dynamic>>{};
-    for (final tool in [..._getToolsList(), ..._officialToolsJson()]) {
+    // _getToolsList() 已包含官方工具（同名者由 native 承载），不必再并一遍。
+    for (final tool in _getToolsList()) {
       final name = tool['name'];
       final schema = tool['inputSchema'];
       if (name is String && schema is Map) {
@@ -2512,9 +2556,23 @@ class McpServer {
         return {'status': 'stopped'};
 
       case 'get_proxy_status':
-        final isRunning = ProxyServer.current?.isRunning ?? false;
-        final port = ProxyServer.current?.port;
-        return {'isRunning': isRunning, 'port': port};
+        // 双形态返回：既满足 fork 侧的老字段（isRunning/port），也完整补齐上游
+        // builtin 的字段（recording/proxyPort/sslInterception/mcpVersion/
+        // protocolVersion/bufferedFlows），按官方文档写出来的客户端读得到，
+        // 按我们早期文档写出来的客户端也读得到。
+        final psServer = ProxyServer.current;
+        final psRunning = psServer?.isRunning ?? false;
+        final psPort = psServer?.port;
+        return {
+          'isRunning': psRunning,
+          'port': psPort,
+          'recording': psRunning,
+          'proxyPort': psPort,
+          'sslInterception': psServer?.enableSsl ?? false,
+          'mcpVersion': protocolVersion,
+          'protocolVersion': protocolVersion,
+          'bufferedFlows': McpBridge().source.length,
+        };
 
       case 'diagnose_capture':
         // 抓包链路只读自检：与界面「抓包自检」同一份结论，便于 AI 先诊断再建议
@@ -3948,12 +4006,20 @@ class McpServer {
 
       case 'get_ssl_proxying_list':
         {
-          Map<String, dynamic> pack(bool enabled, List<RegExp> rules) => {
-                'enabled': enabled,
-                'count': rules.length,
-                'rules': rules.map((r) => r.pattern).toList(),
-              };
+          // 每份名单同时给 rules（fork 侧叫法）与 domains（上游 builtin 叫法），
+          // 顶层再补 sslInterception，形状与官方工具一致 —— 两套客户端都能直接读。
+          Map<String, dynamic> pack(bool enabled, List<RegExp> rules) {
+            final patterns = rules.map((r) => r.pattern).toList(growable: false);
+            return {
+              'enabled': enabled,
+              'count': patterns.length,
+              'rules': patterns,
+              'domains': patterns,
+            };
+          }
+
           return {
+            'sslInterception': ProxyServer.current?.enableSsl ?? false,
             'whitelist': pack(HostFilter.whitelist.enabled, HostFilter.whitelist.list),
             'blacklist': pack(HostFilter.blacklist.enabled, HostFilter.blacklist.list),
             'semantics':

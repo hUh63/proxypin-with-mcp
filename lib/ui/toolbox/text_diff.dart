@@ -4131,6 +4131,19 @@ class _TextDiffPageState extends State<TextDiffPage> {
     );
   }
 
+  /// 中间省略：保留开头 + 扩展名。`a_very_long_component_name.dart`
+  /// → `a_very_long_comp…name.dart`。纯字符数判断（不测像素），
+  /// 外层还有 ellipsis 兜底，所以这里只要「尽量保留两头」即可。
+  static String _midEllipsis(String name, {int max = 30}) {
+    if (name.length <= max) return name;
+    final dot = name.lastIndexOf('.');
+    // 扩展名超过 8 个字符的一般不是扩展名（而是文件名里的点），不特殊保留。
+    final ext = (dot > 0 && name.length - dot <= 9) ? name.substring(dot) : '';
+    final head = max - ext.length - 1;
+    if (head < 6) return name;
+    return '${name.substring(0, head)}…$ext';
+  }
+
   Widget _fileBar() {
     final total = _blocks.length;
     final pos = total == 0 ? 0 : (_navIndex < 0 ? 1 : _navIndex + 1);
@@ -4140,7 +4153,10 @@ class _TextDiffPageState extends State<TextDiffPage> {
     // 「哪边是新」不靠猜（尤其交换过左右、或从编辑器进来时两边内容很像）。
     Widget label(String base, String name,
         {TextAlign align = TextAlign.left, Color? tint, String? path}) {
-      final text = name.isEmpty ? base : '$base · $name';
+      // 文件名太长时中间省略：只留前缀会被截成「很长的组件名…」连扩展名都看不到，
+      // 而扩展名恰好是最能区分两个文件的那一截（.dart / .json / .log）。完整名在 tooltip 里。
+      final shown = name.isEmpty ? '' : _midEllipsis(name);
+      final text = shown.isEmpty ? base : '$base · $shown';
       // 这条栏一行要塞两个文件名 + 统计，长名字必然被 ellipsis 截掉 ——
       // 挂个 tooltip，长按（桌面悬停）能看到完整名字和磁盘路径。
       final full = (path == null || path.isEmpty) ? text : '$text\n$path';
@@ -4213,6 +4229,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
                 child: Text(
                   _statsText(),
                   maxLines: 1,
+                  softWrap: false,
+                  // 「仅格式差异 N 处」这类附加项会让这行变长，窄屏不许它溢出裁字。
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 10,
                     color: color.onSurfaceVariant,

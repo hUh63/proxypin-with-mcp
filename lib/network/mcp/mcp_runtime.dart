@@ -281,9 +281,13 @@ class McpAuditLog {
 /// （忙时快速失败，避免连接排长队把内存吃满）。
 class McpGate {
   McpGate({
-    this.maxConcurrent = 16,
-    this.queueLimit = 64,
-    this.waitTimeout = const Duration(seconds: 5),
+    // 本地单进程场景：工具大多是内存查询 + 少量 IO 等待，24 路并发足够，
+    // 又不会让 list_flows 这类重查询把 CPU 抢满。
+    this.maxConcurrent = 24,
+    this.queueLimit = 96,
+    // 排队上限 8s：5s 在 batch_call(50) 这种批量下容易误判超时，客户端重试
+    // 反而更慢；真正的慢工具由 per-tool 超时兜底。
+    this.waitTimeout = const Duration(seconds: 8),
   });
 
   int maxConcurrent;
