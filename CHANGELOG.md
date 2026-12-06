@@ -1,5 +1,35 @@
 # Changelog
 
+## v1.69.64 (2026-12-06) — 三栏对比 / 统一视图双行号 / iOS 工程收尾
+
+**对比页：三栏（视图菜单）**
+- 「视图」组新增 `三栏（右侧差异列表）`。开启且窗口宽 ≥1080dp 时，对齐视图右侧
+  常驻一块 236dp 的差异块列表：序号 + 类型色条 + `L12 ↔ R15` + 统计，点哪跳哪，
+  当前块高亮。
+- 只在「对齐视图 + 大屏」出现：手机塞第三栏等于把两栏各挤掉三分之一，长行没法读。
+  统一视图是单栏，也不叠加。
+
+**对比页：统一视图改成 GitHub 那种双行号**
+- 以前只有一列行号（哪个有号显示哪个），现在是 **左旧 / 右新两列**，只有一侧有号，
+  另一侧留空 —— 扫一眼就知道这行是「原来有」「现在才有」还是都没变。
+- 行号格加了一层极淡底色（形成「行号列」的视觉分隔），数字用 `tabularFigures`
+  等宽，行距不抖。
+- 窄屏（<420dp）行号列自动收窄到 26dp。
+
+**iOS：GBPing / ClientPacketWriter 正式进工程**
+- `ios/Runner.xcodeproj/project.pbxproj` 加了 ping group + 4 个编译条目
+  （GBPing.m / GBPingSummary.m / GBPingHelper.swift / ClientPacketWriter.swift），
+  `ProxyPin-Bridging-Header.h` 重新 `#import "GBPing.h"`（Swift 同 module 内用
+  ObjC 类型必须有它）。
+- 说明：这批东西**目前没有任何调用点**（`ConnectionHandler.isReachable` 写死 true）。
+  进工程是为了不再留「源码在仓库里但不在工程里」的半成品；真要做可达性探测时接上即可。
+- 验证方式：CI 的 `Build iOS (unsigned)` 会真正编译这四个文件，编译不过就是构建红。
+
+**MCP：Windows 上的 Unix socket 说清楚**
+- Windows 上该项置灰 + 副标题说明原因（`dart:io` 没有 AF_UNIX，也没有命名管道的
+  HTTP 服务实现，`HttpServer.bind` 不接受 `\\.\pipe\` 路径）。以前是静默跳过，
+  用户填了路径却什么都没发生。
+
 ## v1.69.63 (2026-12-06) — 客户端侧批量：并发宽度自适应 + 写操作不再被并发
 
 - **JSON-RPC 批量（HTTP 数组）**：连续只读 `tools/call` 的并发宽度从写死的 4

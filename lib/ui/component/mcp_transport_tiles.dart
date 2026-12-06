@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
@@ -119,16 +121,25 @@ class _McpTransportTilesState extends State<McpTransportTiles> {
               ),
             ),
           ),
+          // Windows：Dart 的 dart:io 没有 AF_UNIX，也没有命名管道的 HTTP 服务实现
+          // （HttpServer.bind 根本不接受 \\.\pipe\ 路径）。要支持只能 FFI 手写
+          // CreateNamedPipe + 自己解析 HTTP，成本远超收益，所以这里直接置灰说明，
+          // 而不是让用户填了路径却什么都没发生。
           ListTile(
+            enabled: !Platform.isWindows,
             title: Text(loc.mcpUnixSocket),
             subtitle: Text(
-              hasPath ? path : loc.mcpUnixSocketDesc,
+              Platform.isWindows
+                  ? loc.mcpUnixSocketWindowsUnsupported
+                  : (hasPath ? path : loc.mcpUnixSocketDesc),
               style: const TextStyle(fontSize: 12),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
-            trailing: const Icon(Icons.edit_outlined, size: 20),
-            onTap: _editSocketPath,
+            trailing: Icon(Icons.edit_outlined,
+                size: 20,
+                color: Platform.isWindows ? Colors.grey.shade400 : null),
+            onTap: Platform.isWindows ? null : _editSocketPath,
           ),
           const Divider(height: 0),
           SwitchListTile(

@@ -3949,5 +3949,8 @@
   "mcpUnixSocketDesc": "Extra listener for same-machine clients (skips the TCP stack). Empty = off.",
   "mcpH2c": "HTTP/2 (h2c)",
   "mcpH2cDesc": "Plain-text HTTP/2 on port {port} for clients that support it.",
-  "mcpTransportRestartHint": "MCP server restarted to apply."
+  "mcpTransportRestartHint": "MCP server restarted to apply.",
+  "diffThreePane": "Three-pane (block list on the right)",
+  "diffBlockList": "Changes",
+  "mcpUnixSocketWindowsUnsupported": "Not available on Windows: Dart has no AF_UNIX / named-pipe HTTP server."
 }

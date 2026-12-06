@@ -430,6 +430,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 统一视图（单栏）：像 git / GitHub 的 unified diff，窄屏上比两栏好读。
   bool _unified = false;
 
+  /// 大屏三栏：右侧常驻差异块列表（对齐视图专用）。
+  bool _threePane = false;
+
   /// 忽略行尾空白：只抹掉每行末尾的空格/Tab，行内差异仍然比。
   /// （「忽略空白」是全量抹空白，适合格式化后的对比；这个是更精准的那一档。）
   bool _ignoreTrailing = false;
@@ -2332,6 +2335,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
         'alignByLine': _alignByLine,
         'onlyDiff': _onlyDiff,
         'unified': _unified,
+        'threePane': _threePane,
         'typeFilter': _typeFilter,
         'pairSimilarity': _pairSimilarityPct,
         'diffContext': _diffContext,
@@ -2360,6 +2364,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _alignByLine = b('alignByLine', _alignByLine);
     _onlyDiff = b('onlyDiff', _onlyDiff);
     _unified = b('unified', _unified);
+    _threePane = b('threePane', _threePane);
     final tf = d['typeFilter'];
     _typeFilter = tf is String ? tf : _typeFilter;
     final ps = d['pairSimilarity'];
@@ -2855,6 +2860,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
             _compare();
           case 'unifiedView':
             setState(() => _unified = !_unified);
+          case 'threePane':
+            setState(() => _threePane = !_threePane);
         }
         _saveOptions();
       },
@@ -2989,6 +2996,10 @@ class _TextDiffPageState extends State<TextDiffPage> {
             value: 'unifiedView',
             checked: _unified,
             child: Text(localizations.diffUnifiedView)),
+        CheckedPopupMenuItem(
+            value: 'threePane',
+            checked: _threePane,
+            child: Text(localizations.diffThreePane)),
         PopupMenuItem(value: 'zoomIn', child: Text(localizations.editorZoomIn)),
         PopupMenuItem(value: 'zoomOut', child: Text(localizations.editorZoomOut)),
         PopupMenuItem(value: 'stats', child: Text(localizations.editorStats)),
@@ -4721,6 +4732,12 @@ class _TextDiffPageState extends State<TextDiffPage> {
       Expanded(
           flex: 1000 - leftFlex, child: _alignedPane(rows, current, left: false)),
       _densityBar(rows),
+      // 三栏：只有大屏（≥1080dp）且用户在视图菜单里开了才出现 —— 手机上塞
+      // 第三栏等于把两栏各挤掉三分之一，长行都没法读了。
+      if (_threePane &&
+          !_unified &&
+          MediaQuery.sizeOf(context).width >= 1080)
+        _threePaneSide(),
     ]));
     // 悬浮的「上一处 / 下一处」：滚下去之后顶部工具栏看不见了，
     // 手机上想跳到下一处还得先滚回顶部，很别扭（对标 VS Code diff 的右上角那对箭头）。
@@ -4839,21 +4856,22 @@ class _TextDiffPageState extends State<TextDiffPage> {
       final r = rows[i];
       switch (r.type) {
         case DiffRowType.equal:
-          lines.add(_UnifiedLine(
-              '  ', r.leftLine ?? r.rightLine, r.leftText ?? '', r.type, i,
+          lines.add(_UnifiedLine('  ', r.leftLine, r.rightLine,
+              r.leftText ?? '', r.type, i,
               foldFrom: r.isFold ? r.foldFrom : null));
         case DiffRowType.deleted:
-          lines.add(_UnifiedLine('- ', r.leftLine, r.leftText ?? '', r.type, i));
+          lines.add(_UnifiedLine(
+              '- ', r.leftLine, null, r.leftText ?? '', r.type, i));
         case DiffRowType.added:
-          lines.add(
-              _UnifiedLine('+ ', r.rightLine, r.rightText ?? '', r.type, i));
+          lines.add(_UnifiedLine(
+              '+ ', null, r.rightLine, r.rightText ?? '', r.type, i));
         case DiffRowType.modified:
           final cd = _wordDiff ? _charDiffOf(r.leftText ?? '', r.rightText ?? '') : null;
-          lines.add(_UnifiedLine(
-              '- ', r.leftLine, r.leftText ?? '', DiffRowType.deleted, i,
+          lines.add(_UnifiedLine('- ', r.leftLine, null, r.leftText ?? '',
+              DiffRowType.deleted, i,
               ranges: cd?.leftRanges));
-          lines.add(_UnifiedLine(
-              '+ ', r.rightLine, r.rightText ?? '', DiffRowType.added, i,
+          lines.add(_UnifiedLine('+ ', null, r.rightLine, r.rightText ?? '',
+              DiffRowType.added, i,
               ranges: cd?.rightRanges));
       }
     }
@@ -4868,6 +4886,30 @@ class _TextDiffPageState extends State<TextDiffPage> {
       itemBuilder: (context, i) => _unifiedLine(lines[i]),
       padding: EdgeInsets.zero,
     ));
+  }
+
+  /// 统一视图的行号格：窄屏收窄，底色比代码区稍暗一点，形成「行号列」的视觉分隔。
+  Widget _unifiedGutter(int? n) {
+    final narrow = MediaQuery.sizeOf(context).width < 420;
+    final w = narrow ? 26.0 : 34.0;
+    final isDark = Theme.brightnessOf(context) == Brightness.dark;
+    return Container(
+      width: w,
+      color: (isDark ? Colors.white : Colors.black)
+          .withValues(alpha: isDark ? 0.035 : 0.028),
+      alignment: Alignment.centerRight,
+      padding: const EdgeInsets.only(right: 5),
+      child: Text(
+        n?.toString() ?? '',
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: _fontSize - 2.5,
+          color: Colors.grey[600],
+          height: 1.0,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
   }
 
   Widget _unifiedLine(_UnifiedLine l) {
@@ -4895,15 +4937,12 @@ class _TextDiffPageState extends State<TextDiffPage> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
+          // 双行号（左旧 / 右新）：只有一边有号，另一侧留空 —— 和 GitHub 的
+          // unified diff 一致，扫一眼就知道这行是「原来有」「现在才有」还是都没变。
+          _unifiedGutter(l.leftNum),
+          _unifiedGutter(l.rightNum),
           SizedBox(
-            width: 34,
-            child: Text(l.num?.toString() ?? '',
-                textAlign: TextAlign.right,
-                maxLines: 1,
-                style: TextStyle(fontSize: _fontSize - 2, color: Colors.grey[600], height: 1.0)),
-          ),
-          SizedBox(
-            width: 16,
+            width: 14,
             child: Text(l.sign,
                 maxLines: 1,
                 style: TextStyle(
@@ -6637,6 +6676,108 @@ class _TextDiffPageState extends State<TextDiffPage> {
         duration: const Duration(milliseconds: 120), curve: Curves.easeOut);
   }
 
+  /// 大屏三栏：右侧常驻的差异块列表。
+  ///
+  /// 宽屏上左右两栏各能到 500dp 以上，此时真正的痛点不是「看不清」，而是
+  /// 「17 处差异要一处一处点上下箭头」。给一个能一眼扫完、点哪跳哪的列表，
+  /// 这也是 Beyond Compare / WinMerge 都在旁边挂差异面板的原因。
+  Widget _threePaneSide() {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.brightnessOf(context) == Brightness.dark;
+    final blocks = _blocks;
+    return Container(
+      width: 236,
+      decoration: BoxDecoration(
+        color: isDark
+            ? Color.alphaBlend(Colors.white.withValues(alpha: 0.03), cs.surface)
+            : cs.surfaceContainerLowest,
+        border: Border(
+            left: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.7))),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 9, 10, 7),
+            child: Row(children: [
+              Expanded(
+                child: Text(localizations.diffBlockList,
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: cs.primary)),
+              ),
+              Text('${blocks.length}',
+                  style: TextStyle(fontSize: 11, color: Colors.grey[600])),
+            ]),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: blocks.isEmpty
+                ? Center(
+                    child: Text(localizations.diffNoDifference,
+                        style: TextStyle(fontSize: 12, color: Colors.grey)))
+                : ListView.builder(
+                    itemCount: blocks.length,
+                    itemBuilder: (_, i) {
+                      final b = blocks[i];
+                      final active = i == _navIndex;
+                      final Color color = b.isModify
+                          ? Colors.orange
+                          : (b.leftLines.isEmpty
+                              ? Colors.green
+                              : (b.rightLines.isEmpty
+                                  ? Colors.red
+                                  : Colors.orange));
+                      return InkWell(
+                        onTap: () => _jumpToBlock(i),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          color: active
+                              ? cs.primary.withValues(alpha: 0.10)
+                              : null,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                width: 3,
+                                height: 26,
+                                margin: const EdgeInsets.only(top: 1, right: 8),
+                                color: color,
+                              ),
+                              SizedBox(
+                                width: 24,
+                                child: Text('${i + 1}',
+                                    textAlign: TextAlign.right,
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        color: active
+                                            ? cs.primary
+                                            : Colors.grey[600])),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  _blockSummary(b, index: i),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontSize: 11, height: 1.35),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// 一栏：横向可滚（看长行），纵向 ListView（行高固定，便于精确跳转）。
   Widget _alignedPane(List<DiffRow> rows, int current, {required bool left}) {
     final vCtrl = left ? _leftV : _rightV;
@@ -7258,7 +7399,10 @@ class _SideInfo {
 
 class _UnifiedLine {
   final String sign;
-  final int? num;
+  /// 旧文件行号（新增行没有，留空）。
+  final int? leftNum;
+  /// 新文件行号（删除行没有，留空）。
+  final int? rightNum;
   final String text;
   final DiffRowType type;
 
@@ -7273,7 +7417,8 @@ class _UnifiedLine {
   /// 若这一行是「折叠了 N 行未变」的占位行，记下折叠段起点，用来点击展开。
   final int? foldFrom;
 
-  const _UnifiedLine(this.sign, this.num, this.text, this.type, this.srcRow,
+  const _UnifiedLine(
+      this.sign, this.leftNum, this.rightNum, this.text, this.type, this.srcRow,
       {this.ranges, this.foldFrom});
 }
 

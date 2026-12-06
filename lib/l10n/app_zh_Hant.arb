@@ -5653,5 +5653,8 @@
   "mcpUnixSocketDesc": "同机客户端可用的额外监听（跳过整条 TCP 栈）。留空即关闭。",
   "mcpH2c": "HTTP/2（h2c）",
   "mcpH2cDesc": "为支持 h2c 的客户端额外开放 {port} 端口（明文 HTTP/2）。",
-  "mcpTransportRestartHint": "已重启 MCP 服务以生效。"
+  "mcpTransportRestartHint": "已重启 MCP 服务以生效。",
+  "diffThreePane": "三栏（右侧差异列表）",
+  "diffBlockList": "差异列表",
+  "mcpUnixSocketWindowsUnsupported": "Windows 不可用：Dart 没有 AF_UNIX / 命名管道的 HTTP 服务实现。"
 }
