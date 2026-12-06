@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.69.55 (2026-12-06) — list_requests / list_flows 分页不再全表扫描
+
+`FlowStore._filter`（`query` 与 `historyQuery` 共用）以前不管要几条，都会把整表
+**倒序扫完**并把**所有**命中项收进一个列表，最后才 `sublist` 切页。
+
+在 1000 条的抓包缓冲上，「取最新 20 条」= 白扫 980 次 + 多分配一个 1000 元素的列表。
+MCP 的 `list_requests` / `list_flows` / `get_history_requests` 都走这条路，客户端
+轮询时这笔开销是持续的。
+
+现在只要凑够 `offset + limit` 条就停：无筛选场景从 1000 次 `_matches` 降到 20 次。
+
+`_searchIn`（body 搜索）本来就有 `if (matched.length >= limit) break`，未受影响。
+
 ## v1.69.54 (2026-12-06) — 上游整合收尾 + MCP 回环不压缩 + diff_flows 工具
 
 ### 上游「完整整合」最后三个

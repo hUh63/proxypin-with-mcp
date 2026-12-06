@@ -305,14 +305,18 @@ class FlowStore extends EventListener {
     var methodUpper = method?.toUpperCase();
     var keywordLower = keyword?.toLowerCase();
     var matched = <HttpRequest>[];
+    // 只需要 offset+limit 条：以前不管要几条都把整表倒序扫完并收集**全部**命中，
+    // 「取最新 20 条」在 1000 条的缓冲上就是白扫 980 次 + 多分配一个 1000 元素列表。
+    final need = offset + limit;
 
-    // 倒序遍历
+    // 倒序遍历（从最新往前）
     for (var i = source.length - 1; i >= 0; i--) {
       var request = source[i];
       if (!_matches(request, hostLower, methodUpper, statusFrom, statusTo, keywordLower, sinceMs)) {
         continue;
       }
       matched.add(request);
+      if (matched.length >= need) break;
     }
 
     if (offset >= matched.length) {
