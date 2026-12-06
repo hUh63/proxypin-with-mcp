@@ -67,9 +67,15 @@ class SystemProxy {
     return instance._getSystemProxy(types);
   }
 
-  ///设置系统代理
-  static Future<void> setSystemProxy(int port, bool sslSetting, String proxyPassDomains) async {
-    await instance._setSystemProxy(port, sslSetting, proxyPassDomains);
+  /// 设置系统代理。
+  ///
+  /// [host] 默认本机。**用外部代理时必须传外部代理的 host** —— 直接把系统代理
+  /// 指向外部代理（少一次本地转发），此前调用方只传了 port，host 被写死成
+  /// 127.0.0.1，外部代理在另一台机器上时等于把系统代理指向本机一个没人监听的
+  /// 端口，浏览器直接断网。
+  static Future<void> setSystemProxy(int port, bool sslSetting, String proxyPassDomains,
+      {String host = '127.0.0.1'}) async {
+    await instance._setSystemProxy(port, sslSetting, proxyPassDomains, host: host);
   }
 
   ///设置Https代理启用状态
@@ -80,10 +86,10 @@ class SystemProxy {
   /// 设置系统代理
   /// @param sslSetting 是否设置https代理只在mac中有效
   static Future<void> setSystemProxyEnable(int port, bool enable, bool sslSetting,
-      {required String passDomains}) async {
+      {required String passDomains, String host = '127.0.0.1'}) async {
     //启用系统代理
     if (enable) {
-      await setSystemProxy(port, sslSetting, passDomains);
+      await setSystemProxy(port, sslSetting, passDomains, host: host);
       return;
     }
 
@@ -112,9 +118,10 @@ class SystemProxy {
   }
 
   ///设置系统代理
-  Future<void> _setSystemProxy(int port, bool sslSetting, String proxyPassDomains) async {
+  Future<void> _setSystemProxy(int port, bool sslSetting, String proxyPassDomains,
+      {String host = '127.0.0.1'}) async {
     ProxyManager manager = ProxyManager();
-    await manager.setAsSystemProxy(sslSetting ? ProxyTypes.https : ProxyTypes.http, "127.0.0.1", port);
+    await manager.setAsSystemProxy(sslSetting ? ProxyTypes.https : ProxyTypes.http, host, port);
     setProxyPassDomains(proxyPassDomains);
   }
 
@@ -204,7 +211,8 @@ class MacSystemProxy implements SystemProxy {
 
   ///mac设置代理地址
   @override
-  Future<bool> _setSystemProxy(int port, bool sslSetting, String proxyPassDomains) async {
+  Future<bool> _setSystemProxy(int port, bool sslSetting, String proxyPassDomains,
+      {String host = '127.0.0.1'}) async {
     _hardwarePort = _hardwarePort ?? await hardwarePort();
     if (_hardwarePort == null || _hardwarePort!.isEmpty) {
       logger.e('hardwarePort is empty, cannot set system proxy');
@@ -218,8 +226,8 @@ class MacSystemProxy implements SystemProxy {
     }
 
     List<String> commands = [
-      'networksetup -setwebproxy $quotedName 127.0.0.1 $port',
-      sslSetting == true ? 'networksetup -setsecurewebproxy $quotedName 127.0.0.1 $port' : '',
+      'networksetup -setwebproxy $quotedName $host $port',
+      sslSetting == true ? 'networksetup -setsecurewebproxy $quotedName $host $port' : '',
       'networksetup -setproxybypassdomains $quotedName $bypass',
       'networksetup -setsocksfirewallproxystate $quotedName off',
     ];
@@ -477,11 +485,12 @@ class WindowsSystemProxy extends SystemProxy {
 
 class LinuxSystemProxy extends SystemProxy {
   @override
-  Future<void> _setSystemProxy(int port, bool sslSetting, String proxyPassDomains) async {
+  Future<void> _setSystemProxy(int port, bool sslSetting, String proxyPassDomains,
+      {String host = '127.0.0.1'}) async {
     ProxyManager manager = ProxyManager();
 
-    await manager.setAsSystemProxy(ProxyTypes.http, "127.0.0.1", port);
-    if (sslSetting) await manager.setAsSystemProxy(ProxyTypes.https, "127.0.0.1", port);
+    await manager.setAsSystemProxy(ProxyTypes.http, host, port);
+    if (sslSetting) await manager.setAsSystemProxy(ProxyTypes.https, host, port);
 
     SystemProxy.setProxyPassDomains(proxyPassDomains);
   }

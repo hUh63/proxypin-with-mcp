@@ -440,7 +440,11 @@ class ProxyServer {
 
     //关闭系统代理 恢复成外部代理地址
     if (!enable && configuration.externalProxy?.enabled == true) {
-      await SystemProxy.setSystemProxy(configuration.externalProxy!.port!, enableSsl, configuration.proxyPassDomains);
+      // 直接把系统代理指向外部代理（不再绕本机这一跳）。host 必须传 ——
+      // 以前只传 port，地址被写死 127.0.0.1，外部代理在别的机器上时等于断网。
+      final ext = configuration.externalProxy!;
+      await SystemProxy.setSystemProxy(ext.port!, enableSsl, configuration.proxyPassDomains,
+          host: ext.host);
       return;
     }
 

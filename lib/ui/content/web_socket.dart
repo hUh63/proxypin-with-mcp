@@ -6,7 +6,6 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:proxypin/ui/component/utils.dart';
 import 'package:proxypin/utils/lang.dart';
-import 'package:proxypin/utils/num.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../network/http/http.dart';
@@ -188,7 +187,7 @@ class _PacketPreviewDialogState extends State<PacketPreviewDialog> {
     tabs.add(const Tab(text: 'TEXT'));
     views.add(_scroll(SelectableText(safeTextPreview(widget.bytes))));
     tabs.add(const Tab(text: 'HEX'));
-    views.add(_scroll(SelectableText(widget.bytes.map(intToHex).join(" "))));
+    views.add(_scroll(SelectableText(_hexDump(widget.bytes))));
 
     final initial = tabIndex < tabs.length ? tabIndex : 0;
 
@@ -224,6 +223,38 @@ class _PacketPreviewDialogState extends State<PacketPreviewDialog> {
 
   Widget _scroll(Widget child) =>
       SingleChildScrollView(padding: const EdgeInsets.all(8.0), child: child);
+
+  /// 标准 hex dump：偏移 + 每 8 字节一组 + 右侧 ASCII。
+  ///
+  /// 以前是「所有字节用空格连成一整行」—— 几十 KB 的帧在 SelectableText 里
+  /// 是一行超长文本，既滚动不动也读不出结构。超过 64KB 只显示前 64KB：
+  /// 二进制帧的可读价值主要在开头（协议头），全量渲染反而卡。
+  static String _hexDump(List<int> bytes) {
+    const maxBytes = 64 * 1024;
+    final shown = bytes.length > maxBytes ? bytes.sublist(0, maxBytes) : bytes;
+    final sb = StringBuffer();
+    for (var i = 0; i < shown.length; i += 16) {
+      final end = (i + 16 < shown.length) ? i + 16 : shown.length;
+      final offset = i.toRadixString(16).padLeft(8, '0');
+      final hex = StringBuffer();
+      final ascii = StringBuffer();
+      for (var j = i; j < i + 16; j++) {
+        if (j < end) {
+          final b = shown[j] > 255 ? 255 : (shown[j] < 0 ? 0 : shown[j]);
+          hex.write(b.toRadixString(16).padLeft(2, '0'));
+          ascii.write(b >= 32 && b < 127 ? String.fromCharCode(b) : '.');
+        } else {
+          hex.write('  ');
+        }
+        hex.write(j == i + 7 ? '  ' : ' ');
+      }
+      sb.writeln('$offset  $hex |$ascii|');
+    }
+    if (bytes.length > maxBytes) {
+      sb.writeln('… (${bytes.length - maxBytes} more bytes not shown)');
+    }
+    return sb.toString();
+  }
 
   /// 图片视图（上游 #623）
   Widget imageView() {

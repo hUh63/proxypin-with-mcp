@@ -353,8 +353,10 @@ class MultiWindow {
       window.setTitle(title);
     }
     try {
-      await window.center();
+      // 顺序很重要：先定尺寸再居中。反过来的话窗口按旧尺寸居中，尺寸一变
+      // 就偏到右下角（Windows 高 DPI 下尤其明显，因为 ratio 让尺寸差一倍）。
       await window.setSize(Size(size.width * ratio, size.height * ratio));
+      await window.center();
       await window.show();
     } finally {
       _openingWidgets.remove(widgetName);

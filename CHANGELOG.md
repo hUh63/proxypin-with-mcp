@@ -1,5 +1,50 @@
 # Changelog
 
+## v1.69.51 (2026-12-06) — 上游最新 main 逐项核对 + 三处真缺口
+
+### 核对方法
+
+拉上游 `main` 的 tarball（697 文件 / 322 个 dart），与本地逐文件比对：
+「上游有、我们没有」= 10 个；「同名文件里上游独有的 public 符号」= 17 处。
+逐项判定后，真缺口 3 个、可改进 1 个，其余是我们已有超集或刻意不跟。
+
+| 上游项 | 判定 |
+|---|---|
+| `lib/ui/mobile/setting/mcp.dart` + `mcp_client_config.dart` | 我们有 `mcp_connection.dart`（功能更全、含工具级开关），不需要 |
+| iOS `vpn/ping/GBPing*` + `socket/ClientPacketWriter.swift` | iOS 原生 ICMP 探测，无法在本环境验证，记录待真机 |
+| `android/.../TunAddressSelectorTest.kt` | 单元测试，TUN 地址选择逻辑我们已整合（`TunAddressSelector.kt`），测试未搬 |
+| `ToolException` + `isError` 语义 | 已有（`mcp_tool.dart` 定义，且把 `{'error':...}` 也转成 `isError:true`） |
+| l10n `rulesCount/scriptsCount/selectedItems/...` | 已有（arb 里 3802 键、9 语言完全对齐） |
+| `regexp.onInputChangeMatch` | 已有且更好（300ms 防抖 vs 上游 500ms） |
+| `web_socket.formatHexDump/isJsonText` | 我们的帧详情页是超集（IMAGE/DECOMPRESSED/JSON Text/JSON/TEXT/HEX），但 HEX 格式落后 → 已改 |
+| `multi_window.prepareWindow/centeredWindowPosition` | 上游整套走 `window_gateway` 抽象（改动面大），但**顺序 bug 我们也有** → 已修 |
+| `system_proxy.handoff/enable/disable/restore` | 真缺口 → 已整合（host 参数 + 调用点） |
+| `cert_installer.installLinuxCertificate/installToNssDatabase` | 真缺口（只支持 Debian 系）→ 已整合 |
+
+### 整合与修复
+
+1. **Linux 根证书装不上（Fedora / openSUSE / Arch）**：以前固定写
+   `/usr/local/share/ca-certificates` + `update-ca-certificates`，在 openSUSE 上
+   **返回 0 但完全不生效**（它只扫 `/etc/pki/trust/anchors`），Fedora 上那个命令
+   根本不存在。现在按「命令存在 + 目录存在」挑目标：
+   Fedora(`update-ca-trust extract`) / openSUSE(`update-ca-certificates`) /
+   Debian(`update-ca-certificates`) / Arch(`trust extract-compat`)，
+   root 直接装、否则 `pkexec` 提权、再兜底用户级 NSS 库（原有逻辑保留）。
+
+2. **外部代理断网（真 bug）**：关掉代理服务时把系统代理恢复成外部代理，
+   但只传了 `port`，地址被写死 `127.0.0.1` —— 外部代理在另一台机器上时，
+   系统代理指向本机一个没人监听的端口 → 浏览器直接打不开网页。
+   `SystemProxy.setSystemProxy/setSystemProxyEnable/_setSystemProxy`（base/Mac/Linux）
+   全部加 `host` 参数并透传，调用点传 `externalProxy.host`。
+
+3. **子窗口居中偏右下（真 bug）**：`MultiWindow.openWindow` 先 `center()` 再
+   `setSize()`，窗口按旧尺寸居中，设完尺寸就偏了（Windows 高 DPI 下 ratio 让
+   尺寸差一倍，偏移很明显）。改成先 `setSize` 再 `center`。其余调用点
+   （body/favorite/request）本来就是正确顺序。
+
+4. **WS 帧 HEX 视图**：以前所有字节空格连成一整行，几十 KB 的帧既滚不动也读不出
+   结构。改成标准 hex dump：偏移 + 每 8 字节分组 + 右侧 ASCII，超过 64KB 截断提示。
+
 ## v1.69.50 (2026-12-06) — 修测试 binding 依赖 + 对比页胶囊空态
 
 - `test/mcp/upstream_builtin_integration_test.dart` 里对 `list_histories` 的实际调用
