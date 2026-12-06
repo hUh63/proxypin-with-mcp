@@ -1,5 +1,35 @@
 # Changelog
 
+## v1.69.59 (2026-12-06) — MCP 2026-07-28 协议收尾：少传字节、少发请求
+
+**协议合规（2026-07-28 无状态核心）**
+- 新增 `server/discover`：新版客户端不再做 initialize 握手，第一发常见就是它。
+  一次拿到协议版本、能力、扩展、工具数、资源 URI 和提示名，不用再单独发
+  `resources/list` / `prompts/list`。
+- 列表结果支持「可缓存」（`ttlMs` + `cacheScope`）：`tools/list` 给 5 分钟，
+  `resources/list` / `prompts/list` 给 1 小时。工具表本来就是静态定义，唯一变量
+  是用户在设置页关掉了哪些 —— 客户端可以直接跳过**整次请求**，这才是省往返的大头。
+
+**tools/list 两个新过滤（省字节）**
+- `{"compact": true}`：只回 name + 组 + 首句摘要，约 120KB → 约 8KB（7%）。
+  模型先看「有哪些工具」，需要精确参数再拉。
+- `{"names": [...]}`：只回指定工具的完整 schema，并回 `missing` 告知哪些名字不存在
+  （以前名字打错就静默少一条，模型只能猜）。
+
+**batch_call（省往返）**
+- `parallel` 的并发宽度从写死的 4 改成「CPU 核数 clamp 到 2~8」，可传 `width` 调（1~16）。
+  查询类工具几乎是纯等待，核数比 4 更贴合。
+- 新增 `stop_on_error`：「查 → 改 → 验」里改失败后再跑验没有意义，白做一串副作用。
+  命中时返回 `aborted` + `remaining`，知道还剩几条没跑。
+
+**对比页**
+- 差异段边界线：每段差异的第一行上沿、最后一行下沿各画 1px（foreground 装饰，
+  不占布局，行高与跳转位置都不漂）。连着几段差异时才能分出「哪里到哪算一块」。
+
+**测试**
+- 新增 `test/mcp/protocol_2026_test.dart`：锁协议版本（2026-07-28 + 四个 legacy）、
+  `server/discover` 相关的版本约定、batch_call 的 width/stop_on_error、diff_flows、工具名唯一性。
+
 ## v1.69.58 (2026-12-06) — 修 v1.69.57 的重复定义
 
 v1.69.57 我给 `FlowStore` 新增 `historyGetById`，但**这个方法早就在**（第 201 行，

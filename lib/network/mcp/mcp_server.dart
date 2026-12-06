@@ -1037,24 +1037,63 @@ class McpServer {
           return null;
 
         case 'tools/list': {
-          // 非标准但向后兼容的扩展：`params.group` 按能力组过滤。
-          // 完整工具表 schema 几十 KB（约 8K token），只在某个领域干活时
+          // 非标准但向后兼容的扩展（都是为了少传字节 / 少一次往返）：
+          //   {"group": "<name>"}  只回某一组的完整 schema
+          //   {"names": [...]}     只回指定工具的完整 schema（模型已知要哪几个）
+          //   {"compact": true}    只回 name + 组 + 首句摘要（约全量的 7%）
+          // 完整工具表 schema 约 120KB（约 25K token），只在某个领域干活时
           // 没必要每次把全部塞给模型 —— 先用 get_tool_catalog 看组，再按组拉 schema。
           final listParams = request['params'];
-          final group = listParams is Map ? listParams['group'] : null;
+          final Map<String, dynamic> lp =
+              listParams is Map ? Map<String, dynamic>.from(listParams) : const {};
+          final group = lp['group'];
+          final names = lp['names'];
+          final compact = lp['compact'] == true;
           final tools = _enabledTools();
+
+          // 2026-07-28「可缓存的列表结果」：工具表是静态定义，唯一变量是
+          // 用户在设置页关掉了哪些 —— 给 5 分钟 TTL 让客户端直接跳过整次请求。
+          Map<String, dynamic> cacheable(Map<String, dynamic> body) => {
+                ...body,
+                'ttlMs': 300000,
+                'cacheScope': 'public',
+              };
+
+          if (names is List && names.isNotEmpty) {
+            final want = names.map((e) => '$e').toSet();
+            final picked = tools
+                .where((t) => want.contains(t['name']))
+                .toList(growable: false);
+            return response(cacheable({
+              'tools': picked,
+              'missing': want
+                  .where((n) => !picked.any((t) => t['name'] == n))
+                  .toList(growable: false),
+              'total_tools': tools.length,
+            }));
+          }
           if (group is String && group.isNotEmpty) {
             final filtered = tools
                 .where((t) => _toolGroup(t['name'] as String) == group)
                 .toList(growable: false);
-            return response({
+            return response(cacheable({
               'tools': filtered,
               'group': group,
               'total_in_group': filtered.length,
               'total_tools': tools.length,
-            });
+            }));
           }
-          return response({'tools': tools});
+          if (compact) {
+            return response(cacheable({
+              'tools': _briefTools(),
+              'compact': true,
+              'total_tools': tools.length,
+              'hint': 'Compact view: name + group + one-line summary only. '
+                  'Call tools/list with {"names":[...]} for exact inputSchema, '
+                  'or {"group":"<name>"} for one whole group.',
+            }));
+          }
+          return response(cacheable({'tools': tools}));
         }
 
         case 'tools/call':
@@ -1123,6 +1162,9 @@ class McpServer {
                 'mimeType': 'application/json',
               },
             ],
+            // 资源清单是常量，允许客户端缓存 1 小时
+            'ttlMs': 3600000,
+            'cacheScope': 'public',
           });
 
         case 'resources/read':
@@ -1145,10 +1187,44 @@ class McpServer {
         case 'ping':
           return response({});
 
+        // MCP 2026-07-28（无状态核心）的能力发现方法。
+        // 客户端不再靠 initialize 握手，常见做法是第一发就是 server/discover ——
+        // 一次拿到版本、能力、扩展与资源入口，不用再单独发 resources/list。
+        case 'server/discover':
+          return response({
+            'protocolVersion': protocolVersion,
+            'serverInfo': {'name': 'ProxyPin MCP', 'version': appVersion},
+            'capabilities': {
+              'tools': {'listChanged': false},
+              'resources': {'subscribe': false, 'listChanged': false},
+              'prompts': {'listChanged': false},
+              'completions': {},
+            },
+            'extensions': const <String>[],
+            'transport': {
+              'kind': 'streamable-http',
+              'stateless': true,
+              'endpoint': '/mcp',
+            },
+            'toolCount': _enabledTools().length,
+            'resourceUris': const <String>[
+              'proxypin://requests/latest',
+              'proxypin://config/current',
+              'proxypin://breakpoints/rules',
+              'proxypin://network/conditions',
+              'proxypin://environments/list',
+            ],
+            'promptNames':
+                _getPromptsList().map((p) => p['name']).toList(growable: false),
+            'instructions': _serverInstructions(),
+          });
+
         // MCP 2026-07-28: Prompts 支持
         case 'prompts/list':
           return response({
             'prompts': _getPromptsList(),
+            'ttlMs': 3600000,
+            'cacheScope': 'public',
           });
 
         case 'prompts/get':
@@ -1921,6 +1997,39 @@ class McpServer {
   Map<String, dynamic>? _catalogCache;
   int? _catalogKey;
 
+  /// `tools/list?compact=1` 的简报工具表（按启用指纹缓存）。
+  ///
+  /// 全量 schema 约 120KB，模型只想「看有哪些工具」时不必付这个代价：
+  /// 简报只给 name + 组 + 首句摘要（约 8KB）。要精确参数再用
+  /// `{"names":[...]}` 或 `{"group":"..."}`。
+  List<Map<String, dynamic>>? _briefToolsCache;
+  int? _briefToolsKey;
+
+  List<Map<String, dynamic>> _briefTools() {
+    final tools = _enabledTools();
+    final key = _enabledToolsKey;
+    final cached = _briefToolsCache;
+    if (cached != null && _briefToolsKey == key) return cached;
+    final brief = tools.map((t) {
+      final name = (t['name'] as String?) ?? '';
+      final desc = ((t['description'] as String?) ?? '').trim();
+      var cut = desc.length;
+      for (final mark in const ['。', '. ', '\n']) {
+        final i = desc.indexOf(mark);
+        if (i > 0 && i < cut) cut = i;
+      }
+      if (cut > 110) cut = 110;
+      return <String, dynamic>{
+        'name': name,
+        'group': _toolGroup(name),
+        'summary': cut <= 0 ? '' : desc.substring(0, cut),
+      };
+    }).toList(growable: false);
+    _briefToolsCache = brief;
+    _briefToolsKey = key;
+    return brief;
+  }
+
   List<Map<String, dynamic>> _enabledTools() {
     final key = (Configuration.loaded?.mcpToolsEnabled ?? const <String, bool>{}).hashCode;
     final cached = _enabledToolsCache;
@@ -1986,7 +2095,9 @@ class McpServer {
       'get_flow_body / get_flow_messages / export_flow_curl / get_ssl_proxying_list (pass history_id '
       'to read a saved session). They read the same data as get_recent_requests / search_requests / '
       'get_request_details, so use whichever name a client documents. '
-      'Token savers: `tools/list` accepts {"group": "<name>"} to return only that group\'s schemas; '
+      'Token savers: `tools/list` accepts {"group": "<name>"} for one group\'s schemas, '
+      '{"names": [...]} for exactly those tools, or {"compact": true} for a name+summary '
+      'table (~7% of the bytes); '
       '`get_recent_requests` accepts since_id for incremental polls; `analyze_traffic` gives a full '
       'traffic summary in one call instead of pulling hundreds of flows; `batch_call` runs up to 50 '
       'tools in one round-trip (pass parallel:true for read-only batches).';
@@ -2333,21 +2444,44 @@ class McpServer {
         }
 
         // parallel: true 才并行 —— 工具有副作用时执行顺序本身就是语义的一部分，
-        // 默认串行。宽度 4：再高对单进程的查询类工具收益递减，还会和并发闸抢。
+        // 默认串行。
+        //
+        // 宽度：原来是写死的 4。查询类工具几乎全是「等」，按核数取（2~8）
+        // 更贴合实测；有需要可传 width 调（1~16），批量大又都是读的时候能明显缩短墙钟。
+        // stop_on_error: true 时第一条失败就停（「查 → 改 → 验」里改失败后
+        // 再跑验没有意义，也避免白做一串副作用）。
+        final stopOnError = args['stop_on_error'] == true;
+        final widthArg = mcpAsInt(args['width']);
+        final int width = widthArg == null
+            ? io.Platform.numberOfProcessors.clamp(2, 8).toInt()
+            : widthArg.clamp(1, 16).toInt();
+        var aborted = false;
         if (args['parallel'] == true && entries.length > 1) {
-          const width = 4;
           for (var i = 0; i < entries.length; i += width) {
             final end = i + width < entries.length ? i + width : entries.length;
-            results.addAll(await Future.wait(entries.sublist(i, end).map(runOne)));
+            final chunk = await Future.wait(entries.sublist(i, end).map(runOne));
+            results.addAll(chunk);
+            if (stopOnError && chunk.any((r) => r.containsKey('error'))) {
+              aborted = true;
+              break;
+            }
           }
         } else {
           for (final entry in entries) {
-            results.add(await runOne(entry));
+            final r = await runOne(entry);
+            results.add(r);
+            if (stopOnError && r.containsKey('error')) {
+              aborted = true;
+              break;
+            }
           }
         }
         return {
           'count': results.length,
           'parallel': args['parallel'] == true,
+          'width': width,
+          if (aborted) 'aborted': true,
+          if (aborted) 'remaining': entries.length - results.length,
           'results': results,
         };
       }

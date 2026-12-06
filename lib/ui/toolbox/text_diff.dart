@@ -6665,6 +6665,45 @@ class _TextDiffPageState extends State<TextDiffPage> {
                   final row = rows[i];
                   final cell = _alignedRow(row,
                       left: left, isCurrent: i == current, rowIndex: i);
+                  // 差异段的边界线：只在这一段的第一行上沿 / 最后一行下沿各画 1px。
+                  // 连续几段差异挨着时，否则根本分不清「哪里到哪算一块」。
+                  // 用 foreground 装饰：不占布局空间，行高与跳转位置都不漂。
+                  final bool diffRow =
+                      !row.isFold && row.type != DiffRowType.equal;
+                  final bool blockTop = diffRow &&
+                      (i == 0 ||
+                          rows[i - 1].type == DiffRowType.equal ||
+                          rows[i - 1].isFold);
+                  final bool blockBottom = diffRow &&
+                      (i == rows.length - 1 ||
+                          rows[i + 1].type == DiffRowType.equal ||
+                          rows[i + 1].isFold);
+                  final Widget bordered = (blockTop || blockBottom)
+                      ? DecoratedBox(
+                          position: DecorationPosition.foreground,
+                          decoration: BoxDecoration(
+                            border: Border(
+                              top: blockTop
+                                  ? BorderSide(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .outlineVariant
+                                          .withValues(alpha: 0.9),
+                                      width: 1)
+                                  : BorderSide.none,
+                              bottom: blockBottom
+                                  ? BorderSide(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .outlineVariant
+                                          .withValues(alpha: 0.9),
+                                      width: 1)
+                                  : BorderSide.none,
+                            ),
+                          ),
+                          child: cell,
+                        )
+                      : cell;
                   if (!row.isFold) {
                     // 双击任意一行 → 切回编辑视图并跳到这一行（对齐视图是只读的，
                     // 看到差异想改的时候不用先切模式再自己找位置）。
@@ -6673,7 +6712,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
                       onDoubleTap: () => _editAtRow(row, left: left),
                       // 长按这一行 → 这一处差异的快捷菜单（用左/用右/复制/标记/聚焦）。
                       onLongPress: () => _showRowBlockMenu(row),
-                      child: cell,
+                      child: bordered,
                     );
                   }
                   // 折叠摘要行：点一下就展开这一段（两侧都能点）。
@@ -6682,7 +6721,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
                     onTap: () => _toggleFold(row.foldFrom!),
                     child: Tooltip(
                       message: localizations.diffFoldExpandHint,
-                      child: cell,
+                      child: bordered,
                     ),
                   );
                 },
