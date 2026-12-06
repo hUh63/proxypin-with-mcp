@@ -428,15 +428,6 @@ class _McpAutomationPageState extends State<McpAutomationPage>
         // 两个都不再有宽度竞争，状态还更显眼。
         title: Text(AppLocalizations.of(context)!.mcpAutoTitle),
         centerTitle: true,
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(40),
-          child: Container(
-            height: 40,
-            alignment: Alignment.centerLeft,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: _buildStatusIndicator(),
-          ),
-        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.help_outline),
@@ -497,15 +488,25 @@ class _McpAutomationPageState extends State<McpAutomationPage>
           ],
         ),
       ),
-      body: TabBarView(
-        controller: _tabController,
+      body: Column(
         children: [
+          // 运行状态条：AppBar 的 bottom 被 TabBar 占了，塞进 title 又会在
+          // 360dp 屏上挤到右上角按钮（就是原来「状态和指南按钮叠在一起」的原因）。
+          // 放在 TabBar 与内容之间，独占一行，谁都不抢宽度。
+          _statusStrip(),
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              children: [
           _buildScheduledTasksTab(),
           _buildEventListenersTab(),
           _buildRuleEngineTab(),
           _buildPromptsTab(),
           _buildRootsTab(),
           _buildWorkflowTab(),
+              ],
+            ),
+          ),
         ],
       ),
       floatingActionButton: _buildFab(),
@@ -516,6 +517,23 @@ class _McpAutomationPageState extends State<McpAutomationPage>
 
   /// 状态指示器 + 运行开关：
   /// 未拉取到首次状态前显示"检测中…"，避免进入页面先闪"已停止"再变"运行中"。
+  Widget _statusStrip() {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLowest,
+        border: Border(
+            bottom: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.6))),
+      ),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: _buildStatusIndicator(),
+      ),
+    );
+  }
+
   Widget _buildStatusIndicator() {
     final running = _mcpRunning;
     final Color color;
