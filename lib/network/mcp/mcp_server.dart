@@ -784,8 +784,9 @@ class McpServer {
         while (ri < reqs.length) {
           if (_isParallelizableRpc(reqs[ri])) {
             final chunk = <int>[];
+            final w = _batchWidth;
             while (ri < reqs.length &&
-                chunk.length < 4 &&
+                chunk.length < w &&
                 _isParallelizableRpc(reqs[ri])) {
               chunk.add(ri);
               ri++;
@@ -1115,13 +1116,9 @@ class McpServer {
     });
   }
 
-  /// 只读的 `tools/call` 才能在 JSON-RPC 批量里并发：写操作之间往往有因果。
-  static bool _isParallelizableRpc(Map<String, dynamic> req) {
-    if (req['method'] != 'tools/call') return false;
-    final params = req['params'];
-    if (params is! Map) return false;
-    final name = params['name'];
-    if (name is! String) return false;
+  /// 只读工具名判定（按前缀）。并发执行只对只读安全：写操作之间往往有因果
+  /// （「先建规则再启用」），并发后语义就变了。
+  static bool _isReadOnlyToolName(String name) {
     return name.startsWith('get_') ||
         name.startsWith('list_') ||
         name.startsWith('search_') ||
@@ -1131,6 +1128,26 @@ class McpServer {
         name.startsWith('calculate') ||
         name.startsWith('generate_code');
   }
+
+  /// 只读的 `tools/call` 才能在 JSON-RPC 批量里并发。
+  static bool _isParallelizableRpc(Map<String, dynamic> req) {
+    if (req['method'] != 'tools/call') return false;
+    final params = req['params'];
+    if (params is! Map) return false;
+    final name = params['name'];
+    if (name is! String) return false;
+    return _isReadOnlyToolName(name);
+  }
+
+  /// `batch_call` 的一条调用是否只读。
+  static bool _isReadOnlyEntry(Object? entry) {
+    if (entry is! Map) return false;
+    return _isReadOnlyToolName(entry['tool']?.toString() ?? '');
+  }
+
+  /// JSON-RPC 批量 / batch_call 的并发宽度：按核数取 2~8（查询类几乎纯等待）。
+  static int get _batchWidth =>
+      io.Platform.numberOfProcessors.clamp(2, 8).toInt();
 
   Future<Map<String, dynamic>?> _processJsonRpc(
     Map<String, dynamic> request,
@@ -2686,17 +2703,33 @@ class McpServer {
         final stopOnError = args['stop_on_error'] == true;
         final widthArg = mcpAsInt(args['width']);
         final int width = widthArg == null
-            ? io.Platform.numberOfProcessors.clamp(2, 8).toInt()
+            ? _batchWidth
             : widthArg.clamp(1, 16).toInt();
         var aborted = false;
         if (args['parallel'] == true && entries.length > 1) {
-          for (var i = 0; i < entries.length; i += width) {
-            final end = i + width < entries.length ? i + width : entries.length;
-            final chunk = await Future.wait(entries.sublist(i, end).map(runOne));
-            results.addAll(chunk);
-            if (stopOnError && chunk.any((r) => r.containsKey('error'))) {
-              aborted = true;
-              break;
+          // 只并行只读条目：写操作之间有因果，「同时建规则 + 同时启用」
+          // 的结果不可预期。遇到写操作就地串行，前后顺序仍然是请求里的顺序。
+          var i = 0;
+          while (i < entries.length && !aborted) {
+            if (_isReadOnlyEntry(entries[i])) {
+              final chunk = <int>[];
+              while (i < entries.length &&
+                  chunk.length < width &&
+                  _isReadOnlyEntry(entries[i])) {
+                chunk.add(i);
+                i++;
+              }
+              final done =
+                  await Future.wait(chunk.map((j) => runOne(entries[j])));
+              results.addAll(done);
+              if (stopOnError && done.any((r) => r.containsKey('error'))) {
+                aborted = true;
+              }
+            } else {
+              final r = await runOne(entries[i]);
+              results.add(r);
+              i++;
+              if (stopOnError && r.containsKey('error')) aborted = true;
             }
           }
         } else {
