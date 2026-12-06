@@ -6714,5 +6714,9 @@
         "type": "int"
       }
     }
+  },
+  "calcLabelHmacKey": "HMAC key",
+  "@calcLabelHmacKey": {
+    "description": "Label of the HMAC secret key input in the calculator CRC/Hash tab"
   }
 }

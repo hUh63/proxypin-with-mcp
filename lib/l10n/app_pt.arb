@@ -3941,5 +3941,6 @@
   "mcpOtherClientsHint": "Configuração HTTP Streamable universal para Cursor, Cline, Gemini CLI, Cherry Studio, VS Code Copilot e outros clientes MCP. Cole a URL e o token Bearer, ou o JSON completo, nas definições MCP do cliente.",
   "mcpOneClick": "Configuração em um clique",
   "mcpOneClickHint": "Copie o comando correspondente e execute no computador: Terminal para macOS/Linux, PowerShell para Windows. Detecta automaticamente os clientes de IA instalados (Claude Code, Codex, Cursor, Gemini CLI) e os configura por Wi-Fi.",
-  "mcpRegenerateToken": "Redefinir token"
+  "mcpRegenerateToken": "Redefinir token",
+  "calcLabelHmacKey": "Chave HMAC"
 }

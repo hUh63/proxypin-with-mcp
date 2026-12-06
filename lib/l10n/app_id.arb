@@ -3940,5 +3940,6 @@
   "mcpOtherClientsHint": "Konfigurasi HTTP Streamable universal untuk Cursor, Cline, Gemini CLI, Cherry Studio, VS Code Copilot dan klien MCP lainnya. Tempel URL dan token Bearer, atau JSON lengkap, ke pengaturan MCP klien.",
   "mcpOneClick": "Konfigurasi sekali klik",
   "mcpOneClickHint": "Salin perintah yang sesuai dan jalankan di komputer: Terminal untuk macOS/Linux, PowerShell untuk Windows. Otomatis mendeteksi klien AI yang terpasang (Claude Code, Codex, Cursor, Gemini CLI) dan mengonfigurasinya lewat Wi-Fi.",
-  "mcpRegenerateToken": "Setel ulang token"
+  "mcpRegenerateToken": "Setel ulang token",
+  "calcLabelHmacKey": "Kunci HMAC"
 }

@@ -495,14 +495,23 @@ class _CrcHashTab extends StatefulWidget {
 
 class _CrcHashTabState extends State<_CrcHashTab> {
   final _data = TextEditingController(text: '31 32 33 34 35 36 37 38 39');
+  final _key = TextEditingController();
   String _kind = 'crc32';
   String _inputFormat = 'hex';
   Map<String, dynamic>? _result;
 
   static const _crcAlgorithms = ['crc32', 'crc16_ccitt', 'crc16_modbus', 'crc16_xmodem', 'crc16_ibm'];
-  static const _hashAlgorithms = ['md5', 'sha1', 'sha256', 'sha512'];
+  static const _hashAlgorithms = ['md5', 'sha1', 'sha256', 'sha384', 'sha512'];
+  static const _hmacAlgorithms = [
+    'hmac-md5',
+    'hmac-sha1',
+    'hmac-sha256',
+    'hmac-sha384',
+    'hmac-sha512',
+  ];
 
   bool get _isCrc => _kind.startsWith('crc');
+  bool get _isHmac => _kind.startsWith('hmac-');
 
   @override
   void initState() {
@@ -513,12 +522,22 @@ class _CrcHashTabState extends State<_CrcHashTab> {
   @override
   void dispose() {
     _data.dispose();
+    _key.dispose();
     super.dispose();
   }
 
   void _compute() {
     setState(() {
-      if (_isCrc) {
+      if (_isHmac) {
+        // 走 calculate-mcp 的 crypto_calc 分流：action=hmac + 算法名去掉前缀。
+        _result = CalcEngine.run('crypto', {
+          'action': 'hmac',
+          'algorithm': _kind.substring('hmac-'.length),
+          'key': _key.text,
+          'data': _data.text,
+          'inputFormat': _inputFormat,
+        });
+      } else if (_isCrc) {
         _result = CalcEngine.run('crc', {
           'algorithm': _kind,
           'data': _data.text,
@@ -542,7 +561,7 @@ class _CrcHashTabState extends State<_CrcHashTab> {
         _Dropdown<String>(
           label: AppLocalizations.of(context)!.calcLabelAlgorithm,
           value: _kind,
-          items: [..._crcAlgorithms, ..._hashAlgorithms],
+          items: [..._crcAlgorithms, ..._hashAlgorithms, ..._hmacAlgorithms],
           labelOf: (v) => v,
           onChanged: (v) => setState(() => _kind = v),
         ),
@@ -553,6 +572,12 @@ class _CrcHashTabState extends State<_CrcHashTab> {
           labelOf: (v) => v,
           onChanged: (v) => setState(() => _inputFormat = v),
         ),
+        if (_isHmac)
+          _Field(
+            label: AppLocalizations.of(context)!.calcLabelHmacKey,
+            controller: _key,
+            hint: 'secret',
+          ),
         _Field(label: AppLocalizations.of(context)!.calcLabelData, controller: _data, lines: 3),
         _RunButton(onPressed: _compute),
         _ResultView(data: _result),

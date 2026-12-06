@@ -3940,5 +3940,6 @@
   "mcpOtherClientsHint": "Cấu hình HTTP Streamable dùng chung cho Cursor, Cline, Gemini CLI, Cherry Studio, VS Code Copilot và các ứng dụng MCP khác. Dán URL và token Bearer, hoặc toàn bộ JSON, vào cài đặt MCP của ứng dụng.",
   "mcpOneClick": "Cấu hình một chạm",
   "mcpOneClickHint": "Sao chép lệnh tương ứng và chạy trên máy tính: Terminal cho macOS/Linux, PowerShell cho Windows. Tự động phát hiện các ứng dụng AI đã cài (Claude Code, Codex, Cursor, Gemini CLI) và cấu hình qua Wi-Fi.",
-  "mcpRegenerateToken": "Đặt lại token"
+  "mcpRegenerateToken": "Đặt lại token",
+  "calcLabelHmacKey": "Khóa HMAC"
 }

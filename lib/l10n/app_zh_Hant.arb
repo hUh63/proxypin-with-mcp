@@ -5644,5 +5644,6 @@
   "mcpOtherClientsHint": "通用 Streamable HTTP 設定，適用 Cursor、Cline、Gemini CLI、Cherry Studio、VS Code Copilot 等 MCP 用戶端。把網址與 Bearer 權杖，或整份 JSON，貼進用戶端的 MCP 設定。",
   "mcpOneClick": "一鍵設定",
   "mcpOneClickHint": "複製對應指令並在電腦上執行：macOS/Linux 用 Terminal，Windows 用 PowerShell。會自動偵測已安裝的 AI 用戶端（Claude Code、Codex、Cursor、Gemini CLI）並透過 Wi-Fi 完成設定。",
-  "mcpRegenerateToken": "重設權杖"
+  "mcpRegenerateToken": "重設權杖",
+  "calcLabelHmacKey": "HMAC 金鑰"
 }

@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.69.52 (2026-12-06) — 计算器补 HMAC / SHA-384
+
+`CalcEngine` 早就有 calculate-mcp 对齐的 `crypto` op（hash / hmac / crc / 模运算），
+但工具箱里没有入口 —— 等于只有 MCP 能用。这次在「CRC 与哈希」页补上：
+
+- 算法列表新增 `hmac-md5 / hmac-sha1 / hmac-sha256 / hmac-sha384 / hmac-sha512`
+  与 `sha384`；
+- 选中 HMAC 时多出一个「HMAC key」输入框（跟随当前输入格式 hex / utf8 / base64），
+  走 `CalcEngine.run('crypto', {action:'hmac', algorithm, key, data, inputFormat})`；
+- 结果同时给 hex 与 base64（引擎原有输出，未改）。
+
+新增 l10n 键 `calcLabelHmacKey`（9 语言）。
+
 ## v1.69.51 (2026-12-06) — 上游最新 main 逐项核对 + 三处真缺口
 
 ### 核对方法
