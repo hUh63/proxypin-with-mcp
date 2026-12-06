@@ -305,7 +305,7 @@ class _H2Connection {
       _writeFrame(_frameRstStream, 0, sid, const <int>[0, 0, 0, 0x08]);
       return;
     }
-    if (end > offset) st.body.add(payload.sublist(offset, end));
+    if (end > offset) st.body.addAll(payload.sublist(offset, end));
     // 立刻把接收窗口还回去，否则客户端发满 64KB 就卡住
     final n = end - offset;
     if (n > 0) {

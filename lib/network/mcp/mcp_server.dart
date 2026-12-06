@@ -378,7 +378,8 @@ class McpServer {
           response.statusCode = io.HttpStatus.notFound;
           response.close();
         }
-      }      _routeHandler = route;
+      };
+      _routeHandler = route;
       _server!.listen(route);
 
       // 额外挂一个 Unix domain socket：同机客户端可以跳过 TCP 连接建立与握手，
