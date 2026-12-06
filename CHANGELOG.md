@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.69.66 (2026-12-07) — 吸收上游协议的启动锁 / 编码缓存存字节 / 状态可见
+
+**吸收上游 McpService 的 `transition` 锁（这是真 bug）**
+- 上游协议栈里最值得拿的一处设计：start / stop 串行化。
+- 我们这边并发真的会发生：自动启动、用户点开关、改端口/鉴权触发的 restart、
+  MCP 工具里的 `start_proxy` —— 几条路径同时在 `await` 之间通过 `if (isRunning)`，
+  于是一次启动 bind 两次同端口，第二次必然 EADDRINUSE，表现就是「MCP 突然打不开」。
+- 现在 `start` / `stop` / `restart` 全部经过同一把 `_transition` 锁；
+  `restart` 内部直接调 `_stopNow` / `_startNow`（不走公开方法，避免嵌套等锁死锁）。
+
+**tools/list 编码缓存改为存 UTF-8 字节**
+- 以前缓存的是 JSON 字符串，命中后还要 `utf8.encode` 一次（120KB 约 0.2~0.3ms）。
+- 现在缓存的就是编码后的字节，命中时按 `prefix + body + '}'` 一次 `Uint8List` 拼好，
+  一次 encode 都不做。h2 路径也改成直接返回字节（`_processBodyBytes`）。
+
+**MCP 传输增强卡片显示真实监听状态**
+- 配置是配置、运行是运行：现在 Unix socket 与 h2c 两行各有一个小圆点
+  （绿=正在监听 / 灰=未监听），h2c 还显示实际占用的端口。
+  以前填了路径但服务没跑 / 端口被占，从界面上完全看不出来。
+
 ## v1.69.65 (2026-12-07) — iOS 真实可达性探测 / MCP 设置页去冗余 / 三栏三态
 
 **iOS：`isReachable` 从写死 `true` 改成真实探测，且零时延影响**

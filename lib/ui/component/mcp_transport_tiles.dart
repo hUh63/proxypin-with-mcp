@@ -101,11 +101,26 @@ class _McpTransportTilesState extends State<McpTransportTiles> {
     await _apply(path: result);
   }
 
+  /// 「实际是否在监听」的小圆点：配置是配置，运行是运行，两回事。
+  /// 用户填了路径但服务没跑 / 端口被占，只看配置是看不出来的。
+  Widget _liveDot(bool live) {
+    return Tooltip(
+      message: live
+          ? AppLocalizations.of(context)!.mcpTransportListening
+          : AppLocalizations.of(context)!.mcpTransportNotListening,
+      child: Icon(Icons.circle,
+          size: 8, color: live ? Colors.green : Colors.grey.shade400),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
     final path = _socketPath;
     final hasPath = path != null && path.isNotEmpty;
+    final server = McpServer();
+    final liveSocket = server.unixSocketPath;
+    final liveH2 = server.h2cPort;
     return Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -136,16 +151,25 @@ class _McpTransportTilesState extends State<McpTransportTiles> {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
-            trailing: Icon(Icons.edit_outlined,
-                size: 20,
-                color: Platform.isWindows ? Colors.grey.shade400 : null),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (!Platform.isWindows) ...[
+                _liveDot(liveSocket != null),
+                const SizedBox(width: 8),
+              ],
+              Icon(Icons.edit_outlined,
+                  size: 20,
+                  color: Platform.isWindows ? Colors.grey.shade400 : null),
+            ]),
             onTap: Platform.isWindows ? null : _editSocketPath,
           ),
           const Divider(height: 0),
           SwitchListTile(
+            secondary: _liveDot(liveH2 != null),
             title: Text(loc.mcpH2c),
             subtitle: Text(
-              loc.mcpH2cDesc('$_h2Port'),
+              liveH2 != null
+                  ? '${loc.mcpH2cDesc('$_h2Port')} · ${loc.mcpTransportListening} :$liveH2'
+                  : loc.mcpH2cDesc('$_h2Port'),
               style: const TextStyle(fontSize: 12),
             ),
             value: _h2c,

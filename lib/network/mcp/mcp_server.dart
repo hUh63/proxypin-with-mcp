@@ -233,16 +233,37 @@ class McpServer {
   /// 这里必须用 `persistState: false` 停止：默认的 [stop] 会把
   /// `mcpEnabled` 写成 false，紧接着 [start] 的启用检查会直接返回，
   /// 表现为「点一下设置开关，MCP 服务就显示未运行」。
-  Future<void> restart() async {
-    await stop(persistState: false);
-    await start(force: true);
+  /// start / stop / restart 的串行锁。
+  ///
+  /// 并发真的会发生：自动启动、用户点开关、改端口/鉴权触发的 restart、MCP 工具里的
+  /// start_proxy……几条路径同时在 await 之间通过 `isRunning` 检查，就会两次 bind
+  /// 同一端口，第二次必然 EADDRINUSE（表现为「MCP 打不开了」）。
+  /// 上游 McpService 用一把 transition 锁解决，这里用同样的思路。
+  Future<void>? _transition;
+
+  Future<void> _synchronized(Future<void> Function() action) {
+    final previous = _transition ?? Future<void>.value();
+    final next = previous.then((_) => action());
+    // 单次失败不能把锁永久占住
+    _transition = next.catchError((Object e) {
+      logger.w('MCP transition failed', error: e);
+    });
+    return next;
   }
+
+  Future<void> restart() => _synchronized(() async {
+        await _stopNow(persistState: false);
+        await _startNow(force: true);
+      });
 
   /// 启动 MCP 服务器。
   ///
   /// [force] 为 true 时忽略配置里的启用开关，用于用户在设置中显式触发的重启
   /// （切换局域网 / 鉴权等），同时也能自愈此前被误写成「已停止」的配置。
-  Future<void> start({bool force = false}) async {
+  Future<void> start({bool force = false}) =>
+      _synchronized(() => _startNow(force: force));
+
+  Future<void> _startNow({required bool force}) async {
     try {
       if (isRunning) return;
 
@@ -433,7 +454,10 @@ class McpServer {
 
   /// [persistState] 为 true 时将"手动停止"写入配置（重启不自动拉起）；
   /// 应用退出清理等场景传 false，避免误把自动清理当成用户操作。
-  Future<void> stop({bool persistState = true}) async {
+  Future<void> stop({bool persistState = true}) =>
+      _synchronized(() => _stopNow(persistState: persistState));
+
+  Future<void> _stopNow({required bool persistState}) async {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
 
@@ -573,9 +597,9 @@ class McpServer {
       return McpH2Response.json(400, jsonEncode({'error': 'empty request body'}));
     }
     try {
-      final out = await _processBodyString(body);
+      final out = await _processBodyBytes(body);
       if (out == null) return McpH2Response(202, const <int>[]);
-      return McpH2Response.json(200, out);
+      return McpH2Response(200, out);
     } catch (e) {
       return McpH2Response.json(500, jsonEncode({'error': '$e'}));
     }
@@ -584,8 +608,8 @@ class McpServer {
   /// 只处理「请求体 → 响应 JSON 文本」这一步，供 h2 路径复用。
   ///
   /// 不复用 `_handleHttpRequest` 是因为那条路径直接写 `HttpResponse`；
-  /// 这里返回字符串，编码仍走 [_encodeJsonCached]（工具表缓存命中）。
-  Future<String?> _processBodyString(String content) async {
+  /// 这里直接返回编码后的字节，走 [_encodeJsonCached]（工具表缓存命中）。
+  Future<List<int>?> _processBodyBytes(String content) async {
     final decoded = jsonDecode(content);
     if (decoded is List) {
       final results = <Map<String, dynamic>>[];
@@ -2133,15 +2157,17 @@ class McpServer {
   ///
   /// 只有"工具表 / 分组 / compact"这种离散且稳定的 key 才用；
   /// `names` 组合无穷多，不参与缓存（否则等于拿内存换不到命中）。
-  static final LinkedHashMap<String, String> _resultJsonCache =
-      LinkedHashMap<String, String>();
+  /// 存的是**已经 UTF-8 编码好的字节**而不是 String：120KB 的工具表每次
+  /// `utf8.encode` 还要再花 0.2~0.3ms，缓存命中时直接拼三段落盘即可。
+  static final LinkedHashMap<String, Uint8List> _resultJsonCache =
+      LinkedHashMap<String, Uint8List>();
   static int _resultJsonCacheChars = 0;
   /// 条数上限 6：全量 + compact + 最多 4 个组，足够覆盖常用组合。
   static const int _resultJsonCacheMaxEntries = 6;
   /// 按 String.length（UTF-16 码元）计的 120 万上限，实际内存约翻倍。
   static const int _resultJsonCacheMaxChars = 1200000;
 
-  static String _encodeJsonCached(Object data) {
+  static List<int> _encodeJsonCached(Object data) {
     // 批量响应不缓存（id 各自不同、条数组合无穷），但必须把 _cacheKey 剥掉，
     // 否则这个内部标记会原样发给客户端。
     if (data is List) {
@@ -2151,7 +2177,7 @@ class McpServer {
           if (r is Map) r.remove('_cacheKey');
         }
       }
-      return jsonEncode(data);
+      return utf8.encode(jsonEncode(data));
     }
     if (data is Map) {
       final result = data['result'];
@@ -2160,27 +2186,35 @@ class McpServer {
         if (key is String) {
           final idJson = jsonEncode(data['id']);
           final hit = _resultJsonCache.remove(key);
+          Uint8List body;
           if (hit != null) {
             // LRU：命中后挪到队尾
             _resultJsonCache[key] = hit;
-            return '{"jsonrpc":"2.0","id":$idJson,"result":$hit}';
+            body = hit;
+          } else {
+            final stripped = Map<String, dynamic>.from(result)
+              ..remove('_cacheKey');
+            body = utf8.encode(jsonEncode(stripped));
+            _resultJsonCache[key] = body;
+            _resultJsonCacheChars += body.length;
+            while (_resultJsonCache.length > _resultJsonCacheMaxEntries ||
+                _resultJsonCacheChars > _resultJsonCacheMaxChars) {
+              final oldestKey = _resultJsonCache.keys.first;
+              final removed = _resultJsonCache.remove(oldestKey);
+              if (removed == null) break;
+              _resultJsonCacheChars -= removed.length;
+            }
           }
-          final stripped = Map<String, dynamic>.from(result)..remove('_cacheKey');
-          final resultJson = jsonEncode(stripped);
-          _resultJsonCache[key] = resultJson;
-          _resultJsonCacheChars += resultJson.length;
-          while (_resultJsonCache.length > _resultJsonCacheMaxEntries ||
-              _resultJsonCacheChars > _resultJsonCacheMaxChars) {
-            final oldestKey = _resultJsonCache.keys.first;
-            final removed = _resultJsonCache.remove(oldestKey);
-            if (removed == null) break;
-            _resultJsonCacheChars -= removed.length;
-          }
-          return '{"jsonrpc":"2.0","id":$idJson,"result":$resultJson}';
+          final prefix = utf8.encode('{"jsonrpc":"2.0","id":$idJson,"result":');
+          final out = Uint8List(prefix.length + body.length + 1);
+          out.setRange(0, prefix.length, prefix);
+          out.setRange(prefix.length, prefix.length + body.length, body);
+          out[out.length - 1] = 0x7d; // '}'
+          return out;
         }
       }
     }
-    return jsonEncode(data);
+    return utf8.encode(jsonEncode(data));
   }
 
   /// 写 JSON 响应体：超过 1KB 且客户端支持时走 gzip。
@@ -2189,8 +2223,7 @@ class McpServer {
   /// 或者取大 body 时，这是最直接的一笔传输量/耗时节省。客户端不支持就原样发。
   static Future<void> _writeJsonBody(io.HttpResponse response, Object data,
       {io.HttpRequest? request}) async {
-    final encoded = _encodeJsonCached(data);
-    final bytes = utf8.encode(encoded);
+    final bytes = _encodeJsonCached(data);
     // HttpResponse 上没有 request getter（那是 HttpRequest 的），只能由调用方传进来。
     final accept = (request?.headers.value('accept-encoding') ?? '').toLowerCase();
     response.headers.contentType = io.ContentType.json;

@@ -5659,5 +5659,7 @@
   "mcpUnixSocketWindowsUnsupported": "Windows 无 AF_UNIX；同机通信用 127.0.0.1 回环即可（MCP 客户端也只支持 TCP）。",
   "diffThreePaneAuto": "自动",
   "diffThreePaneOn": "开",
-  "diffThreePaneOff": "关"
+  "diffThreePaneOff": "关",
+  "mcpTransportListening": "监听中",
+  "mcpTransportNotListening": "未监听（服务未运行）"
 }

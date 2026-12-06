@@ -3956,5 +3956,7 @@
   "mcpUnixSocketWindowsUnsupported": "No AF_UNIX on Windows. Use 127.0.0.1 loopback instead (MCP clients only speak TCP).",
   "diffThreePaneAuto": "Auto",
   "diffThreePaneOn": "On",
-  "diffThreePaneOff": "Off"
+  "diffThreePaneOff": "Off",
+  "mcpTransportListening": "listening",
+  "mcpTransportNotListening": "not listening (server stopped)"
 }
