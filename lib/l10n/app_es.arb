@@ -3942,5 +3942,6 @@
   "mcpOneClickHint": "Copia el comando correspondiente y ejecútalo en el ordenador: Terminal para macOS/Linux, PowerShell para Windows. Detecta automáticamente los clientes de IA instalados (Claude Code, Codex, Cursor, Gemini CLI) y los configura por Wi-Fi.",
   "mcpRegenerateToken": "Restablecer token",
   "calcLabelHmacKey": "Clave HMAC",
-  "diffFilteredEmpty": "Ninguna fila coincide con los filtros actuales: los archivos SÍ difieren. Borre los filtros para verlas."
+  "diffFilteredEmpty": "Ninguna fila coincide con los filtros actuales: los archivos SÍ difieren. Borre los filtros para verlas.",
+  "diffIdenticalHint": "Ambos lados son idénticos ({n} líneas cada uno)"
 }

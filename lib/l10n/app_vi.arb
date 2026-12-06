@@ -3942,5 +3942,6 @@
   "mcpOneClickHint": "Sao chép lệnh tương ứng và chạy trên máy tính: Terminal cho macOS/Linux, PowerShell cho Windows. Tự động phát hiện các ứng dụng AI đã cài (Claude Code, Codex, Cursor, Gemini CLI) và cấu hình qua Wi-Fi.",
   "mcpRegenerateToken": "Đặt lại token",
   "calcLabelHmacKey": "Khóa HMAC",
-  "diffFilteredEmpty": "Không có dòng nào khớp bộ lọc hiện tại — hai tệp THỰC SỰ khác nhau. Xóa bộ lọc để xem."
+  "diffFilteredEmpty": "Không có dòng nào khớp bộ lọc hiện tại — hai tệp THỰC SỰ khác nhau. Xóa bộ lọc để xem.",
+  "diffIdenticalHint": "Hai bên hoàn toàn giống nhau ({n} dòng mỗi bên)"
 }

@@ -29,6 +29,7 @@ import 'package:proxypin/mcp/capture/sensitive_data.dart';
 import 'package:proxypin/network/mcp/mcp_bridge.dart';
 import 'package:proxypin/network/mcp/mcp_runtime.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/utils/text_diff.dart';
 import 'package:proxypin/utils/traffic_stats.dart';
 import 'package:proxypin/network/util/calc_engine.dart';
 import 'package:proxypin/network/util/grpc_decoder.dart';
@@ -1882,8 +1883,17 @@ class McpServer {
     // 状态类端点不应被缓存，避免客户端拿到过期的 inflight / 工具表。
     response.headers.set('Cache-Control', 'no-store');
     final acceptsGzip = accept.contains('gzip');
-    // 512B 以上才值得压：gzip 头约 20B，小响应压完反而更大。
-    if (bytes.length > 512 && acceptsGzip) {
+    // 压缩只省「传输字节」。本机回环调用（MCP 客户端和 App 在同一台机器）
+    // 传输成本接近于 0，gzip 反而白花 3~8ms CPU（大工具表更久）——直接不压。
+    // 只有从局域网/远程连进来的客户端才值得压，且 1KB 以上才有净收益
+    // （gzip 头约 20B，小响应压完可能更大）。
+    bool loopback = false;
+    try {
+      loopback = request?.connectionInfo?.remoteAddress.isLoopback ?? false;
+    } catch (_) {
+      loopback = false;
+    }
+    if (!loopback && bytes.length > 1024 && acceptsGzip) {
       final gz = io.gzip.encode(bytes);
       response.headers.set('content-encoding', 'gzip');
       response.contentLength = gz.length;
@@ -2845,6 +2855,111 @@ class McpServer {
           return {'scripts': scripts, 'enabled': manager.enabled};
         } catch (e) {
           return {'error': 'Failed to get scripts: $e'};
+        }
+
+      case 'diff_flows':
+        {
+          final idA = mcpAsString(args['id_a']);
+          final idB = mcpAsString(args['id_b']);
+          if (idA == null || idA.isEmpty || idB == null || idB.isEmpty) {
+            return {'error': 'id_a and id_b are required (ids from list_requests / list_flows)'};
+          }
+          final side = mcpAsString(args['side']) ?? 'response';
+          if (side != 'request' && side != 'response') {
+            return {'error': 'side must be "request" or "response"'};
+          }
+          final historyId = mcpAsInt(args['history_id']);
+
+          Future<HttpRequest?> pick(String id) async {
+            if (historyId != null) {
+              final flows = await _getHistoryStore().historyQuery(historyId, limit: 5000);
+              for (final f in flows) {
+                if (f.requestId == id) return f;
+              }
+              return null;
+            }
+            for (final f in McpBridge().source) {
+              if (f.requestId == id) return f;
+            }
+            return null;
+          }
+
+          final left = await pick(idA);
+          final right = await pick(idB);
+          if (left == null) return {'error': 'flow not found: $idA'};
+          if (right == null) return {'error': 'flow not found: $idB'};
+
+          Future<String?> bodyOf(HttpRequest r) async {
+            final message = side == 'request' ? r : r.response;
+            if (message == null) return null;
+            if (FlowView.isBinary(message)) return null;
+            // 走 FlowView 的解码缓存：同一条 flow 之前被 get_flow_body 读过就直接复用。
+            return FlowView.decodedText(message, maxBytes: 512 * 1024);
+          }
+
+          final lt = await bodyOf(left);
+          final rt = await bodyOf(right);
+          if (lt == null || rt == null) {
+            return {
+              'error': 'body unavailable on the $side side (not received yet, binary, or larger '
+                  'than 512KB)',
+            };
+          }
+
+          final blocks = buildDiffBlocks(
+            diffLines(
+              lt,
+              rt,
+              ignoreCase: mcpAsBool(args['ignore_case']) ?? false,
+              ignoreWhitespace: mcpAsBool(args['ignore_whitespace']) ?? false,
+            ),
+          );
+          final stats = diffStats(blocks);
+          final leftLines = lt.isEmpty ? const <String>[] : lt.split('\n');
+          final rightLines = rt.isEmpty ? const <String>[] : rt.split('\n');
+
+          List<String> sampleOf(List<String> all, List<int> indexes) => [
+                for (final i in indexes.take(5))
+                  if (i >= 0 && i < all.length) all[i]
+              ];
+
+          const showedBlocks = 20;
+          final samples = <Map<String, dynamic>>[];
+          for (final b in blocks.take(showedBlocks)) {
+            samples.add({
+              'leftLine': b.leftStart + 1,
+              'rightLine': b.rightStart + 1,
+              'removed': sampleOf(leftLines, b.leftLines),
+              'added': sampleOf(rightLines, b.rightLines),
+              if (b.leftLines.length > 5) 'removedLines': b.leftLines.length,
+              if (b.rightLines.length > 5) 'addedLines': b.rightLines.length,
+            });
+          }
+
+          return {
+            'identical': stats.identical,
+            'side': side,
+            'left': {
+              'id': left.requestId,
+              'url': left.requestUrl,
+              'lines': leftLines.length,
+              'chars': lt.length,
+            },
+            'right': {
+              'id': right.requestId,
+              'url': right.requestUrl,
+              'lines': rightLines.length,
+              'chars': rt.length,
+            },
+            'stats': {
+              'added': stats.added,
+              'deleted': stats.deleted,
+              'modified': stats.modified,
+            },
+            'blockCount': blocks.length,
+            'blocks': samples,
+            if (blocks.length > showedBlocks) 'blocksTruncated': blocks.length,
+          };
         }
 
       case 'list_histories':

@@ -3943,5 +3943,6 @@
   "mcpRegenerateToken": "Redefinir token",
   "mcpAuthEnabled": "Exigir token de acesso",
   "calcLabelHmacKey": "Chave HMAC",
-  "diffFilteredEmpty": "Nenhuma linha corresponde aos filtros atuais — os arquivos SÃO diferentes. Limpe os filtros para vê-las."
+  "diffFilteredEmpty": "Nenhuma linha corresponde aos filtros atuais — os arquivos SÃO diferentes. Limpe os filtros para vê-las.",
+  "diffIdenticalHint": "Ambos os lados são idênticos ({n} linhas cada)"
 }

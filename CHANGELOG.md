@@ -1,5 +1,53 @@
 # Changelog
 
+## v1.69.54 (2026-12-06) — 上游整合收尾 + MCP 回环不压缩 + diff_flows 工具
+
+### 上游「完整整合」最后三个
+
+上一轮核对出「上游有、我们没有」10 个文件，其中两个是误报：
+`lib/ui/mobile/setting/mcp.dart` 与 `mcp_client_config.dart` **我们早就搬过**，只是
+路径改成了 `mcp_upstream.dart` / `lib/mcp/mcp_client_config.dart`（符号级比对
+21 个全对上，双方无独有）。剩下三个这次补齐：
+
+- `android/app/src/test/.../TunAddressSelectorTest.kt`：TUN 地址选择器的 12 个用例
+  （物理网段冲突、默认路由、当前地址复用、重复条目稳定性、严格 IPv4 解析、
+  前缀 0/32 位移边界）。helper 签名与我们的 `TunAddressSelector` 完全一致，直接搬；
+  `android/app/build.gradle` 加 `testImplementation 'junit:junit:4.13.2'`（静态版本，
+  不会触发 Maven metadata 拉取）；
+- `ios/ProxyPin/vpn/ping/`（GBPing.h/.m、GBPingHelper.swift、GBPingSummary.h/.m、
+  ICMPHeader.h）+ `ios/ProxyPin/vpn/socket/ClientPacketWriter.swift`：上游 iOS 的
+  ICMP 探测与裸包写入。**源码已入库但未注册进 Xcode 工程**（pbxproj 不改）——
+  编译产物不受影响，等真机联调时再接线（改 pbxproj 无法在本环境验证，硬接会把
+  iOS 构建搞红）。
+
+至此上游 main 的 697 个文件里，没有「我们有能力拿但没拿」的了。
+
+### MCP：本机回环不再 gzip
+
+上一版把 gzip 阈值降到 512B 是错的。压缩只省**传输字节**，MCP 客户端和 App 在
+同一台机器时回环传输成本接近于 0，而 gzip 要大 JSON（工具表 120KB）花 3~8ms CPU
+——纯亏。现在按 `request.connectionInfo.remoteAddress.isLoopback` 判断：
+
+- 本机回环 → 不压（省 CPU，响应更快）；
+- 局域网/远程 → 1KB 以上照压（那里传输真的贵）。
+
+### MCP：新增 diff_flows 工具（121 → 122）
+
+「比较两条 flow 的请求/响应」是分析流量时的高频动作，以前要取两次 body 自己 diff。
+新工具直接给：
+
+- `id_a` / `id_b`（必填）+ `side`（request/response）+ `history_id` + `ignore_case` /
+  `ignore_whitespace`；
+- 返回 `identical` / `stats{added,deleted,modified}` / `blockCount` / 最多 20 个块的
+  样例（`removed` / `added` 各 5 行，超出给总行数）；
+- body 走 `FlowView.decodedText` 的缓存，同一条 flow 之前被 `get_flow_body` 读过
+  就不再解压；单侧上限 512KB，二进制直接拒绝（给可读原因）。
+
+### 对比页
+
+「两侧完全一致」不再只显示一句 No differences —— 加一行「两侧内容完全一致（各 N 行）」，
+让人看得出文件确实读进来了（否则容易怀疑是不是没加载）。
+
 ## v1.69.53 (2026-12-06) — 对比页「筛选后为空」不再谎报"没有差异"
 
 对比页的差异类型筛选（只看新增 / 删除 / 修改 / 仅格式）、只显示差异、聚焦单块、折叠

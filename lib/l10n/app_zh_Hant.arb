@@ -5646,5 +5646,6 @@
   "mcpOneClickHint": "複製對應指令並在電腦上執行：macOS/Linux 用 Terminal，Windows 用 PowerShell。會自動偵測已安裝的 AI 用戶端（Claude Code、Codex、Cursor、Gemini CLI）並透過 Wi-Fi 完成設定。",
   "mcpRegenerateToken": "重設權杖",
   "calcLabelHmacKey": "HMAC 金鑰",
-  "diffFilteredEmpty": "目前篩選下沒有可顯示的列 —— 檔案其實有差異，清除篩選即可看到。"
+  "diffFilteredEmpty": "目前篩選下沒有可顯示的列 —— 檔案其實有差異，清除篩選即可看到。",
+  "diffIdenticalHint": "兩側內容完全一致（各 {n} 行）"
 }

@@ -5646,5 +5646,6 @@
   "editorMarkerInserted": "已插入标记，输入标题即可",
   "diffStatsShort": "{added} 新增 · {deleted} 删除 · {modified} 修改",
   "calcLabelHmacKey": "HMAC 密钥",
-  "diffFilteredEmpty": "当前筛选下没有可显示的行 —— 文件其实有差异，清除筛选即可看到。"
+  "diffFilteredEmpty": "当前筛选下没有可显示的行 —— 文件其实有差异，清除筛选即可看到。",
+  "diffIdenticalHint": "两侧内容完全一致（各 {n} 行）"
 }

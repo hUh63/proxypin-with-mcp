@@ -141,4 +141,8 @@ dependencies {
     //   2) Dhizuku 的 DhizukuRequestPermissionListener 是 abstract class（不是 interface），
     //      反射 Proxy 无法构造，这也是必须用官方依赖的原因。
     implementation 'io.github.iamr0s:Dhizuku-API:2.5.3'
+
+    // 纯 JVM 单元测试（TunAddressSelectorTest 用）。静态版本号，避免动态版本
+    // 每次构建都去 Maven Central 拉 maven-metadata.xml（那会引起 429 构建失败）。
+    testImplementation 'junit:junit:4.13.2'
 }

@@ -270,6 +270,36 @@ List<Map<String, dynamic>> _nativeToolsJson() {
         },
       },
       {
+        'name': 'diff_flows',
+        'description':
+            'Compare the request or response BODY of two captured flows and return a unified '
+                'stat summary plus per-block samples (removed/added lines). Use it to answer "what '
+                'changed between these two calls" without pulling both bodies and diffing yourself.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'id_a': {'type': 'string', 'description': 'Flow id (left side)'},
+            'id_b': {'type': 'string', 'description': 'Flow id (right side)'},
+            'side': {
+              'type': 'string',
+              'enum': ['request', 'response'],
+              'description': 'Which side of the flow to compare, default response',
+            },
+            'history_id': {
+              'type': 'integer',
+              'description':
+                  'Saved history session id (from list_histories). Omit to look in the live buffer.',
+            },
+            'ignore_whitespace': {
+              'type': 'boolean',
+              'description': 'Treat whitespace-only differences as identical (default false)',
+            },
+            'ignore_case': {'type': 'boolean', 'description': 'Case-insensitive compare'},
+          },
+          'required': ['id_a', 'id_b'],
+        },
+      },
+      {
         'name': 'get_recent_requests',
         'description':
             'List recent HTTP requests, with domain and time filters, paging and a ' 

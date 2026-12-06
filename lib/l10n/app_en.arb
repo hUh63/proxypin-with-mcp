@@ -6719,5 +6719,13 @@
   "@calcLabelHmacKey": {
     "description": "Label of the HMAC secret key input in the calculator CRC/Hash tab"
   },
-  "diffFilteredEmpty": "No rows match the current filters — the files DO differ. Clear filters to see them."
+  "diffFilteredEmpty": "No rows match the current filters — the files DO differ. Clear filters to see them.",
+  "diffIdenticalHint": "Both sides are identical ({n} lines each)",
+  "@diffIdenticalHint": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  }
 }

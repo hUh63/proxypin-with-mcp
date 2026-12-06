@@ -4667,8 +4667,21 @@ class _TextDiffPageState extends State<TextDiffPage> {
       // 后者若也显示「没有差异」，用户会以为两份文件一样 —— 这是会误导判断的。
       final filtered = _blocks.isNotEmpty;
       if (!filtered) {
+        // 「两边一样」时也要让用户看得出内容已经加载了 —— 只给一句
+        // 「No differences」会让人怀疑是不是没读到文件。
+        final lines = _left.lineCount > _right.lineCount ? _left.lineCount : _right.lineCount;
         return Center(
-          child: Text(localizations.diffNoDifference, style: TextStyle(color: Colors.grey[600])),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(localizations.diffNoDifference, style: TextStyle(color: Colors.grey[600])),
+            if (lines > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  localizations.diffIdenticalHint(lines),
+                  style: TextStyle(color: Colors.grey[500], fontSize: 12),
+                ),
+              ),
+          ]),
         );
       }
       return Center(
