@@ -17,6 +17,7 @@
 import 'dart:io';
 
 import 'package:proxypin/network/channel/host_port.dart';
+import 'package:proxypin/network/util/linux_proxy_backup.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/utils/ip.dart';
 import 'package:proxypin/utils/lang.dart';
@@ -487,6 +488,9 @@ class LinuxSystemProxy extends SystemProxy {
   @override
   Future<void> _setSystemProxy(int port, bool sslSetting, String proxyPassDomains,
       {String host = '127.0.0.1'}) async {
+    // 覆盖之前先把用户原来的系统代理存一份，关闭时好还原（见 linux_proxy_backup）。
+    await LinuxProxyBackup.snapshot();
+
     ProxyManager manager = ProxyManager();
 
     await manager.setAsSystemProxy(ProxyTypes.http, host, port);
@@ -517,6 +521,25 @@ class LinuxSystemProxy extends SystemProxy {
       });
     }
     return null;
+  }
+
+  /// 关闭系统代理：**优先还原用户原来的设置**，没有备份才退回「清空」。
+  ///
+  /// 以前直接走 base 的 cleanSystemProxy()，用户原来配的公司代理就丢了。
+  @override
+  Future<void> _setProxyEnable(bool proxyEnable, bool sslSetting) async {
+    if (proxyEnable) return;
+    if (await LinuxProxyBackup.restore()) return;
+    ProxyManager manager = ProxyManager();
+    await manager.cleanSystemProxy();
+  }
+
+  /// 用户显式「清除系统代理残留」：连备份一起丢掉（当作从未改过）。
+  @override
+  Future<void> _resetSystemProxy() async {
+    await LinuxProxyBackup.clear();
+    ProxyManager manager = ProxyManager();
+    await manager.cleanSystemProxy();
   }
 }
 

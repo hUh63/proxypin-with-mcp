@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.69.56 (2026-12-06) — Linux 关闭代理不再清空用户原有系统代理
+
+以前 Linux 上关闭代理直接走 `proxy_manager` 的 `cleanSystemProxy()` ——
+**用户原来配的公司代理 / 内网代理就此丢失**，下次还得手动重配（macOS 上上游
+早就做了「接管前备份、退出时还原」，Linux 一直缺）。
+
+新增 `lib/network/util/linux_proxy_backup.dart`：
+
+- 覆盖系统代理**之前**把原值存到 `~/.proxypin/system_proxy_backup.json`；
+  已有备份不覆盖（保留「最初的值」）；
+- GNOME 系读 `org.gnome.system.proxy` 的 mode / use-same-proxy / ignore-hosts 与
+  http/https/ftp/socks 的 host/port，共 11 项；KDE 直接存整份 `kioslaverc`；
+- **值的存取都用 `gsettings get` 的原始输出**：它本来就是这个 set 想要的 GVariant
+  文本格式（`'127.0.0.1'`、`['localhost']`），原样存原样写，不解析不拼引号——
+  那是这类实现最容易把用户配置写坏的地方；
+- 其它桌面（xfce 等）读不到任何键时**不写空备份**，直接返回 false。
+
+`LinuxSystemProxy` 接入：
+- `_setSystemProxy` 开头 `snapshot()`；
+- `_setProxyEnable(false)` 先 `restore()`，没有备份/还原失败才退回 `cleanSystemProxy()`；
+- `_resetSystemProxy`（用户显式「清除残留」）连备份一起丢掉。
+
 ## v1.69.55 (2026-12-06) — list_requests / list_flows 分页不再全表扫描
 
 `FlowStore._filter`（`query` 与 `historyQuery` 共用）以前不管要几条，都会把整表
