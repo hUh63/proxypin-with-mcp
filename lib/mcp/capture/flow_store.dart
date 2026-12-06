@@ -326,23 +326,6 @@ class FlowStore extends EventListener {
     return matched.sublist(offset, end);
   }
 
-  /// 按 id 取历史会话里的单条 flow。
-  ///
-  /// 不能用 `historyQuery(historyId, limit: 5000)` —— `_filter` 会把 limit 夹到 100，
-  /// 早一些的 flow 永远取不到（表现为「明明在历史里却 flow not found」）。
-  Future<HttpRequest?> historyGetById(int historyId, String id) async {
-    final window = await _historyWindow(historyId);
-    for (final request in window.items) {
-      if (request.requestId == id) return request;
-    }
-    if (window.total <= window.items.length) return null;
-    final all = await _historyAll(historyId);
-    for (final request in all) {
-      if (request.requestId == id) return request;
-    }
-    return null;
-  }
-
   /// 在请求/响应 body 中做子串搜索（大小写不敏感）。
   ///
   /// 仅搜索文本报文：二进制（图片/音视频/压缩/加密等）与超过 [maxSearchBytes] 的大 body

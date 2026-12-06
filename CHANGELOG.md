@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.69.58 (2026-12-06) — 修 v1.69.57 的重复定义
+
+v1.69.57 我给 `FlowStore` 新增 `historyGetById`，但**这个方法早就在**（第 201 行，
+逻辑一模一样）——`duplicate_definition`，8 个 job 全红。删掉新加的那份，`diff_flows`
+直接调已有的。
+
+教训重申：新增方法前必须 `grep` 同名，改完必须跑 `_dupcheck.py`（这次漏跑了，
+白白多一轮 CI）。
+
 ## v1.69.57 (2026-12-06) — 修 diff_flows 在历史会话里取不到 flow
 
 v1.69.54 的 `diff_flows` 用 `historyQuery(historyId, limit: 5000)` 去历史里找 flow ——
