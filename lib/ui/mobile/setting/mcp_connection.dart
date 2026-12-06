@@ -13,6 +13,7 @@ import 'package:proxypin/network/mcp/mcp_server.dart';
 import 'package:proxypin/native/mcp_screen.dart';
 import 'package:proxypin/utils/ip.dart';
 import 'package:proxypin/ui/component/mcp_legacy_stack_tile.dart';
+import 'package:proxypin/ui/component/mcp_transport_tiles.dart';
 import 'package:proxypin/ui/mobile/setting/mcp_upstream.dart';
 import 'package:proxypin/network/bin/server.dart';
 import 'package:proxypin/ui/mobile/setting/mcp_automation.dart';
@@ -598,6 +599,11 @@ class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindi
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                // 传输增强：Unix socket / h2c（都是默认关闭的额外监听）
+                if (Configuration.loaded != null) ...[
+                  McpTransportTiles(configuration: Configuration.loaded!),
+                  const SizedBox(height: 16),
+                ],
                 // 远程接入与安全（合并自旧版独立设置页）
                 Card(
                   child: Column(

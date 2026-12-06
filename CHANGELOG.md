@@ -1,5 +1,44 @@
 # Changelog
 
+## v1.69.61 (2026-12-06) — 一次往返的最后几块：h2c / Unix socket / 编码缓存
+
+**新增 h2c（明文 HTTP/2，prior knowledge）服务端**（默认关闭，独立端口）
+- 新文件 `lib/network/mcp/mcp_h2_server.dart`：极简 HTTP/2 帧层，支持
+  HEADERS/CONTINUATION、DATA、SETTINGS、PING、WINDOW_UPDATE、RST_STREAM、GOAWAY，
+  请求与响应双向流控（响应 >64KB 时等 WINDOW_UPDATE，不会发一半卡住）。
+- 回环上一次 HTTP/1.1 往返 = 请求头 ~250B + 响应头；h2c 把连接建立彻底去掉
+  （一条连接永久多路复用），头部用 HPACK 索引压到十几字节。
+- 默认关闭：主流 MCP 客户端只支持 1.1，这是可选的额外监听（端口默认 mcpPort+1）。
+- 响应头一律「literal without indexing」，不维护发送侧动态表 —— 用几字节开销
+  换掉一整类索引错位把连接搞死的 bug。
+
+**新增 Unix domain socket 监听**（默认关闭）
+- 同机客户端走 AF_UNIX 跳过整条 TCP 栈，也不占 TCP 端口；所有端点
+  （/mcp、/health、/metrics…）在 socket 上都可用（共用同一份路由）。
+- Windows 上自动跳过（Dart 不支持 AF_UNIX 的 HttpServer.bind）。
+
+**tools/list 的 JSON 编码缓存**
+- 全量工具表约 120KB，`jsonEncode` 要 1~2ms，每次刷新都白算。
+  现在按「结果段」缓存（LRU 6 条、120 万字符上限），key 带**启用指纹**，
+  用户关掉几个工具后不会拿到脏缓存；批量响应会剥掉内部标记不泄漏。
+  命中时只拼 `{"jsonrpc":"2.0","id":<id>,"result":<cached>}`。
+
+**列表结果与 HTTP 缓存对齐**
+- 带 `ttlMs` 的列表响应，HTTP 头从 `no-store` 改成 `private, max-age=ttl`。
+  以前 MCP 层说「可以缓存 5 分钟」、HTTP 层说「不许缓存」，等于白说。
+
+**prompts/list 常量**
+- 提示模板改成 `static final` 一次构建（`prompts/list` 与 `server/discover` 都用）。
+
+**UI**
+- MCP 设置页新增「传输增强」卡片：Unix socket 路径（点开可编辑/清除）与
+  h2c 开关（显示实际端口），改动后自动重启 MCP 服务。
+
+**测试**
+- 新增 `test/mcp/h2_server_test.dart`：手写最小 h2c 客户端做帧级对打 ——
+  验证 200 + body、HPACK 解出的 `:status`、PING ACK 回显、非 h2 客户端被断开、
+  空 body 响应以一个空 DATA + END_STREAM 收尾。
+
 ## v1.69.60 (2026-12-06) — 缩略图拖动按帧合并
 
 触控板 / 高刷屏上拖动右侧缩略图时，一次拖动能出上百个 pointer move。

@@ -92,6 +92,22 @@ class Configuration {
   //MCP Server 是否允许局域网访问（默认仅监听 127.0.0.1，降低"无鉴权 + 全网卡"暴露面）
   bool mcpAllowLan = false;
 
+  /// MCP 额外监听的 Unix domain socket 路径（null/空 = 不启用）。
+  ///
+  /// 同机客户端走 AF_UNIX 可以跳过整条 TCP 栈（连接建立 + 握手 + 收发），
+  /// 在回环上一次往返还能再省零点几毫秒，而且不占 TCP 端口。
+  /// Windows 上 Dart 不支持 AF_UNIX 的 InternetAddressType.unix，会被自动跳过。
+  String? mcpUnixSocketPath;
+
+  /// 是否额外开一个 h2c（明文 HTTP/2，prior knowledge）监听。
+  ///
+  /// 默认关闭：绝大多数 MCP 客户端只支持 HTTP/1.1。开启后在同端口+1 上提供
+  /// h2c，支持它的客户端可以彻底去掉连接建立与头部开销（一次往返再省零点几毫秒）。
+  bool mcpH2cEnabled = false;
+
+  /// h2c 端口；0 表示自动取 mcpPort + 1。
+  int mcpH2cPort = 0;
+
   //Windows 分层增强接管（上游 #577）：WinHTTP 代理 + 用户环境变量，覆盖更多不走系统代理的应用
   bool winTakeoverEnabled = false;
 
@@ -280,6 +296,11 @@ class Configuration {
     mcpLegacyStackEnabled = config['mcpLegacyStackEnabled'] ?? false;
     mcpAutoStart = config['mcpAutoStart'] ?? true;
     mcpAllowLan = config['mcpAllowLan'] ?? false;
+    final unixPath = config['mcpUnixSocketPath'];
+    mcpUnixSocketPath =
+        (unixPath is String && unixPath.trim().isNotEmpty) ? unixPath.trim() : null;
+    mcpH2cEnabled = config['mcpH2cEnabled'] ?? false;
+    mcpH2cPort = config['mcpH2cPort'] ?? 0;
     winTakeoverEnabled = config['winTakeoverEnabled'] ?? false;
     antiCacheEnabled = config['antiCacheEnabled'] ?? false;
     if (config['mcpToolsEnabled'] is Map) {
@@ -431,6 +452,9 @@ class Configuration {
       'mcpLegacyStackEnabled': mcpLegacyStackEnabled,
       'mcpAutoStart': mcpAutoStart,
       'mcpAllowLan': mcpAllowLan,
+      if (mcpUnixSocketPath != null) 'mcpUnixSocketPath': mcpUnixSocketPath,
+      'mcpH2cEnabled': mcpH2cEnabled,
+      if (mcpH2cPort != 0) 'mcpH2cPort': mcpH2cPort,
       'winTakeoverEnabled': winTakeoverEnabled,
       'antiCacheEnabled': antiCacheEnabled,
       'mcpToolsEnabled': mcpToolsEnabled,

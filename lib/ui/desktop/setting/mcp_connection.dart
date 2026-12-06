@@ -24,6 +24,7 @@ import 'package:proxypin/network/bin/server.dart';
 import 'package:proxypin/network/mcp/mcp_server.dart';
 import 'package:proxypin/ui/desktop/toolbar/mcp_panel.dart';
 import 'package:proxypin/ui/component/mcp_legacy_stack_tile.dart';
+import 'package:proxypin/ui/component/mcp_transport_tiles.dart';
 import 'package:proxypin/ui/component/multi_window.dart';
 
 /// 桌面端 MCP 连接设置页面
@@ -209,6 +210,9 @@ class _DesktopMcpConnectionState extends State<DesktopMcpConnection> {
           : ListView(
               padding: const EdgeInsets.all(24),
               children: [
+                // 传输增强：Unix socket / h2c（都是默认关闭的额外监听）
+                McpTransportTiles(configuration: widget.configuration),
+                const SizedBox(height: 16),
                 // 远程接入安全：局域网暴露与 Bearer 鉴权
                 Card(
                   child: Column(

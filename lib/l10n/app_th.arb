@@ -3943,5 +3943,11 @@
   "mcpRegenerateToken": "รีเซ็ตโทเค็น",
   "calcLabelHmacKey": "คีย์ HMAC",
   "diffFilteredEmpty": "ไม่มีแถวที่ตรงกับตัวกรองปัจจุบัน — ไฟล์มีความแตกต่างจริง ล้างตัวกรองเพื่อดู",
-  "diffIdenticalHint": "ทั้งสองด้านเหมือนกันทุกบรรทัด ({n} บรรทัด)"
+  "diffIdenticalHint": "ทั้งสองด้านเหมือนกันทุกบรรทัด ({n} บรรทัด)",
+  "mcpTransportTitle": "Transport extensions",
+  "mcpUnixSocket": "Unix socket",
+  "mcpUnixSocketDesc": "Extra listener for same-machine clients (skips the TCP stack). Empty = off.",
+  "mcpH2c": "HTTP/2 (h2c)",
+  "mcpH2cDesc": "Plain-text HTTP/2 on port {port} for clients that support it.",
+  "mcpTransportRestartHint": "MCP server restarted to apply."
 }

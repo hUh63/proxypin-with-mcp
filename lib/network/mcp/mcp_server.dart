@@ -28,6 +28,7 @@ import 'package:proxypin/mcp/transport/setup_script.dart';
 import 'package:proxypin/mcp/capture/sensitive_data.dart';
 import 'package:proxypin/network/mcp/mcp_bridge.dart';
 import 'package:proxypin/network/mcp/mcp_runtime.dart';
+import 'package:proxypin/network/mcp/mcp_h2_server.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/utils/text_diff.dart';
 import 'package:proxypin/utils/traffic_stats.dart';
@@ -128,6 +129,14 @@ class McpServer {
   McpServer._internal();
 
   io.HttpServer? _server;
+  /// 额外的 Unix domain socket 监听（同机客户端用，省掉整条 TCP 栈）。
+  io.HttpServer? _unixServer;
+  String? _unixSocketPath;
+  /// HTTP 请求路由：TCP 与 Unix socket 共用同一份处理逻辑。
+  void Function(io.HttpRequest)? _routeHandler;
+  /// h2c（明文 HTTP/2 prior knowledge）额外监听，默认关闭。
+  McpH2Server? _h2Server;
+  int? _h2Port;
   int? _port;
   String? _lastError;
 
@@ -291,7 +300,7 @@ class McpServer {
       }
       unawaited(_writeHandshake());
 
-      _server!.listen((request) {
+      final void Function(io.HttpRequest) route = (request) {
         // CORS 处理
         if (request.method == 'OPTIONS') {
           _handleOptions(request);
@@ -369,7 +378,30 @@ class McpServer {
           response.statusCode = io.HttpStatus.notFound;
           response.close();
         }
-      });
+      }      _routeHandler = route;
+      _server!.listen(route);
+
+      // 额外挂一个 Unix domain socket：同机客户端可以跳过 TCP 连接建立与握手，
+      // 一次往返再省零点几毫秒，也不占 TCP 端口。
+      await _startUnixSocket(config.mcpUnixSocketPath, route);
+
+      // 可选：h2c（优先知识明文 HTTP/2）。默认关闭 —— 大多数 MCP 客户端只支持
+      // HTTP/1.1；支持 h2c 的客户端可以彻底去掉连接建立与头部开销。
+      if (config.mcpH2cEnabled) {
+        try {
+          final h2port = config.mcpH2cPort > 0 ? config.mcpH2cPort : (_port! + 1);
+          final h2 = McpH2Server(handler: _handleH2Request);
+          await h2.start(bindAddress, h2port);
+          _h2Server = h2;
+          _h2Port = h2.port;
+          logger.i('MCP h2c listening on http://${bindAddress.address}:$_h2Port '
+              '(prior knowledge, plain text)');
+        } catch (e) {
+          _h2Server = null;
+          _h2Port = null;
+          logger.w('MCP h2c bind failed', error: e);
+        }
+      }
 
       // 监听 Bridge 的请求完成事件，推送到 SSE
       McpBridge().onRequestCompleted = (log) {
@@ -427,6 +459,22 @@ class McpServer {
 
     await _server?.close();
     _server = null;
+    await _unixServer?.close();
+    _unixServer = null;
+    await _h2Server?.stop();
+    _h2Server = null;
+    _h2Port = null;
+    _routeHandler = null;
+    final sockPath = _unixSocketPath;
+    _unixSocketPath = null;
+    if (sockPath != null) {
+      try {
+        final f = io.File(sockPath);
+        if (await f.exists()) await f.delete();
+      } catch (_) {
+        // socket 文件已被 HttpServer.close 收走，删不掉也无所谓
+      }
+    }
 
     // stdio 桥的握手文件与运行端口绑定，停止时一并清理
     await _removeHandshake();
@@ -447,6 +495,111 @@ class McpServer {
         logger.w('Failed to persist MCP stop state', error: e);
       }
     }
+  }
+
+  /// 起（或重启）Unix domain socket 监听。
+  ///
+  /// 复用同一份 [_routeHandler]，所以所有端点（/mcp、/health、/metrics…）在
+  /// socket 上都可用。Windows 上 Dart 的 HttpServer 不支持 bind 到 AF_UNIX
+  /// 路径（InternetAddressType.unix 只在 posix 上有），直接跳过。
+  Future<void> _startUnixSocket(
+      String? path, void Function(io.HttpRequest) route) async {
+    try {
+      await _unixServer?.close();
+    } catch (_) {}
+    _unixServer = null;
+    _unixSocketPath = null;
+    if (path == null || path.isEmpty) return;
+    if (io.Platform.isWindows) {
+      logger.i('MCP unix socket skipped on Windows (AF_UNIX not supported)');
+      return;
+    }
+    try {
+      final f = io.File(path);
+      if (await f.exists()) await f.delete();
+      final srv = await io.HttpServer.bind(path, 0);
+      srv.autoCompress = true;
+      srv.listen(route);
+      _unixServer = srv;
+      _unixSocketPath = path;
+      logger.i('MCP Server also listening on unix socket $path');
+    } catch (e) {
+      logger.w('MCP unix socket bind failed ($path)', error: e);
+    }
+  }
+
+  /// 当前实际在用的 unix socket 路径（未启用/绑定失败时 null），供 UI 展示。
+  String? get unixSocketPath => _unixSocketPath;
+
+  /// 当前 h2c 实际监听端口（未启用时 null），供 UI 展示。
+  int? get h2cPort => _h2Port;
+
+  /// h2c 请求入口：与 HTTP/1.1 共用 [_processJsonRpc]，只多一层路由与鉴权。
+  Future<McpH2Response> _handleH2Request(McpH2Request req) async {
+    final path = req.path.split('?').first;
+    if (req.method == 'GET' && (path == '/health' || path == '/healthz')) {
+      return McpH2Response.json(
+          200,
+          jsonEncode({
+            'status': 'ok',
+            'server': 'ProxyPin MCP',
+            'version': appVersion,
+            'protocol_version': protocolVersion,
+            'protocol': 'h2c',
+          }));
+    }
+    if (req.method != 'POST') {
+      return McpH2Response.json(405, jsonEncode({'error': 'method not allowed'}));
+    }
+    if (path != '/mcp' && path != '/messages') {
+      return McpH2Response.json(404, jsonEncode({'error': 'not found'}));
+    }
+    // 局域网 + 鉴权时，h2 走同一套 Bearer 校验
+    if (_lanMode && _authEnabled) {
+      final token = _token;
+      final auth = req.headers['authorization'] ?? '';
+      final query = req.path.contains('token=') ? req.path.split('token=').last : '';
+      final ok = token != null &&
+          token.isNotEmpty &&
+          (auth == 'Bearer $token' || query == token);
+      if (!ok) {
+        return McpH2Response.json(
+            401, jsonEncode({'error': 'unauthorized: Bearer token required'}));
+      }
+    }
+    final body = utf8.decode(req.body, allowMalformed: true);
+    if (body.trim().isEmpty) {
+      return McpH2Response.json(400, jsonEncode({'error': 'empty request body'}));
+    }
+    try {
+      final out = await _processBodyString(body);
+      if (out == null) return McpH2Response(202, const <int>[]);
+      return McpH2Response.json(200, out);
+    } catch (e) {
+      return McpH2Response.json(500, jsonEncode({'error': '$e'}));
+    }
+  }
+
+  /// 只处理「请求体 → 响应 JSON 文本」这一步，供 h2 路径复用。
+  ///
+  /// 不复用 `_handleHttpRequest` 是因为那条路径直接写 `HttpResponse`；
+  /// 这里返回字符串，编码仍走 [_encodeJsonCached]（工具表缓存命中）。
+  Future<String?> _processBodyString(String content) async {
+    final decoded = jsonDecode(content);
+    if (decoded is List) {
+      final results = <Map<String, dynamic>>[];
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final r = await _processJsonRpc(Map<String, dynamic>.from(item));
+        if (r != null) results.add(r);
+      }
+      return results.isEmpty ? null : _encodeJsonCached(results);
+    }
+    if (decoded is Map) {
+      final r = await _processJsonRpc(Map<String, dynamic>.from(decoded));
+      return r == null ? null : _encodeJsonCached(r);
+    }
+    return null;
   }
 
   void _handleOptions(io.HttpRequest request) {
@@ -1072,6 +1225,9 @@ class McpServer {
               'total_tools': tools.length,
             }));
           }
+          // 静态结果段的 JSON 编码缓存 key：必须带启用指纹，否则用户关掉几个
+          // 工具后客户端仍会拿到上一份缓存（脏读）。
+          final enabledKey = _enabledToolsKey;
           if (group is String && group.isNotEmpty) {
             final filtered = tools
                 .where((t) => _toolGroup(t['name'] as String) == group)
@@ -1081,6 +1237,7 @@ class McpServer {
               'group': group,
               'total_in_group': filtered.length,
               'total_tools': tools.length,
+              '_cacheKey': 'tools|g:$group|$enabledKey',
             }));
           }
           if (compact) {
@@ -1091,9 +1248,13 @@ class McpServer {
               'hint': 'Compact view: name + group + one-line summary only. '
                   'Call tools/list with {"names":[...]} for exact inputSchema, '
                   'or {"group":"<name>"} for one whole group.',
+              '_cacheKey': 'tools|compact|$enabledKey',
             }));
           }
-          return response(cacheable({'tools': tools}));
+          return response(cacheable({
+            'tools': tools,
+            '_cacheKey': 'tools|all|$enabledKey',
+          }));
         }
 
         case 'tools/call':
@@ -1307,37 +1468,39 @@ class McpServer {
   // ==================== MCP 2026-07-28: Prompts 支持 ====================
 
   /// 获取可用提示模板列表
-  List<Map<String, dynamic>> _getPromptsList() {
-    return [
-      {
-        'name': 'api_security_check',
-        'description': 'Analyze API security (auth, sensitive data, encryption)',
-        'arguments': [
-          {
-            'name': 'request_id',
-            'description': 'Request ID to analyze',
-            'required': true,
-          },
-        ],
-      },
-      {
-        'name': 'performance_analysis',
-        'description': 'Analyze request performance and suggest optimizations',
-        'arguments': [
-          {
-            'name': 'domain',
-            'description': 'Domain to analyze',
-            'required': false,
-          },
-          {
-            'name': 'threshold_ms',
-            'description': 'Performance threshold in milliseconds',
-            'required': false,
-          },
-        ],
-      },
-    ];
-  }
+  /// 提示模板是常量，构建一次即可（prompts/list 与 server/discover 都会用到）。
+  static final List<Map<String, dynamic>> _promptsList =
+      List<Map<String, dynamic>>.unmodifiable(<Map<String, dynamic>>[
+    {
+      'name': 'api_security_check',
+      'description': 'Analyze API security (auth, sensitive data, encryption)',
+      'arguments': [
+        {
+          'name': 'request_id',
+          'description': 'Request ID to analyze',
+          'required': true,
+        },
+      ],
+    },
+    {
+      'name': 'performance_analysis',
+      'description': 'Analyze request performance and suggest optimizations',
+      'arguments': [
+        {
+          'name': 'domain',
+          'description': 'Domain to analyze',
+          'required': false,
+        },
+        {
+          'name': 'threshold_ms',
+          'description': 'Performance threshold in milliseconds',
+          'required': false,
+        },
+      ],
+    },
+  ]);
+
+  List<Map<String, dynamic>> _getPromptsList() => _promptsList;
 
   /// 获取具体提示模板
   Map<String, dynamic>? _getPrompt(String name) {
@@ -1943,21 +2106,90 @@ class McpServer {
     throw Exception('Unknown tool: $name');
   }
 
+  /// `tools/list` 等**静态大结果**的 JSON 段缓存（result 部分，不含 id）。
+  ///
+  /// 全量工具表约 120KB，jsonEncode 要 1~2ms —— 每次刷新工具表都白算一遍。
+  /// result 里带 `_cacheKey` 的响应会走这里：第一次编码后按 LRU 存下来，
+  /// 之后只拼 `{"jsonrpc":"2.0","id":<id>,"result":<cached>}`（id 每次不同，
+  /// 所以只缓存 result 段，缓存也不能跨 id 复用整条响应）。
+  ///
+  /// 只有"工具表 / 分组 / compact"这种离散且稳定的 key 才用；
+  /// `names` 组合无穷多，不参与缓存（否则等于拿内存换不到命中）。
+  static final LinkedHashMap<String, String> _resultJsonCache =
+      LinkedHashMap<String, String>();
+  static int _resultJsonCacheChars = 0;
+  /// 条数上限 6：全量 + compact + 最多 4 个组，足够覆盖常用组合。
+  static const int _resultJsonCacheMaxEntries = 6;
+  /// 按 String.length（UTF-16 码元）计的 120 万上限，实际内存约翻倍。
+  static const int _resultJsonCacheMaxChars = 1200000;
+
+  static String _encodeJsonCached(Object data) {
+    // 批量响应不缓存（id 各自不同、条数组合无穷），但必须把 _cacheKey 剥掉，
+    // 否则这个内部标记会原样发给客户端。
+    if (data is List) {
+      for (final item in data) {
+        if (item is Map) {
+          final r = item['result'];
+          if (r is Map) r.remove('_cacheKey');
+        }
+      }
+      return jsonEncode(data);
+    }
+    if (data is Map) {
+      final result = data['result'];
+      if (result is Map) {
+        final key = result['_cacheKey'];
+        if (key is String) {
+          final idJson = jsonEncode(data['id']);
+          final hit = _resultJsonCache.remove(key);
+          if (hit != null) {
+            // LRU：命中后挪到队尾
+            _resultJsonCache[key] = hit;
+            return '{"jsonrpc":"2.0","id":$idJson,"result":$hit}';
+          }
+          final stripped = Map<String, dynamic>.from(result)..remove('_cacheKey');
+          final resultJson = jsonEncode(stripped);
+          _resultJsonCache[key] = resultJson;
+          _resultJsonCacheChars += resultJson.length;
+          while (_resultJsonCache.length > _resultJsonCacheMaxEntries ||
+              _resultJsonCacheChars > _resultJsonCacheMaxChars) {
+            final oldestKey = _resultJsonCache.keys.first;
+            final removed = _resultJsonCache.remove(oldestKey);
+            if (removed == null) break;
+            _resultJsonCacheChars -= removed.length;
+          }
+          return '{"jsonrpc":"2.0","id":$idJson,"result":$resultJson}';
+        }
+      }
+    }
+    return jsonEncode(data);
+  }
+
   /// 写 JSON 响应体：超过 1KB 且客户端支持时走 gzip。
   ///
   /// `tools/list` 的完整 schema 有 60~100KB，压完只剩一成多；局域网反复拉工具表、
   /// 或者取大 body 时，这是最直接的一笔传输量/耗时节省。客户端不支持就原样发。
   static Future<void> _writeJsonBody(io.HttpResponse response, Object data,
       {io.HttpRequest? request}) async {
-    final bytes = utf8.encode(jsonEncode(data));
+    final encoded = _encodeJsonCached(data);
+    final bytes = utf8.encode(encoded);
     // HttpResponse 上没有 request getter（那是 HttpRequest 的），只能由调用方传进来。
     final accept = (request?.headers.value('accept-encoding') ?? '').toLowerCase();
     response.headers.contentType = io.ContentType.json;
     // 同一 URL 的响应内容会随 Accept-Encoding 变化，必须声明 Vary，
     // 否则中间代理/客户端可能缓存住未压缩版本再发给支持 gzip 的调用方。
     response.headers.set('Vary', 'Accept-Encoding');
-    // 状态类端点不应被缓存，避免客户端拿到过期的 inflight / 工具表。
-    response.headers.set('Cache-Control', 'no-store');
+    // 状态类端点不应被缓存，避免客户端拿到过期的 inflight。
+    // 列表类结果带了 ttlMs（2026-07-28 的 cacheable list results），
+    // HTTP 层就跟着放行同样的时长 —— 两层都写 no-store 等于把客户端缓存关掉。
+    final ttl = (data is Map && data['result'] is Map)
+        ? ((data['result'] as Map)['ttlMs'] as int?)
+        : null;
+    if (ttl != null && ttl > 0) {
+      response.headers.set('Cache-Control', 'private, max-age=${ttl ~/ 1000}');
+    } else {
+      response.headers.set('Cache-Control', 'no-store');
+    }
     final acceptsGzip = accept.contains('gzip');
     // 压缩只省「传输字节」。本机回环调用（MCP 客户端和 App 在同一台机器）
     // 传输成本接近于 0，gzip 反而白花 3~8ms CPU（大工具表更久）——直接不压。
