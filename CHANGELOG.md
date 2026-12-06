@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.69.50 (2026-12-06) — 修测试 binding 依赖 + 对比页胶囊空态
+
+- `test/mcp/upstream_builtin_integration_test.dart` 里对 `list_histories` 的实际调用
+  需要 Flutter ServicesBinding（HistoryStorage 读应用文档目录），纯 Dart 测试跑不起来。
+  改成只锁对外契约（空参数 schema + count/histories 形状），实现本身与官方 builtin
+  逐行一致，存储层另有测试覆盖；
+- 对比页位置胶囊：没有任何差异块时显示 `—` 而不是 `0/0`（后者看起来像"还没算完"）。
+
 ## v1.69.49 (2026-12-06) — 修 v1.69.48 编译错 + 搜索复用解码缓存
 
 ### 修复

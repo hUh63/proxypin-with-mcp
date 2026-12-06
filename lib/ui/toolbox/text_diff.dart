@@ -4207,7 +4207,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
                   color: color.primary.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(9),
                 ),
-                child: Text('$pos/$total',
+                // 没有任何差异块时不要显示 0/0（看起来像"没算完"），用一个破折号。
+                child: Text(total == 0 ? '—' : '$pos/$total',
                     style: TextStyle(
                         fontSize: 11,
                         fontFamily: 'monospace',
