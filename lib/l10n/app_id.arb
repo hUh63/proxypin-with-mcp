@@ -3941,5 +3941,6 @@
   "mcpOneClick": "Konfigurasi sekali klik",
   "mcpOneClickHint": "Salin perintah yang sesuai dan jalankan di komputer: Terminal untuk macOS/Linux, PowerShell untuk Windows. Otomatis mendeteksi klien AI yang terpasang (Claude Code, Codex, Cursor, Gemini CLI) dan mengonfigurasinya lewat Wi-Fi.",
   "mcpRegenerateToken": "Setel ulang token",
-  "calcLabelHmacKey": "Kunci HMAC"
+  "calcLabelHmacKey": "Kunci HMAC",
+  "diffFilteredEmpty": "Tidak ada baris yang cocok dengan filter saat ini — file SEBENARNYA berbeda. Hapus filter untuk melihatnya."
 }

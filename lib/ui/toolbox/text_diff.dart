@@ -4663,8 +4663,33 @@ class _TextDiffPageState extends State<TextDiffPage> {
   Widget _alignedView() {
     final rows = _visibleRows(_alignedRows());
     if (rows.isEmpty) {
+      // 两种「空」语义完全不同：真的没差异 vs 有差异但被筛选掉了。
+      // 后者若也显示「没有差异」，用户会以为两份文件一样 —— 这是会误导判断的。
+      final filtered = _blocks.isNotEmpty;
+      if (!filtered) {
+        return Center(
+          child: Text(localizations.diffNoDifference, style: TextStyle(color: Colors.grey[600])),
+        );
+      }
       return Center(
-        child: Text(localizations.diffNoDifference, style: TextStyle(color: Colors.grey[600])),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(localizations.diffFilteredEmpty,
+                textAlign: TextAlign.center, style: TextStyle(color: Colors.grey[700], height: 1.4)),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.filter_alt_off, size: 18),
+              label: Text(localizations.clear),
+              onPressed: () => setState(() {
+                _onlyDiff = false;
+                _typeFilter = null;
+                _focusBlock = null;
+                _expandedFolds.clear();
+              }),
+            ),
+          ]),
+        ),
       );
     }
     if (_unified) return _unifiedView(rows);

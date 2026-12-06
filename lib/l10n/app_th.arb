@@ -3941,5 +3941,6 @@
   "mcpOneClick": "ตั้งค่าคลิกเดียว",
   "mcpOneClickHint": "คัดลอกคำสั่งที่ตรงกันแล้วรันบนคอมพิวเตอร์: Terminal สำหรับ macOS/Linux, PowerShell สำหรับ Windows ตรวจจับไคลเอนต์ AI ที่ติดตั้งไว้โดยอัตโนมัติ (Claude Code, Codex, Cursor, Gemini CLI) และตั้งค่าผ่าน Wi-Fi",
   "mcpRegenerateToken": "รีเซ็ตโทเค็น",
-  "calcLabelHmacKey": "คีย์ HMAC"
+  "calcLabelHmacKey": "คีย์ HMAC",
+  "diffFilteredEmpty": "ไม่มีแถวที่ตรงกับตัวกรองปัจจุบัน — ไฟล์มีความแตกต่างจริง ล้างตัวกรองเพื่อดู"
 }

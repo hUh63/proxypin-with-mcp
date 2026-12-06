@@ -6718,5 +6718,6 @@
   "calcLabelHmacKey": "HMAC key",
   "@calcLabelHmacKey": {
     "description": "Label of the HMAC secret key input in the calculator CRC/Hash tab"
-  }
+  },
+  "diffFilteredEmpty": "No rows match the current filters — the files DO differ. Clear filters to see them."
 }
