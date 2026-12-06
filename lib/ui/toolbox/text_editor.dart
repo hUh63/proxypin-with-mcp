@@ -16169,6 +16169,26 @@ class _MiniMapPainter extends CustomPainter {
         ..lineTo(0, y + 3)
         ..close();
       canvas.drawPath(tri, Paint()..color = accent);
+
+      // 行号气泡：缩略图只有 40~56dp 宽，长文件里光看线的位置很容易抖到隔壁几行，
+      // 直接把目标行号写出来。只在拖动时（dragLine != null）才建 TextPainter。
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '${drag + 1}',
+          style: const TextStyle(
+              fontSize: 8.5, height: 1.0, color: Colors.white),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final bx = size.width - tp.width - 3;
+      final by = (y - 6).clamp(0.0, size.height - 12.0);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromLTWH(bx - 2, by, tp.width + 4, 11),
+            const Radius.circular(2)),
+        Paint()..color = accent.withValues(alpha: 0.95),
+      );
+      tp.paint(canvas, Offset(bx, by + 1));
     }
   }
 

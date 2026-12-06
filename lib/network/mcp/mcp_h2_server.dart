@@ -349,8 +349,11 @@ class _H2Connection {
     header[7] = (sid >> 8) & 0xff;
     header[8] = sid & 0xff;
     try {
-      _socket.add(header);
-      _socket.add(payload);
+      // 一次写完整个帧：分两次 add 会被拆成两个小包（额外的 TCP 段 + 系统调用）。
+      final packet = Uint8List(9 + len);
+      packet.setRange(0, 9, header);
+      packet.setRange(9, 9 + len, payload);
+      _socket.add(packet);
     } catch (e) {
       destroy();
     }
