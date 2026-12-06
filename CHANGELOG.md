@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.69.49 (2026-12-06) — 修 v1.69.48 编译错 + 搜索复用解码缓存
+
+### 修复
+
+- v1.69.48 的 body 解码缓存用了 record 作缓存值，`bytes` 延迟填充时类型不匹配
+  （`({int bid, bool decoded, int len, String text})` 不能赋给带 `Uint8List? bytes`
+  的那个类型），并且 record 不可变导致每次都要重建一份。改成私有类
+  `_DecodedBody`（`bytes` 可变、延迟编码），顺带把可空提升的问题一并消掉；
+- 测试里 `HttpStatus.newStatus(200)` 少了 reasonPhrase 参数 → `newStatus(200, 'OK')`。
+
+### body 搜索复用解码缓存
+
+`FlowStore._bodyContains` 此前每次搜索都 `decodeBodyString()`（解压 + UTF-8），
+同一会话里换关键词再搜一遍时全部重做。现在走 `FlowView.decodedText()` 的同一份
+缓存：同一条 flow 只解压/转码一次；超过 `maxSearchBytes`（默认 2MB，与缓存门槛
+一致）仍直接判「不搜」，语义不变。
+
 ## v1.69.48 (2026-12-06) — 上游 builtin 完整整合（不隐藏）+ MCP 传输层与取 body 提速
 
 ### 上游 MCP 协议层：9 个工具全部可用，不再"隐藏"

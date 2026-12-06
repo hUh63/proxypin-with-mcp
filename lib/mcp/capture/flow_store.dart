@@ -370,7 +370,11 @@ class FlowStore extends EventListener {
     var body = message.body;
     if (body == null || body.isEmpty || body.length > maxSearchBytes) return false;
     try {
-      return (await message.decodeBodyString()).toLowerCase().contains(keyword);
+      // 走 FlowView 的解码缓存：同一条 flow 在多次搜索里只解压一次。
+      // 超过门槛（>maxSearchBytes）时返回 null —— 本来就是「不搜大 body」。
+      final text = await FlowView.decodedText(message, maxBytes: maxSearchBytes);
+      if (text == null) return false;
+      return text.toLowerCase().contains(keyword);
     } catch (_) {
       return false;
     }

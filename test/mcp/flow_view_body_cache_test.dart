@@ -16,7 +16,7 @@ import 'package:proxypin/mcp/capture/flow_view.dart';
 import 'package:proxypin/network/http/http.dart';
 
 HttpResponse _response(String text) {
-  final res = HttpResponse(HttpStatus.newStatus(200));
+  final res = HttpResponse(HttpStatus.newStatus(200, 'OK'));
   res.body = utf8.encode(text);
   return res;
 }

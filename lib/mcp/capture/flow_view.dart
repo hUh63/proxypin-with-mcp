@@ -46,8 +46,7 @@ class FlowView {
   static const int _sliceCacheMaxBody = 2 * 1024 * 1024;
   /// 校验位除了长度还要带 body 的对象指纹与「是否已解码」标记：同一条 flow 的
   /// body 可以被改写/重放换成等长的另一份，只比长度会读到上一次的文本。
-  static final Expando<({int len, int bid, bool decoded, String text, Uint8List? bytes})>
-      _sliceCache = Expando('FlowView.bodySlice');
+  static final Expando<_DecodedBody> _sliceCache = Expando('FlowView.bodySlice');
 
   /// WebSocket 帧最多返回条数
   static const int maxWsFrames = 200;
@@ -141,35 +140,9 @@ class FlowView {
     // 预览 + 几次 get_flow_body）时，只解压/UTF-8 编码一次，后续翻页 O(1)。
     // 缓存挂在 message 上（Expando），message 被 FlowStore 淘汰后随对象回收，
     // 不会拖住内存。
-    final rawBody = message.body;
-    final rawLen = rawBody?.length ?? 0;
+    final rawLen = message.body?.length ?? 0;
     if (rawLen <= _sliceCacheMaxBody) {
-      final bid = rawBody == null ? 0 : identityHashCode(rawBody);
-      final decoded = message.bodyDecoded;
-      var cached = _sliceCache[message];
-      if (cached == null ||
-          cached.len != rawLen ||
-          cached.bid != bid ||
-          cached.decoded != decoded) {
-        cached = (
-          len: rawLen,
-          bid: bid,
-          decoded: decoded,
-          text: await message.decodeBodyString(),
-        );
-        _sliceCache[message] = cached;
-      }
-      var bytes = cached.bytes;
-      if (bytes == null) {
-        bytes = utf8.encode(cached.text);
-        _sliceCache[message] = (
-          len: rawLen,
-          bid: bid,
-          decoded: decoded,
-          text: cached.text,
-          bytes: bytes,
-        );
-      }
+      final bytes = await _cachedBytes(message);
       return _sliceOf(message, mime, bytes, offset, limit);
     }
 
@@ -181,6 +154,39 @@ class FlowView {
         : await message.decodeBodyString();
     var bytes = utf8.encode(full);
     return _sliceOf(message, mime, bytes, offset, limit);
+  }
+
+  /// 整条解码文本（小 body 走缓存）。body 搜索用它 —— 同一会话里做多次不同关键词
+  /// 的搜索时，同一条 flow 只解压/转码一次。
+  ///
+  /// 超过 [maxBytes] 时返回 null，表示「太大，别整条解」，由调用方决定放弃搜索。
+  static Future<String?> decodedText(HttpMessage message,
+      {int maxBytes = _sliceCacheMaxBody}) async {
+    final rawLen = message.body?.length ?? 0;
+    if (rawLen > maxBytes) return null;
+    await _cachedBytes(message);
+    return _sliceCache[message]?.text ?? '';
+  }
+
+  /// 取整条 body 的 UTF-8 字节（缓存；校验 body 对象指纹与 bodyDecoded 标记）。
+  static Future<Uint8List> _cachedBytes(HttpMessage message) async {
+    final rawBody = message.body;
+    final rawLen = rawBody?.length ?? 0;
+    final bid = rawBody == null ? 0 : identityHashCode(rawBody);
+    final decoded = message.bodyDecoded;
+    var cached = _sliceCache[message];
+    if (cached == null ||
+        cached.len != rawLen ||
+        cached.bid != bid ||
+        cached.decoded != decoded) {
+      cached = _DecodedBody(rawLen, bid, decoded, await message.decodeBodyString());
+      _sliceCache[message] = cached;
+    }
+    final bytes = cached.bytes;
+    if (bytes != null) return bytes;
+    final encoded = utf8.encode(cached.text);
+    cached.bytes = encoded;
+    return encoded;
   }
 
   /// 在已解码的 UTF-8 字节上切一段。注意 offset/limit 都是**字节**偏移，
@@ -335,4 +341,27 @@ class FlowView {
       return null;
     }
   }
+}
+
+/// 一条 message 的解码结果（供 body 分页与 body 搜索复用）。
+///
+/// 为什么不用 record：`bytes` 是延迟计算的（只有分页才需要），record 不可变，
+/// 每次都要重新构造一份完整 record 才能填 bytes，类型推断也容易在可空提升上出错。
+class _DecodedBody {
+  _DecodedBody(this.len, this.bid, this.decoded, this.text);
+
+  /// 原始 body 字节长度
+  final int len;
+
+  /// body 对象指纹（identityHashCode）—— 同一条 flow 被换成等长的另一份内容时靠它发现
+  final int bid;
+
+  /// 解码时 [HttpMessage.bodyDecoded] 的值
+  final bool decoded;
+
+  /// 解码后的完整文本
+  final String text;
+
+  /// 延迟计算的 UTF-8 字节（分页切片用）
+  Uint8List? bytes;
 }
