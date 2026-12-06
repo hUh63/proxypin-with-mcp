@@ -762,6 +762,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
       _selStack.clear();
       // 缩略图拖拽线：切文档后旧行号对新文件毫无意义（不等到 900ms 自动清）。
       _mapDragLine.value = null;
+      _mapPendingJump = null;
       _sniffTimer?.cancel();
       if (_smoothAuto) {
         final limit = _prefs.autoPageSize > 0 ? _prefs.autoPageSize : _kSmoothThreshold;
@@ -4308,6 +4309,13 @@ class _TextEditorPageState extends State<TextEditorPage> {
 
   /// 拖缩略图时显示的「L123」提示（用 notifier 是因为拖动中不能 setState —— 那会整页重建）。
   final ValueNotifier<int?> _mapDragLine = ValueNotifier<int?>(null);
+  /// 缩略图拖动时同一帧内的多次 pointer move 只应用最后一次跳转。
+  ///
+  /// 触控板/高刷屏拖动每秒能出上百个 move，每个都直接改 selection +
+  /// scrollToLine 会让内核反复重排重绘（掉帧主因）；合并到帧末只执行一次，
+  /// 视觉完全一致，内核调用次数降到零头。
+  int? _mapPendingJump;
+  bool _mapJumpScheduled = false;
   Timer? _mapDragClear;
   // 粘性滚动当前钉住的那条符号链。只在「顶部行变了」时更新。
   final ValueNotifier<List<_SymbolItem>> _stickyTrail = ValueNotifier<List<_SymbolItem>>(const []);
@@ -4704,15 +4712,32 @@ class _TextEditorPageState extends State<TextEditorPage> {
         _mapDragClear = Timer(const Duration(milliseconds: 900), () {
           if (mounted) _mapDragLine.value = null;
         });
-        final c = _controller;
-        if (c == null) return;
+        if (_controller == null) return;
         // **必须先把光标移到那一行**：内核的 scrollToLine 是按「让光标可见」实现的，
         // 不设 selection 就只是把当前光标位置滚进视野（=原地不动）。
         // 以前这里只调 scrollToLine，所以缩略图点了/拖了都没反应。
-        final starts = _lineStarts(text);
-        final off = line < starts.length ? starts[line] : text.length;
-        c.selection = TextSelection.collapsed(offset: off);
-        c.scrollToLine(line);
+        void applyJump(int target) {
+          final c = _controller;
+          if (c == null) return;
+          final starts = _lineStarts(text);
+          final off = target < starts.length ? starts[target] : text.length;
+          c.selection = TextSelection.collapsed(offset: off);
+          c.scrollToLine(target);
+        }
+
+        // 拖动中同一帧会有多个 move：只记最后一个，帧末执行一次。
+        _mapPendingJump = line;
+        if (_mapJumpScheduled) return;
+        _mapJumpScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _mapJumpScheduled = false;
+          if (!mounted) return;
+          final target = _mapPendingJump;
+          if (target == null) return;
+          applyJump(target);
+        });
+        // 纯拖动时不一定有别的 widget 在重建（也就没有下一帧），显式要一帧。
+        WidgetsBinding.instance.scheduleFrame();
       }
 
       return GestureDetector(
