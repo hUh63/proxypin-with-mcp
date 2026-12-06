@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.69.57 (2026-12-06) — 修 diff_flows 在历史会话里取不到 flow
+
+v1.69.54 的 `diff_flows` 用 `historyQuery(historyId, limit: 5000)` 去历史里找 flow ——
+但 `_filter` 里 `limit = limit.clamp(1, 100)`，实际**只能拿到最新 100 条**。
+历史会话里第 101 条及更早的 flow 永远报 `flow not found`（明明在历史里）。
+
+新增 `FlowStore.historyGetById(historyId, id)`：先查尾部窗口（覆盖最新 2000 条），
+没命中再读全量，按 id 直查；`diff_flows` 改用它。
+
+顺带也是一条通用教训：`historyQuery` 的 limit 上限是 100，别拿它当「按 id 取单条」用。
+
 ## v1.69.56 (2026-12-06) — Linux 关闭代理不再清空用户原有系统代理
 
 以前 Linux 上关闭代理直接走 `proxy_manager` 的 `cleanSystemProxy()` ——

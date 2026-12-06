@@ -2872,11 +2872,8 @@ class McpServer {
 
           Future<HttpRequest?> pick(String id) async {
             if (historyId != null) {
-              final flows = await _getHistoryStore().historyQuery(historyId, limit: 5000);
-              for (final f in flows) {
-                if (f.requestId == id) return f;
-              }
-              return null;
+              // 按 id 直查（不能借 historyQuery(limit:5000)：它的 limit 会被夹到 100）
+              return _getHistoryStore().historyGetById(historyId, id);
             }
             for (final f in McpBridge().source) {
               if (f.requestId == id) return f;
