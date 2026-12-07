@@ -3957,5 +3957,8 @@
   "diffIgnoredLinesCount": "Ignored {n} lines",
   "diffClearIgnoredLines": "Clear {n} ignored lines",
   "editorMinimapCompact": "Minimap: markers only",
-  "editorMinimapCompactDesc": "Skip the text bars, keep bookmarks / disk-diff / lint marks. Auto-enabled above 50k lines."
+  "editorMinimapCompactDesc": "Skip the text bars, keep bookmarks / disk-diff / lint marks. Auto-enabled above 50k lines.",
+  "diffIgnoreThisBlock": "Ignore this whole block",
+  "diffIgnoreThisBlockHint": "Every line in this block stops counting as a difference",
+  "editorOtherFilesIssues": "Other files with issues"
 }

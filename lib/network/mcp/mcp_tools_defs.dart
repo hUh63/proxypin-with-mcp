@@ -547,6 +547,28 @@ request_id from get_recent_requests or search_requests.''',
         },
       },
       {
+        'name': 'diff_flow_to_text',
+        'description':
+            'Compare a captured flow body against a text block you already have '
+            '(the expected JSON, the previous response, a fixture). Saves you from '
+            'fetching the body first and then calling diff_texts — one call, one patch.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'id': {'type': 'string', 'description': 'Flow id (request_id)'},
+            'text': {'type': 'string', 'description': 'The text to compare against'},
+            'side': {'type': 'string', 'enum': ['response', 'request']},
+            'ignore_case': {'type': 'boolean'},
+            'ignore_whitespace': {'type': 'boolean'},
+            'max_lines': {
+              'type': 'integer',
+              'description': 'Cap the patch to this many lines (default 400, max 2000)',
+            },
+          },
+          'required': ['id', 'text'],
+        },
+      },
+      {
         'name': 'get_reachability_probes',
         'description':
             'Read the ICMP reachability probe log: which addresses the VPN ping path '

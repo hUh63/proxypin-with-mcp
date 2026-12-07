@@ -12285,6 +12285,91 @@ class _TextEditorPageState extends State<TextEditorPage> {
     );
   }
 
+  /// 其它打开着的文档里也有问题（当前文件之外的）。
+  /// 只做计数，不建完整列表：多文档场景一般 2~5 份，遍历成本可忽略。
+  List<({String name, int errors, int warnings})> _otherIssueDocs() {
+    if (!_programming || !_lintEnabled) return const [];
+    final out = <({String name, int errors, int warnings})>[];
+    for (final d in _docs.docs) {
+      if (identical(d, _doc)) continue;
+      final r = d.lint;
+      if (r == null || r.diagnostics.isEmpty) continue;
+      var err = 0;
+      var warn = 0;
+      for (final x in r.diagnostics) {
+        if (x.severity == LintSeverity.error) {
+          err++;
+        } else {
+          warn++;
+        }
+      }
+      if (err + warn == 0) continue;
+      out.add((name: d.name, errors: err, warnings: warn));
+    }
+    return out;
+  }
+
+  /// 其它文件的问题清单：点哪份就切过去并跳到它第一处问题。
+  void _showOtherDocsIssues() {
+    final items = _otherIssueDocs();
+    if (items.isEmpty) return;
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+            child: Row(children: [
+              Icon(Icons.rule_folder_outlined,
+                  size: 18, color: Theme.of(ctx).colorScheme.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(localizations.editorOtherFilesIssues,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              ),
+            ]),
+          ),
+          const Divider(height: 1),
+          for (final it in items)
+            ListTile(
+              dense: true,
+              leading: Icon(Icons.description_outlined,
+                  size: 18, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+              title: Text(it.name,
+                  style: const TextStyle(fontSize: 13),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis),
+              subtitle: Text('❌ ${it.errors}   ⚠ ${it.warnings}',
+                  style: const TextStyle(fontSize: 11)),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _jumpToDocIssues(it.name);
+              },
+            ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+  }
+
+  void _jumpToDocIssues(String name) {
+    EditorDocument? target;
+    for (final d in _docs.docs) {
+      if (d.name == name) {
+        target = d;
+        break;
+      }
+    }
+    if (target == null) return;
+    _activate(target);
+    final diags = target.lint?.diagnostics;
+    final first = (diags != null && diags.isNotEmpty) ? diags.first.line : 1;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _controller?.scrollToLine(first - 1);
+    });
+  }
+
   /// 底部状态栏：光标位置、选中字符数、缩进、语言。
   ///
   /// 状态栏自己监听 controller（而不是整页 setState）：光标一动就更新，
@@ -12298,6 +12383,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
       // 纯文本没有「问题」这个概念，不显示 ❌0 ⚠0。
       report: _programming && _lintEnabled ? doc.lint : null,
       onTapIssues: () => _openConsole(EditorConsoleTab.problems),
+      otherIssueDocs: _otherIssueDocs(),
+      onTapOtherIssues: _showOtherDocsIssues,
       onTapLanguage: _showLanguagePicker,
       onTapIndent: _openSettings,
       encoding: _encoding.name,
@@ -15659,6 +15746,12 @@ class _EditorStatusBar extends StatefulWidget {
   /// 点计数 → 打开问题列表。
   final VoidCallback? onTapIssues;
 
+  /// 其它打开着的文档里也有问题：文件名 → 错误/警告数。
+  /// 状态栏用 `+N` 提示，点开能看到「哪个文件、几条」，直接跳过去。
+  /// 多文档同时开着时，只看当前文件的问题数很容易漏掉别处的红。
+  final List<({String name, int errors, int warnings})> otherIssueDocs;
+  final VoidCallback? onTapOtherIssues;
+
   /// 点语言 / 缩进段（VS 状态栏这两处都能点）。
   final VoidCallback? onTapLanguage;
   final VoidCallback? onTapIndent;
@@ -15680,6 +15773,8 @@ class _EditorStatusBar extends StatefulWidget {
     this.dirtyCount = 0,
     this.report,
     this.onTapIssues,
+    this.otherIssueDocs = const [],
+    this.onTapOtherIssues,
     this.onTapLanguage,
     this.onTapIndent,
     this.encoding,
@@ -15830,6 +15925,24 @@ class _EditorStatusBarState extends State<_EditorStatusBar> {
                 ),
               ),
               const SizedBox(width: 10),
+            ],
+            // 其它文档也有问题：`+N` 而不是把每个文件的数量都塞进来（状态栏只有 21dp）。
+            if (widget.otherIssueDocs.isNotEmpty) ...[
+              InkWell(
+                onTap: widget.onTapOtherIssues,
+                borderRadius: BorderRadius.circular(4),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+                  child: Text(
+                    '+${widget.otherIssueDocs.length}',
+                    style: TextStyle(
+                        fontSize: 10.5,
+                        color: Colors.deepPurple.shade300,
+                        fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
             ],
             // 未保存份数（多文档时才知道「还有几份没写回磁盘」）。
             if (widget.dirtyCount > 0) ...[

@@ -1144,6 +1144,67 @@ class McpServer {
 
   /// 只读工具名判定（按前缀）。并发执行只对只读安全：写操作之间往往有因果
   /// （「先建规则再启用」），并发后语义就变了。
+  /// 两个文本块 → unified patch 载荷。
+  /// `diff_texts` 与 `diff_flow_to_text` 共用，保证两边输出格式完全一致。
+  static Map<String, dynamic> _textDiffPayload(
+    String left,
+    String right, {
+    required int maxLines,
+    required bool ignoreCase,
+    required bool ignoreWhitespace,
+  }) {
+    if (left.isEmpty && right.isEmpty) {
+      return {'identical': true, 'stats': '0 added, 0 removed', 'patch': ''};
+    }
+    // 只跑一次 diff：patch 与统计都基于同一份 hunks。
+    final hunks = buildPatchHunks(
+      left,
+      right,
+      ignoreCase: ignoreCase,
+      ignoreWhitespace: ignoreWhitespace,
+    );
+    if (hunks.isEmpty) {
+      return {'identical': true, 'stats': '0 added, 0 removed', 'patch': ''};
+    }
+    var added = 0;
+    var removed = 0;
+    final sb = StringBuffer()
+      ..writeln('--- left')
+      ..writeln('+++ right');
+    var emitted = 2;
+    var truncated = false;
+    for (final h in hunks) {
+      if (emitted >= maxLines) {
+        truncated = true;
+        break;
+      }
+      sb.writeln(h.header);
+      emitted++;
+      for (final l in h.lines) {
+        if (l.startsWith('+')) {
+          added++;
+        } else if (l.startsWith('-')) {
+          removed++;
+        }
+        if (emitted >= maxLines) {
+          truncated = true;
+          break;
+        }
+        sb.writeln(l);
+        emitted++;
+      }
+    }
+    return {
+      'identical': false,
+      'stats': '$added added, $removed removed, ${hunks.length} hunks',
+      'hunks': hunks.length,
+      'added': added,
+      'removed': removed,
+      'patch': sb.toString(),
+      if (truncated) 'patch_truncated': true,
+    };
+  }
+
   static bool _isReadOnlyToolName(String name) {
     return name.startsWith('get_') ||
         name.startsWith('list_') ||
@@ -3488,61 +3549,39 @@ class McpServer {
         return pageItems.map((r) => McpBridge.requestToJson(r, redact: _redactEnabled)).toList();
 
       case 'diff_texts': {
-        final left = mcpAsString(args['left']) ?? '';
-        final right = mcpAsString(args['right']) ?? '';
-        final ignoreCase = mcpAsBool(args['ignore_case']) ?? false;
-        final ignoreWhitespace = mcpAsBool(args['ignore_whitespace']) ?? false;
         final rawMax = mcpAsInt(args['max_lines']) ?? 400;
         final maxLines = rawMax < 1 ? 1 : (rawMax > 2000 ? 2000 : rawMax);
-        if (left.isEmpty && right.isEmpty) {
-          return {'identical': true, 'stats': '0 added, 0 removed', 'patch': ''};
-        }
-        // 只跑一次 diff：patch 与统计都基于同一份 hunks。
-        final hunks = buildPatchHunks(
-          left,
-          right,
-          ignoreCase: ignoreCase,
-          ignoreWhitespace: ignoreWhitespace,
+        return _textDiffPayload(
+          mcpAsString(args['left']) ?? '',
+          mcpAsString(args['right']) ?? '',
+          maxLines: maxLines,
+          ignoreCase: mcpAsBool(args['ignore_case']) ?? false,
+          ignoreWhitespace: mcpAsBool(args['ignore_whitespace']) ?? false,
         );
-        if (hunks.isEmpty) {
-          return {'identical': true, 'stats': '0 added, 0 removed', 'patch': ''};
-        }
-        var added = 0;
-        var removed = 0;
-        final sb = StringBuffer()
-          ..writeln('--- left')
-          ..writeln('+++ right');
-        var emitted = 2;
-        var truncated = false;
-        for (final h in hunks) {
-          if (emitted >= maxLines) {
-            truncated = true;
-            break;
-          }
-          sb.writeln(h.header);
-          emitted++;
-          for (final l in h.lines) {
-            if (l.startsWith('+')) {
-              added++;
-            } else if (l.startsWith('-')) {
-              removed++;
-            }
-            if (emitted >= maxLines) {
-              truncated = true;
-              break;
-            }
-            sb.writeln(l);
-            emitted++;
-          }
-        }
+      }
+      case 'diff_flow_to_text': {
+        final id = mcpAsString(args['id']);
+        if (id == null || id.isEmpty) return {'error': 'id is required'};
+        final req = McpBridge().getRequestById(id);
+        if (req == null) return {'error': 'flow not found: $id'};
+        final side = (mcpAsString(args['side']) ?? 'response').toLowerCase();
+        final source = side == 'request'
+            ? req.bodyAsString
+            : (req.response?.bodyAsString ?? '');
+        final rawMax = mcpAsInt(args['max_lines']) ?? 400;
+        final maxLines = rawMax < 1 ? 1 : (rawMax > 2000 ? 2000 : rawMax);
+        final payload = _textDiffPayload(
+          source,
+          mcpAsString(args['text']) ?? '',
+          maxLines: maxLines,
+          ignoreCase: mcpAsBool(args['ignore_case']) ?? false,
+          ignoreWhitespace: mcpAsBool(args['ignore_whitespace']) ?? false,
+        );
         return {
-          'identical': false,
-          'stats': '$added added, $removed removed, ${hunks.length} hunks',
-          'hunks': hunks.length,
-          'added': added,
-          'removed': removed,
-          'patch': sb.toString(),
-          if (truncated) 'patch_truncated': true,
+          'id': id,
+          'side': side,
+          'source_chars': source.length,
+          ...payload,
         };
       }
       case 'get_reachability_probes': {

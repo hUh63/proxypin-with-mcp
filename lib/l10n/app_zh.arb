@@ -5661,5 +5661,8 @@
   "diffIgnoredLinesCount": "已忽略 {n} 行",
   "diffClearIgnoredLines": "清除 {n} 行忽略",
   "editorMinimapCompact": "缩略图只显示标记",
-  "editorMinimapCompactDesc": "不画文字条，只保留书签 / 磁盘差异 / 语法问题标记。超过 5 万行会自动切换。"
+  "editorMinimapCompactDesc": "不画文字条，只保留书签 / 磁盘差异 / 语法问题标记。超过 5 万行会自动切换。",
+  "diffIgnoreThisBlock": "忽略整块",
+  "diffIgnoreThisBlockHint": "这一块里的每一行都不再算差异",
+  "editorOtherFilesIssues": "其它文件的问题"
 }

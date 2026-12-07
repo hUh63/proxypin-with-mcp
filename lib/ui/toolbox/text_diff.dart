@@ -3252,6 +3252,18 @@ class _TextDiffPageState extends State<TextDiffPage> {
                 _ignoreLine(row);
               },
             ),
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.visibility_off, size: 19),
+              title: Text(localizations.diffIgnoreThisBlock,
+                  style: const TextStyle(fontSize: 13)),
+              subtitle: Text(localizations.diffIgnoreThisBlockHint,
+                  style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurfaceVariant)),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _ignoreBlock(b);
+              },
+            ),
             const Divider(height: 1),
             ListTile(
               dense: true,
@@ -4711,6 +4723,29 @@ class _TextDiffPageState extends State<TextDiffPage> {
     final keys = <String>{};
     for (final t in <String?>[row.leftText, row.rightText]) {
       if (t != null && t.trim().isNotEmpty) keys.add(_ignoreKeyOf(t));
+    }
+    if (keys.isEmpty) return;
+    setState(() {
+      _ignoredLines.addAll(keys);
+      _ignoredSig = _ignoredLines.join('\u0001');
+    });
+    _compare();
+    _toastText(localizations.diffIgnoredLinesCount(_ignoredLines.length));
+  }
+
+  /// 忽略整块（块内所有行的内容一次加进去）。
+  ///
+  /// 逐行忽略在「一大段日志整体变了」的场景下要长按几十上百次，
+  /// 实际想要的就是「这一整块不重要」。
+  void _ignoreBlock(DiffBlock b) {
+    final keys = <String>{};
+    for (final ln in b.leftLines) {
+      final t = _left.getLineText(ln);
+      if (t.trim().isNotEmpty) keys.add(_ignoreKeyOf(t));
+    }
+    for (final ln in b.rightLines) {
+      final t = _right.getLineText(ln);
+      if (t.trim().isNotEmpty) keys.add(_ignoreKeyOf(t));
     }
     if (keys.isEmpty) return;
     setState(() {
