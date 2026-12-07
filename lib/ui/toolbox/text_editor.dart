@@ -763,6 +763,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
       // 缩略图拖拽线：切文档后旧行号对新文件毫无意义（不等到 900ms 自动清）。
       _mapDragLine.value = null;
       _mapPendingJump = null;
+      // 缩略图的问题标记同理：新文档的问题行要等它自己的 lint 跑完才准。
+      _mapIssues = const <int, int>{};
       _sniffTimer?.cancel();
       if (_smoothAuto) {
         final limit = _prefs.autoPageSize > 0 ? _prefs.autoPageSize : _kSmoothThreshold;
@@ -1579,6 +1581,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final text = doc.text;
     if (text.length > CodeLint.maxCheckLength) {
       doc.lint = null;
+      _mapIssues = const <int, int>{};
       setState(() => _lintChecking = false);
       _clearLintDecorations();
       return;
@@ -1620,6 +1623,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
     if (!mounted) return;
     doc.lint = report;
     doc.lintText = text;
+    _mapIssues = _issueMarksOf(report);
     _lastIssueOffset = -1;
     _refreshSymbolCache();
     setState(() => _lintChecking = false);
@@ -1691,6 +1695,22 @@ class _TextEditorPageState extends State<TextEditorPage> {
   String? _diffCacheBase;
   int _diffCacheHash = 0;
   Map<int, int> _diffMarks = const <int, int>{};
+
+  /// 缩略图上的问题标记：行号(1 起) → 1 错误 / 2 警告。
+  /// 只在 lint 重算时更新一次，绘制时直接读 —— 别在 paint 里遍历诊断表。
+  Map<int, int> _mapIssues = const <int, int>{};
+
+  static Map<int, int> _issueMarksOf(LintReport? report) {
+    final list = report?.diagnostics;
+    if (list == null || list.isEmpty) return const <int, int>{};
+    final m = <int, int>{};
+    for (final d in list) {
+      final v = d.severity == LintSeverity.error ? 1 : 2;
+      final prev = m[d.line];
+      if (prev == null || v < prev) m[d.line] = v;
+    }
+    return m;
+  }
   Timer? _diffTimer;
 
   /// 打字时重算全篇 diff 太贵，攒 700ms 再刷一次行号栏标记。
@@ -2864,6 +2884,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
     if (!value) {
       _lintTimer?.cancel();
       _doc?.lint = null;
+      // 关掉检查后缩略图上的红/橙点必须一起消失，否则看起来像「关了还在报」。
+      _mapIssues = const <int, int>{};
       _clearLintDecorations();
     } else {
       // 手动打开开关时立刻检查一次（流畅模式下自动检查是关掉的，
@@ -4705,7 +4727,23 @@ class _TextEditorPageState extends State<TextEditorPage> {
         if (h <= 0 || text.isEmpty) return;
         final total = totalLines;
         if (total <= 1) return;
-        final line = (dy / h * total).floor().clamp(0, total - 1).toInt();
+        var line = (dy / h * total).floor().clamp(0, total - 1).toInt();
+        // 缩略图上有问题标记（红/橙小段）时，点/拖到 ±6px 内就吸附到那一行：
+        // 「看得见红点却总是差几行」是纯坐标估算造成的，吸附一次就准了。
+        if (_mapIssues.isNotEmpty) {
+          final row = line;
+          var bestD = 7;
+          var bestLine = -1;
+          for (final ln in _mapIssues.keys) {
+            final r = (ln / total * h).floor();
+            final d = (r - row).abs();
+            if (d < bestD) {
+              bestD = d;
+              bestLine = ln - 1;
+            }
+          }
+          if (bestLine >= 0) line = bestLine.clamp(0, total - 1).toInt();
+        }
         // 拖动中只更新 notifier（局部重绘一个气泡），绝不 setState。
         _mapDragLine.value = line;
         _mapDragClear?.cancel();
@@ -4773,6 +4811,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
                 markLines: _minimapMarkLines(text),
                 markColor: const Color(0xFFFFB300),
                 diffMarks: _diffMarks,
+                issueMarks: _mapIssues,
                 totalLines: totalLines,
                 offset: _vOffset,
                 // 首帧滚动回调还没拿到 position，视口高度还是 0 ——
@@ -16072,6 +16111,7 @@ class _MiniMapPainter extends CustomPainter {
     required this.markColor,
     required this.totalLines,
     this.diffMarks = const <int, int>{},
+    this.issueMarks = const <int, int>{},
     this.dragLine,
   });
 
@@ -16094,6 +16134,9 @@ class _MiniMapPainter extends CustomPainter {
 
   /// 与磁盘基线的差异（行 → 0 新增 / 1 修改 / 2 删除），画成书签右边一列的细线。
   final Map<int, int> diffMarks;
+
+  /// 语法检查的问题（行号 1 起 → 1 错误 / 2 警告），画成差异列右边的一条细线。
+  final Map<int, int> issueMarks;
 
   /// 正在拖动/点选的**目标行**。真实滚动要等内核下一帧才生效，拖动过程中
   /// 视口框会滞后；这条线让人一眼看到「我点的是这里」，不用等框跟上。
@@ -16136,6 +16179,20 @@ class _MiniMapPainter extends CustomPainter {
             1 => modP,
             _ => delP,
           },
+        );
+      }
+    }
+
+    // 问题标记：差异列右边再一列（红=错误 / 橙=警告），
+    // 一眼能看出「这份文件哪里会报错」，不用滚一遍找波浪线。
+    if (issueMarks.isNotEmpty && totalLines > 0) {
+      final errP = Paint()..color = const Color(0xFFD32F2F);
+      final warnP = Paint()..color = const Color(0xFFF57C00);
+      for (final e in issueMarks.entries) {
+        final y = (e.key / totalLines * size.height).clamp(0.0, size.height - 1.5);
+        canvas.drawRect(
+          Rect.fromLTWH(7, y, 2, 1.6),
+          e.value == 1 ? errP : warnP,
         );
       }
     }
@@ -16197,6 +16254,7 @@ class _MiniMapPainter extends CustomPainter {
       !identical(old.bars, bars) ||
       !identical(old.markLines, markLines) ||
       !identical(old.diffMarks, diffMarks) ||
+      !identical(old.issueMarks, issueMarks) ||
       old.totalLines != totalLines ||
       old.barH != barH ||
       old.offset != offset ||

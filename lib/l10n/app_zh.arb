@@ -5667,5 +5667,8 @@
   "reachabilityProbeEmpty": "还没有探测记录。抓包时 ping 一个地址，结果会出现在这里。",
   "reachabilityProbeStat": "共 {total} 次探测 · 可达 {ok} 次",
   "reachabilityProbeAvg": "平均 {ms} ms",
-  "reachabilityProbeUnreachable": "无回复"
+  "reachabilityProbeUnreachable": "无回复",
+  "diffThreePaneUnifiedHidden": "统一视图下不显示",
+  "diffThreePaneTooNarrow": "窗口太窄",
+  "reachabilityProbeEntryDesc": "每次探测的真实结果"
 }

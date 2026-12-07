@@ -58,6 +58,12 @@ class ConnectionHandler(
     private val reachCache = ConcurrentHashMap<String, ReachEntry>()
     private val reachInflight: MutableSet<String> =
         Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    // 两个线程 + 无界队列：**绝不能丢任务**。
+    //
+    // 曾经想用「0 核心 + SynchronousQueue + DiscardPolicy」省两个线程，
+    // 但被丢弃的任务不会走 finally，reachInflight 里的 IP 会永久停在
+    // 「正在探测」——那些地址此后再也不会被重探，等于探测能力自己坏了。
+    // 空闲线程几乎零开销，2 个常驻即可。
     private val reachExecutor: ExecutorService = Executors.newFixedThreadPool(2)
 
     private fun isReachable(ipAddress: String): Boolean {
@@ -68,16 +74,24 @@ class ConnectionHandler(
         }
         if (reachInflight.add(ipAddress)) {
             reachExecutor.execute {
-                val start = System.currentTimeMillis()
-                val ok = try {
-                    InetAddress.getByName(ipAddress).isReachable(1000)
-                } catch (_: Throwable) {
-                    true // fail-open：探不出来不等于不可达
+                // finally 里一定要把 inflight 摘掉：任务异常时不摘，
+                // 这个地址就永久停在「正在探测」，以后再也不会被重探。
+                try {
+                    val start = System.currentTimeMillis()
+                    val ok = try {
+                        InetAddress.getByName(ipAddress).isReachable(1000)
+                    } catch (_: Throwable) {
+                        true // fail-open：探不出来不等于不可达
+                    }
+                    val elapsed = (System.currentTimeMillis() - start).toInt()
+                    // 长时间 ping 扫描会攒下上千条，超过 512 条直接清空
+                    // （清空的代价只是回到乐观放行，无害）。
+                    if (reachCache.size > 512) reachCache.clear()
+                    reachCache[ipAddress] = ReachEntry(ok, System.currentTimeMillis())
+                    McpPlugin.notifyReachabilityProbe(ipAddress, ok, elapsed)
+                } finally {
+                    reachInflight.remove(ipAddress)
                 }
-                val elapsed = (System.currentTimeMillis() - start).toInt()
-                reachCache[ipAddress] = ReachEntry(ok, System.currentTimeMillis())
-                reachInflight.remove(ipAddress)
-                McpPlugin.notifyReachabilityProbe(ipAddress, ok, elapsed)
             }
         }
         return entry?.ok ?: true

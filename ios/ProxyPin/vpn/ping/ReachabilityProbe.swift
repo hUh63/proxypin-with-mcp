@@ -22,7 +22,6 @@
 //
 
 import Darwin
-import Flutter
 import Foundation
 import os
 
@@ -98,16 +97,27 @@ final class ReachabilityProbe {
         }
     }
 
-    /// 把探测结果回传给 Flutter：设置页「网络探测」能看到真实的探测历史，
-    /// 而不是只能靠推断「到底探没探、遇到禁 ICMP 的主机是什么样」。
+    /// App Group：VPN 扩展与主 App 是两个进程，只能靠共享 UserDefaults 传数据。
+    private static let sharedSuite = "group.com.proxy.pin"
+    private static let logKey = "reachabilityProbeLog"
+
+    /// 把探测结果写进共享的环形日志（最多 100 条），主 App 的「ICMP 探测」
+    /// 页面读它展示真实历史。扩展进程里**不能**直接用 Flutter 的 channel
+    /// （MethodHandler 在主 App target 里，扩展看不到）。
     private func report(ip: String, ok: Bool, latencyMs: Int) {
-        guard let messenger = MethodHandler.outboundMessenger else { return }
-        let channel = FlutterMethodChannel(name: "com.proxy/toFlutter",
-                                           binaryMessenger: messenger)
-        DispatchQueue.main.async {
-            channel.invokeMethod("reachabilityProbe",
-                                 arguments: ["ip": ip, "ok": ok, "latencyMs": latencyMs])
+        guard let defaults = UserDefaults(suiteName: Self.sharedSuite) else { return }
+        var list = (defaults.array(forKey: Self.logKey) as? [[String: Any]]) ?? []
+        list.insert([
+            "ip": ip,
+            "ok": ok,
+            "latencyMs": latencyMs,
+            "at": Date().timeIntervalSince1970 * 1000,
+        ], at: 0)
+        if list.count > 100 {
+            list.removeLast(list.count - 100)
         }
+        defaults.set(list, forKey: Self.logKey)
+        defaults.synchronize()
     }
 
     /// 一次 ICMP echo。返回 true 表示「收到 reply」或「无法判定」（fail-open）。

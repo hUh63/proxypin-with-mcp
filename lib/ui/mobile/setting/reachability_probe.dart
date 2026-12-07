@@ -6,13 +6,25 @@ import 'package:proxypin/utils/reachability_probe_log.dart';
 ///
 /// 抓包里 ping 不通的时候，用户只能反问「是我们根本没探、还是探了不可达」。
 /// 这个页把原生侧每次探测的结果摊开：哪个地址、通不通、耗时多少、什么时候探的。
-class ReachabilityProbePage extends StatelessWidget {
+class ReachabilityProbePage extends StatefulWidget {
   const ReachabilityProbePage({super.key});
 
   static Future<void> show(BuildContext context) {
     return Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const ReachabilityProbePage()),
     );
+  }
+
+  @override
+  State<ReachabilityProbePage> createState() => _ReachabilityProbePageState();
+}
+
+class _ReachabilityProbePageState extends State<ReachabilityProbePage> {
+  @override
+  void initState() {
+    super.initState();
+    // iOS 的记录在 VPN 扩展进程里，进页面时读一次共享日志。
+    ReachabilityProbeLog.loadShared();
   }
 
   @override
@@ -44,7 +56,9 @@ class ReachabilityProbePage extends StatelessWidget {
         valueListenable: ReachabilityProbeLog.revision,
         builder: (context, _, __) {
           final items = ReachabilityProbeLog.items;
-          return ListView(
+          return RefreshIndicator(
+            onRefresh: ReachabilityProbeLog.loadShared,
+            child: ListView(
             padding: const EdgeInsets.all(12),
             children: [
               _summary(context, loc, scheme),
@@ -88,6 +102,7 @@ class ReachabilityProbePage extends StatelessWidget {
                   ),
                 ),
             ],
+            ),
           );
         },
       ),

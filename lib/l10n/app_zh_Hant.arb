@@ -5667,5 +5667,8 @@
   "reachabilityProbeEmpty": "No probe records yet. Ping an address while capturing and results appear here.",
   "reachabilityProbeStat": "{total} probes · {ok} reachable",
   "reachabilityProbeAvg": "avg {ms} ms",
-  "reachabilityProbeUnreachable": "no reply"
+  "reachabilityProbeUnreachable": "no reply",
+  "diffThreePaneUnifiedHidden": "hidden in unified view",
+  "diffThreePaneTooNarrow": "window too narrow",
+  "reachabilityProbeEntryDesc": "Real per-probe results"
 }

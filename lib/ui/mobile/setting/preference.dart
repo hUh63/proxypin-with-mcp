@@ -905,12 +905,12 @@ class _PreferenceState extends State<Preference> {
             ListTile(
               leading: const Icon(Icons.wifi_tethering, color: Colors.teal),
               title: Text(localizations.reachabilityProbe),
-              subtitle: Text(localizations.reachabilityProbeDesc,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+              subtitle: Text(localizations.reachabilityProbeEntryDesc,
                   style: const TextStyle(fontSize: 12)),
               trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-              onTap: () => ReachabilityProbePage.show(context),
+              onTap: () {
+                ReachabilityProbePage.show(context);
+              },
             ),
           ]),
           const SizedBox(height: 15),

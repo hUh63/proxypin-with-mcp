@@ -6772,5 +6772,8 @@
         "type": "String"
       }
     }
-  }
+  },
+  "diffThreePaneUnifiedHidden": "hidden in unified view",
+  "diffThreePaneTooNarrow": "window too narrow",
+  "reachabilityProbeEntryDesc": "Real per-probe results"
 }

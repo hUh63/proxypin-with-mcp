@@ -445,6 +445,15 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 统一视图（不换行时）的横向滚动。
   final ScrollController _unifiedH = ScrollController();
 
+  /// 「明明开了三栏却没出现」的原因，直接标在菜单项上。
+  /// 以前只是不加勾，用户会以为开关坏了。
+  String _threePaneHint(AppLocalizations l) {
+    if (_threePaneActive) return '';
+    if (_unified) return ' · ${l.diffThreePaneUnifiedHidden}';
+    if (_threePaneMode == 'off') return '';
+    return ' · ${l.diffThreePaneTooNarrow}';
+  }
+
   /// 三栏当前是否生效。
   bool get _threePaneActive {
     if (_unified) return false;
@@ -3039,9 +3048,10 @@ class _TextDiffPageState extends State<TextDiffPage> {
             child: Text(localizations.diffUnifiedView)),
         CheckedPopupMenuItem(
             value: 'threePane',
-            checked: _threePaneMode != 'off',
+            checked: _threePaneActive,
             child: Text('${localizations.diffThreePane} · '
-                '${_threePaneLabel(localizations)}')),
+                '${_threePaneLabel(localizations)}'
+                '${_threePaneHint(localizations)}')),
         PopupMenuItem(value: 'zoomIn', child: Text(localizations.editorZoomIn)),
         PopupMenuItem(value: 'zoomOut', child: Text(localizations.editorZoomOut)),
         PopupMenuItem(value: 'stats', child: Text(localizations.editorStats)),

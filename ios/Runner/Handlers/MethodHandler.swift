@@ -13,10 +13,6 @@ import Security
 public class MethodHandler: NSObject, FlutterPlugin {
     public static let name = "com.proxypin/method"
 
-    /// 原生 → Flutter 的出站通知通道（网络探测结果等）。
-    /// 用 weak：registrar.messenger() 的生命周期由引擎持有，我们只借用。
-    public static weak var outboundMessenger: FlutterBinaryMessenger?
-
     private var channel: FlutterMethodChannel?
     private var currentPathMonitor: NWPathMonitor?
     private var currentCompletionHandler: ((Bool) -> Void)?
@@ -26,11 +22,16 @@ public class MethodHandler: NSObject, FlutterPlugin {
         let instance = MethodHandler()
         registrar.addMethodCallDelegate(instance, channel: channel)
         instance.channel = channel
-        Self.outboundMessenger = registrar.messenger()
     }
 
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         switch call.method {
+        case "getReachabilityProbeLog":
+            // VPN 扩展（ProxyPin target）把 ICMP 探测结果写进 App Group 的
+            // 共享 UserDefaults，这里读出来交给 Flutter 展示。
+            let defaults = UserDefaults(suiteName: "group.com.proxy.pin")
+            let list = defaults?.array(forKey: "reachabilityProbeLog") as? [[String: Any]]
+            result(list ?? [])
         case "requestLocalNetwork":
             // 调用异步函数，并在其完成时传递结果
             self.requestLocalNetworkAccess { isAvailable in

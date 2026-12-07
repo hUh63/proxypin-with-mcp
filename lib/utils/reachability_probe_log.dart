@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 /// 一次 ICMP 可达性探测的记录。
 class ProbeRecord {
@@ -67,6 +70,50 @@ class ReachabilityProbeLog {
     if (_items.length > maxItems) {
       _items.removeRange(maxItems, _items.length);
     }
+    revision.value++;
+  }
+
+  /// iOS 的探测发生在 VPN 扩展进程里，扩展写的是 App Group 的共享 defaults，
+  /// 这里读回来展示（Android 是原生实时推送，不走这条路径）。
+  static Future<void> loadShared() async {
+    if (!Platform.isIOS) return;
+    try {
+      final raw = await const MethodChannel('com.proxypin/method')
+          .invokeMethod<List<dynamic>>('getReachabilityProbeLog');
+      if (raw == null) return;
+      final list = <ProbeRecord>[];
+      for (final e in raw) {
+        if (e is! Map) continue;
+        final ip = e['ip'];
+        final ok = e['ok'];
+        if (ip is! String || ok is! bool) continue;
+        final ms = e['latencyMs'];
+        final at = e['at'];
+        list.add(ProbeRecord(
+          ip: ip,
+          ok: ok,
+          latencyMs: ms is int ? ms : 0,
+          at: at is num
+              ? DateTime.fromMillisecondsSinceEpoch(at.toInt())
+              : DateTime.now(),
+        ));
+      }
+      replaceAll(list);
+    } catch (_) {
+      // 老版本 App / 扩展没跑过：读不到就不显示，不打扰。
+    }
+  }
+
+  /// 整体替换（用于从共享存储加载）。
+  static void replaceAll(List<ProbeRecord> list) {
+    _items
+      ..clear()
+      ..addAll(list);
+    if (_items.length > maxItems) {
+      _items.removeRange(maxItems, _items.length);
+    }
+    _total = _items.length;
+    _reachable = _items.where((r) => r.ok).length;
     revision.value++;
   }
 
