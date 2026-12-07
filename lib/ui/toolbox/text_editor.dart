@@ -12285,12 +12285,33 @@ class _TextEditorPageState extends State<TextEditorPage> {
     );
   }
 
+  /// 其它文档的问题摘要缓存：状态栏每次 build 都会问一次，而打字时 build
+  /// 可能很频繁 —— 缓存住，只有「文档集合或某份的 lint 变了」才重算。
+  List<({String name, int errors, int warnings})>? _otherIssuesCache;
+  String _otherIssuesKey = '';
+
   /// 其它打开着的文档里也有问题（当前文件之外的）。
-  /// 只做计数，不建完整列表：多文档场景一般 2~5 份，遍历成本可忽略。
   List<({String name, int errors, int warnings})> _otherIssueDocs() {
     if (!_programming || !_lintEnabled) return const [];
+    final docs = _docs.docs;
+    // key 里必须带上「当前是哪份」：否则切文档后文档集合没变、结果却变了。
+    final key = StringBuffer('${docs.length}:${identityHashCode(_doc)}');
+    for (final d in docs) {
+      key
+        ..write('|')
+        ..write(identityHashCode(d))
+        ..write(':')
+        ..write(identityHashCode(d.lint))
+        ..write(':')
+        ..write(d.name);
+    }
+    final sig = key.toString();
+    if (sig == _otherIssuesKey && _otherIssuesCache != null) {
+      return _otherIssuesCache!;
+    }
+    _otherIssuesKey = sig;
     final out = <({String name, int errors, int warnings})>[];
-    for (final d in _docs.docs) {
+    for (final d in docs) {
       if (identical(d, _doc)) continue;
       final r = d.lint;
       if (r == null || r.diagnostics.isEmpty) continue;
@@ -12306,6 +12327,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
       if (err + warn == 0) continue;
       out.add((name: d.name, errors: err, warnings: warn));
     }
+    _otherIssuesCache = out;
     return out;
   }
 
