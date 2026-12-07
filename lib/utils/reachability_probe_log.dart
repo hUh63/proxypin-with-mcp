@@ -1,7 +1,10 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// 一次 ICMP 可达性探测的记录。
 class ProbeRecord {
@@ -71,6 +74,69 @@ class ReachabilityProbeLog {
       _items.removeRange(maxItems, _items.length);
     }
     revision.value++;
+    // 探测是高频事件，写盘按 3 秒合并（一次 ping 扫描能刷出上百条，
+    // 每条都写一次 SharedPreferences 就是纯粹的 IO 浪费）。
+    _schedulePersist();
+  }
+
+  static const String _prefsKey = 'reachability_probe_log_v1';
+  static Timer? _persistTimer;
+
+  static void _schedulePersist() {
+    _persistTimer?.cancel();
+    _persistTimer = Timer(const Duration(seconds: 3), () {
+      _persistTimer = null;
+      unawaited(_persist());
+    });
+  }
+
+  static Future<void> _persist() async {
+    try {
+      final list = _items
+          .map((r) => {
+                'ip': r.ip,
+                'ok': r.ok,
+                'ms': r.latencyMs,
+                'at': r.at.millisecondsSinceEpoch,
+              })
+          .toList();
+      await SharedPreferencesAsync().setString(_prefsKey, jsonEncode(list));
+    } catch (_) {}
+  }
+
+  /// 从本地偏好加载（Android 路径；iOS 的记录在 VPN 扩展的共享存储里）。
+  static Future<void> loadPersisted() async {
+    try {
+      final raw = await SharedPreferencesAsync().getString(_prefsKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      final list = <ProbeRecord>[];
+      for (final e in decoded) {
+        if (e is! Map) continue;
+        final ip = e['ip'];
+        final ok = e['ok'];
+        if (ip is! String || ok is! bool) continue;
+        final ms = e['ms'];
+        final at = e['at'];
+        list.add(ProbeRecord(
+          ip: ip,
+          ok: ok,
+          latencyMs: ms is int ? ms : 0,
+          at: at is int ? DateTime.fromMillisecondsSinceEpoch(at) : DateTime.now(),
+        ));
+      }
+      if (list.isNotEmpty) replaceAll(list);
+    } catch (_) {}
+  }
+
+  /// 页面/启动时调用的统一入口：iOS 读共享存储，其它平台读本地偏好。
+  static Future<void> refresh() async {
+    if (Platform.isIOS) {
+      await loadShared();
+    } else {
+      await loadPersisted();
+    }
   }
 
   /// iOS 的探测发生在 VPN 扩展进程里，扩展写的是 App Group 的共享 defaults，
@@ -122,5 +188,9 @@ class ReachabilityProbeLog {
     _total = 0;
     _reachable = 0;
     revision.value++;
+    // 清空要立刻落盘，否则 3 秒内的下一批 add 会把旧数据又写回去。
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    unawaited(_persist());
   }
 }

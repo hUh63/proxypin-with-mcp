@@ -23,8 +23,8 @@ class _ReachabilityProbePageState extends State<ReachabilityProbePage> {
   @override
   void initState() {
     super.initState();
-    // iOS 的记录在 VPN 扩展进程里，进页面时读一次共享日志。
-    ReachabilityProbeLog.loadShared();
+    // iOS 的记录在 VPN 扩展进程里（走共享存储），其它平台读本地偏好。
+    ReachabilityProbeLog.refresh();
   }
 
   @override
@@ -57,7 +57,7 @@ class _ReachabilityProbePageState extends State<ReachabilityProbePage> {
         builder: (context, _, __) {
           final items = ReachabilityProbeLog.items;
           return RefreshIndicator(
-            onRefresh: ReachabilityProbeLog.loadShared,
+            onRefresh: ReachabilityProbeLog.refresh,
             child: ListView(
             // 内容不满一屏也要能下拉刷新（iOS 的日志来自共享存储）
             physics: const AlwaysScrollableScrollPhysics(),

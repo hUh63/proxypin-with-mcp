@@ -67,6 +67,11 @@ class TextEditorPrefs {
   /// 手机窄屏默认关，桌面/平板可以打开。
   final bool minimap;
 
+  /// 缩略图「极简」：只画标记（书签 / 磁盘差异 / 语法问题）与视口框，
+  /// 不画正文文字条。几万行的日志里文字条本来就是一片噪点，
+  /// 标记列反而能一眼看出问题分布。
+  final bool minimapCompact;
+
   /// 粘性滚动：滚到哪，包含这一行的「函数 / 类」钉在顶部（VS Code 的 sticky scroll）。
   final bool stickyScroll;
 
@@ -217,6 +222,7 @@ class TextEditorPrefs {
     this.highlightOccurrences = true,
     this.rainbowBrackets = true,
     this.minimap = true,
+    this.minimapCompact = false,
     this.stickyScroll = true,
     this.inlineDiff = true,
     this.formatOnSave = false,
@@ -268,6 +274,7 @@ class TextEditorPrefs {
     bool? highlightOccurrences,
     bool? rainbowBrackets,
     bool? minimap,
+    bool? minimapCompact,
     bool? stickyScroll,
     bool? inlineDiff,
     bool? formatOnSave,
@@ -318,6 +325,7 @@ class TextEditorPrefs {
       highlightOccurrences: highlightOccurrences ?? this.highlightOccurrences,
       rainbowBrackets: rainbowBrackets ?? this.rainbowBrackets,
       minimap: minimap ?? this.minimap,
+      minimapCompact: minimapCompact ?? this.minimapCompact,
       stickyScroll: stickyScroll ?? this.stickyScroll,
       inlineDiff: inlineDiff ?? this.inlineDiff,
       formatOnSave: formatOnSave ?? this.formatOnSave,
@@ -370,6 +378,7 @@ class TextEditorPrefs {
         'highlightOccurrences': highlightOccurrences,
         'rainbowBrackets': rainbowBrackets,
         'minimap': minimap,
+        'minimapCompact': minimapCompact,
         'stickyScroll': stickyScroll,
         'inlineDiff': inlineDiff,
         'formatOnSave': formatOnSave,
@@ -427,6 +436,7 @@ class TextEditorPrefs {
       highlightOccurrences: json['highlightOccurrences'] as bool? ?? true,
       rainbowBrackets: json['rainbowBrackets'] as bool? ?? true,
       minimap: json['minimap'] as bool? ?? true,
+      minimapCompact: json['minimapCompact'] as bool? ?? false,
       stickyScroll: json['stickyScroll'] as bool? ?? true,
       inlineDiff: json['inlineDiff'] as bool? ?? true,
       formatOnSave: json['formatOnSave'] as bool? ?? false,

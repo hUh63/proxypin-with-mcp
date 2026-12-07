@@ -5655,5 +5655,11 @@
   "reachabilityProbeUnreachable": "无回复",
   "diffThreePaneUnifiedHidden": "统一视图下不显示",
   "diffThreePaneTooNarrow": "窗口太窄",
-  "reachabilityProbeEntryDesc": "每次探测的真实结果"
+  "reachabilityProbeEntryDesc": "每次探测的真实结果",
+  "diffIgnoreThisLine": "忽略此行",
+  "diffIgnoreThisLineHint": "按内容匹配，这一行不再算差异",
+  "diffIgnoredLinesCount": "已忽略 {n} 行",
+  "diffClearIgnoredLines": "清除 {n} 行忽略",
+  "editorMinimapCompact": "缩略图只显示标记",
+  "editorMinimapCompactDesc": "不画文字条，只保留书签 / 磁盘差异 / 语法问题标记。超过 5 万行会自动切换。"
 }

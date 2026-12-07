@@ -4731,7 +4731,12 @@ class _TextEditorPageState extends State<TextEditorPage> {
       // 每个 pointer move 全文数一遍换行是纯浪费。
       final totalLines = _totalLinesOf(text);
       // 条带数组在这里算（缓存），painter 只负责画 —— 滚动时每帧重绘也不会扫全文。
-      final geo = _minimapBars(text, totalLines, h, (c.maxWidth - 4).clamp(1.0, c.maxWidth).toDouble());
+      // 极简模式（或行数特别多时自动切）不画正文条：几万行的文件里
+      // 文字条本身就是一片噪点，标记列才是信息。
+      final compact = _prefs.minimapCompact || totalLines > 50000;
+      final geo = compact
+          ? (bars: const <double>[], barH: 1.2)
+          : _minimapBars(text, totalLines, h, (c.maxWidth - 4).clamp(1.0, c.maxWidth).toDouble());
       void jumpTo(double dy) {
         if (h <= 0 || text.isEmpty) return;
         final total = totalLines;

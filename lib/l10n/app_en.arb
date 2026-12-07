@@ -6753,5 +6753,25 @@
   },
   "diffThreePaneUnifiedHidden": "hidden in unified view",
   "diffThreePaneTooNarrow": "window too narrow",
-  "reachabilityProbeEntryDesc": "Real per-probe results"
+  "reachabilityProbeEntryDesc": "Real per-probe results",
+  "diffIgnoreThisLine": "Ignore this line",
+  "diffIgnoreThisLineHint": "Matched by content — it stops counting as a difference",
+  "diffIgnoredLinesCount": "Ignored {n} lines",
+  "diffClearIgnoredLines": "Clear {n} ignored lines",
+  "@diffIgnoredLinesCount": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "@diffClearIgnoredLines": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "editorMinimapCompact": "Minimap: markers only",
+  "editorMinimapCompactDesc": "Skip the text bars, keep bookmarks / disk-diff / lint marks. Auto-enabled above 50k lines."
 }

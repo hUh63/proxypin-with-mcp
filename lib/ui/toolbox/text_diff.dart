@@ -486,6 +486,13 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 差异块（用于导航、分类与整块替换）。
   List<DiffBlock> _blocks = [];
 
+  /// 被用户「忽略此行」的行（存归一化后的文本，不是行号 —— 同一段噪音
+  /// 往往在两侧都出现、行号却不同）。命中它的差异行会按「相等」渲染。
+  final Set<String> _ignoredLines = <String>{};
+
+  /// [_ignoredLines] 的签名，供行缓存 key 使用（Set 的 hashCode 是 identity 的）。
+  String _ignoredSig = '';
+
   /// 上一轮算好的行差异，以及它对应的缓存 key。
   ///
   /// 对齐视图的行列表和两侧装饰是**两份不同的数据**，但都只依赖同一份 diffs。
@@ -1097,9 +1104,16 @@ class _TextDiffPageState extends State<TextDiffPage> {
     final leftHL = <SearchHighlight>[];
     final rightHL = <SearchHighlight>[];
 
+    // 被「忽略此行」的文件几乎不需要按行取文本；只有真用过这个功能时才走
+    // getLineText（它走内核行索引，但仍比直接画贵）。
+    final hasIgnored = _ignoredLines.isNotEmpty;
+    bool isIgnoredLine(CodeForgeController c, int line) =>
+        hasIgnored && _ignoredLines.contains(_ignoreKeyOf(c.getLineText(line)));
+
     for (final b in blocks) {
       for (var i = 0; i < b.leftLines.length; i++) {
         final ln = b.leftLines[i];
+        if (isIgnoredLine(_left, ln)) continue;
         final isMod = b.rightLocalOfLeft(i) != null;
         leftDecos.add(LineDecoration(
           id: 'ld-$ln',
@@ -1118,6 +1132,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
       }
       for (var j = 0; j < b.rightLines.length; j++) {
         final ln = b.rightLines[j];
+        if (isIgnoredLine(_right, ln)) continue;
         final isMod = b.leftLocalOfRight(j) != null;
         rightDecos.add(LineDecoration(
           id: 'rd-$ln',
@@ -1188,15 +1203,24 @@ class _TextDiffPageState extends State<TextDiffPage> {
       });
     }
 
+    // 整块都被「忽略此行」吃掉的块不必留在导航里（点过去只会看到一片灰）。
+    final visibleBlocks = hasIgnored
+        ? blocks
+            .where((b) =>
+                b.leftLines.any((ln) => !isIgnoredLine(_left, ln)) ||
+                b.rightLines.any((ln) => !isIgnoredLine(_right, ln)))
+            .toList()
+        : blocks;
+
     if (mounted) {
       setState(() {
-        _blocks = blocks;
+        _blocks = visibleBlocks;
         _movedEnds = movedEnds;
         _navIndex = -1;
         _expandedFolds.clear();
         _applyPendingFolds();
         // 块数变了：聚焦下标越界就退出聚焦，否则保持在原块上。
-        if (_focusBlock != null && _focusBlock! >= blocks.length) _focusBlock = null;
+        if (_focusBlock != null && _focusBlock! >= visibleBlocks.length) _focusBlock = null;
         _summary = stats.identical
             ? localizations.diffIdentical
             : localizations.diffSummaryDetail(stats.added, stats.deleted, stats.modified);
@@ -2912,6 +2936,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
                 _ => 'auto',
               };
             });
+          case 'clearIgnoredLines':
+            _clearIgnoredLines();
         }
         _saveOptions();
       },
@@ -3052,6 +3078,10 @@ class _TextDiffPageState extends State<TextDiffPage> {
             child: Text('${localizations.diffThreePane} · '
                 '${_threePaneLabel(localizations)}'
                 '${_threePaneHint(localizations)}')),
+        if (_ignoredLines.isNotEmpty)
+          PopupMenuItem(
+              value: 'clearIgnoredLines',
+              child: Text(localizations.diffClearIgnoredLines(_ignoredLines.length))),
         PopupMenuItem(value: 'zoomIn', child: Text(localizations.editorZoomIn)),
         PopupMenuItem(value: 'zoomOut', child: Text(localizations.editorZoomOut)),
         PopupMenuItem(value: 'stats', child: Text(localizations.editorStats)),
@@ -3199,6 +3229,19 @@ class _TextDiffPageState extends State<TextDiffPage> {
                       style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurfaceVariant)),
                 ),
               ]),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.visibility_off_outlined, size: 19),
+              title: Text(localizations.diffIgnoreThisLine,
+                  style: const TextStyle(fontSize: 13)),
+              subtitle: Text(localizations.diffIgnoreThisLineHint,
+                  style: const TextStyle(fontSize: 11)),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _ignoreLine(row);
+              },
             ),
             const Divider(height: 1),
             ListTile(
@@ -4631,35 +4674,83 @@ class _TextDiffPageState extends State<TextDiffPage> {
   String _rowsCacheKey() =>
       '${_left.text.hashCode}|${_right.text.hashCode}|$_ignoreCase|$_ignoreWhitespace|'
       '$_ignoreTrailing|$_ignoreBlank|$_ignoreComments|$_ignoreNumbers|$_ignoreLineText|$_alignByLine|'
-      '$_regionBeginText|$_regionEndText|$_pairSimilarityPct';
+      '$_regionBeginText|$_regionEndText|$_pairSimilarityPct|$_ignoredSig';
+
+  /// 「忽略此行」用的比较键：与当前忽略开关保持一致，
+  /// 否则「忽略大小写」开着时忽略 a 行、A 行不生效，很费解。
+  String _ignoreKeyOf(String text) {
+    var t = text.trimRight();
+    if (_ignoreCase) t = t.toLowerCase();
+    if (_ignoreWhitespace) t = t.replaceAll(RegExp(r'\s+'), '');
+    if (_ignoreTrailing) t = t.trimRight();
+    return t;
+  }
+
+  /// 把命中忽略集合的差异行按「相等」处理（不参与标红，也不进「仅差异」筛选）。
+  DiffRow _applyIgnored(DiffRow r) {
+    if (r.type == DiffRowType.equal || r.isFold) return r;
+    final l = r.leftText;
+    final rt = r.rightText;
+    final hit = (l != null && l.trim().isNotEmpty && _ignoredLines.contains(_ignoreKeyOf(l))) ||
+        (rt != null && rt.trim().isNotEmpty && _ignoredLines.contains(_ignoreKeyOf(rt)));
+    if (!hit) return r;
+    return DiffRow(DiffRowType.equal, r.leftLine, l, r.rightLine, rt);
+  }
+
+  /// 忽略某一行（按内容）；[row] 这一行本身立即变成「相等」。
+  void _ignoreLine(DiffRow row) {
+    final keys = <String>{};
+    for (final t in <String?>[row.leftText, row.rightText]) {
+      if (t != null && t.trim().isNotEmpty) keys.add(_ignoreKeyOf(t));
+    }
+    if (keys.isEmpty) return;
+    setState(() {
+      _ignoredLines.addAll(keys);
+      _ignoredSig = _ignoredLines.join('\u0001');
+    });
+    _compare();
+    _toastText(localizations.diffIgnoredLinesCount(_ignoredLines.length));
+  }
+
+  void _clearIgnoredLines() {
+    if (_ignoredLines.isEmpty) return;
+    setState(() {
+      _ignoredLines.clear();
+      _ignoredSig = '';
+    });
+    _compare();
+  }
 
   List<DiffRow> _alignedRows() {
     final key = _rowsCacheKey();
     if (key == _alignedRowsKey) return _alignedRowsCache;
     _alignedRowsKey = key;
     final reuse = _lastDiffs;
+    final List<DiffRow> raw;
     if (reuse != null && key == _lastDiffsKey) {
       // 本轮的 diffs 已经算过（装饰用），直接拼行，省一次 LCS。
-      _alignedRowsCache = alignedRowsFromDiffs(reuse,
+      raw = alignedRowsFromDiffs(reuse,
           ignoreCase: _ignoreCase,
           ignoreWhitespace: _ignoreWhitespace,
           ignoreTrailingWhitespace: _ignoreTrailing,
           pairSimilarity: _pairSimilarityPct * 10,
           ignoreNumbers: _ignoreNumbers);
-      return _alignedRowsCache;
+    } else {
+      raw = alignedDiffRows(_left.text, _right.text,
+          ignoreCase: _ignoreCase,
+          ignoreWhitespace: _ignoreWhitespace,
+          ignoreTrailingWhitespace: _ignoreTrailing,
+          ignoreBlankLines: _ignoreBlank,
+          ignoreComments: _ignoreComments,
+          ignoreLinePattern: _ignoreLineRe,
+          ignoreRegionBegin: _regionBeginRe,
+          ignoreRegionEnd: _regionEndRe,
+          pairSimilarity: _pairSimilarityPct * 10,
+          alignByLine: _alignByLine,
+          ignoreNumbers: _ignoreNumbers);
     }
-    _alignedRowsCache = alignedDiffRows(_left.text, _right.text,
-        ignoreCase: _ignoreCase,
-        ignoreWhitespace: _ignoreWhitespace,
-        ignoreTrailingWhitespace: _ignoreTrailing,
-        ignoreBlankLines: _ignoreBlank,
-        ignoreComments: _ignoreComments,
-        ignoreLinePattern: _ignoreLineRe,
-        ignoreRegionBegin: _regionBeginRe,
-        ignoreRegionEnd: _regionEndRe,
-        pairSimilarity: _pairSimilarityPct * 10,
-        alignByLine: _alignByLine,
-        ignoreNumbers: _ignoreNumbers);
+    // 「忽略此行」：命中的差异行按相等渲染（只影响展示，不动引擎结果）。
+    _alignedRowsCache = _ignoredLines.isEmpty ? raw : raw.map(_applyIgnored).toList();
     return _alignedRowsCache;
   }
 

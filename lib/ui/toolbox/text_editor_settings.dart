@@ -209,6 +209,14 @@ class _TextEditorSettingsPageState extends State<TextEditorSettingsPage> {
                 value: prefs.minimap,
                 onChanged: (v) => _apply(prefs.copyWith(minimap: v)),
               ),
+              if (prefs.minimap)
+                _switchTile(
+                  icon: Icons.compress,
+                  title: localizations.editorMinimapCompact,
+                  subtitle: localizations.editorMinimapCompactDesc,
+                  value: prefs.minimapCompact,
+                  onChanged: (v) => _apply(prefs.copyWith(minimapCompact: v)),
+                ),
               _switchTile(
                 icon: Icons.difference_outlined,
                 title: localizations.editorInlineDiff,
