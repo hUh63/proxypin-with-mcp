@@ -525,6 +525,28 @@ request_id from get_recent_requests or search_requests.''',
         },
       },
       {
+        'name': 'get_reachability_probes',
+        'description':
+            'Read the ICMP reachability probe log: which addresses the VPN ping path '
+            'actually probed, whether they replied, and how long it took. Call this when '
+            'the user asks why a ping got no reply. Note the probe is fail-open: a host '
+            'that blocks ICMP still counts as reachable, so a `false` here means we '
+            'really got "destination unreachable", not just a timeout.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'limit': {
+              'type': 'integer',
+              'description': 'How many recent records to return (default 30, max 100)',
+            },
+            'only_unreachable': {
+              'type': 'boolean',
+              'description': 'Return only addresses that did not reply',
+            },
+          },
+        },
+      },
+      {
         'name': 'get_statistics',
         'description':
             'Get statistics of captured requests (methods, status codes, domains, sizes, ' 

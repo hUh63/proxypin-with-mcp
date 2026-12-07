@@ -59,6 +59,8 @@ class _ReachabilityProbePageState extends State<ReachabilityProbePage> {
           return RefreshIndicator(
             onRefresh: ReachabilityProbeLog.loadShared,
             child: ListView(
+            // 内容不满一屏也要能下拉刷新（iOS 的日志来自共享存储）
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.all(12),
             children: [
               _summary(context, loc, scheme),

@@ -51,6 +51,7 @@ import 'package:proxypin/storage/histories.dart';
 import 'package:proxypin/native/mcp_screen.dart';
 import 'package:proxypin/native/vpn.dart';
 import 'package:flutter/material.dart';
+import 'package:proxypin/utils/reachability_probe_log.dart';
 
 part 'mcp_tools_defs.dart';
 
@@ -1897,6 +1898,8 @@ class McpServer {
     }
     // 历史会话单独成组：list_histories 此前落到 other，与「读抓包」混在一起
     if (name.contains('histories') || name.startsWith('get_history')) return 'history';
+    // ICMP 探测日志：与「抓包」分开，它是网络层事实而不是流量内容。
+    if (name.contains('reachability')) return 'diagnose';
     // 上游协议层那批「读流量」工具（list_flows / search_flows / get_flow_*）
     if (name.contains('flow')) return 'capture';
     if (name.contains('rewrite') ||
@@ -3480,6 +3483,29 @@ class McpServer {
         }
         return pageItems.map((r) => McpBridge.requestToJson(r, redact: _redactEnabled)).toList();
 
+      case 'get_reachability_probes': {
+        final rawLimit = mcpAsInt(args['limit']) ?? 30;
+        final limit = rawLimit < 1 ? 1 : (rawLimit > 100 ? 100 : rawLimit);
+        final onlyUnreachable = mcpAsBool(args['only_unreachable']) ?? false;
+        var items = ReachabilityProbeLog.items;
+        if (onlyUnreachable) {
+          items = items.where((r) => !r.ok).toList();
+        }
+        final out = items.take(limit).map((r) => {
+              'ip': r.ip,
+              'reachable': r.ok,
+              'latency_ms': r.latencyMs,
+              'at': r.at.toIso8601String(),
+            }).toList();
+        return {
+          'total': ReachabilityProbeLog.total,
+          'reachable': ReachabilityProbeLog.reachable,
+          'unreachable': ReachabilityProbeLog.unreachable,
+          'avg_latency_ms': ReachabilityProbeLog.avgLatencyMs,
+          'returned': out.length,
+          'probes': out,
+        };
+      }
       case 'analyze_traffic': {
         final limit = _clampLimit(args['limit'], 500);
         final rawTop = mcpAsInt(args['top_n']) ?? 8;

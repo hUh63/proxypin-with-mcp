@@ -1594,7 +1594,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
     // 光标所在行不报「还没写完」类问题（刚打到 `cons` 就说缺分号太吵）。
     final caret = doc.controller.selection.baseOffset;
     final editingLine = caret < 0 ? null : _lineOfOffset(text, caret) + 1;
-    final LintReport report;
+    LintReport report;
+    try {
     if (previousText != null && previousReport != null) {
       // 大文件里「在末尾继续打字」是最常见的改动，只对新增部分做检查。
       report = CodeLint.checkIncremental(
@@ -1619,10 +1620,18 @@ class _TextEditorPageState extends State<TextEditorPage> {
         styleRules: _prefs.styleLint,
       );
     }
+    } catch (_) {
+      // 检查器本身炸了不能让 _inLint 永远为 true —— 那样此后整篇都不再检查。
+      _inLint = false;
+      if (mounted) setState(() => _lintChecking = false);
+      return;
+    }
     _inLint = false;
     if (!mounted) return;
     doc.lint = report;
     doc.lintText = text;
+    // 期间切了文档：这份 lint 属于旧文档（已写回它自己），但当前视图不该被它改写。
+    if (!identical(doc, _doc)) return;
     _mapIssues = _issueMarksOf(report);
     _lastIssueOffset = -1;
     _refreshSymbolCache();
