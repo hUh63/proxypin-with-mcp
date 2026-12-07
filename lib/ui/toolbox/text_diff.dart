@@ -4935,14 +4935,47 @@ class _TextDiffPageState extends State<TextDiffPage> {
     );
     // 不换行时给横向滚动：代码里长行很常见（base64、压缩过的一行 JSON），
     // 以前统一视图遇到长行只能省略号截断，想看后半段得切回并排视图。
-    if (_wrap) return _swipeNav(list);
-    final screen = MediaQuery.sizeOf(context).width;
-    final content = _unifiedContentWidth();
-    return _swipeNav(SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      controller: _unifiedH,
-      child: SizedBox(width: content > screen ? content : screen, child: list),
-    ));
+    final Widget pane;
+    if (_wrap) {
+      pane = list;
+    } else {
+      final screen = MediaQuery.sizeOf(context).width;
+      final content = _unifiedContentWidth();
+      pane = SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        controller: _unifiedH,
+        child: SizedBox(width: content > screen ? content : screen, child: list),
+      );
+    }
+    // 统一视图也挂上右侧密度条与悬浮上下箭头：大文件里靠滚动条找不到差异，
+    // 之前只有并排视图有，切到统一视图就「导航能力突然没了」。
+    final body = _swipeNav(Row(children: [
+      Expanded(child: pane),
+      _densityBar(rows),
+    ]));
+    if (_blocks.length < 2) return body;
+    return Stack(children: [
+      Positioned.fill(child: body),
+      Positioned(
+        right: 10,
+        bottom: 10,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          _navFab(Icons.keyboard_arrow_up, () => _navigate(-1), localizations.editorLintPrev,
+              onLongPress: () {
+            if (_blocks.isEmpty) return;
+            _navIndex = _blocks.length;
+            _navigate(-1);
+          }),
+          const SizedBox(height: 6),
+          _navFab(Icons.keyboard_arrow_down, () => _navigate(1), localizations.editorLintNext,
+              onLongPress: () {
+            if (_blocks.isEmpty) return;
+            _navIndex = -1;
+            _navigate(1);
+          }),
+        ]),
+      ),
+    ]);
   }
 
   /// 统一视图的行号格：窄屏收窄，底色比代码区稍暗一点，形成「行号列」的视觉分隔。
