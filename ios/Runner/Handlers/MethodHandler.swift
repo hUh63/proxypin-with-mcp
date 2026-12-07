@@ -13,6 +13,10 @@ import Security
 public class MethodHandler: NSObject, FlutterPlugin {
     public static let name = "com.proxypin/method"
 
+    /// 原生 → Flutter 的出站通知通道（网络探测结果等）。
+    /// 用 weak：registrar.messenger() 的生命周期由引擎持有，我们只借用。
+    public static weak var outboundMessenger: FlutterBinaryMessenger?
+
     private var channel: FlutterMethodChannel?
     private var currentPathMonitor: NWPathMonitor?
     private var currentCompletionHandler: ((Bool) -> Void)?
@@ -22,6 +26,7 @@ public class MethodHandler: NSObject, FlutterPlugin {
         let instance = MethodHandler()
         registrar.addMethodCallDelegate(instance, channel: channel)
         instance.channel = channel
+        Self.outboundMessenger = registrar.messenger()
     }
 
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {

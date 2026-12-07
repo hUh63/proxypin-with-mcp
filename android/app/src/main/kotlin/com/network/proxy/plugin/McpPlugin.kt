@@ -124,6 +124,25 @@ class McpPlugin : FlutterPlugin {
                     .invokeMethod("floatingBallConfigChanged", payload)
             } catch (_: Exception) {}
         }
+
+        /**
+         * 可达性探测结果上报。
+         *
+         * ICMP ping 分支会为每个新目的地址后台探一次，结果除写本地缓存外，
+         * 也同步给 Flutter 侧留一份历史（设置页「网络探测」能看到真实探测记录，
+         * 而不是只能靠日志猜「到底是没探、还是探了不可达」）。
+         */
+        fun notifyReachabilityProbe(ip: String, ok: Boolean, latencyMs: Int) {
+            val m = binaryMessenger ?: return
+            val payload = HashMap<String, Any?>()
+            payload["ip"] = ip
+            payload["ok"] = ok
+            payload["latencyMs"] = latencyMs
+            try {
+                io.flutter.plugin.common.MethodChannel(m, TO_FLUTTER_CHANNEL)
+                    .invokeMethod("reachabilityProbe", payload)
+            } catch (_: Exception) {}
+        }
     }
 
     /** 悬浮球服务控制：start / stop */

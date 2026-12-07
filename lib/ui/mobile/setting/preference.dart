@@ -22,6 +22,7 @@ import 'package:proxypin/ui/content/mcp_task_manager_page.dart';
 import 'package:proxypin/ui/content/websocket_intercept_manager.dart';
 import 'package:proxypin/ui/mobile/setting/config_management.dart';
 import 'package:proxypin/ui/mobile/setting/root_proxy.dart';
+import 'package:proxypin/ui/mobile/setting/reachability_probe.dart';
 import 'package:proxypin/ui/mobile/setting/theme.dart';
 
 ///设置
@@ -899,6 +900,17 @@ class _PreferenceState extends State<Preference> {
               trailing: const Icon(Icons.arrow_forward_ios, size: 16),
               onTap: () => Navigator.push(context,
                   MaterialPageRoute(builder: (context) => const MCPTaskManagerPage())),
+            ),
+            Divider(height: 0, thickness: 0.3, color: dividerColor),
+            ListTile(
+              leading: const Icon(Icons.wifi_tethering, color: Colors.teal),
+              title: Text(localizations.reachabilityProbe),
+              subtitle: Text(localizations.reachabilityProbeDesc,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12)),
+              trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+              onTap: () => ReachabilityProbePage.show(context),
             ),
           ]),
           const SizedBox(height: 15),

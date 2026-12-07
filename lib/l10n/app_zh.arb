@@ -5661,5 +5661,11 @@
   "diffThreePaneOn": "开",
   "diffThreePaneOff": "关",
   "mcpTransportListening": "监听中",
-  "mcpTransportNotListening": "未监听（服务未运行）"
+  "mcpTransportNotListening": "未监听（服务未运行）",
+  "reachabilityProbe": "ICMP 探测",
+  "reachabilityProbeDesc": "这里是每次探测的真实结果。探测不会拖慢抓包：没探过的地址先乐观放行，结果在后台校正；对方封了 ICMP 也按可达处理，只有确实收到「目的不可达」才记为失败。",
+  "reachabilityProbeEmpty": "还没有探测记录。抓包时 ping 一个地址，结果会出现在这里。",
+  "reachabilityProbeStat": "共 {total} 次探测 · 可达 {ok} 次",
+  "reachabilityProbeAvg": "平均 {ms} ms",
+  "reachabilityProbeUnreachable": "无回复"
 }

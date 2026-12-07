@@ -22,6 +22,7 @@
 //
 
 import Darwin
+import Flutter
 import Foundation
 import os
 
@@ -84,13 +85,28 @@ final class ReachabilityProbe {
         lock.unlock()
         queue.async { [weak self] in
             guard let self = self else { return }
+            let started = Date()
             let ok = self.pingOnce(addr)
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
             self.lock.lock()
             self.cache[ip] = Entry(ok: ok, at: Date())
             self.inflight.remove(ip)
             self.lock.unlock()
+            self.report(ip: ip, ok: ok, latencyMs: ms)
             os_log("reachability %{public}s -> %{public}s", log: self.log, type: .debug,
                    ip, ok ? "reachable" : "no-reply")
+        }
+    }
+
+    /// 把探测结果回传给 Flutter：设置页「网络探测」能看到真实的探测历史，
+    /// 而不是只能靠推断「到底探没探、遇到禁 ICMP 的主机是什么样」。
+    private func report(ip: String, ok: Bool, latencyMs: Int) {
+        guard let messenger = MethodHandler.outboundMessenger else { return }
+        let channel = FlutterMethodChannel(name: "com.proxy/toFlutter",
+                                           binaryMessenger: messenger)
+        DispatchQueue.main.async {
+            channel.invokeMethod("reachabilityProbe",
+                                 arguments: ["ip": ip, "ok": ok, "latencyMs": latencyMs])
         }
     }
 

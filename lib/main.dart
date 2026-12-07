@@ -29,6 +29,7 @@ import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/network/util/backup_service.dart';
 import 'package:proxypin/ui/component/log_viewer_page.dart' show LogManager, LogLevel;
 import 'package:proxypin/ui/mobile/setting/mcp_connection.dart';
+import 'package:proxypin/utils/reachability_probe_log.dart';
 import 'package:proxypin/network/util/mtls.dart';
 import 'package:proxypin/network/rules/websocket_rule_manager.dart';
 import 'package:proxypin/network/mcp/mcp_scheduler.dart';
@@ -118,6 +119,16 @@ void main(List<String> args) async {
       if (nav == null) return;
       await nav.push(MaterialPageRoute(
           builder: (_) => const McpConnectionPage()));
+    } else if (call.method == 'reachabilityProbe') {
+      // ICMP 探测结果（原生侧每探一次回传一条），留给设置页展示真实探测历史
+      final m = (call.arguments is Map) ? (call.arguments as Map) : null;
+      if (m == null) return;
+      final ip = m['ip'];
+      final ok = m['ok'];
+      if (ip is String && ok is bool) {
+        final ms = m['latencyMs'];
+        ReachabilityProbeLog.add(ip, ok, ms is int ? ms : 0);
+      }
     } else if (call.method == 'floatingBallConfigChanged') {
       // 悬浮球面板原生直写偏好后，同步 Dart 侧 SharedPreferences 内存缓存，
       // 避免设置页读到旧值（如"关闭后自动启用"）

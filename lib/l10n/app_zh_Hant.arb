@@ -5661,5 +5661,11 @@
   "diffThreePaneOn": "开",
   "diffThreePaneOff": "关",
   "mcpTransportListening": "监听中",
-  "mcpTransportNotListening": "未监听（服务未运行）"
+  "mcpTransportNotListening": "未监听（服务未运行）",
+  "reachabilityProbe": "ICMP probe",
+  "reachabilityProbeDesc": "Real per-probe results. Probing never slows capturing down: an unknown address is optimistically let through and corrected in the background; hosts that block ICMP count as reachable, and only an actual \"destination unreachable\" is reported as failed.",
+  "reachabilityProbeEmpty": "No probe records yet. Ping an address while capturing and results appear here.",
+  "reachabilityProbeStat": "{total} probes · {ok} reachable",
+  "reachabilityProbeAvg": "avg {ms} ms",
+  "reachabilityProbeUnreachable": "no reply"
 }

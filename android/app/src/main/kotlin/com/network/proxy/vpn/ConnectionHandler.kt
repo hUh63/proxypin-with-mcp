@@ -2,6 +2,7 @@ package com.network.proxy.vpn
 
 import android.util.Log
 import com.network.proxy.ProxyVpnService
+import com.network.proxy.plugin.McpPlugin
 import com.network.proxy.vpn.Connection.Companion.getConnectionKey
 import com.network.proxy.vpn.socket.ClientPacketWriter
 import com.network.proxy.vpn.socket.SocketNIODataService
@@ -23,7 +24,10 @@ import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.nio.channels.SelectionKey
 import java.nio.channels.SocketChannel
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -40,6 +44,44 @@ class ConnectionHandler(
         SynchronousQueue(),
         ThreadPoolExecutor.DiscardPolicy() // Replace running pings if there's too many
     )
+
+    // ---- ICMP 可达性探测：乐观放行 + 后台校正 ----
+    //
+    // 旧实现直接在 ping 线程里同步 `InetAddress.isReachable(10000)`：
+    // 一个新目的地址第一次 ping 会被最多挡 10 秒，设备上 `ping` 命令直接收到
+    // 「请求超时」，而 reply 往往在 10 秒后才姗姗来迟。现在与 iOS 侧一致：
+    // 缓存命中用真实结果（成功 60s / 失败 10s），未命中**乐观放行**并丢给
+    // 后台线程探一次；探测失败同样放行（大量服务器禁 ICMP，误判成不可达会
+    // 把正常 ping 丢掉）。
+    private data class ReachEntry(val ok: Boolean, val at: Long)
+
+    private val reachCache = ConcurrentHashMap<String, ReachEntry>()
+    private val reachInflight: MutableSet<String> =
+        Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    private val reachExecutor: ExecutorService = Executors.newFixedThreadPool(2)
+
+    private fun isReachable(ipAddress: String): Boolean {
+        val entry = reachCache[ipAddress]
+        if (entry != null) {
+            val ttl = if (entry.ok) 60_000L else 10_000L
+            if (System.currentTimeMillis() - entry.at < ttl) return entry.ok
+        }
+        if (reachInflight.add(ipAddress)) {
+            reachExecutor.execute {
+                val start = System.currentTimeMillis()
+                val ok = try {
+                    InetAddress.getByName(ipAddress).isReachable(1000)
+                } catch (_: Throwable) {
+                    true // fail-open：探不出来不等于不可达
+                }
+                val elapsed = (System.currentTimeMillis() - start).toInt()
+                reachCache[ipAddress] = ReachEntry(ok, System.currentTimeMillis())
+                reachInflight.remove(ipAddress)
+                McpPlugin.notifyReachabilityProbe(ipAddress, ok, elapsed)
+            }
+        }
+        return entry?.ok ?: true
+    }
 
     /**
      * Handle unknown raw IP packet data
@@ -654,14 +696,6 @@ class ConnectionHandler(
                 } catch (e: Exception) {
                     Log.w(TAG, "Handling ICMP failed with " + e.message)
                     return
-                }
-            }
-
-            private fun isReachable(ipAddress: String): Boolean {
-                return try {
-                    InetAddress.getByName(ipAddress).isReachable(10000)
-                } catch (_: IOException) {
-                    false
                 }
             }
         })
