@@ -5199,10 +5199,23 @@ class _TextDiffPageState extends State<TextDiffPage> {
         ],
       ),
     );
-    if (foldFrom == null) return body;
-    // 「⋯ N 行未变」的占位行：点一下展开这一段（对齐视图能点，统一视图以前不能）。
-    return InkWell(
-      onTap: () => _toggleFold(foldFrom),
+    if (foldFrom != null) {
+      // 「⋯ N 行未变」的占位行：点一下展开这一段（对齐视图能点，统一视图以前不能）。
+      return InkWell(
+        onTap: () => _toggleFold(foldFrom),
+        child: body,
+      );
+    }
+    if (l.type == DiffRowType.equal) return body;
+    // 统一视图的差异行长按：与并排视图同一套操作（忽略此行 / 用左 / 用右 / 复制块）。
+    // 以前只有并排视图能长按，切到统一视图这些操作就「消失」了。
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPress: () {
+        final rows = _visibleRows(_alignedRows());
+        if (l.srcRow < 0 || l.srcRow >= rows.length) return;
+        _showRowBlockMenu(rows[l.srcRow]);
+      },
       child: body,
     );
   }

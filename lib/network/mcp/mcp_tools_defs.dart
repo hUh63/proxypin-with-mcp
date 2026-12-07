@@ -525,6 +525,28 @@ request_id from get_recent_requests or search_requests.''',
         },
       },
       {
+        'name': 'diff_texts',
+        'description':
+            'Unified diff between two text blocks you already have in hand (two response '
+            'bodies, two JSON payloads, two config snippets). Returns hunks with @@ headers, '
+            '+/- lines and a one-line stats summary — no need to fetch flows or do the '
+            'comparison yourself. Supports ignore_case / ignore_whitespace.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'left': {'type': 'string', 'description': 'The original text'},
+            'right': {'type': 'string', 'description': 'The changed text'},
+            'ignore_case': {'type': 'boolean'},
+            'ignore_whitespace': {'type': 'boolean'},
+            'max_lines': {
+              'type': 'integer',
+              'description': 'Cap the patch to this many lines (default 400, max 2000)',
+            },
+          },
+          'required': ['left', 'right'],
+        },
+      },
+      {
         'name': 'get_reachability_probes',
         'description':
             'Read the ICMP reachability probe log: which addresses the VPN ping path '

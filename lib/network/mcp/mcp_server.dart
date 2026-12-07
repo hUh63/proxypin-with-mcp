@@ -52,6 +52,7 @@ import 'package:proxypin/native/mcp_screen.dart';
 import 'package:proxypin/native/vpn.dart';
 import 'package:flutter/material.dart';
 import 'package:proxypin/utils/reachability_probe_log.dart';
+import 'package:proxypin/utils/text_patch.dart';
 
 part 'mcp_tools_defs.dart';
 
@@ -1149,6 +1150,7 @@ class McpServer {
         name.startsWith('search_') ||
         name.startsWith('find_') ||
         name.startsWith('compare_') ||
+        name.startsWith('diff_') ||
         name.startsWith('decode_') ||
         name.startsWith('calculate') ||
         name.startsWith('generate_code');
@@ -1900,6 +1902,8 @@ class McpServer {
     if (name.contains('histories') || name.startsWith('get_history')) return 'history';
     // ICMP 探测日志：与「抓包」分开，它是网络层事实而不是流量内容。
     if (name.contains('reachability')) return 'diagnose';
+    // 纯文本 diff：给 AI 自己手里两段内容用的，不涉及抓包数据。
+    if (name == 'diff_texts') return 'analyze';
     // 上游协议层那批「读流量」工具（list_flows / search_flows / get_flow_*）
     if (name.contains('flow')) return 'capture';
     if (name.contains('rewrite') ||
@@ -3483,6 +3487,64 @@ class McpServer {
         }
         return pageItems.map((r) => McpBridge.requestToJson(r, redact: _redactEnabled)).toList();
 
+      case 'diff_texts': {
+        final left = mcpAsString(args['left']) ?? '';
+        final right = mcpAsString(args['right']) ?? '';
+        final ignoreCase = mcpAsBool(args['ignore_case']) ?? false;
+        final ignoreWhitespace = mcpAsBool(args['ignore_whitespace']) ?? false;
+        final rawMax = mcpAsInt(args['max_lines']) ?? 400;
+        final maxLines = rawMax < 1 ? 1 : (rawMax > 2000 ? 2000 : rawMax);
+        if (left.isEmpty && right.isEmpty) {
+          return {'identical': true, 'stats': '0 added, 0 removed', 'patch': ''};
+        }
+        // 只跑一次 diff：patch 与统计都基于同一份 hunks。
+        final hunks = buildPatchHunks(
+          left,
+          right,
+          ignoreCase: ignoreCase,
+          ignoreWhitespace: ignoreWhitespace,
+        );
+        if (hunks.isEmpty) {
+          return {'identical': true, 'stats': '0 added, 0 removed', 'patch': ''};
+        }
+        var added = 0;
+        var removed = 0;
+        final sb = StringBuffer()
+          ..writeln('--- left')
+          ..writeln('+++ right');
+        var emitted = 2;
+        var truncated = false;
+        for (final h in hunks) {
+          if (emitted >= maxLines) {
+            truncated = true;
+            break;
+          }
+          sb.writeln(h.header);
+          emitted++;
+          for (final l in h.lines) {
+            if (l.startsWith('+')) {
+              added++;
+            } else if (l.startsWith('-')) {
+              removed++;
+            }
+            if (emitted >= maxLines) {
+              truncated = true;
+              break;
+            }
+            sb.writeln(l);
+            emitted++;
+          }
+        }
+        return {
+          'identical': false,
+          'stats': '$added added, $removed removed, ${hunks.length} hunks',
+          'hunks': hunks.length,
+          'added': added,
+          'removed': removed,
+          'patch': sb.toString(),
+          if (truncated) 'patch_truncated': true,
+        };
+      }
       case 'get_reachability_probes': {
         final rawLimit = mcpAsInt(args['limit']) ?? 30;
         final limit = rawLimit < 1 ? 1 : (rawLimit > 100 ? 100 : rawLimit);
