@@ -1689,6 +1689,12 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _leftUndo.clear();
     _rightUndo.clear();
     _clearHighlights();
+    // 忽略集合是按内容存的，换了文件就该重新开始 —— 否则「A 文件里忽略的
+    // 那行」会悄悄让 B 文件里同内容的差异消失。
+    if (_ignoredLines.isNotEmpty) {
+      _ignoredLines.clear();
+      _ignoredSig = '';
+    }
     _schedulePersist();
   }
 
@@ -1701,6 +1707,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
       // 再大就建议先用其它方式切分（这里不做无上限加载，避免直接 OOM）。
       final content = await readTextFileLenient(File(path), maxBytes: 24 * 1024 * 1024);
       target.text = content.text;
+      // 换成另一个文件了：上一份文件的「忽略此行」不该继续影响内容匹配。
+      _ignoredLines.clear();
+      _ignoredSig = '';
       if (!mounted) return;
       final name = path.split(Platform.pathSeparator).last;
       setState(() {
