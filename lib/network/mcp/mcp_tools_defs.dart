@@ -550,7 +550,7 @@ request_id from get_recent_requests or search_requests.''',
         'name': 'get_json_path',
         'description':
             'Extract values out of a JSON document with a tiny path syntax, '
-            '`a.b[0].c` or `a.b[*].c` (`$` prefix optional, `[*]` iterates an array '
+            '`a.b[0].c` or `a.b[*].c` (a leading dollar sign is optional, `[*]` iterates an array '
             'or object). Pass `text` for a JSON string you already hold, or `flow_id` '
             '+ `side` to read a captured body directly. Use this instead of pulling a '
             'multi-MB body and parsing it yourself — one call returns just the values.',
@@ -559,7 +559,7 @@ request_id from get_recent_requests or search_requests.''',
           'properties': {
             'path': {
               'type': 'string',
-              'description': 'Path such as data.items[0].id or $.data.items[*].name',
+              'description': r'Path such as data.items[0].id or $.data.items[*].name',
             },
             'text': {'type': 'string', 'description': 'JSON text to query'},
             'flow_id': {
