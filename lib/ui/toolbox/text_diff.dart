@@ -4984,7 +4984,6 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   /// 「忽略此行」用的比较键：与当前忽略开关保持一致，
   /// 否则「忽略大小写」开着时忽略 a 行、A 行不生效，很费解。
-  static final RegExp _wsRunRe = RegExp(r'\s+');
 
   String _ignoreKeyOf(String text) {
     var t = text.trimRight();
