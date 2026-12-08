@@ -1217,6 +1217,94 @@ class McpServer {
   /// 标识符正则：词频统计用。3 字符起，避免把 `a`/`if` 这类噪音顶上来。
   static final RegExp _identStatRe = RegExp(r'[A-Za-z_][A-Za-z0-9_]{2,}');
 
+  /// 极简 JSON path：`a.b[0].c` / `a.b[*].c` / `["k"]` / `$` 前缀可省。
+  ///
+  /// 不做完整 JSONPath（filter / recursive descent / slice）—— 那套语法的实现和
+  /// 出错面都远大于收益。实际调用里 90% 是「取某个字段」和「遍历数组取字段」，
+  /// 这两件事二十行就够，而且失败时能明确告诉调用方是路径写错了还是数据没有。
+  static List<dynamic> _jsonPathHits(dynamic root, String path) {
+    var p = path.trim();
+    if (p.startsWith(r'$')) p = p.substring(1);
+    if (p.startsWith('.')) p = p.substring(1);
+    if (p.isEmpty) return <dynamic>[root];
+
+    final tokens = <Object>[];
+    var i = 0;
+    while (i < p.length) {
+      final c = p[i];
+      if (c == '.') {
+        i++;
+        continue;
+      }
+      if (c == '[') {
+        final close = p.indexOf(']', i);
+        if (close < 0) return const <dynamic>[];
+        final inner = p.substring(i + 1, close).trim();
+        if (inner == '*') {
+          tokens.add('*');
+        } else {
+          final bare = inner.replaceAll("'", '').replaceAll('"', '');
+          final n = int.tryParse(bare);
+          tokens.add(n ?? bare);
+        }
+        i = close + 1;
+        continue;
+      }
+      var j = i;
+      while (j < p.length && p[j] != '.' && p[j] != '[') {
+        j++;
+      }
+      if (j > i) tokens.add(p.substring(i, j));
+      i = j;
+    }
+
+    var cur = <dynamic>[root];
+    for (final t in tokens) {
+      final next = <dynamic>[];
+      for (final v in cur) {
+        if (t == '*') {
+          if (v is List) {
+            next.addAll(v);
+          } else if (v is Map) {
+            next.addAll(v.values);
+          }
+        } else if (t is int) {
+          if (v is List && t >= 0 && t < v.length) next.add(v[t]);
+        } else if (v is Map && v.containsKey(t)) {
+          next.add(v[t]);
+        }
+      }
+      cur = next;
+      if (cur.isEmpty) break;
+    }
+    return cur;
+  }
+
+  static Map<String, dynamic> _jsonPathPayload(
+    String path,
+    String raw, {
+    required String source,
+  }) {
+    final sw = Stopwatch()..start();
+    dynamic root;
+    try {
+      root = jsonDecode(raw);
+    } on FormatException catch (e) {
+      return {'error': 'body is not valid JSON: ${e.message}', 'source': source};
+    }
+    final hits = _jsonPathHits(root, path);
+    sw.stop();
+    return {
+      'source': source,
+      'path': path,
+      'count': hits.length,
+      if (hits.length == 1) 'value': hits.first,
+      if (hits.length != 1) 'values': hits,
+      'elapsed_ms': sw.elapsedMilliseconds,
+      if (hits.isEmpty) 'hint': 'Path matched nothing — check keys and array indexes',
+    };
+  }
+
   /// 文本结构统计。统计本体在 [TextStats] / [TextStructure]（纯函数、可单测），
   /// 这里只补 MCP 特有的词频与耗时。
   static Map<String, dynamic> _textStatsPayload(String text, {int topWords = 0}) {
@@ -2032,6 +2120,61 @@ class McpServer {
   }
 
   /// 工具分组（用于 get_tool_catalog）：按能力归类，便于模型快速定位工具。
+  /// 合并入口 → 细粒度工具名。
+  ///
+  /// 20 个 CRUD 动作合成 5 个带 `action` 的入口后，`tools/list` 只输出新名字，
+  /// 但**老名字仍然可用** —— 它们在这里被翻译回原工具名，`_executeTool` 的
+  /// switch 一行都不用改。这样既能减掉列表里重复的条目，又不会让已经有
+  /// 肌肉记忆的调用方突然失效。
+  static const Map<String, Map<String, String>> _groupedTools = {
+    'environment': {
+      'list': 'list_environments',
+      'create': 'create_environment',
+      'remove': 'remove_environment',
+      'set_active': 'set_active_environment',
+      'set_variable': 'set_environment_variable',
+      'toggle_variables': 'toggle_environment_variables',
+    },
+    'weak_network': {
+      'list': 'list_weak_network_rules',
+      'add': 'add_weak_network_rule',
+      'remove': 'remove_weak_network_rule',
+      'toggle': 'toggle_weak_network',
+      'add_profile': 'add_custom_network_profile',
+    },
+    'scripts': {
+      'list': 'get_scripts',
+      'update': 'update_script',
+    },
+    'breakpoint': {
+      'list': 'get_pending_intercepts',
+      'approve': 'approve_intercept',
+      'reject': 'reject_intercept',
+      'toggle': 'toggle_breakpoint',
+    },
+    'websocket': {
+      'list': 'get_paused_websocket_messages',
+      'resume': 'resume_websocket_message',
+      'abort': 'abort_websocket_message',
+    },
+  };
+
+  /// 被合并掉的旧工具名：不再出现在 tools/list 里（但调用仍然有效）。
+  static final Set<String> _groupedOldNames = {
+    for (final m in _groupedTools.values) ...m.values,
+  };
+
+  /// 新入口名 + action → 旧工具名；不是合并入口或 action 非法时原样返回。
+  static String _resolveGroupedTool(String name, Map<String, dynamic> args) {
+    final actions = _groupedTools[name];
+    if (actions == null) return name;
+    final raw = args['action'];
+    final act = (raw is String && raw.trim().isNotEmpty)
+        ? raw.trim().toLowerCase()
+        : 'list';
+    return actions[act] ?? name;
+  }
+
   String _toolGroup(String name) {
     if (name.startsWith('artex_')) return 'artex';
     if (name.startsWith('tap_') ||
@@ -2062,6 +2205,7 @@ class McpServer {
     if (name.contains('reachability')) return 'diagnose';
     // 纯文本 diff：给 AI 自己手里两段内容用的，不涉及抓包数据。
     if (name == 'text_stats') return 'analyze';
+    if (name == 'get_json_path') return 'analyze';
     if (name == 'diff_texts') return 'analyze';
     // 改 flow 的写操作单独成组：混在 capture（全是读）里会让人以为它是只读的。
     if (name.startsWith('patch_')) return 'mutate';
@@ -2505,10 +2649,12 @@ class McpServer {
     // 不必逐条读长描述。构建一次即缓存，不影响每次 tools/list 的开销。
     return [
       for (final tool in raw)
-        {
-          ...tool,
-          'description': _describeTool(tool),
-        }
+        // 合并入口吸收掉的细粒度工具不再列出（调用仍然有效，见 _groupedTools）。
+        if (!_groupedOldNames.contains(tool['name']))
+          {
+            ...tool,
+            'description': _describeTool(tool),
+          }
     ];
   }
 
@@ -2546,6 +2692,11 @@ class McpServer {
       'get_flow_body / get_flow_messages / export_flow_curl / get_ssl_proxying_list (pass history_id '
       'to read a saved session). They read the same data as get_recent_requests / search_requests / '
       'get_request_details, so use whichever name a client documents. '
+      'Resource-style tools take one `action` argument instead of being split into a dozen '
+      'names: environment (list/create/remove/set_active/set_variable/toggle_variables), '
+      'weak_network (list/add/remove/toggle/add_profile), scripts (list/update), '
+      'breakpoint (list/approve/reject/toggle), websocket (list/resume/abort). The old '
+      'fine-grained names still work if a client already uses them. '
       'Token savers: `tools/list` accepts {"group": "<name>"} for one group\'s schemas, '
       '{"names": [...]} for exactly those tools, or {"compact": true} for a name+summary '
       'table (~7% of the bytes); '
@@ -2851,13 +3002,19 @@ class McpServer {
   }
 
   Future<dynamic> _executeTool(String name, Map<String, dynamic> args) async {
-    // 工具启用检查：被禁用的工具返回错误，不执行
+    // 工具启用检查：被禁用的工具返回错误，不执行。
+    // 注意要在「合并入口 → 细粒度」重写**之前**做 —— 用户关掉的是列表里
+    // 看到的名字（environment），重写后就查不到了。
     if (!_isToolEnabled(name)) {
       return {
         'error':
             'Tool is disabled: $name. Enable it in the MCP settings page first.',
       };
     }
+    // 合并入口（environment / weak_network / scripts / breakpoint / websocket）
+    // 翻回细粒度工具名，再走下面原封不动的 switch。
+    final resolved = _resolveGroupedTool(name, args);
+    if (resolved != name) name = resolved;
     switch (name) {
       case 'batch_call': {
         // 一次 HTTP 往返执行多个工具：局域网/跨进程场景下 RTT 是主要耗时，
@@ -3648,6 +3805,27 @@ class McpServer {
         }
         return pageItems.map((r) => McpBridge.requestToJson(r, redact: _redactEnabled)).toList();
 
+      case 'get_json_path': {
+        final path = mcpAsString(args['path']);
+        if (path == null || path.trim().isEmpty) {
+          return {'error': 'path is required'};
+        }
+        final inline = mcpAsString(args['text']);
+        if (inline != null && inline.isNotEmpty) {
+          return _jsonPathPayload(path, inline, source: 'text');
+        }
+        final id = mcpAsString(args['flow_id']);
+        if (id == null || id.isEmpty) {
+          return {'error': 'provide text or flow_id'};
+        }
+        final req = McpBridge().getRequestById(id);
+        if (req == null) return {'error': 'flow not found: $id'};
+        final side = (mcpAsString(args['side']) ?? 'response').toLowerCase();
+        final target = side == 'request' ? req : req.response;
+        if (target == null) return {'error': 'no $side on this flow'};
+        return _jsonPathPayload(path, target.bodyAsString,
+            source: 'flow:$id/$side');
+      }
       case 'text_stats': {
         final text = mcpAsString(args['text']) ?? '';
         final top = mcpAsInt(args['top_words']) ?? 0;
@@ -5211,6 +5389,14 @@ class McpServer {
         // 名字就能不可撤销地清空用户抓包列表，且返回 success。
         if (name.startsWith('artex_')) {
           return await _executeArtexTool(name, args);
+        }
+        final groupedActions = _groupedTools[name];
+        if (groupedActions != null) {
+          // 传了合并入口但 action 缺失/拼错：直接把合法值列出来，别只回「未知工具」。
+          return {
+            'error': 'action "$name" is not recognized',
+            'actions': groupedActions.keys.toList(),
+          };
         }
         final declared = _getToolsList().any((tool) => tool['name'] == name);
         if (!declared) {

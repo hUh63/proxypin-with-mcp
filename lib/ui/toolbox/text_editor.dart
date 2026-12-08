@@ -8699,7 +8699,9 @@ class _TextEditorPageState extends State<TextEditorPage> {
         offset: offset,
         indent: raw.length - raw.trimLeft().length,
       ));
-      if (items.length >= 300) break;
+      // 以前这里硬性 300 条就停 —— 大文件里后面的符号在大纲里根本看不到。
+      // 列表是懒加载的（ListView.builder），几千条也不会一次全建；
+      // 面包屑用二分/线性找「最后一条 line <= 光标行」，同样是 O(n) 一次。
     }
     _symbolCacheText = text;
     _symbolCacheItems = items;
@@ -8839,15 +8841,34 @@ class _TextEditorPageState extends State<TextEditorPage> {
   /// 按缩进做栈：遇到缩进不比栈顶深的符号就弹出，压入自己——
   /// 于是「行号 ≤ 当前行」跑完之后，栈里剩下的正好是层层包含的那几个。
   static List<_SymbolItem> _symbolTrail(List<_SymbolItem> symbols, int line) {
-    final stack = <_SymbolItem>[];
-    for (final item in symbols) {
-      if (item.line > line) break;
-      while (stack.isNotEmpty && stack.last.indent >= item.indent) {
-        stack.removeLast();
+    if (symbols.isEmpty) return const <_SymbolItem>[];
+    // 二分找「最后一条 line <= 目标行」——以前是从头扫到光标行，
+    // 几万符号的文件里光标在末尾时每次滚动要扫几万条（粘性滚动每换一行都调）。
+    var lo = 0;
+    var hi = symbols.length - 1;
+    var idx = -1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      if (symbols[mid].line <= line) {
+        idx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
       }
-      stack.add(item);
     }
-    return stack;
+    if (idx < 0) return const <_SymbolItem>[];
+    // 从命中位置往回取「缩进严格递减」的那一串 = 从根到叶的作用域链。
+    // 与「顺序入栈 + 遇到同级/更深就 pop」完全等价，只是只走这条链本身。
+    final stack = <_SymbolItem>[];
+    var minIndent = 1 << 30;
+    for (var i = idx; i >= 0; i--) {
+      if (symbols[i].indent < minIndent) {
+        minIndent = symbols[i].indent;
+        stack.add(symbols[i]);
+        if (minIndent == 0) break;
+      }
+    }
+    return stack.reversed.toList(growable: false);
   }
 
   Future<void> _showSymbols() async {
@@ -16202,7 +16223,6 @@ class _SignatureBarState extends State<_SignatureBar> {
       offset: offset,
       indent: raw.length - raw.trimLeft().length,
     ));
-    if (items.length >= 300) break;
   }
   final counts = <String, int>{};
   for (final m in _TextEditorPageState._identRe.allMatches(text)) {

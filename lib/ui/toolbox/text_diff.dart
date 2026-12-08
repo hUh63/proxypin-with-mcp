@@ -4638,15 +4638,24 @@ class _TextDiffPageState extends State<TextDiffPage> {
               padding: const EdgeInsets.only(top: 1),
               child: Align(
                 alignment: Alignment.centerRight,
-                child: Text(
-                  _statsText(),
-                  maxLines: 1,
-                  softWrap: false,
-                  // 「仅格式差异 N 处」这类附加项会让这行变长，窄屏不许它溢出裁字。
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10,
-                    color: color.onSurfaceVariant,
+                // 统计本身就是「想了解更多」的入口：点一下直接打开统计面板，
+                // 而不是让人去 ``⋮ → 统计`` 里翻（那里还藏着相似度和两侧文件信息）。
+                child: InkWell(
+                  onTap: () => unawaited(_showDiffStats()),
+                  borderRadius: BorderRadius.circular(4),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+                    child: Text(
+                      _statsText(),
+                      maxLines: 1,
+                      softWrap: false,
+                      // 「仅格式差异 N 处」这类附加项会让这行变长，窄屏不许它溢出裁字。
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: color.onSurfaceVariant,
+                      ),
+                    ),
                   ),
                 ),
               ),

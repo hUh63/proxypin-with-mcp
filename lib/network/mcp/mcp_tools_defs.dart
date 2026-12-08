@@ -547,6 +547,35 @@ request_id from get_recent_requests or search_requests.''',
         },
       },
       {
+        'name': 'get_json_path',
+        'description':
+            'Extract values out of a JSON document with a tiny path syntax, '
+            '`a.b[0].c` or `a.b[*].c` (`$` prefix optional, `[*]` iterates an array '
+            'or object). Pass `text` for a JSON string you already hold, or `flow_id` '
+            '+ `side` to read a captured body directly. Use this instead of pulling a '
+            'multi-MB body and parsing it yourself — one call returns just the values.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'path': {
+              'type': 'string',
+              'description': 'Path such as data.items[0].id or $.data.items[*].name',
+            },
+            'text': {'type': 'string', 'description': 'JSON text to query'},
+            'flow_id': {
+              'type': 'string',
+              'description': 'Captured flow id (alternative to text)',
+            },
+            'side': {
+              'type': 'string',
+              'enum': ['response', 'request'],
+              'description': 'Which side of the flow to read (default: response)',
+            },
+          },
+          'required': ['path'],
+        },
+      },
+      {
         'name': 'text_stats',
         'description':
             'Structural statistics for a text block: line count, blank lines, characters, '
@@ -596,6 +625,168 @@ request_id from get_recent_requests or search_requests.''',
             },
           },
           'required': ['base', 'mine', 'theirs'],
+        },
+      },
+      // ==================== 合并入口（替代 20 个细粒度工具） ====================
+      // 这些资源各有 3~6 个 CRUD 动作。拆成独立工具时，模型要在一百多条里
+      // 逐条比对「哪个是 list、哪个是 create」；合成一个 `action` 枚举后
+      // 同名参数只声明一次，tools/list 的体积和选择成本都降下来。
+      // 旧工具名**仍然可用**（服务端做别名重写），只是不再出现在列表里。
+      {
+        'name': 'environment',
+        'description':
+            'Script environment variables and named environments — one entry point. '
+            'Variables are referenced inside requests as {{name}}. '
+            'action: list (default) | create {name} | remove {environment_id} | '
+            'set_active {environment_id, empty string deactivates} | '
+            'set_variable {key, value, environment_id?, null value deletes} | '
+            'toggle_variables {enabled}.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'action': {
+              'type': 'string',
+              'enum': [
+                'list', 'create', 'remove', 'set_active', 'set_variable',
+                'toggle_variables'
+              ],
+              'description': 'What to do (default: list)',
+            },
+            'environment_id': {
+              'type': 'string',
+              'description': 'Environment id (remove / set_active / set_variable)',
+            },
+            'name': {'type': 'string', 'description': 'Environment name (create)'},
+            'key': {'type': 'string', 'description': 'Variable name (set_variable)'},
+            'value': {
+              'type': 'string',
+              'description': 'Variable value; null deletes it (set_variable)',
+            },
+            'enabled': {
+              'type': 'boolean',
+              'description': 'Enable/disable {{var}} substitution (toggle_variables)',
+            },
+          },
+        },
+      },
+      {
+        'name': 'weak_network',
+        'description':
+            'Simulate a poor network (bandwidth limit, latency, jitter, packet loss, '
+            'offline) — rules and custom profiles in one entry point. '
+            'action: list (default) | add {url_pattern, profile_id} | '
+            'remove {url_pattern} | toggle {enabled} | '
+            'add_profile {name, upload_kbps?, download_kbps?, request_latency_ms?, '
+            'response_latency_ms?, jitter_ms?, loss_rate?, offline?}.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'action': {
+              'type': 'string',
+              'enum': ['list', 'add', 'remove', 'toggle', 'add_profile'],
+              'description': 'What to do (default: list)',
+            },
+            'url_pattern': {
+              'type': 'string',
+              'description': 'URL pattern to match (supports wildcard *)',
+            },
+            'profile_id': {
+              'type': 'string',
+              'description':
+                  'Preset profile id (weak / slow / g2 / g3 / g4 / g5 / subway / '
+                  'flightWifi) or an id from add_profile',
+            },
+            'enabled': {
+              'type': 'boolean',
+              'description': 'true to enable, false to disable (toggle)',
+            },
+            'name': {'type': 'string', 'description': 'Profile name (add_profile)'},
+            'upload_kbps': {'type': 'integer', 'description': 'Upload limit kbps (null = unlimited)'},
+            'download_kbps': {'type': 'integer', 'description': 'Download limit kbps (null = unlimited)'},
+            'request_latency_ms': {'type': 'integer', 'description': 'Request latency ms'},
+            'response_latency_ms': {'type': 'integer', 'description': 'Response latency ms'},
+            'jitter_ms': {'type': 'integer', 'description': 'Jitter ms'},
+            'loss_rate': {'type': 'number', 'description': 'Packet loss 0.0-1.0'},
+            'offline': {'type': 'boolean', 'description': 'Simulate offline'},
+          },
+        },
+      },
+      {
+        'name': 'scripts',
+        'description':
+            'Read or modify the capture scripts attached to URL patterns. '
+            'action: list (default) → all scripts with their url patterns | '
+            'update {name, url_pattern, script_content} → create or overwrite '
+            '(JavaScript with onRequest / onResponse).',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'action': {
+              'type': 'string',
+              'enum': ['list', 'update'],
+              'description': 'What to do (default: list)',
+            },
+            'name': {'type': 'string', 'description': 'Script name (update)'},
+            'url_pattern': {
+              'type': 'string',
+              'description': 'URL pattern to match, wildcard * supported (update)',
+            },
+            'script_content': {
+              'type': 'string',
+              'description': 'JavaScript source with onRequest / onResponse (update)',
+            },
+          },
+        },
+      },
+      {
+        'name': 'breakpoint',
+        'description':
+            'Pause traffic for manual inspection: list pending paused flows, approve '
+            '(optionally rewriting method/url/headers/body), reject, or toggle the '
+            'breakpoint switch globally. '
+            'action: list (default) | approve {request_id, modifier?, method?, url?, '
+            'headers?, body?} | reject {request_id, reason?} | toggle {enabled}.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'action': {
+              'type': 'string',
+              'enum': ['list', 'approve', 'reject', 'toggle'],
+              'description': 'What to do (default: list)',
+            },
+            'request_id': {'type': 'string', 'description': 'Paused flow id (approve / reject)'},
+            'modifier': {
+              'type': 'string',
+              'description': 'Optional rule describing the rewrite to apply on approve',
+            },
+            'method': {'type': 'string'},
+            'url': {'type': 'string'},
+            'headers': {'type': 'object'},
+            'body': {'type': 'string'},
+            'reason': {'type': 'string', 'description': 'Rejection reason (reject)'},
+            'enabled': {'type': 'boolean', 'description': 'Global breakpoint switch (toggle)'},
+          },
+        },
+      },
+      {
+        'name': 'websocket',
+        'description':
+            'Inspect and release WebSocket frames that were held for editing. '
+            'action: list (default) → paused frames | '
+            'resume {frame_id, payload?} → forward (optionally with a new payload) | '
+            'abort {frame_id, reason?} → drop the frame.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'action': {
+              'type': 'string',
+              'enum': ['list', 'resume', 'abort'],
+              'description': 'What to do (default: list)',
+            },
+            'frame_id': {'type': 'string', 'description': 'Paused frame id (resume / abort)'},
+            'payload': {'type': 'string', 'description': 'Replacement payload (resume)'},
+            'reason': {'type': 'string', 'description': 'Abort reason (abort)'},
+          },
         },
       },
       {
