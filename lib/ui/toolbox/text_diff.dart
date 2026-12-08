@@ -4892,11 +4892,13 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   /// 「忽略此行」用的比较键：与当前忽略开关保持一致，
   /// 否则「忽略大小写」开着时忽略 a 行、A 行不生效，很费解。
+  static final RegExp _wsRunRe = RegExp(r'\s+');
+
   String _ignoreKeyOf(String text) {
     var t = text.trimRight();
     if (_ignoreCase) t = t.toLowerCase();
-    if (_ignoreWhitespace) t = t.replaceAll(RegExp(r'\s+'), '');
-    if (_ignoreTrailing) t = t.trimRight();
+    // 用常量正则：每行都 `RegExp(r'\s+')` 会重新编译一遍模式。
+    if (_ignoreWhitespace) t = t.replaceAll(_wsRunRe, '');
     return t;
   }
 
