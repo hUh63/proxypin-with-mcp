@@ -4242,7 +4242,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
         },
       ),
     );
-    ctl.dispose();
+    // 关闭动画期间 builder 还会重建一次：立刻 dispose 会 used after disposed。
+    Future<void>.delayed(const Duration(milliseconds: 400), ctl.dispose);
     if (!mounted) return;
     _compare();
     _saveOptions();

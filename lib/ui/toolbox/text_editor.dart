@@ -12292,6 +12292,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
   /// 打字时 build 很频繁 —— 缓存住，只有「文档集合 / 当前文档 / 某份的 lint」
   /// 变了才重算。存的是完整诊断，状态栏要的计数从它派生。
   List<({String name, List<LintDiagnostic> items})>? _otherDiagsCache;
+  List<({String name, int errors, int warnings})>? _otherCountsCache;
   String _otherDiagsKey = '';
 
   /// 其它打开着的文档的问题（当前文件之外的，按文件分组）。
@@ -12315,28 +12316,28 @@ class _TextEditorPageState extends State<TextEditorPage> {
     }
     _otherDiagsKey = sig;
     final out = <({String name, List<LintDiagnostic> items})>[];
+    final counts = <({String name, int errors, int warnings})>[];
     for (final d in docs) {
       if (identical(d, _doc)) continue;
       final r = d.lint;
       if (r == null || r.diagnostics.isEmpty) continue;
       out.add((name: d.name, items: r.diagnostics));
+      var err = 0;
+      for (final x in r.diagnostics) {
+        if (x.severity == LintSeverity.error) err++;
+      }
+      counts.add((name: d.name, errors: err, warnings: r.diagnostics.length - err));
     }
     _otherDiagsCache = out;
+    _otherCountsCache = counts;
     return out;
   }
 
-  /// 状态栏用的计数版：从 [_otherFileDiagnostics] 派生（同一份缓存）。
+  /// 状态栏用的计数版：与 [_otherFileDiagnostics] 同一次遍历顺带算好。
   List<({String name, int errors, int warnings})> _otherIssueDocs() {
     if (!_programming || !_lintEnabled) return const [];
-    final out = <({String name, int errors, int warnings})>[];
-    for (final g in _otherFileDiagnostics()) {
-      var err = 0;
-      for (final x in g.items) {
-        if (x.severity == LintSeverity.error) err++;
-      }
-      out.add((name: g.name, errors: err, warnings: g.items.length - err));
-    }
-    return out;
+    _otherFileDiagnostics();
+    return _otherCountsCache ?? const [];
   }
 
   /// 其它文件的问题清单：点哪份就切过去并跳到它第一处问题。
