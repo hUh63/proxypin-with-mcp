@@ -83,7 +83,9 @@ void main() {
     test('工具名唯一且数量在合理区间', () {
       final names = server.getTools().map((t) => t['name'] as String).toList();
       expect(names.toSet().length, names.length);
-      expect(names.length, greaterThanOrEqualTo(120));
+      // v1.69.83 把 20 个 CRUD 动作合并成 5 个带 action 的入口（129 → 114），
+      // 旧名仍可用但不再出现在列表里。下限跟着调整，上限用来发现「误加一堆工具」。
+      expect(names.length, greaterThanOrEqualTo(110));
       expect(names.length, lessThan(150));
     });
   });
