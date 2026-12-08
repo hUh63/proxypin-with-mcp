@@ -3960,5 +3960,12 @@
   "editorMinimapCompactDesc": "Skip the text bars, keep bookmarks / disk-diff / lint marks. Auto-enabled above 50k lines.",
   "diffIgnoreThisBlock": "Ignore this whole block",
   "diffIgnoreThisBlockHint": "Every line in this block stops counting as a difference",
-  "editorOtherFilesIssues": "Other files with issues"
+  "editorOtherFilesIssues": "Other files with issues",
+  "diffIgnoreRules": "Ignore rules",
+  "diffIgnoreRulesCount": "Ignore rules ({n})",
+  "diffIgnoreRulesEmpty": "No rules yet. Common ones: timestamps, trace ids, version strings.",
+  "diffIgnoreRulesAdd": "Add rule",
+  "diffIgnoreRulesHint": "Each rule is a regular expression; matching lines stop counting as differences. Rules are saved and reused next time.",
+  "editorCurrentFile": "This file",
+  "editorAllFilesIssues": "All files ({n})"
 }

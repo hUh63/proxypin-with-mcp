@@ -5664,5 +5664,12 @@
   "editorMinimapCompactDesc": "不画文字条，只保留书签 / 磁盘差异 / 语法问题标记。超过 5 万行会自动切换。",
   "diffIgnoreThisBlock": "忽略整块",
   "diffIgnoreThisBlockHint": "这一块里的每一行都不再算差异",
-  "editorOtherFilesIssues": "其它文件的问题"
+  "editorOtherFilesIssues": "其它文件的问题",
+  "diffIgnoreRules": "忽略规则",
+  "diffIgnoreRulesCount": "忽略规则（{n} 条）",
+  "diffIgnoreRulesEmpty": "还没有规则。常见的：时间戳、traceId、版本号。",
+  "diffIgnoreRulesAdd": "添加规则",
+  "diffIgnoreRulesHint": "每条是一个正则表达式，命中的行不再算差异。规则会保存，下次打开继续生效。",
+  "editorCurrentFile": "当前文件",
+  "editorAllFilesIssues": "全部文件（{n}）"
 }

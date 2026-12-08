@@ -547,6 +547,28 @@ request_id from get_recent_requests or search_requests.''',
         },
       },
       {
+        'name': 'patch_flow_body',
+        'description':
+            'Apply a unified diff to a captured flow body. Dry-run by default (apply=false) '
+            'returns the patched text so you can check it before touching anything; with '
+            'apply=true the flow body is rewritten in place (Content-Encoding stripped, '
+            'Content-Length fixed). Useful for "what if this line were different" checks '
+            'combined with replay_request.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'id': {'type': 'string', 'description': 'Flow id (request_id)'},
+            'patch': {'type': 'string', 'description': 'Unified diff (@@ hunks)'},
+            'side': {'type': 'string', 'enum': ['response', 'request']},
+            'apply': {
+              'type': 'boolean',
+              'description': 'false (default) = preview only; true = write into the flow',
+            },
+          },
+          'required': ['id', 'patch'],
+        },
+      },
+      {
         'name': 'diff_flow_to_text',
         'description':
             'Compare a captured flow body against a text block you already have '

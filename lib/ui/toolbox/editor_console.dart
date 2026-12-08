@@ -77,6 +77,15 @@ class EditorConsolePanel extends StatefulWidget {
   final VoidCallback? onFixAll;
   final VoidCallback onClose;
 
+  /// 其它打开着的文档的问题（按文件分组）。为空时不显示「全部文件」切换。
+  final List<({String name, List<LintDiagnostic> items})> otherFiles;
+
+  /// 点某个文件 → 切过去并跳到第一处问题。
+  final void Function(String name)? onOpenFile;
+
+  /// 当前文档的名字（分组标题里用）。
+  final String? fileName;
+
   final EditorConsoleTab initialTab;
 
   /// 当前语言是不是「编程语言」。非编程语言（JSON / YAML / Markdown / 纯文本…）
@@ -118,6 +127,9 @@ class EditorConsolePanel extends StatefulWidget {
     this.onBreakpointsChanged,
     this.onJumpToLine,
     required this.onJump,
+    this.otherFiles = const [],
+    this.onOpenFile,
+    this.fileName,
     required this.onFix,
     this.onFixAll,
     required this.onClose,
@@ -138,6 +150,9 @@ class EditorConsolePanel extends StatefulWidget {
 
 class _EditorConsolePanelState extends State<EditorConsolePanel> {
   late EditorConsoleTab _tab = _initialTabOf(widget);
+
+  /// 问题页的视图：false=只看当前文件，true=按文件分组看全部。
+  bool _allFiles = false;
 
   static EditorConsoleTab _initialTabOf(EditorConsolePanel w) {
     if (!w.programming) return EditorConsoleTab.problems;
@@ -1133,19 +1148,31 @@ class _EditorConsolePanelState extends State<EditorConsolePanel> {
     }
     if (report == null) return _hint(localizations.editorLintIssues, theme);
     if (report.skipped) return _hint(localizations.editorLintSkipped, theme);
+    // 其它文件也有问题时，顶部给「当前文件 / 全部文件」切换。
+    final hasOthers = widget.otherFiles.isNotEmpty;
+    final switcher = hasOthers ? _fileSwitch(theme) : null;
+    if (_allFiles && hasOthers) {
+      return Column(children: [
+        switcher!,
+        Expanded(child: _allFilesView(theme)),
+      ]);
+    }
     final list = _visible;
     if (report.isEmpty) {
-      return Center(
+      final clean = Center(
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           const Icon(Icons.check_circle_outline, size: 15, color: Colors.green),
           const SizedBox(width: 6),
           Text(localizations.editorLintClean, style: const TextStyle(fontSize: 12)),
         ]),
       );
+      if (switcher == null) return clean;
+      return Column(children: [switcher, Expanded(child: clean)]);
     }
     // 注意：过滤后为空时**不能**直接 return——那样顶部统计 chips 也没了，
     // 用户就没法把「按规则过滤」撤掉，会卡在一个空列表里。
     return Column(children: [
+      if (switcher != null) switcher,
       // 搜索框：VS 的「错误列表」就有这一行，按说明或规则名过滤。
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
@@ -1182,6 +1209,35 @@ class _EditorConsolePanelState extends State<EditorConsolePanel> {
             : _problemList(theme, list),
       ),
     ]);
+  }
+
+  /// 「当前文件 / 全部文件」切换。
+  Widget _fileSwitch(ThemeData theme) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+      child: Row(children: [
+        ChoiceChip(
+          label: Text(localizations.editorCurrentFile,
+              style: const TextStyle(fontSize: 10.5)),
+          selected: !_allFiles,
+          onSelected: (_) => setState(() => _allFiles = false),
+          visualDensity: VisualDensity.compact,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+        ),
+        const SizedBox(width: 6),
+        ChoiceChip(
+          label: Text(
+              localizations.editorAllFilesIssues(widget.otherFiles.length + 1),
+              style: const TextStyle(fontSize: 10.5)),
+          selected: _allFiles,
+          onSelected: (_) => setState(() => _allFiles = true),
+          visualDensity: VisualDensity.compact,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+        ),
+      ]),
+    );
   }
 
   /// 按规则统计（VS「错误列表」也支持按工具/规则分组看）。
@@ -1239,48 +1295,108 @@ class _EditorConsolePanelState extends State<EditorConsolePanel> {
     return ListView.builder(
       padding: const EdgeInsets.symmetric(vertical: 2),
       itemCount: list.length,
-      itemBuilder: (context, i) {
-        final d = list[i];
-        final color = switch (d.severity) {
-          LintSeverity.error => Colors.red,
-          LintSeverity.warning => Colors.orange,
-          LintSeverity.info => Colors.blueGrey,
-        };
-        final icon = switch (d.severity) {
-          LintSeverity.error => Icons.error_outline,
-          LintSeverity.warning => Icons.warning_amber_outlined,
-          LintSeverity.info => Icons.info_outline,
-        };
-        return InkWell(
-          onTap: () {
-            _cursor = i;
-            widget.onJump(d);
-          },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-              Icon(icon, size: 14, color: color),
-              const SizedBox(width: 6),
-              Text('${d.line}:${d.column}', style: const TextStyle(fontSize: 10.5)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(d.suggestion == null ? d.message : '${d.message} · ${d.suggestion}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11.5)),
-              ),
-              if (d.fixable)
-                TextButton(
-                  onPressed: () => widget.onFix(d),
-                  style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      minimumSize: const Size(0, 26)),
-                  child: Text(localizations.editorLintFix, style: const TextStyle(fontSize: 11)),
-                ),
-            ]),
-          ),
-        );
+      itemBuilder: (context, i) => _problemTile(theme, list[i], i),
+    );
+  }
+
+  /// 单条问题。列表视图与「全部文件」分组视图共用。
+  Widget _problemTile(ThemeData theme, LintDiagnostic d, int i, {VoidCallback? onTap}) {
+    final color = switch (d.severity) {
+      LintSeverity.error => Colors.red,
+      LintSeverity.warning => Colors.orange,
+      LintSeverity.info => Colors.blueGrey,
+    };
+    final icon = switch (d.severity) {
+      LintSeverity.error => Icons.error_outline,
+      LintSeverity.warning => Icons.warning_amber_outlined,
+      LintSeverity.info => Icons.info_outline,
+    };
+    return InkWell(
+      onTap: () {
+        if (onTap != null) {
+          onTap();
+          return;
+        }
+        _cursor = i;
+        widget.onJump(d);
       },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 6),
+          Text('${d.line}:${d.column}', style: const TextStyle(fontSize: 10.5)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(d.suggestion == null ? d.message : '${d.message} · ${d.suggestion}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11.5)),
+          ),
+          if (d.fixable)
+            TextButton(
+              onPressed: () => widget.onFix(d),
+              style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: const Size(0, 26)),
+              child: Text(localizations.editorLintFix, style: const TextStyle(fontSize: 11)),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  /// 「全部文件」：按文件分组折叠。多文档同时开着时，一个文件一个文件切过去
+  /// 找红点很费劲；这里一次看到所有文件的问题分布，点组头直接跳过去。
+  Widget _allFilesView(ThemeData theme) {
+    // isCurrent 决定点击行为：当前文件的诊断直接跳到那行；
+    // 其它文件的诊断要先切过去（否则会用当前文件的偏移去跳，跳错位置）。
+    final groups = <({String name, List<LintDiagnostic> items, bool isCurrent})>[
+      if (widget.report != null && widget.report!.diagnostics.isNotEmpty)
+        (name: widget.fileName ?? localizations.editorCurrentFile,
+            items: widget.report!.diagnostics,
+            isCurrent: true),
+      for (final g in widget.otherFiles)
+        (name: g.name, items: g.items, isCurrent: false),
+    ];
+    if (groups.isEmpty) return _hint(localizations.editorLintClean, theme);
+    return ListView(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      children: [
+        for (final g in groups)
+          ExpansionTile(
+            initiallyExpanded: true,
+            tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+            childrenPadding: EdgeInsets.zero,
+            dense: true,
+            title: Row(children: [
+              const Icon(Icons.description_outlined, size: 15),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(g.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              ),
+              Text(
+                '❌${g.items.where((e) => e.severity == LintSeverity.error).length} '
+                '⚠${g.items.where((e) => e.severity != LintSeverity.error).length}',
+                style: const TextStyle(fontSize: 10.5),
+              ),
+            ]),
+            children: [
+              for (var i = 0; i < g.items.length; i++)
+                _problemTile(
+                  theme,
+                  g.items[i],
+                  i,
+                  onTap: g.isCurrent
+                      ? null
+                      : () => widget.onOpenFile?.call(g.name),
+                ),
+            ],
+          ),
+      ],
     );
   }
 

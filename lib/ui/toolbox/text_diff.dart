@@ -202,6 +202,31 @@ class _TextDiffPageState extends State<TextDiffPage> {
   String _ignoreLineText = '';
   RegExp? _ignoreLineRe;
 
+  /// 「忽略规则」：可持久化的多条正则（时间戳 / traceId / 版本号 … 各一条），
+  /// 与上面那条单行忽略合成一个 pattern 交给引擎。
+  /// 单条忽略是「临时用一次」，规则是「这套日志以后都这么比」。
+  final List<String> _ignoreRules = <String>[];
+  RegExp? _ignoreRulesRe;
+
+  /// 单条 + 多条规则合成后的正则（引擎只接受一个 pattern）。
+  void _rebuildIgnoreRulesRe() {
+    final parts = <String>[];
+    if (_ignoreLineText.isNotEmpty) parts.add('(?:$_ignoreLineText)');
+    for (final r in _ignoreRules) {
+      if (r.isNotEmpty) parts.add('(?:$r)');
+    }
+    if (parts.isEmpty) {
+      _ignoreRulesRe = null;
+      return;
+    }
+    try {
+      _ignoreRulesRe = RegExp(parts.join('|'));
+    } catch (_) {
+      // 有一条不合法就整体不生效：宁可少忽略，也不要静默用错正则。
+      _ignoreRulesRe = null;
+    }
+  }
+
   /// 「相似度配对」阈值（百分比）：一行被判成「修改」而不是「删+增」的门槛。
   ///
   /// Beyond Compare 的 similarity 设置。日志/JSON 里改动一两个字符的行很常见：
@@ -998,7 +1023,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
         ignoreNumbers: _ignoreNumbers,
         alignByLine: _alignByLine,
         detectMoved: _detectMoved,
-        ignoreLinePattern: _ignoreLineRe?.pattern,
+        ignoreLinePattern: _ignoreRulesRe?.pattern,
         ignoreRegionBegin: _regionBeginRe?.pattern,
         ignoreRegionEnd: _regionEndRe?.pattern,
         pairSimilarity: _pairSimilarityPct * 10,
@@ -2413,6 +2438,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
         'regionBegin': _regionBeginText,
         'regionEnd': _regionEndText,
         'ignoreLineText': _ignoreLineText,
+        'ignoreRules': _ignoreRules,
       };
 
   /// 把一份选项套到当前状态上（不 setState，调用方负责）。
@@ -2478,6 +2504,13 @@ class _TextDiffPageState extends State<TextDiffPage> {
         _ignoreLineRe = null;
       }
     }
+    final rules = d['ignoreRules'];
+    if (rules is List) {
+      _ignoreRules
+        ..clear()
+        ..addAll([for (final r in rules) if (r is String && r.isNotEmpty) r]);
+    }
+    _rebuildIgnoreRulesRe();
   }
 
   void _saveOptions() {
@@ -2947,6 +2980,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
             });
           case 'clearIgnoredLines':
             _clearIgnoredLines();
+          case 'ignoreRules':
+            unawaited(_showIgnoreRulesDialog());
         }
         _saveOptions();
       },
@@ -2986,6 +3021,11 @@ class _TextDiffPageState extends State<TextDiffPage> {
             child: Text(_ignoreLineText.isEmpty
                 ? localizations.diffIgnoreLines
                 : localizations.diffIgnoreLinePattern(_ignoreLineText))),
+        PopupMenuItem(
+            value: 'ignoreRules',
+            child: Text(_ignoreRules.isEmpty
+                ? localizations.diffIgnoreRules
+                : localizations.diffIgnoreRulesCount(_ignoreRules.length))),
         PopupMenuItem(
             value: 'ignoreRegion',
             child: Text(_regionBeginText.isEmpty
@@ -4082,8 +4122,131 @@ class _TextDiffPageState extends State<TextDiffPage> {
     ctl.dispose();
     if (ok != true || !mounted) return;
     _ignoreLineText = value;
-    _ignoreLineRe = value.isEmpty ? null : RegExp(value);
+    try {
+      _ignoreLineRe = value.isEmpty ? null : RegExp(value);
+    } catch (_) {
+      _ignoreLineRe = null;
+    }
+    _rebuildIgnoreRulesRe();
     _compare();
+  }
+
+  /// 「忽略规则」：多条可持久化的正则。
+  ///
+  /// 和单条「忽略匹配正则的行」的区别：那一项是临时用一次的，这里是
+  /// 「这套日志以后都这么比」——存进选项里，下次打开还在。
+  Future<void> _showIgnoreRulesDialog() async {
+    final ctl = TextEditingController();
+    String? error;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) {
+          void add() {
+            final t = ctl.text.trim();
+            if (t.isEmpty) return;
+            try {
+              RegExp(t);
+            } catch (e) {
+              setDlg(() => error = '$e');
+              return;
+            }
+            setState(() {
+              if (!_ignoreRules.contains(t)) _ignoreRules.add(t);
+            });
+            setDlg(() {
+              error = null;
+              ctl.clear();
+            });
+            _rebuildIgnoreRulesRe();
+          }
+
+          return AlertDialog(
+            title: Text(localizations.diffIgnoreRules),
+            content: SizedBox(
+              width: 360,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_ignoreRules.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        localizations.diffIgnoreRulesEmpty,
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+                      ),
+                    )
+                  else
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final r in List<String>.from(_ignoreRules))
+                              ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(r,
+                                    style: const TextStyle(
+                                        fontFamily: 'monospace', fontSize: 12)),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.close, size: 16),
+                                  tooltip: localizations.delete,
+                                  onPressed: () {
+                                    setState(() => _ignoreRules.remove(r));
+                                    _rebuildIgnoreRulesRe();
+                                    setDlg(() {});
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: ctl,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+                    decoration: InputDecoration(
+                      hintText: localizations.diffIgnoreLineHintText,
+                      errorText: error,
+                      isDense: true,
+                      suffixIcon: IconButton(
+                        icon: const Icon(Icons.add, size: 18),
+                        tooltip: localizations.diffIgnoreRulesAdd,
+                        onPressed: add,
+                      ),
+                    ),
+                    onSubmitted: (_) => add(),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    localizations.diffIgnoreRulesHint,
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: Text(localizations.confirm)),
+            ],
+          );
+        },
+      ),
+    );
+    ctl.dispose();
+    if (!mounted) return;
+    _compare();
+    _saveOptions();
+    if (mounted) setState(() {});
   }
 
   /// 当前生效的「忽略」项（统计面板里显示）。
@@ -4695,7 +4858,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
   String _rowsCacheKey() =>
       '${_left.text.hashCode}|${_right.text.hashCode}|$_ignoreCase|$_ignoreWhitespace|'
       '$_ignoreTrailing|$_ignoreBlank|$_ignoreComments|$_ignoreNumbers|$_ignoreLineText|$_alignByLine|'
-      '$_regionBeginText|$_regionEndText|$_pairSimilarityPct|$_ignoredSig';
+      '$_regionBeginText|$_regionEndText|$_pairSimilarityPct|$_ignoredSig|'
+      '${_ignoreRules.join('\u0001')}';
 
   /// 「忽略此行」用的比较键：与当前忽略开关保持一致，
   /// 否则「忽略大小写」开着时忽略 a 行、A 行不生效，很费解。

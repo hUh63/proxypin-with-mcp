@@ -12224,6 +12224,9 @@ class _TextEditorPageState extends State<TextEditorPage> {
               onClose: () => setState(() => _consoleOpen = false),
               initialTab: _consoleTab,
               programming: _programming,
+              fileName: doc.name,
+              otherFiles: _otherFileDiagnostics(),
+              onOpenFile: _jumpToDocIssues,
               disabledRules: _disabledRules,
               onOpenRules: _openLintRules,
               onInsertText: _insertText,
@@ -12285,13 +12288,14 @@ class _TextEditorPageState extends State<TextEditorPage> {
     );
   }
 
-  /// 其它文档的问题摘要缓存：状态栏每次 build 都会问一次，而打字时 build
-  /// 可能很频繁 —— 缓存住，只有「文档集合或某份的 lint 变了」才重算。
-  List<({String name, int errors, int warnings})>? _otherIssuesCache;
-  String _otherIssuesKey = '';
+  /// 其它文档的问题缓存：状态栏与问题面板每次 build 都会问，
+  /// 打字时 build 很频繁 —— 缓存住，只有「文档集合 / 当前文档 / 某份的 lint」
+  /// 变了才重算。存的是完整诊断，状态栏要的计数从它派生。
+  List<({String name, List<LintDiagnostic> items})>? _otherDiagsCache;
+  String _otherDiagsKey = '';
 
-  /// 其它打开着的文档里也有问题（当前文件之外的）。
-  List<({String name, int errors, int warnings})> _otherIssueDocs() {
+  /// 其它打开着的文档的问题（当前文件之外的，按文件分组）。
+  List<({String name, List<LintDiagnostic> items})> _otherFileDiagnostics() {
     if (!_programming || !_lintEnabled) return const [];
     final docs = _docs.docs;
     // key 里必须带上「当前是哪份」：否则切文档后文档集合没变、结果却变了。
@@ -12306,28 +12310,32 @@ class _TextEditorPageState extends State<TextEditorPage> {
         ..write(d.name);
     }
     final sig = key.toString();
-    if (sig == _otherIssuesKey && _otherIssuesCache != null) {
-      return _otherIssuesCache!;
+    if (sig == _otherDiagsKey && _otherDiagsCache != null) {
+      return _otherDiagsCache!;
     }
-    _otherIssuesKey = sig;
-    final out = <({String name, int errors, int warnings})>[];
+    _otherDiagsKey = sig;
+    final out = <({String name, List<LintDiagnostic> items})>[];
     for (final d in docs) {
       if (identical(d, _doc)) continue;
       final r = d.lint;
       if (r == null || r.diagnostics.isEmpty) continue;
-      var err = 0;
-      var warn = 0;
-      for (final x in r.diagnostics) {
-        if (x.severity == LintSeverity.error) {
-          err++;
-        } else {
-          warn++;
-        }
-      }
-      if (err + warn == 0) continue;
-      out.add((name: d.name, errors: err, warnings: warn));
+      out.add((name: d.name, items: r.diagnostics));
     }
-    _otherIssuesCache = out;
+    _otherDiagsCache = out;
+    return out;
+  }
+
+  /// 状态栏用的计数版：从 [_otherFileDiagnostics] 派生（同一份缓存）。
+  List<({String name, int errors, int warnings})> _otherIssueDocs() {
+    if (!_programming || !_lintEnabled) return const [];
+    final out = <({String name, int errors, int warnings})>[];
+    for (final g in _otherFileDiagnostics()) {
+      var err = 0;
+      for (final x in g.items) {
+        if (x.severity == LintSeverity.error) err++;
+      }
+      out.add((name: g.name, errors: err, warnings: g.items.length - err));
+    }
     return out;
   }
 

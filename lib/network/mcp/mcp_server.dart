@@ -17,6 +17,7 @@ import 'package:proxypin/network/components/manager/network_condition_manager.da
 import 'package:proxypin/network/components/manager/environment_manager.dart';
 import 'package:proxypin/network/components/request_breakpoint.dart';
 import 'package:proxypin/network/http/http_client.dart';
+import 'package:proxypin/network/http/http_headers.dart';
 import 'package:proxypin/mcp/capture/cert_status.dart';
 import 'package:proxypin/mcp/capture/flow_store.dart';
 import 'package:proxypin/mcp/capture/flow_view.dart';
@@ -46,7 +47,6 @@ import 'package:proxypin/utils/har.dart';
 import 'package:proxypin/utils/platform.dart';
 import 'package:proxypin/network/util/random.dart';
 import 'package:proxypin/network/http/http.dart';
-import 'package:proxypin/network/http/http_headers.dart';
 import 'package:proxypin/storage/histories.dart';
 import 'package:proxypin/native/mcp_screen.dart';
 import 'package:proxypin/native/vpn.dart';
@@ -3558,6 +3558,55 @@ class McpServer {
           ignoreCase: mcpAsBool(args['ignore_case']) ?? false,
           ignoreWhitespace: mcpAsBool(args['ignore_whitespace']) ?? false,
         );
+      }
+      case 'patch_flow_body': {
+        final id = mcpAsString(args['id']);
+        if (id == null || id.isEmpty) return {'error': 'id is required'};
+        final patch = mcpAsString(args['patch']) ?? '';
+        if (patch.isEmpty) return {'error': 'patch is required'};
+        final req = McpBridge().getRequestById(id);
+        if (req == null) return {'error': 'flow not found: $id'};
+        final side = (mcpAsString(args['side']) ?? 'response').toLowerCase();
+        final apply = mcpAsBool(args['apply']) ?? false;
+        final target = side == 'request' ? req : req.response;
+        if (target == null) return {'error': 'no $side on this flow'};
+        final before = target.bodyAsString;
+        final r = applyUnifiedPatch(before, patch);
+        const previewLimit = 4000;
+        final preview = r.text.length > previewLimit
+            ? r.text.substring(0, previewLimit)
+            : r.text;
+        final out = <String, dynamic>{
+          'ok': r.ok,
+          'applied': r.applied,
+          'failed': r.failed,
+          if (r.error != null) 'error': r.error,
+          'chars_before': before.length,
+          'chars_after': r.text.length,
+          'preview': preview,
+          if (r.text.length > previewLimit) 'preview_truncated': true,
+        };
+        if (!apply) return {...out, 'applied_to_flow': false};
+        if (!r.ok) {
+          return {
+            ...out,
+            'applied_to_flow': false,
+            'hint': 'Some hunks failed to apply; fix the patch and retry with apply=true',
+          };
+        }
+        final bytes = utf8.encode(r.text);
+        target.body = bytes;
+        // body 现在是明文了：保留旧的 Content-Encoding 会让读取端再解压一次，
+        // 得到一堆乱码。
+        target.bodyDecoded = true;
+        try {
+          final h = target.headers;
+          h.remove(HttpHeaders.CONTENT_ENCODING);
+          if (h.get(HttpHeaders.CONTENT_LENGTH) != null) {
+            h.set(HttpHeaders.CONTENT_LENGTH, '${bytes.length}');
+          }
+        } catch (_) {}
+        return {...out, 'applied_to_flow': true};
       }
       case 'diff_flow_to_text': {
         final id = mcpAsString(args['id']);
