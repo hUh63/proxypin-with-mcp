@@ -547,6 +547,21 @@ request_id from get_recent_requests or search_requests.''',
         },
       },
       {
+        'name': 'apply_patch_to_text',
+        'description':
+            'Apply a unified diff to a text block and get the result back. Pure and '
+            'side-effect free — use it to verify a patch you generated before touching '
+            'any flow. Fails loudly when hunks do not match (returns applied/failed lists).',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'text': {'type': 'string', 'description': 'The original text'},
+            'patch': {'type': 'string', 'description': 'Unified diff (@@ hunks)'},
+          },
+          'required': ['text', 'patch'],
+        },
+      },
+      {
         'name': 'patch_flow_body',
         'description':
             'Apply a unified diff to a captured flow body. Dry-run by default (apply=false) '

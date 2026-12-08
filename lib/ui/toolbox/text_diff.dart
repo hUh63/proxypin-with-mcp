@@ -49,6 +49,7 @@ import 'package:proxypin/ui/toolbox/three_way_merge.dart';
 import 'package:proxypin/ui/toolbox/workspace_tree.dart';
 import 'package:proxypin/utils/kv_file_store.dart';
 import 'package:proxypin/utils/text_diff.dart';
+import 'package:proxypin/utils/diff_ignore_rules.dart';
 import 'package:proxypin/utils/text_diff_job.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/utils/text_patch.dart';
@@ -209,22 +210,12 @@ class _TextDiffPageState extends State<TextDiffPage> {
   RegExp? _ignoreRulesRe;
 
   /// 单条 + 多条规则合成后的正则（引擎只接受一个 pattern）。
+  /// 合并逻辑抽在 [buildIgnorePattern] 里，可单测。
   void _rebuildIgnoreRulesRe() {
-    final parts = <String>[];
-    if (_ignoreLineText.isNotEmpty) parts.add('(?:$_ignoreLineText)');
-    for (final r in _ignoreRules) {
-      if (r.isNotEmpty) parts.add('(?:$r)');
-    }
-    if (parts.isEmpty) {
-      _ignoreRulesRe = null;
-      return;
-    }
-    try {
-      _ignoreRulesRe = RegExp(parts.join('|'));
-    } catch (_) {
-      // 有一条不合法就整体不生效：宁可少忽略，也不要静默用错正则。
-      _ignoreRulesRe = null;
-    }
+    _ignoreRulesRe = buildIgnorePattern(
+      single: _ignoreLineText,
+      rules: _ignoreRules,
+    );
   }
 
   /// 「相似度配对」阈值（百分比）：一行被判成「修改」而不是「删+增」的门槛。
@@ -4263,6 +4254,10 @@ class _TextDiffPageState extends State<TextDiffPage> {
       if (_ignoreComments) localizations.diffIgnoreComments,
       if (_ignoreNumbers) localizations.diffIgnoreNumbers,
       if (_ignoreLineText.isNotEmpty) localizations.diffIgnoreLinePattern(_ignoreLineText),
+      if (_ignoreRules.isNotEmpty)
+        localizations.diffIgnoreRulesCount(_ignoreRules.length),
+      if (_ignoredLines.isNotEmpty)
+        localizations.diffIgnoredLinesCount(_ignoredLines.length),
       if (_regionBeginText.isNotEmpty)
         localizations.diffIgnoreRegionOn(_regionBeginText, _regionEndText),
     ];

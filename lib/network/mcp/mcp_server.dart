@@ -1965,6 +1965,8 @@ class McpServer {
     if (name.contains('reachability')) return 'diagnose';
     // 纯文本 diff：给 AI 自己手里两段内容用的，不涉及抓包数据。
     if (name == 'diff_texts') return 'analyze';
+    // 改 flow 的写操作单独成组：混在 capture（全是读）里会让人以为它是只读的。
+    if (name.startsWith('patch_')) return 'mutate';
     // 上游协议层那批「读流量」工具（list_flows / search_flows / get_flow_*）
     if (name.contains('flow')) return 'capture';
     if (name.contains('rewrite') ||
@@ -3551,13 +3553,37 @@ class McpServer {
       case 'diff_texts': {
         final rawMax = mcpAsInt(args['max_lines']) ?? 400;
         final maxLines = rawMax < 1 ? 1 : (rawMax > 2000 ? 2000 : rawMax);
+        final l0 = mcpAsString(args['left']) ?? '';
+        final r0 = mcpAsString(args['right']) ?? '';
+        // 行级 LCS 对超长文本代价很高，MCP 调用不该把它当「随便传」的接口。
+        if (l0.length + r0.length > 2000000) {
+          return {'error': 'texts too large (>2MB combined); compare a slice first'};
+        }
         return _textDiffPayload(
-          mcpAsString(args['left']) ?? '',
-          mcpAsString(args['right']) ?? '',
+          l0,
+          r0,
           maxLines: maxLines,
           ignoreCase: mcpAsBool(args['ignore_case']) ?? false,
           ignoreWhitespace: mcpAsBool(args['ignore_whitespace']) ?? false,
         );
+      }
+      case 'apply_patch_to_text': {
+        final text = mcpAsString(args['text']) ?? '';
+        final patch = mcpAsString(args['patch']) ?? '';
+        if (patch.isEmpty) return {'error': 'patch is required'};
+        if (text.length > 1000000) {
+          return {'error': 'text too large (>1MB); compare/split it first'};
+        }
+        final r = applyUnifiedPatch(text, patch);
+        return {
+          'ok': r.ok,
+          'applied': r.applied,
+          'failed': r.failed,
+          if (r.error != null) 'error': r.error,
+          'chars_before': text.length,
+          'chars_after': r.text.length,
+          'result': r.text,
+        };
       }
       case 'patch_flow_body': {
         final id = mcpAsString(args['id']);
