@@ -91,7 +91,8 @@ void main() {
       final s = TextStats.of('hello world\n\nfoo bar');
       expect(s.words, 4);
       expect(s.paragraphs, 2);
-      expect(s.charsNoSpace, 15);
+      // hello(5) + world(5) + foo(3) + bar(3)
+      expect(s.charsNoSpace, 16);
     });
   });
 
