@@ -295,6 +295,7 @@ class RewriteReplaceState extends State<DesktopRewriteReplace> {
             if (path == null) {
               return;
             }
+            if (!mounted) return;
             item.bodyFile = path;
             setState(() {});
           },

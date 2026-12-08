@@ -146,6 +146,7 @@ class _FileSplitPageState extends State<FileSplitPage> with SingleTickerProvider
         _toast(loc.fileMergeNoParts);
         return;
       }
+      if (!mounted) return;
       setState(() {
         _busy = true;
         _progress = 0;

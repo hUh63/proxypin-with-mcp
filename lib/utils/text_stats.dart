@@ -143,4 +143,191 @@ class TextStats {
     }
     return out.toString();
   }
+
+  /// MCP 的 `text_stats` 用：把统计摊平成 JSON。
+  Map<String, dynamic> toJson() => {
+        'lines': lines,
+        'words': words,
+        'chars': chars,
+        'chars_no_space': charsNoSpace,
+        'bytes_utf8': bytes,
+        'longest_line': {'line': longestLine, 'length': maxLineLength},
+        'paragraphs': paragraphs,
+      };
+}
+
+
+/// 换行符 / 空白行 / 缩进这类「结构」信息。
+///
+/// 与 [TextStats] 分开的理由：[TextStats.of] 已经在算词数、段落这类需要逐字符
+/// 走状态的指标，硬塞进去容易改坏它；而大多数调用方（文档摘要）并不关心
+/// 「换行符是 LF 还是 CRLF」。这个类是给「排查/校验」场景用的 —— MCP 的
+/// `text_stats` 与状态栏。
+class TextStructure {
+  const TextStructure({
+    this.blankLines = 0,
+    this.trailingBlankLines = 0,
+    this.linesWithTrailingWhitespace = 0,
+    this.maxIndent = 0,
+    this.hasTabIndent = false,
+    this.newline = 'none',
+    this.lfCount = 0,
+    this.crlfCount = 0,
+    this.crCount = 0,
+  });
+
+  /// 空行（空串或只有空白字符）。
+  final int blankLines;
+
+  /// 末尾连续空行数。
+  final int trailingBlankLines;
+
+  /// 行尾带空白（空格 / 制表符）的行数。
+  final int linesWithTrailingWhitespace;
+
+  /// 最大行首缩进（字符数，Tab 记 1）。
+  final int maxIndent;
+
+  /// 是否出现过 Tab 缩进。
+  final bool hasTabIndent;
+
+  /// 换行符风格：`none` / `lf` / `crlf` / `cr` / `mixed`。
+  final String newline;
+
+  final int lfCount;
+  final int crlfCount;
+  final int crCount;
+
+  /// 单遍扫描。不建中间行数组（`split('\n')` 会把大文本拆成几十万个字符串）。
+  static TextStructure of(String text) {
+    final len = text.length;
+    var lines = 0;
+    var blanks = 0;
+    var trailingWs = 0;
+    var lastContentLine = 0;
+    var maxIndent = 0;
+    var tabIndent = false;
+
+    var crlf = 0, lf = 0, cr = 0;
+    var pendingCr = false;
+
+    var indent = 0;
+    var started = false;
+    var lastNonSpace = -1;
+    var lineLen = 0;
+
+    void endLine() {
+      lines++;
+      if (lastNonSpace < 0) {
+        blanks++;
+      } else {
+        lastContentLine = lines;
+        if (lastNonSpace < lineLen) trailingWs++;
+      }
+      if (indent > maxIndent) maxIndent = indent;
+      indent = 0;
+      started = false;
+      lastNonSpace = -1;
+      lineLen = 0;
+    }
+
+    for (var i = 0; i < len; i++) {
+      final c = text.codeUnitAt(i);
+      if (c == 13) {
+        pendingCr = true;
+        continue;
+      }
+      if (c == 10) {
+        if (pendingCr) {
+          crlf++;
+          pendingCr = false;
+        } else {
+          lf++;
+        }
+        endLine();
+        continue;
+      }
+      if (pendingCr) {
+        cr++;
+        pendingCr = false;
+      }
+      lineLen++;
+      final space = c == 32 || c == 9;
+      if (space) {
+        if (!started) {
+          indent++;
+          if (c == 9) tabIndent = true;
+        }
+      } else {
+        started = true;
+        lastNonSpace = lineLen;
+      }
+    }
+    if (pendingCr) cr++;
+    // 末尾换行不额外算一行（与 [TextStats.of] 口径一致）。
+    if (len > 0 && text.codeUnitAt(len - 1) != 10) endLine();
+
+    final kinds = (crlf > 0 ? 1 : 0) + (lf > 0 ? 1 : 0) + (cr > 0 ? 1 : 0);
+    final newline = kinds == 0
+        ? 'none'
+        : kinds > 1
+            ? 'mixed'
+            : (crlf > 0 ? 'crlf' : (cr > 0 ? 'cr' : 'lf'));
+
+    return TextStructure(
+      blankLines: blanks,
+      trailingBlankLines: lines - lastContentLine,
+      linesWithTrailingWhitespace: trailingWs,
+      maxIndent: maxIndent,
+      hasTabIndent: tabIndent,
+      newline: newline,
+      lfCount: lf,
+      crlfCount: crlf,
+      crCount: cr,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'blank_lines': blankLines,
+        'trailing_blank_lines': trailingBlankLines,
+        'lines_with_trailing_whitespace': linesWithTrailingWhitespace,
+        'max_indent': maxIndent,
+        'has_tab_indent': hasTabIndent,
+        'newline': newline,
+        'newline_counts': {'lf': lfCount, 'crlf': crlfCount, 'cr': crCount},
+      };
+}
+
+/// 整段文本的 UTF-8 字节数。
+///
+/// [TextStats] 里的 `bytes` 走 `utf8.encode`（要分配一个等长的 `Uint8List`）。
+/// 只想知道长度时用这个：状态栏每次选区变化都要算一次，不该产生垃圾。
+int utf8LengthOf(String text) => utf8LengthOfRange(text, 0, text.length);
+
+/// `[start, end)` 区间的 UTF-8 字节数（选区统计用，越界自动收敛）。
+int utf8LengthOfRange(String text, int start, int end) {
+  var a = start < 0 ? 0 : start;
+  var b = end > text.length ? text.length : end;
+  if (a > b) {
+    final t = a;
+    a = b;
+    b = t;
+  }
+  var bytes = 0;
+  for (var i = a; i < b; i++) {
+    final c = text.codeUnitAt(i);
+    if (c < 0x80) {
+      bytes += 1;
+    } else if (c < 0x800) {
+      bytes += 2;
+    } else if (c >= 0xD800 && c <= 0xDBFF) {
+      // 合法的高位代理后面跟低位代理，合起来 4 字节。孤立高位代理编码时会变成
+      // U+FFFD（3 字节），这里按 4 算最多差一个字节，对「这段话多大」无影响。
+      bytes += 4;
+      if (i + 1 < b) i++;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
 }

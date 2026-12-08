@@ -3969,5 +3969,10 @@
   "editorCurrentFile": "This file",
   "editorAllFilesIssues": "All files ({n})",
   "diffIgnoreRulesFromIgnored": "Generate a rule from {n} ignored lines",
-  "diffIgnoreRulesNoCommon": "Those lines share no common prefix or suffix — write the rule manually."
+  "diffIgnoreRulesNoCommon": "Those lines share no common prefix or suffix — write the rule manually.",
+  "diffOneSidedPrev": "Thay đổi một phía trước",
+  "diffOneSidedNext": "Thay đổi một phía tiếp theo",
+  "diffNoOneSided": "Không có thay đổi một phía",
+  "diffIgnoreRulesTrial": "Sẽ bỏ qua {n} dòng",
+  "diffStatsIgnored": "bỏ qua {n}"
 }

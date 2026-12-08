@@ -32,6 +32,7 @@ import 'package:proxypin/network/mcp/mcp_runtime.dart';
 import 'package:proxypin/network/mcp/mcp_h2_server.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/utils/text_diff.dart';
+import 'package:proxypin/utils/text_stats.dart';
 import 'package:proxypin/utils/traffic_stats.dart';
 import 'package:proxypin/network/util/calc_engine.dart';
 import 'package:proxypin/network/util/grpc_decoder.dart';
@@ -1213,6 +1214,92 @@ class McpServer {
     };
   }
 
+  /// 标识符正则：词频统计用。3 字符起，避免把 `a`/`if` 这类噪音顶上来。
+  static final RegExp _identStatRe = RegExp(r'[A-Za-z_][A-Za-z0-9_]{2,}');
+
+  /// 文本结构统计。统计本体在 [TextStats] / [TextStructure]（纯函数、可单测），
+  /// 这里只补 MCP 特有的词频与耗时。
+  static Map<String, dynamic> _textStatsPayload(String text, {int topWords = 0}) {
+    final sw = Stopwatch()..start();
+    final stat = TextStats.of(text);
+    final struct = TextStructure.of(text);
+    // 平均行长按「去掉换行符的字符数 / 行数」算 —— 直接 chars/lines 会把 CRLF
+    // 的两个字符摊到行里，短行文件会偏大得离谱。
+    final contentChars = stat.chars -
+        struct.lfCount -
+        struct.crlfCount * 2 -
+        struct.crCount;
+    final out = <String, dynamic>{
+      ...stat.toJson(),
+      ...struct.toJson(),
+      'avg_line_chars': stat.lines == 0
+          ? 0.0
+          : double.parse((contentChars / stat.lines).toStringAsFixed(1)),
+    };
+    if (topWords > 0) {
+      final counts = <String, int>{};
+      for (final m in _identStatRe.allMatches(text)) {
+        final w = m.group(0)!;
+        counts[w] = (counts[w] ?? 0) + 1;
+      }
+      final entries = counts.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      out['top_words'] = [
+        for (final e in entries.take(topWords)) {'word': e.key, 'count': e.value}
+      ];
+    }
+    out['elapsed_ms'] = sw.elapsedMilliseconds;
+    return out;
+  }
+
+  /// 三方合并载荷。复用 UI 层同一个 [mergeThreeWay]，保证「AI 判断的冲突」
+  /// 与「用户在合并页看到的冲突」是同一份结论，不会出现两套语义。
+  static Map<String, dynamic> _threeWayPayload(
+    String base,
+    String mine,
+    String theirs, {
+    required bool markers,
+    required bool includeResult,
+    required int previewLines,
+  }) {
+    final sw = Stopwatch()..start();
+    final r = mergeThreeWay(base, mine, theirs);
+    final regions = <Map<String, dynamic>>[];
+    for (final reg in r.regions) {
+      final preview = <String>[];
+      void add(String tag, List<String> ls) {
+        for (final l in ls) {
+          if (preview.length >= previewLines) return;
+          preview.add('$tag $l');
+        }
+      }
+
+      add('-', reg.baseLines);
+      add('M', reg.mineLines);
+      add('T', reg.theirsLines);
+      regions.add({
+        'status': reg.conflict ? 'conflict' : 'auto',
+        // 行号给人看，1-based；end 是「到第几行为止」（含），纯插入时 start > end。
+        'base_lines': [reg.baseStart + 1, reg.baseEnd],
+        'mine_changed': reg.mineChanged,
+        'theirs_changed': reg.theirsChanged,
+        'same_result': reg.mineChanged &&
+            reg.theirsChanged &&
+            sameLineLists(reg.mineLines, reg.theirsLines),
+        'preview': preview,
+      });
+    }
+    final out = <String, dynamic>{
+      'clean': r.conflicts == 0,
+      'conflicts': r.conflicts,
+      'auto_resolved': r.autoCount,
+      'regions': regions,
+      'elapsed_ms': sw.elapsedMilliseconds,
+    };
+    if (includeResult) out['result'] = r.compose(markers: markers);
+    return out;
+  }
+
   static bool _isReadOnlyToolName(String name) {
     return name.startsWith('get_') ||
         name.startsWith('list_') ||
@@ -1222,6 +1309,8 @@ class McpServer {
         name.startsWith('diff_') ||
         name.startsWith('decode_') ||
         name.startsWith('calculate') ||
+        // 纯计算、不碰任何状态：并发批处理里安全。
+        name == 'text_stats' ||
         name.startsWith('generate_code');
   }
 
@@ -1972,6 +2061,7 @@ class McpServer {
     // ICMP 探测日志：与「抓包」分开，它是网络层事实而不是流量内容。
     if (name.contains('reachability')) return 'diagnose';
     // 纯文本 diff：给 AI 自己手里两段内容用的，不涉及抓包数据。
+    if (name == 'text_stats') return 'analyze';
     if (name == 'diff_texts') return 'analyze';
     // 改 flow 的写操作单独成组：混在 capture（全是读）里会让人以为它是只读的。
     if (name.startsWith('patch_')) return 'mutate';
@@ -3558,6 +3648,25 @@ class McpServer {
         }
         return pageItems.map((r) => McpBridge.requestToJson(r, redact: _redactEnabled)).toList();
 
+      case 'text_stats': {
+        final text = mcpAsString(args['text']) ?? '';
+        final top = mcpAsInt(args['top_words']) ?? 0;
+        return _textStatsPayload(text, topWords: top < 0 ? 0 : top);
+      }
+      case 'diff_three_way': {
+        final b = mcpAsString(args['base']) ?? '';
+        final m = mcpAsString(args['mine']) ?? '';
+        final t = mcpAsString(args['theirs']) ?? '';
+        final pv = mcpAsInt(args['preview_lines']) ?? 6;
+        return _threeWayPayload(
+          b,
+          m,
+          t,
+          markers: mcpAsBool(args['markers']) ?? false,
+          includeResult: mcpAsBool(args['include_result']) ?? true,
+          previewLines: pv < 0 ? 0 : pv,
+        );
+      }
       case 'diff_texts': {
         final rawMax = mcpAsInt(args['max_lines']) ?? 400;
         final maxLines = rawMax < 1 ? 1 : rawMax;
@@ -3575,7 +3684,9 @@ class McpServer {
         final text = mcpAsString(args['text']) ?? '';
         final patch = mcpAsString(args['patch']) ?? '';
         if (patch.isEmpty) return {'error': 'patch is required'};
+        final sw = Stopwatch()..start();
         final r = applyUnifiedPatch(text, patch);
+        sw.stop();
         return {
           'ok': r.ok,
           'applied': r.applied,
@@ -3583,6 +3694,7 @@ class McpServer {
           if (r.error != null) 'error': r.error,
           'chars_before': text.length,
           'chars_after': r.text.length,
+          'elapsed_ms': sw.elapsedMilliseconds,
           'result': r.text,
         };
       }
@@ -3597,8 +3709,10 @@ class McpServer {
         final apply = mcpAsBool(args['apply']) ?? false;
         final target = side == 'request' ? req : req.response;
         if (target == null) return {'error': 'no $side on this flow'};
+        final sw = Stopwatch()..start();
         final before = target.bodyAsString;
         final r = applyUnifiedPatch(before, patch);
+        sw.stop();
         final rawPreview = mcpAsInt(args['preview_chars']) ?? 20000;
         final previewLimit = rawPreview < 0 ? 0 : rawPreview;
         final preview = r.text.length > previewLimit
@@ -3611,6 +3725,7 @@ class McpServer {
           if (r.error != null) 'error': r.error,
           'chars_before': before.length,
           'chars_after': r.text.length,
+          'elapsed_ms': sw.elapsedMilliseconds,
           'preview': preview,
           if (r.text.length > previewLimit) 'preview_truncated': true,
         };

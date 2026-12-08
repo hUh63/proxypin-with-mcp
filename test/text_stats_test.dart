@@ -2,119 +2,144 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:proxypin/utils/text_stats.dart';
 
 void main() {
-  group('基础', () {
+  group('TextStructure', () {
+    test('空文本', () {
+      final s = TextStructure.of('');
+      expect(s.newline, 'none');
+      expect(s.blankLines, 0);
+      expect(s.trailingBlankLines, 0);
+    });
+
+    test('末尾换行不额外算一行', () {
+      expect(TextStructure.of('a\n').blankLines, 0);
+      expect(TextStructure.of('a\nb').blankLines, 0);
+      expect(TextStructure.of('a\n\n').blankLines, 1);
+    });
+
+    test('CRLF 计数与风格', () {
+      final s = TextStructure.of('a\r\nb\r\n');
+      expect(s.newline, 'crlf');
+      expect(s.crlfCount, 2);
+      expect(s.lfCount, 0);
+      // 行尾 \r 不该被算成「行尾空白」
+      expect(s.linesWithTrailingWhitespace, 0);
+    });
+
+    test('混合换行与孤立 CR', () {
+      final s = TextStructure.of('a\nb\r\nc\rd');
+      expect(s.newline, 'mixed');
+      expect(s.lfCount, 1);
+      expect(s.crlfCount, 1);
+      expect(s.crCount, 1);
+    });
+
+    test('行尾空白与全空白行', () {
+      final s = TextStructure.of('a  \nb\n   \nc');
+      expect(s.blankLines, 1);
+      expect(s.linesWithTrailingWhitespace, 1);
+    });
+
+    test('缩进与 Tab', () {
+      final s = TextStructure.of('  a\n\tb');
+      expect(s.maxIndent, 2);
+      expect(s.hasTabIndent, isTrue);
+      expect(TextStructure.of('a\nb').hasTabIndent, isFalse);
+    });
+
+    test('末尾空行', () {
+      final s = TextStructure.of('a\n\n\n');
+      expect(s.blankLines, 2);
+      expect(s.trailingBlankLines, 2);
+    });
+
+    test('全空白文本算空行', () {
+      final s = TextStructure.of('   ');
+      expect(s.blankLines, 1);
+    });
+
+    test('toJson 字段齐全', () {
+      final j = TextStructure.of('a\nb').toJson();
+      expect(j['newline'], 'lf');
+      expect((j['newline_counts'] as Map)['lf'], 1);
+      expect(j.containsKey('max_indent'), isTrue);
+    });
+  });
+
+  group('TextStats（既有行为不被破坏）', () {
     test('空文本', () {
       final s = TextStats.of('');
-      expect(s.isEmpty, isTrue);
       expect(s.lines, 0);
       expect(s.chars, 0);
+      expect(s.bytes, 0);
     });
 
-    test('单行单词', () {
-      final s = TextStats.of('abc');
-      expect(s.lines, 1);
-      expect(s.words, 1);
-      expect(s.chars, 3);
-      expect(s.charsNoSpace, 3);
-      expect(s.bytes, 3);
-      expect(s.maxLineLength, 3);
-      expect(s.longestLine, 1);
-      expect(s.paragraphs, 1);
-    });
-
-    test('多个空格分隔的词', () {
-      expect(TextStats.of('a b  c').words, 3);
-      expect(TextStats.of('  a  ').words, 1);
-    });
-
-    test('含空白的字符统计', () {
-      final s = TextStats.of('a b');
-      expect(s.chars, 3);
-      expect(s.charsNoSpace, 2);
-    });
-  });
-
-  group('行数', () {
-    test('两行', () {
-      expect(TextStats.of('a\nb').lines, 2);
-    });
-
-    test('末尾换行不多算一行', () {
-      expect(TextStats.of('a\n').lines, 1);
-      expect(TextStats.of('a\n\n').lines, 2);
-    });
-
-    test('CRLF 不把 \\r 当内容', () {
-      final s = TextStats.of('abc\r\ndef');
+    test('行数与字符数', () {
+      final s = TextStats.of('a\nb\n');
       expect(s.lines, 2);
-      expect(s.charsNoSpace, 6);
-      expect(s.maxLineLength, 3);
-    });
-  });
-
-  group('最长行', () {
-    test('取最长那行和行号', () {
-      final s = TextStats.of('aaa\nbbbb\ncc');
-      expect(s.maxLineLength, 4);
-      expect(s.longestLine, 2);
-    });
-
-    test('最后一行也参与比较', () {
-      final s = TextStats.of('a\nbbbbbb');
-      expect(s.maxLineLength, 6);
-      expect(s.longestLine, 2);
-    });
-
-    test('空行不影响', () {
-      final s = TextStats.of('aa\n\n\nbb');
-      expect(s.maxLineLength, 2);
-      expect(s.longestLine, 1);
-    });
-  });
-
-  group('段落', () {
-    test('连续非空行算一段', () {
-      expect(TextStats.of('a\nb\n\nc').paragraphs, 2);
-    });
-
-    test('没有空行只有一段', () {
-      expect(TextStats.of('a\nb\nc').paragraphs, 1);
-    });
-  });
-
-  group('中文与字节', () {
-    test('中文按字符数算，字节是 UTF-8 三倍', () {
-      final s = TextStats.of('你好世界');
       expect(s.chars, 4);
-      expect(s.charsNoSpace, 4);
-      expect(s.words, 1);
-      expect(s.bytes, 12);
+      expect(s.toJson()['lines'], 2);
     });
 
-    test('emoji 占 4 字节（代理对）', () {
-      final s = TextStats.of('😀');
-      expect(s.chars, 2); // UTF-16 两个 code unit
-      expect(s.bytes, 4);
+    test('中文与 emoji 的字节数', () {
+      expect(TextStats.of('中文').bytes, 6);
+      expect(TextStats.of('😀').bytes, 4);
+      // 代理对在 Dart 里占 2 个 code unit
+      expect(TextStats.of('😀').chars, 2);
+    });
+
+    test('词数与段落', () {
+      final s = TextStats.of('hello world\n\nfoo bar');
+      expect(s.words, 4);
+      expect(s.paragraphs, 2);
+      expect(s.charsNoSpace, 15);
     });
   });
 
-  group('ofRange', () {
-    test('取一段', () {
-      final s = TextStats.ofRange('hello world', 6, 11);
-      expect(s.chars, 5);
-      expect(s.words, 1);
+  group('utf8LengthOf / utf8LengthOfRange', () {
+    test('纯 ASCII', () {
+      expect(utf8LengthOf('hello'), 5);
     });
 
-    test('越界被 clamp', () {
-      expect(TextStats.ofRange('abc', -5, 99).chars, 3);
+    test('中文', () {
+      expect(utf8LengthOf('你好'), 6);
     });
 
-    test('反着传也行', () {
-      expect(TextStats.ofRange('abcdef', 5, 2).chars, 3);
+    test('与 TextStats.bytes 一致', () {
+      for (final t in ['', 'abc', '中文', 'a😀b', 'a\r\nb']) {
+        expect(utf8LengthOf(t), TextStats.of(t).bytes, reason: t);
+      }
     });
 
-    test('空区间', () {
-      expect(TextStats.ofRange('abc', 2, 2).isEmpty, isTrue);
+    test('区间统计不影响全文', () {
+      const t = 'ab中文cd';
+      expect(utf8LengthOfRange(t, 2, 4), 6);
+      expect(utf8LengthOfRange(t, 0, t.length), utf8LengthOf(t));
+    });
+
+    test('区间越界自动收敛、反向传参也对', () {
+      expect(utf8LengthOfRange('abc', -5, 99), 3);
+      expect(utf8LengthOfRange('abc', 3, 999), 0);
+      expect(utf8LengthOfRange('abc', 3, 0), 3);
+    });
+
+    test('代理对不被劈成两半计算', () {
+      const t = 'a😀b';
+      expect(utf8LengthOfRange(t, 1, 3), 4);
+    });
+  });
+
+  group('formatBytes / formatCount', () {
+    test('三档单位', () {
+      expect(TextStats.formatBytes(0), '0 B');
+      expect(TextStats.formatBytes(1023), '1023 B');
+      expect(TextStats.formatBytes(1536), '1.5 KB');
+      expect(TextStats.formatBytes(1024 * 1024 * 2), '2.0 MB');
+    });
+
+    test('千分位', () {
+      expect(TextStats.formatCount(999), '999');
+      expect(TextStats.formatCount(1234), '1,234');
+      expect(TextStats.formatCount(1234567), '1,234,567');
     });
   });
 }

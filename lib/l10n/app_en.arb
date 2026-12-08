@@ -6806,5 +6806,27 @@
         "type": "int"
       }
     }
+  },
+  "diffOneSidedPrev": "Previous one-sided change",
+  "@diffOneSidedPrev": {},
+  "diffOneSidedNext": "Next one-sided change",
+  "@diffOneSidedNext": {},
+  "diffNoOneSided": "No added-or-removed-only changes",
+  "@diffNoOneSided": {},
+  "diffIgnoreRulesTrial": "Would ignore {n} lines",
+  "@diffIgnoreRulesTrial": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "diffStatsIgnored": "ignore {n}",
+  "@diffStatsIgnored": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
   }
 }

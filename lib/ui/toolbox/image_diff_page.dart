@@ -77,6 +77,8 @@ class _ImageDiffPageState extends State<ImageDiffPage> {
   }
 
   Future<void> _loadPath(bool left, String path) async {
+    // 文件选择器打开期间页面可能已销毁。
+    if (!mounted) return;
     setState(() => _busy = true);
     ui.Image? img;
     var bytes = 0;

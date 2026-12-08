@@ -192,7 +192,8 @@ class _CloudPageState extends State<CloudPage> {
             .toList(),
       ),
     );
-    if (picked == null) {
+    // 对话框开着的时候页面可能已经被销毁（返回键/切 Tab），此时 setState 会抛。
+    if (picked == null || !mounted) {
       return;
     }
     setState(() => _busy = true);

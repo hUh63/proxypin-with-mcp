@@ -1353,7 +1353,7 @@ class _ArtexWorkspacePanelState extends State<ArtexWorkspacePanel> {
         ],
       ),
     );
-    if (id == null) return;
+    if (id == null || !mounted) return;
     setState(() => _loading = true);
     await s.loadWorkspace(id);
     if (mounted) setState(() => _loading = false);

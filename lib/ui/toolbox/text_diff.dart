@@ -1264,6 +1264,32 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _jumpToBlock(index);
   }
 
+  /// 这个块是否「只在一侧」：纯新增（只有右侧）或纯删除（只有左侧）。
+  static bool _isOneSidedBlock(DiffBlock b) {
+    if (b.leftLines.isEmpty && b.rightLines.isNotEmpty) return true;
+    if (b.rightLines.isEmpty && b.leftLines.isNotEmpty) return true;
+    return false;
+  }
+
+  /// 「只在一侧」的差异导航。
+  ///
+  /// 审代码时真正要看的是「多出来的是什么 / 删掉的是什么」，被修改的行往往是
+  /// 无关噪音。这个入口就是 `_navigate` 去掉 modified 之后的版本，环绕、无结果时提示。
+  void _navigateOneSided(int delta) {
+    final n = _blocks.length;
+    if (n == 0) return;
+    final from = _navIndex >= 0 ? _navIndex : (delta > 0 ? -1 : n);
+    for (var k = 1; k <= n; k++) {
+      var i = (from + delta * k) % n;
+      if (i < 0) i += n;
+      if (_isOneSidedBlock(_blocks[i])) {
+        _jumpToBlock(i);
+        return;
+      }
+    }
+    _toastText(localizations.diffNoOneSided);
+  }
+
   /// 当前差异块里所有字符级差异的位置（左侧行号 + 列），按从上到下、从左到右排序。
   ///
   /// 一行的字符差异可能有几十处（压缩过的 JS / 单行 JSON），块级导航只能把你
@@ -1272,9 +1298,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
     if (index < 0 || index >= _blocks.length) return const [];
     final b = _blocks[index];
     if (!b.isModify) return const [];
-    final leftLines = _left.text.isEmpty ? const <String>[] : _left.text.split('\n');
+    final leftLines = _linesOfLeft();
     final rightLines =
-        _right.text.isEmpty ? const <String>[] : _right.text.split('\n');
+        _linesOfRight();
     final out = <({int line, int col})>[];
     for (final p in b.pairs) {
       if (p.left >= b.leftLines.length || p.right >= b.rightLines.length) {
@@ -1322,7 +1348,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
     }
     final spot = spots[_charStep.clamp(0, spots.length - 1)];
     final lines =
-        _left.text.isEmpty ? const <String>[] : _left.text.split('\n');
+        _linesOfLeft();
     if (spot.line >= 0 && spot.line < lines.length) {
       _jumpHorizontal(_leftH, lines[spot.line], spot.col);
     }
@@ -1372,8 +1398,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
     if (i < 0 || i >= _blocks.length) return;
     final b = _blocks[i];
     if (!b.isModify) return;
-    final leftLines = _left.text.isEmpty ? const <String>[] : _left.text.split('\n');
-    final rightLines = _right.text.isEmpty ? const <String>[] : _right.text.split('\n');
+    final leftLines = _linesOfLeft();
+    final rightLines = _linesOfRight();
     for (final p in b.pairs) {
       if (p.left >= b.leftLines.length || p.right >= b.rightLines.length) continue;
       final li = b.leftLines[p.left];
@@ -2949,6 +2975,10 @@ class _TextDiffPageState extends State<TextDiffPage> {
             _navigateChar(-1);
           case 'charNext':
             _navigateChar(1);
+          case 'oneSidedPrev':
+            _navigateOneSided(-1);
+          case 'oneSidedNext':
+            _navigateOneSided(1);
           case 'prevMark':
             _gotoMark(-1);
           case 'nextMark':
@@ -3110,6 +3140,12 @@ class _TextDiffPageState extends State<TextDiffPage> {
         PopupMenuItem(
             value: 'charNext',
             child: Text(localizations.diffCharNext)),
+        PopupMenuItem(
+            value: 'oneSidedPrev',
+            child: Text(localizations.diffOneSidedPrev)),
+        PopupMenuItem(
+            value: 'oneSidedNext',
+            child: Text(localizations.diffOneSidedNext)),
         PopupMenuItem(value: 'prevMark', child: Text(localizations.diffPrevMark)),
         if (_marks.isNotEmpty) ...[
           PopupMenuItem(value: 'nextMark', child: Text(localizations.diffNextMark)),
@@ -3467,8 +3503,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   /// 复制「当前差异块」的原文/新文（`-` / `+` 前缀），贴到聊天或工单里能直接看。
   void _copyBlock(DiffBlock b) {
-    final leftLines = _left.text.split('\n');
-    final rightLines = _right.text.split('\n');
+    final leftLines = _linesOfLeft();
+    final rightLines = _linesOfRight();
     final buf = StringBuffer();
     for (final i in b.leftLines) {
       if (i >= 0 && i < leftLines.length) buf.writeln('- ${leftLines[i]}');
@@ -4136,6 +4172,12 @@ class _TextDiffPageState extends State<TextDiffPage> {
   Future<void> _showIgnoreRulesDialog() async {
     final ctl = TextEditingController();
     String? error;
+    // 试运行要逐行跑正则：行数组在对话框生命周期内只切一次，
+    // 之后再按每个按键各扫一遍（十几毫秒级，打字不会掉帧）。
+    final leftLines =
+        _linesOfLeft();
+    final rightLines =
+        _linesOfRight();
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -4246,6 +4288,56 @@ class _TextDiffPageState extends State<TextDiffPage> {
                       ),
                     ),
                     onSubmitted: (_) => add(),
+                  ),
+                  // 实时试运行：写完规则先看到「会忽略多少行」，再决定要不要加。
+                  // 否则只能点确定、回看结果、发现忽略多了、再进来删 —— 三轮才收敛。
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: ctl,
+                    builder: (ctx, v, _) {
+                      final t = v.text.trim();
+                      if (t.isEmpty) return const SizedBox.shrink();
+                      final RegExp trial;
+                      try {
+                        trial = RegExp(t);
+                      } catch (_) {
+                        // 非法正则：交给 errorText，这里不重复报错。
+                        return const SizedBox.shrink();
+                      }
+                      var hit = 0;
+                      for (final l in leftLines) {
+                        if (trial.hasMatch(l)) hit++;
+                      }
+                      for (final l in rightLines) {
+                        if (trial.hasMatch(l)) hit++;
+                      }
+                      final cs = Theme.of(ctx).colorScheme;
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Row(
+                          children: [
+                            Icon(
+                              hit > 0
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                              size: 14,
+                              color: hit > 0 ? cs.primary : cs.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                localizations.diffIgnoreRulesTrial(hit),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: hit > 0
+                                      ? cs.primary
+                                      : cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -5823,8 +5915,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 比词表、白名单、忽略域名、依赖列表时最有用 —— 有人重排了一下顺序，
   /// 常规 diff 会从第一个移动处开始整段标红，看不出真正多了什么。
   void _showOrderAgnostic() {
-    final leftLines = _left.text.isEmpty ? const <String>[] : _left.text.split('\n');
-    final rightLines = _right.text.isEmpty ? const <String>[] : _right.text.split('\n');
+    final leftLines = _linesOfLeft();
+    final rightLines = _linesOfRight();
     if (leftLines.isEmpty && rightLines.isEmpty) {
       _toastText(localizations.diffSelectFirst);
       return;
@@ -6334,17 +6426,54 @@ class _TextDiffPageState extends State<TextDiffPage> {
     return v;
   }
 
+  // 两侧「按行切分」的结果缓存。
+  //
+  // `split('\n')` 在几 MB 文本上要几十毫秒，而字符级导航、忽略规则试运行、
+  // 导出报告这些操作会**反复**对同一份文本切行。用文本对象身份判断是否重切
+  // （CodeForgeController.text 内部按版本缓存，同一版本返回同一实例）。
+  String? _splitTextL;
+  List<String> _splitLinesL = const <String>[];
+  String? _splitTextR;
+  List<String> _splitLinesR = const <String>[];
+
+  List<String> _linesOfLeft() {
+    final t = _left.text;
+    if (!identical(_splitTextL, t)) {
+      _splitTextL = t;
+      _splitLinesL = t.isEmpty ? const <String>[] : t.split('\n');
+    }
+    return _splitLinesL;
+  }
+
+  List<String> _linesOfRight() {
+    final t = _right.text;
+    if (!identical(_splitTextR, t)) {
+      _splitTextR = t;
+      _splitLinesR = t.isEmpty ? const <String>[] : t.split('\n');
+    }
+    return _splitLinesR;
+  }
+
   /// 增 / 删 / 改的行数，常显在顶部（`+3 −2 ~1`）。按 blocks 缓存，别每次 build 重算。
   List<DiffBlock>? _statsFor;
   /// 语言也要进缓存 key：只按块缓存的话，切语言后统计文案还是旧语言的。
   String? _statsLang;
+  String? _statsIgnoreSig;
   String _statsLabel = '';
 
   String _statsText() {
     final lang = Localizations.localeOf(context).toString();
-    if (!identical(_statsFor, _blocks) || _statsLang != lang) {
+    // 「忽略」也会改变这里显示的数字，所以它必须进缓存 key，
+    // 否则开了忽略之后顶部还是旧数字（看起来像没生效）。
+    final sig = '${_ignoredLines.length}|${_ignoreRules.length}|$_ignoreCase|'
+        '$_ignoreWhitespace|$_ignoreTrailing|$_ignoreBlank|'
+        '$_ignoreComments|$_ignoreNumbers';
+    if (!identical(_statsFor, _blocks) ||
+        _statsLang != lang ||
+        _statsIgnoreSig != sig) {
       _statsFor = _blocks;
       _statsLang = lang;
+      _statsIgnoreSig = sig;
       final st = diffStats(_blocks);
       // 以前是 `+3 −2 ~1`：全角减号在窄栏里读起来就是「负数」，
       // 换成明确的中文/本地化文案，数字本身也夹到非负。
@@ -6359,6 +6488,11 @@ class _TextDiffPageState extends State<TextDiffPage> {
         final same = total - st.added - st.deleted - st.modified;
         final pct = (same * 100 / total).clamp(0, 100).round();
         label = '$label · $pct%';
+      }
+      // 有行被「忽略」时明确标出来 —— 否则用户看到「92% 相同」却记得明明有差别，
+      // 只会怀疑工具坏了，而不是想起自己开过忽略。
+      if (_ignoredLines.isNotEmpty) {
+        label = '$label · ${localizations.diffStatsIgnored(_ignoredLines.length)}';
       }
       _statsLabel = label;
     }

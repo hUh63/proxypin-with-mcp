@@ -5673,5 +5673,10 @@
   "editorCurrentFile": "当前文件",
   "editorAllFilesIssues": "全部文件（{n}）",
   "diffIgnoreRulesFromIgnored": "用已忽略的 {n} 行生成规则",
-  "diffIgnoreRulesNoCommon": "这几行没有足够长的公共前缀或后缀，建议手写规则。"
+  "diffIgnoreRulesNoCommon": "这几行没有足够长的公共前缀或后缀，建议手写规则。",
+  "diffOneSidedPrev": "上一处只在一侧",
+  "diffOneSidedNext": "下一处只在一侧",
+  "diffNoOneSided": "没有只在一侧（纯新增/纯删除）的差异",
+  "diffIgnoreRulesTrial": "当前会忽略 {n} 行",
+  "diffStatsIgnored": "忽略 {n}"
 }

@@ -238,7 +238,7 @@ class _ReverseProxySettingState extends State<ReverseProxySetting> {
         ],
       ),
     );
-    if (ok == true) {
+    if (ok == true && mounted) {
       setState(() {
         conf.reverseProxyRules = List<ReverseProxyRule>.from(conf.reverseProxyRules)..remove(rule);
       });

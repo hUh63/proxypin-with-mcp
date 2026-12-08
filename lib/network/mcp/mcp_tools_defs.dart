@@ -547,6 +547,58 @@ request_id from get_recent_requests or search_requests.''',
         },
       },
       {
+        'name': 'text_stats',
+        'description':
+            'Structural statistics for a text block: line count, blank lines, characters, '
+            'UTF-8 bytes, longest line (number + length), average line length, newline style '
+            '(lf / crlf / cr / mixed), trailing blank lines, lines ending with whitespace and '
+            'max indentation. Use it instead of counting by hand when you need to describe or '
+            'validate a payload — one call, exact numbers.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'text': {'type': 'string', 'description': 'The text to analyse'},
+            'top_words': {
+              'type': 'integer',
+              'description':
+                  'Also return the N most frequent identifiers ([A-Za-z_][A-Za-z0-9_]{2,}). '
+                  'Default 0 = skip. No cap — ask for what you need.',
+            },
+          },
+          'required': ['text'],
+        },
+      },
+      {
+        'name': 'diff_three_way',
+        'description':
+            'Three-way merge/diff between a common base and two edited versions (base / mine / '
+            'theirs), the same region model the in-app merge page uses. Returns how many regions '
+            'conflict, a per-region summary, and optionally the composed result. Use it to decide '
+            'whether two competing changes can be auto-merged before writing anything.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'base': {'type': 'string', 'description': 'The common ancestor text'},
+            'mine': {'type': 'string', 'description': 'Your version'},
+            'theirs': {'type': 'string', 'description': 'The other version'},
+            'markers': {
+              'type': 'boolean',
+              'description':
+                  'Wrap conflicts in git-style <<<<<<< ======= >>>>>>> markers (default false)',
+            },
+            'include_result': {
+              'type': 'boolean',
+              'description': 'Return the composed text (default true)',
+            },
+            'preview_lines': {
+              'type': 'integer',
+              'description': 'How many lines of each region to preview (default 6)',
+            },
+          },
+          'required': ['base', 'mine', 'theirs'],
+        },
+      },
+      {
         'name': 'apply_patch_to_text',
         'description':
             'Apply a unified diff to a text block and get the result back. Pure and '

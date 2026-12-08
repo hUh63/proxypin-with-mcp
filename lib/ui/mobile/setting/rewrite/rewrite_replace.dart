@@ -278,6 +278,7 @@ class RewriteReplaceState extends State<MobileRewriteReplace> {
               if (file == null) {
                 return;
               }
+              if (!mounted) return;
               item.bodyFile = file.path;
               setState(() {});
             },

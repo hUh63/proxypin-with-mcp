@@ -350,7 +350,7 @@ class _WeakNetworkDialogState extends State<WeakNetworkDialog> {
         context: context,
         barrierDismissible: false,
         builder: (_) => _RuleEditDialog(manager: m, rule: r, isNew: true, onCreateProfile: _createProfile));
-    if (saved != null) {
+    if (saved != null && mounted) {
       setState(() => m.rules.add(saved));
       m.flushConfig();
     }
@@ -363,7 +363,7 @@ class _WeakNetworkDialogState extends State<WeakNetworkDialog> {
         context: context,
         barrierDismissible: false,
         builder: (_) => _RuleEditDialog(manager: m, rule: draft, isNew: false, onCreateProfile: _createProfile));
-    if (saved != null) {
+    if (saved != null && mounted) {
       setState(() => m.rules[index] = saved);
       m.flushConfig();
     }

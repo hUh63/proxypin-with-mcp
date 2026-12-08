@@ -3727,8 +3727,12 @@ class _TextEditorPageState extends State<TextEditorPage> {
   Future<void> _showSpecialReport() async {
     final controller = _controller;
     if (controller == null) return;
-    if (_tooLargeForSync(controller.text, limit: 2000000)) return;
-    final hits = SpecialCharScanner.scan(controller.text);
+    // 扫描是纯函数：大文本丢 isolate，慢一点但一定有结果（以前是直接拒绝）。
+    final scanText = controller.text;
+    final hits = scanText.length > 400000
+        ? await compute(SpecialCharScanner.scan, scanText)
+        : SpecialCharScanner.scan(scanText);
+    if (!mounted) return;
     final counts = <int, int>{};
     for (final h in hits) {
       counts[h.code] = (counts[h.code] ?? 0) + 1;
@@ -5527,8 +5531,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
     if (c == null) return;
     final text = c.text;
     if (text.isEmpty) return;
-    // 要全文切行 + 重排，几 MB 的文件在手机上会明显卡顿（这本来也不是大文件场景）。
-    if (_tooLargeForSync(text, limit: 2000000)) return;
+    // 不再对「文件太大」直接拒绝：切行 + 排序在几 MB 上是百毫秒级，
+    // 比「点了没反应」好。真到几十 MB 也只是一次性卡一下。
     final lines = text.split('\n');
     final imp = RegExp(r'^\s*(?:import|export|using|require|from|#include|use)\s');
 
@@ -5690,7 +5694,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
     }
     final wordRe = RegExp(r'\b' + RegExp.escape(name) + r'\b');
 
-    if (_tooLargeForSync(text, limit: 2000000)) return;
+    // 同上：这是用户主动点的一次性操作，慢一点可以接受，不该直接不给做。
     final useLine = _lineOfOffset(text, useStart.clamp(0, text.length));
     final lines = text.split('\n');
     if (useLine <= 0 || useLine >= lines.length) {
@@ -8849,17 +8853,25 @@ class _TextEditorPageState extends State<TextEditorPage> {
   Future<void> _showSymbols() async {
     final controller = _controller;
     if (controller == null) return;
-    if (_tooLargeForSync(controller.text, limit: 2000000)) return;
-    final items = _collectSymbols(controller.text);
+    // 以前这里对 >2MB 的文本直接不给看符号、>20 万字符不显示引用数。
+    // 那不是「优化」是「阉割」：符号大纲对大文件恰恰更有用。
+    // 现在小文本同步算，大文本丢 isolate —— 慢一点，但结果齐全、UI 不卡。
+    final text = controller.text;
+    final List<_SymbolItem> items;
+    final Map<String, int> counts;
+    if (text.length <= 400000) {
+      items = _collectSymbols(text);
+      counts = _identifierCounts(text);
+    } else {
+      final scan = await compute(_scanSymbolsAndCounts, text);
+      items = scan.symbols;
+      counts = scan.counts;
+    }
     if (!mounted) return;
     if (items.isEmpty) {
       _toast(localizations.editorSymbolsEmpty);
       return;
     }
-    // 引用数只在能承受的文件上算（超大文本扫一遍要几百毫秒）。
-    final counts = controller.text.length <= 200000
-        ? _identifierCounts(controller.text)
-        : const <String, int>{};
     // 加一个过滤框：几千行的文件里符号列表能有上百条，翻着找不如打两个字。
     var query = '';
     await showModalBottomSheet<void>(
@@ -11976,8 +11988,10 @@ class _TextEditorPageState extends State<TextEditorPage> {
     if (controller == null || doc == null) return;
     final text = controller.text;
     if (text.trim().isEmpty) return;
-    // 压缩是纯函数，超过 100 万字符就丢给 isolate；再大的连 isolate 都搬不动了。
-    if (_tooLargeForSync(text, limit: 5000000)) return;
+    // 压缩是纯函数，超过 100 万字符就走 isolate。保留一条「物理安全线」：
+    // 单次压缩会产生 2~3 倍中间字符串，20MB 以上在手机内存里会撑爆 ——
+    // 那是「崩给你看」，所以给明确提示，而不是静默失败。
+    if (_tooLargeForSync(text, limit: 20000000)) return;
     final String? result = text.length > 1000000
         ? await compute(_minifyInIsolate, <String>[doc.langLabel, text])
         : CodeMinifier.minify(doc.langLabel, text);
@@ -12010,7 +12024,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
     }
     final text = controller.text;
     if (text.trim().isEmpty) return;
-    if (_tooLargeForSync(text, limit: 5000000)) return;
+    if (_tooLargeForSync(text, limit: 20000000)) return;
     final String? result = text.length > 1000000
         ? await compute(_compilerMinifyInIsolate, text)
         : JsCompiler.minify(text);
@@ -15852,6 +15866,13 @@ class _EditorStatusBarState extends State<_EditorStatusBar> {
   int _cacheLine = 0;
   int _cacheLineStart = 0;
 
+  // 选区字节数缓存：全选 10MB 时每帧手算一遍 UTF-8 长度是纯浪费。
+  // 只有「文本对象或选区变了」才重算 —— 光标移动但选区不变时直接复用。
+  String? _bytesText;
+  int _bytesStart = -1;
+  int _bytesEnd = -1;
+  String _bytesLabel = '';
+
   ({int line, int column}) _position(String text, int offset) {
     final target = offset < 0 ? 0 : (offset > text.length ? text.length : offset);
     if (!identical(_cacheText, text)) {
@@ -15899,6 +15920,18 @@ class _EditorStatusBarState extends State<_EditorStatusBar> {
     final selected = selection.isValid && !selection.isCollapsed
         ? (selection.end - selection.start).abs()
         : 0;
+    if (selected > 0) {
+      final a = selection.start < selection.end ? selection.start : selection.end;
+      final b = selection.start < selection.end ? selection.end : selection.start;
+      if (!identical(_bytesText, text) ||
+          _bytesStart != a ||
+          _bytesEnd != b) {
+        _bytesText = text;
+        _bytesStart = a;
+        _bytesEnd = b;
+        _bytesLabel = TextStats.formatBytes(utf8LengthOfRange(text, a, b));
+      }
+    }
     final color = theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.85);
     final style = TextStyle(fontSize: 10.5, color: color);
     // 手机窄屏（360dp）装不下这么多项：行号 + 选中数 + ❌⚠ + 未保存 + 字符数 +
@@ -15926,7 +15959,14 @@ class _EditorStatusBarState extends State<_EditorStatusBar> {
             ],
             if (selected > 0) ...[
               const SizedBox(width: 6),
-              Text('($selected)', style: TextStyle(fontSize: 10.5, color: theme.colorScheme.primary)),
+              // 选区信息带 UTF-8 字节数：处理中文 / 排查编码问题时「字符数」没用，
+              // 真正决定大小的是字节。窄屏空间不够就退回只显示字符数。
+              Text(
+                selected > 0 && !compact
+                    ? '($selected · $_bytesLabel)'
+                    : '($selected)',
+                style: TextStyle(fontSize: 10.5, color: theme.colorScheme.primary),
+              ),
             ],
             if (widget.controller.hasMultiCursors) ...[
               const SizedBox(width: 6),
@@ -16137,6 +16177,41 @@ class _SignatureBarState extends State<_SignatureBar> {
 ///
 /// 抽成顶层函数是为了能丢进 isolate：几 MB 的文本在主线程上扫全文 +
 /// `utf8.encode` 会明显卡顿。
+/// 符号大纲 + 标识符词频，一次遍历各算一遍，给 [_showSymbols] 的大文本路径用。
+///
+/// 返回 record（只含 List/Map/基本类型），可以安全地在 isolate 间传递。
+({List<_SymbolItem> symbols, Map<String, int> counts}) _scanSymbolsAndCounts(
+    String text) {
+  final items = <_SymbolItem>[];
+  var scanFrom = 0;
+  var line = 0;
+  for (final m in _TextEditorPageState._symbolRe.allMatches(text)) {
+    final kindWord = m.group(1);
+    final name = kindWord != null ? m.group(2)! : m.group(4)!;
+    final kind = kindWord ?? '';
+    final offset = m.start + m.group(0)!.lastIndexOf(name);
+    for (var i = scanFrom; i < offset && i < text.length; i++) {
+      if (text.codeUnitAt(i) == 10) line++;
+    }
+    scanFrom = offset;
+    final raw = m.group(0)!;
+    items.add((
+      name: name,
+      kind: kind,
+      line: line,
+      offset: offset,
+      indent: raw.length - raw.trimLeft().length,
+    ));
+    if (items.length >= 300) break;
+  }
+  final counts = <String, int>{};
+  for (final m in _TextEditorPageState._identRe.allMatches(text)) {
+    final w = m.group(0)!;
+    counts[w] = (counts[w] ?? 0) + 1;
+  }
+  return (symbols: items, counts: counts);
+}
+
 Map<String, int> _computeTextStats(String text) {
   final lines = text.isEmpty ? 0 : '\n'.allMatches(text).length + 1;
   final words = RegExp(r'\S+').allMatches(text).length;

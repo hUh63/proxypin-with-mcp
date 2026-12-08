@@ -5673,5 +5673,10 @@
   "editorCurrentFile": "This file",
   "editorAllFilesIssues": "All files ({n})",
   "diffIgnoreRulesFromIgnored": "Generate a rule from {n} ignored lines",
-  "diffIgnoreRulesNoCommon": "Those lines share no common prefix or suffix — write the rule manually."
+  "diffIgnoreRulesNoCommon": "Those lines share no common prefix or suffix — write the rule manually.",
+  "diffOneSidedPrev": "上一處只在單側",
+  "diffOneSidedNext": "下一處只在單側",
+  "diffNoOneSided": "沒有只在單側（純新增/純刪除）的差異",
+  "diffIgnoreRulesTrial": "目前會忽略 {n} 行",
+  "diffStatsIgnored": "忽略 {n}"
 }

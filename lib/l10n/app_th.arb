@@ -3969,5 +3969,10 @@
   "editorCurrentFile": "This file",
   "editorAllFilesIssues": "All files ({n})",
   "diffIgnoreRulesFromIgnored": "Generate a rule from {n} ignored lines",
-  "diffIgnoreRulesNoCommon": "Those lines share no common prefix or suffix — write the rule manually."
+  "diffIgnoreRulesNoCommon": "Those lines share no common prefix or suffix — write the rule manually.",
+  "diffOneSidedPrev": "การเปลี่ยนแปลงด้านเดียวก่อนหน้า",
+  "diffOneSidedNext": "การเปลี่ยนแปลงด้านเดียวถัดไป",
+  "diffNoOneSided": "ไม่มีการเปลี่ยนแปลงด้านเดียว",
+  "diffIgnoreRulesTrial": "จะข้าม {n} บรรทัด",
+  "diffStatsIgnored": "ข้าม {n}"
 }

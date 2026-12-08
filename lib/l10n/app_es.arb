@@ -3969,5 +3969,10 @@
   "editorCurrentFile": "This file",
   "editorAllFilesIssues": "All files ({n})",
   "diffIgnoreRulesFromIgnored": "Generate a rule from {n} ignored lines",
-  "diffIgnoreRulesNoCommon": "Those lines share no common prefix or suffix — write the rule manually."
+  "diffIgnoreRulesNoCommon": "Those lines share no common prefix or suffix — write the rule manually.",
+  "diffOneSidedPrev": "Cambio de un solo lado anterior",
+  "diffOneSidedNext": "Cambio de un solo lado siguiente",
+  "diffNoOneSided": "No hay cambios de un solo lado",
+  "diffIgnoreRulesTrial": "Ignoraría {n} líneas",
+  "diffStatsIgnored": "ignorar {n}"
 }
