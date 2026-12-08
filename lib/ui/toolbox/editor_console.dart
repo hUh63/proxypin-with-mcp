@@ -1146,9 +1146,8 @@ class _EditorConsolePanelState extends State<EditorConsolePanel> {
     if (widget.checking) {
       return _hint(localizations.editorLintChecking, theme);
     }
-    if (report == null) return _hint(localizations.editorLintIssues, theme);
-    if (report.skipped) return _hint(localizations.editorLintSkipped, theme);
-    // 其它文件也有问题时，顶部给「当前文件 / 全部文件」切换。
+    // 「全部文件」判断要放在 report == null 之前：当前文件还没检查完
+    // （或检查被跳过）时，其它文件的问题仍然该看得到。
     final hasOthers = widget.otherFiles.isNotEmpty;
     final switcher = hasOthers ? _fileSwitch(theme) : null;
     if (_allFiles && hasOthers) {
@@ -1156,6 +1155,16 @@ class _EditorConsolePanelState extends State<EditorConsolePanel> {
         switcher!,
         Expanded(child: _allFilesView(theme)),
       ]);
+    }
+    if (report == null) {
+      final hint = _hint(localizations.editorLintIssues, theme);
+      if (switcher == null) return hint;
+      return Column(children: [switcher, Expanded(child: hint)]);
+    }
+    if (report.skipped) {
+      final hint = _hint(localizations.editorLintSkipped, theme);
+      if (switcher == null) return hint;
+      return Column(children: [switcher, Expanded(child: hint)]);
     }
     final list = _visible;
     if (report.isEmpty) {
