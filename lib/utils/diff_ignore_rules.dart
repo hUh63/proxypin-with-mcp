@@ -34,3 +34,52 @@ RegExp? buildIgnorePattern({
     return null;
   }
 }
+
+
+/// 从若干「被忽略的行」反推一条候选正则。
+///
+/// 典型场景：用户在对比页长按忽略了 5 行，它们都以 `2026-12-08 12:00:0`
+/// 开头 —— 他真正想要的就是「忽略以这个前缀开头的行」。这里取最长公共
+/// 前缀（≥ 4 字符才算有信息量）生成 `^前缀.*`；前缀不够长时退而看公共后缀；
+/// 都不够就返回 null，让用户自己写。
+///
+/// 返回的是**正则源码**（已转义），可直接放进规则列表。
+String? suggestIgnoreRuleFromLines(List<String> lines) {
+  final items = [for (final l in lines) if (l.trim().isNotEmpty) l];
+  if (items.isEmpty) return null;
+  if (items.length == 1) {
+    // 只有一行：整行精确匹配（否则单行反推出来的 `^.*$` 会吞掉一切）。
+    return '^${RegExp.escape(items.first.trim())}\$';
+  }
+
+  final first = items.first;
+  var pre = first;
+  for (final s in items.skip(1)) {
+    var i = 0;
+    final max = pre.length < s.length ? pre.length : s.length;
+    while (i < max && pre.codeUnitAt(i) == s.codeUnitAt(i)) {
+      i++;
+    }
+    pre = pre.substring(0, i);
+    if (pre.isEmpty) break;
+  }
+  if (pre.length >= 4) {
+    return '^${RegExp.escape(pre)}.*';
+  }
+
+  var suf = items.first;
+  for (final s in items.skip(1)) {
+    var i = 0;
+    final max = suf.length < s.length ? suf.length : s.length;
+    while (i < max &&
+        suf.codeUnitAt(suf.length - 1 - i) == s.codeUnitAt(s.length - 1 - i)) {
+      i++;
+    }
+    suf = suf.substring(suf.length - i);
+    if (suf.isEmpty) break;
+  }
+  if (suf.length >= 4) {
+    return '.*${RegExp.escape(suf)}\$';
+  }
+  return null;
+}

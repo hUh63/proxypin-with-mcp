@@ -1156,13 +1156,19 @@ class McpServer {
     if (left.isEmpty && right.isEmpty) {
       return {'identical': true, 'stats': '0 added, 0 removed', 'patch': ''};
     }
+    // 大文本不拒绝，只把上下文收窄到 1 行：hunk 体积小一半以上，
+    // 而「哪里变了、变成什么」这条信息一点不少（省的是 token，不是能力）。
+    final context = (left.length + right.length) > 500000 ? 1 : 3;
+    final sw = Stopwatch()..start();
     // 只跑一次 diff：patch 与统计都基于同一份 hunks。
     final hunks = buildPatchHunks(
       left,
       right,
+      context: context,
       ignoreCase: ignoreCase,
       ignoreWhitespace: ignoreWhitespace,
     );
+    sw.stop();
     if (hunks.isEmpty) {
       return {'identical': true, 'stats': '0 added, 0 removed', 'patch': ''};
     }
@@ -1200,6 +1206,8 @@ class McpServer {
       'hunks': hunks.length,
       'added': added,
       'removed': removed,
+      'context_lines': context,
+      'elapsed_ms': sw.elapsedMilliseconds,
       'patch': sb.toString(),
       if (truncated) 'patch_truncated': true,
     };
@@ -3552,13 +3560,9 @@ class McpServer {
 
       case 'diff_texts': {
         final rawMax = mcpAsInt(args['max_lines']) ?? 400;
-        final maxLines = rawMax < 1 ? 1 : (rawMax > 2000 ? 2000 : rawMax);
+        final maxLines = rawMax < 1 ? 1 : rawMax;
         final l0 = mcpAsString(args['left']) ?? '';
         final r0 = mcpAsString(args['right']) ?? '';
-        // 行级 LCS 对超长文本代价很高，MCP 调用不该把它当「随便传」的接口。
-        if (l0.length + r0.length > 2000000) {
-          return {'error': 'texts too large (>2MB combined); compare a slice first'};
-        }
         return _textDiffPayload(
           l0,
           r0,
@@ -3571,9 +3575,6 @@ class McpServer {
         final text = mcpAsString(args['text']) ?? '';
         final patch = mcpAsString(args['patch']) ?? '';
         if (patch.isEmpty) return {'error': 'patch is required'};
-        if (text.length > 1000000) {
-          return {'error': 'text too large (>1MB); compare/split it first'};
-        }
         final r = applyUnifiedPatch(text, patch);
         return {
           'ok': r.ok,
@@ -3598,7 +3599,8 @@ class McpServer {
         if (target == null) return {'error': 'no $side on this flow'};
         final before = target.bodyAsString;
         final r = applyUnifiedPatch(before, patch);
-        const previewLimit = 4000;
+        final rawPreview = mcpAsInt(args['preview_chars']) ?? 20000;
+        final previewLimit = rawPreview < 0 ? 0 : rawPreview;
         final preview = r.text.length > previewLimit
             ? r.text.substring(0, previewLimit)
             : r.text;
@@ -3644,7 +3646,7 @@ class McpServer {
             ? req.bodyAsString
             : (req.response?.bodyAsString ?? '');
         final rawMax = mcpAsInt(args['max_lines']) ?? 400;
-        final maxLines = rawMax < 1 ? 1 : (rawMax > 2000 ? 2000 : rawMax);
+        final maxLines = rawMax < 1 ? 1 : rawMax;
         final payload = _textDiffPayload(
           source,
           mcpAsString(args['text']) ?? '',

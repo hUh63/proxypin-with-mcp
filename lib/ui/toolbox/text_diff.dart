@@ -506,6 +506,11 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 往往在两侧都出现、行号却不同）。命中它的差异行会按「相等」渲染。
   final Set<String> _ignoredLines = <String>{};
 
+  /// 忽略集合里每条的**原始文本**（key → 首次出现时的原文）。
+  /// 「从忽略的行反推规则」必须用原文：集合里存的是按当前开关归一化后的
+  /// 内容（开了忽略大小写就是小写），拿它生成正则会匹配不到真实行。
+  final Map<String, String> _ignoredSamples = <String, String>{};
+
   /// [_ignoredLines] 的签名，供行缓存 key 使用（Set 的 hashCode 是 identity 的）。
   String _ignoredSig = '';
 
@@ -1709,6 +1714,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
     // 那行」会悄悄让 B 文件里同内容的差异消失。
     if (_ignoredLines.isNotEmpty) {
       _ignoredLines.clear();
+      _ignoredSamples.clear();
       _ignoredSig = '';
     }
     _schedulePersist();
@@ -1725,6 +1731,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
       target.text = content.text;
       // 换成另一个文件了：上一份文件的「忽略此行」不该继续影响内容匹配。
       _ignoredLines.clear();
+      _ignoredSamples.clear();
       _ignoredSig = '';
       if (!mounted) return;
       final name = path.split(Platform.pathSeparator).last;
@@ -4199,6 +4206,32 @@ class _TextDiffPageState extends State<TextDiffPage> {
                       ),
                     ),
                   const SizedBox(height: 6),
+                  // 手动忽略过的行：一键反推成规则（取公共前缀/后缀）。
+                  if (_ignoredLines.isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.auto_fix_high, size: 16),
+                        label: Text(
+                          localizations.diffIgnoreRulesFromIgnored(
+                              _ignoredLines.length),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        onPressed: () {
+                          final rule = suggestIgnoreRuleFromLines(
+                              _ignoredSamples.values.toList());
+                          if (rule == null) {
+                            setDlg(() => error =
+                                localizations.diffIgnoreRulesNoCommon);
+                            return;
+                          }
+                          setDlg(() {
+                            ctl.text = rule;
+                            error = null;
+                          });
+                        },
+                      ),
+                    ),
                   TextField(
                     controller: ctl,
                     style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
@@ -4882,7 +4915,11 @@ class _TextDiffPageState extends State<TextDiffPage> {
   void _ignoreLine(DiffRow row) {
     final keys = <String>{};
     for (final t in <String?>[row.leftText, row.rightText]) {
-      if (t != null && t.trim().isNotEmpty) keys.add(_ignoreKeyOf(t));
+      if (t != null && t.trim().isNotEmpty) {
+        final k = _ignoreKeyOf(t);
+        keys.add(k);
+        _ignoredSamples[k] = t;
+      }
     }
     if (keys.isEmpty) return;
     setState(() {
@@ -4899,13 +4936,18 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 实际想要的就是「这一整块不重要」。
   void _ignoreBlock(DiffBlock b) {
     final keys = <String>{};
+    void addLine(String t) {
+      if (t.trim().isEmpty) return;
+      final k = _ignoreKeyOf(t);
+      keys.add(k);
+      _ignoredSamples[k] = t;
+    }
+
     for (final ln in b.leftLines) {
-      final t = _left.getLineText(ln);
-      if (t.trim().isNotEmpty) keys.add(_ignoreKeyOf(t));
+      addLine(_left.getLineText(ln));
     }
     for (final ln in b.rightLines) {
-      final t = _right.getLineText(ln);
-      if (t.trim().isNotEmpty) keys.add(_ignoreKeyOf(t));
+      addLine(_right.getLineText(ln));
     }
     if (keys.isEmpty) return;
     setState(() {
@@ -4920,6 +4962,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
     if (_ignoredLines.isEmpty) return;
     setState(() {
       _ignoredLines.clear();
+      _ignoredSamples.clear();
       _ignoredSig = '';
     });
     _compare();

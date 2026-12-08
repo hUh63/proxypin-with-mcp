@@ -6797,5 +6797,14 @@
         "type": "int"
       }
     }
+  },
+  "diffIgnoreRulesFromIgnored": "Generate a rule from {n} ignored lines",
+  "diffIgnoreRulesNoCommon": "Those lines share no common prefix or suffix — write the rule manually.",
+  "@diffIgnoreRulesFromIgnored": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
   }
 }

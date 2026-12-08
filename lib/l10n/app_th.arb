@@ -3967,5 +3967,7 @@
   "diffIgnoreRulesAdd": "Add rule",
   "diffIgnoreRulesHint": "Each rule is a regular expression; matching lines stop counting as differences. Rules are saved and reused next time.",
   "editorCurrentFile": "This file",
-  "editorAllFilesIssues": "All files ({n})"
+  "editorAllFilesIssues": "All files ({n})",
+  "diffIgnoreRulesFromIgnored": "Generate a rule from {n} ignored lines",
+  "diffIgnoreRulesNoCommon": "Those lines share no common prefix or suffix — write the rule manually."
 }

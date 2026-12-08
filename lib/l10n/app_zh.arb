@@ -5671,5 +5671,7 @@
   "diffIgnoreRulesAdd": "添加规则",
   "diffIgnoreRulesHint": "每条是一个正则表达式，命中的行不再算差异。规则会保存，下次打开继续生效。",
   "editorCurrentFile": "当前文件",
-  "editorAllFilesIssues": "全部文件（{n}）"
+  "editorAllFilesIssues": "全部文件（{n}）",
+  "diffIgnoreRulesFromIgnored": "用已忽略的 {n} 行生成规则",
+  "diffIgnoreRulesNoCommon": "这几行没有足够长的公共前缀或后缀，建议手写规则。"
 }
