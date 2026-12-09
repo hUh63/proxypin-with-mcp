@@ -1969,16 +1969,13 @@ class McpServer {
 
   /// 语义与自建工具重复、从工具表隐藏的官方工具（实现保留，可随时恢复）：
   /// clear_session ≡ clear_requests；replay_flow ≡ replay_request。
+  /// 官方工具里语义与 fork 已有工具重复、且**不进入**重定向表的（没有等价实现可转）。
+  ///
+  /// 流量读取那 6 个不在这里 —— 它们有自己的等价实现（flows / flow），
+  /// 统一由 [_toolRedirects] 处理，这样旧名字仍然能调通。
   static const Set<String> _shadowedOfficialTools = {
-    'clear_session',
-    'replay_flow',
-    // 流量读取全部收敛进 flows / flow（参数一个不少，见 _flowAliases）：
-    'list_flows',
-    'search_flows',
-    'get_flow_detail',
-    'get_flow_body',
-    'get_flow_messages',
-    'export_flow_curl',
+    'clear_session', // ≡ clear_requests
+    'replay_flow', // ≡ replay_request
   };
 
   /// 官方工具源的默认脱敏开关（启动时从配置读取，默认开启）
@@ -2121,6 +2118,8 @@ class McpServer {
       return _officialTools()
           .where((t) => !_nativeToolNames.contains(t.name))
           .where((t) => !_shadowedOfficialTools.contains(t.name))
+          // 进了重定向表的名字（如 list_flows）由统一入口承载，不单列。
+          .where((t) => !_toolRedirects.containsKey(t.name))
           .map((t) => t.toJson())
           .toList();
     } catch (e) {
@@ -2129,27 +2128,125 @@ class McpServer {
     }
   }
 
-  /// 工具分组（用于 get_tool_catalog）：按能力归类，便于模型快速定位工具。
-  /// 流量类旧名 → 统一入口（`flows` / `flow`）+ 该名字隐含的 part。
+  /// 工具重定向总表：旧名 / 被吸收的细粒度名 → 实际实现。
   ///
-  /// 官方上游有 6 个（list_flows / search_flows / get_flow_detail / get_flow_body /
-  /// get_flow_messages / export_flow_curl），fork 又有 5 个（get_recent_requests /
-  /// search_requests / get_request_details / get_curl / get_history_requests）——
-  /// 12 个名字真正的差别只有「找还是取」和「分页参数叫什么」。这里全部收敛到
-  /// 两个入口，旧名保留为别名，参数顺手归一。
-  static const Map<String, ({String tool, String? part})> _flowAliases = {
-    'list_flows': (tool: 'flows', part: null),
-    'search_flows': (tool: 'flows', part: null),
-    'get_recent_requests': (tool: 'flows', part: null),
-    'search_requests': (tool: 'flows', part: null),
-    'get_history_requests': (tool: 'flows', part: null),
-    'get_flow_detail': (tool: 'flow', part: 'all'),
-    'get_request_details': (tool: 'flow', part: 'all'),
-    'get_flow_body': (tool: 'flow', part: 'body'),
-    'get_flow_messages': (tool: 'flow', part: 'messages'),
-    'export_flow_curl': (tool: 'flow', part: 'curl'),
-    'get_curl': (tool: 'flow', part: 'curl'),
+  /// 一张表做三件事：
+  /// 1. 旧名兼容（list_flows / get_flow_detail / get_curl …）；
+  /// 2. 合并入口（environment / weak_network / scripts / breakpoint / websocket）
+  ///    把 20 个动作名收进一个带 `action` 的入口；
+  /// 3. 被吸收的名字从 tools/list 消失（[redirectedToolNames]）。
+  ///
+  /// 以前这里是 4 个分散的 Set/Map（_flowAliases / _groupedOldNames /
+  /// _shadowedOfficialTools / 各入口的内部映射），改一个工具要同步改三处，
+  /// 漏一处就是「隐藏了但还能调通」或者「列表里有但调用报未知工具」。
+  static const Map<String, _ToolRedirect> _toolRedirects = {
+    // ---- 流量读取：官方 6 个 + fork 5 个 → flows（找）/ flow（取）----
+    'list_flows': _ToolRedirect('flows'),
+    'search_flows': _ToolRedirect('flows'),
+    'get_recent_requests': _ToolRedirect('flows'),
+    'search_requests': _ToolRedirect('flows'),
+    'get_history_requests': _ToolRedirect('flows'),
+    'get_flow_detail': _ToolRedirect('flow', setArgs: {'part': 'all'}),
+    'get_request_details': _ToolRedirect('flow', setArgs: {'part': 'all'}),
+    'get_flow_body': _ToolRedirect('flow', setArgs: {'part': 'body'}),
+    'get_flow_messages': _ToolRedirect('flow', setArgs: {'part': 'messages'}),
+    'export_flow_curl': _ToolRedirect('flow', setArgs: {'part': 'curl'}),
+    'get_curl': _ToolRedirect('flow', setArgs: {'part': 'curl'}),
+
+    // ---- 脚本环境变量（6 个动作 → environment）----
+    'list_environments': _ToolRedirect('environment', setArgs: {'action': 'list'}),
+    'create_environment': _ToolRedirect('environment', setArgs: {'action': 'create'}),
+    'remove_environment': _ToolRedirect('environment', setArgs: {'action': 'remove'}),
+    'set_active_environment':
+        _ToolRedirect('environment', setArgs: {'action': 'set_active'}),
+    'set_environment_variable':
+        _ToolRedirect('environment', setArgs: {'action': 'set_variable'}),
+    'toggle_environment_variables':
+        _ToolRedirect('environment', setArgs: {'action': 'toggle_variables'}),
+
+    // ---- 弱网（5 个动作 → weak_network）----
+    'list_weak_network_rules': _ToolRedirect('weak_network', setArgs: {'action': 'list'}),
+    'add_weak_network_rule': _ToolRedirect('weak_network', setArgs: {'action': 'add'}),
+    'remove_weak_network_rule':
+        _ToolRedirect('weak_network', setArgs: {'action': 'remove'}),
+    'toggle_weak_network': _ToolRedirect('weak_network', setArgs: {'action': 'toggle'}),
+    'add_custom_network_profile':
+        _ToolRedirect('weak_network', setArgs: {'action': 'add_profile'}),
+
+    // ---- 脚本（2 个动作 → scripts）----
+    'get_scripts': _ToolRedirect('scripts', setArgs: {'action': 'list'}),
+    'update_script': _ToolRedirect('scripts', setArgs: {'action': 'update'}),
+
+    // ---- 断点（4 个动作 → breakpoint）----
+    'get_pending_intercepts': _ToolRedirect('breakpoint', setArgs: {'action': 'list'}),
+    'approve_intercept': _ToolRedirect('breakpoint', setArgs: {'action': 'approve'}),
+    'reject_intercept': _ToolRedirect('breakpoint', setArgs: {'action': 'reject'}),
+    'toggle_breakpoint': _ToolRedirect('breakpoint', setArgs: {'action': 'toggle'}),
+
+    // ---- 统计（3 个 → stats）----
+    'get_statistics': _ToolRedirect('stats', setArgs: {'scope': 'all'}),
+    'get_domain_summary': _ToolRedirect('stats', setArgs: {'scope': 'domain'}),
+    'analyze_traffic': _ToolRedirect('stats', setArgs: {'scope': 'summary'}),
+
+    // ---- 批量调用（batch_call → batch(mode=parallel)）----
+    'batch_call': _ToolRedirect('batch', setArgs: {'mode': 'parallel'}),
+
+    // ---- WebSocket 帧（3 个动作 → websocket）----
+    'get_paused_websocket_messages':
+        _ToolRedirect('websocket', setArgs: {'action': 'list'}),
+    'resume_websocket_message':
+        _ToolRedirect('websocket', setArgs: {'action': 'resume'}),
+    'abort_websocket_message':
+        _ToolRedirect('websocket', setArgs: {'action': 'abort'}),
   };
+
+  /// 合并入口 + action → 具体实现名（`environment` 的六个动作等）。
+  ///
+  /// 入口本身不写业务逻辑：它只把 `action` 翻成实现名，逻辑仍在原来的 case 里。
+  /// 这样「一个功能只有一份实现」，入口是零成本的薄壳。
+  static const Map<String, Map<String, String>> _groupedTools = {
+    'environment': {
+      'list': 'list_environments',
+      'create': 'create_environment',
+      'remove': 'remove_environment',
+      'set_active': 'set_active_environment',
+      'set_variable': 'set_environment_variable',
+      'toggle_variables': 'toggle_environment_variables',
+    },
+    'weak_network': {
+      'list': 'list_weak_network_rules',
+      'add': 'add_weak_network_rule',
+      'remove': 'remove_weak_network_rule',
+      'toggle': 'toggle_weak_network',
+      'add_profile': 'add_custom_network_profile',
+    },
+    'scripts': {'list': 'get_scripts', 'update': 'update_script'},
+    'breakpoint': {
+      'list': 'get_pending_intercepts',
+      'approve': 'approve_intercept',
+      'reject': 'reject_intercept',
+      'toggle': 'toggle_breakpoint',
+    },
+    'websocket': {
+      'list': 'get_paused_websocket_messages',
+      'resume': 'resume_websocket_message',
+      'abort': 'abort_websocket_message',
+    },
+  };
+
+  /// 不再出现在 tools/list 里的名字（调用仍然有效）。
+  static Set<String> get redirectedToolNames => _toolRedirects.keys.toSet();
+
+  /// 新入口名 + action → 实现名；不是入口或 action 非法时原样返回。
+  static String _resolveGroupedTool(String name, Map<String, dynamic> args) {
+    final actions = _groupedTools[name];
+    if (actions == null) return name;
+    final raw = args['action'];
+    final act = (raw is String && raw.trim().isNotEmpty)
+        ? raw.trim().toLowerCase()
+        : 'list';
+    return actions[act] ?? name;
+  }
 
   /// 旧参数名 → 统一参数名。分页、时间、侧向、脱敏都只留一套写法。
   static Map<String, dynamic> _normalizeFlowArgs(Map<String, dynamic> a) {
@@ -2171,7 +2268,6 @@ class McpServer {
     alias('url_filter', ['query']);
     // 不要在这里把 since_time（ISO 字符串）塞进 since_ms（整数毫秒）——
     // mcpAsInt 会静默返回 null，条件整条失效。时间在用到的地方解析。
-    // page + limit → offset（老客户端的写法）
     if (out['offset'] == null && out['page'] != null) {
       final lim = mcpAsInt(out['limit']) ?? 20;
       out['offset'] = (mcpAsInt(out['page']) ?? 0) * (lim <= 0 ? 20 : lim);
@@ -2186,63 +2282,7 @@ class McpServer {
     return mcpAsBool(v) ?? (v == true);
   }
 
-  /// 合并入口 → 细粒度工具名。
-  ///
-  /// 20 个 CRUD 动作合成 5 个带 `action` 的入口后，`tools/list` 只输出新名字，
-  /// 但**老名字仍然可用** —— 它们在这里被翻译回原工具名，`_executeTool` 的
-  /// switch 一行都不用改。这样既能减掉列表里重复的条目，又不会让已经有
-  /// 肌肉记忆的调用方突然失效。
-  static const Map<String, Map<String, String>> _groupedTools = {
-    'environment': {
-      'list': 'list_environments',
-      'create': 'create_environment',
-      'remove': 'remove_environment',
-      'set_active': 'set_active_environment',
-      'set_variable': 'set_environment_variable',
-      'toggle_variables': 'toggle_environment_variables',
-    },
-    'weak_network': {
-      'list': 'list_weak_network_rules',
-      'add': 'add_weak_network_rule',
-      'remove': 'remove_weak_network_rule',
-      'toggle': 'toggle_weak_network',
-      'add_profile': 'add_custom_network_profile',
-    },
-    'scripts': {
-      'list': 'get_scripts',
-      'update': 'update_script',
-    },
-    'breakpoint': {
-      'list': 'get_pending_intercepts',
-      'approve': 'approve_intercept',
-      'reject': 'reject_intercept',
-      'toggle': 'toggle_breakpoint',
-    },
-    'websocket': {
-      'list': 'get_paused_websocket_messages',
-      'resume': 'resume_websocket_message',
-      'abort': 'abort_websocket_message',
-    },
-  };
-
-  /// 被合并掉的旧工具名：不再出现在 tools/list 里（但调用仍然有效）。
-  static final Set<String> _groupedOldNames = {
-    for (final m in _groupedTools.values) ...m.values,
-    // 流量读取被 flows / flow 吸收（见 _flowAliases）。
-    ..._flowAliases.keys,
-  };
-
-  /// 新入口名 + action → 旧工具名；不是合并入口或 action 非法时原样返回。
-  static String _resolveGroupedTool(String name, Map<String, dynamic> args) {
-    final actions = _groupedTools[name];
-    if (actions == null) return name;
-    final raw = args['action'];
-    final act = (raw is String && raw.trim().isNotEmpty)
-        ? raw.trim().toLowerCase()
-        : 'list';
-    return actions[act] ?? name;
-  }
-
+  /// 工具分组（用于 get_tool_catalog）：按能力归类，便于模型快速定位工具。
   String _toolGroup(String name) {
     if (name.startsWith('artex_')) return 'artex';
     if (name.startsWith('tap_') ||
@@ -2718,7 +2758,7 @@ class McpServer {
     return [
       for (final tool in raw)
         // 合并入口吸收掉的细粒度工具不再列出（调用仍然有效，见 _groupedTools）。
-        if (!_groupedOldNames.contains(tool['name']))
+        if (!_toolRedirects.containsKey(tool['name']))
           {
             ...tool,
             'description': _describeTool(tool),
@@ -3070,7 +3110,11 @@ class McpServer {
     );
   }
 
-  Future<dynamic> _executeTool(String name, Map<String, dynamic> args) async {
+  /// [resolveRedirects] 为 false 时不做「旧名 → 统一入口」的转换。
+  /// 统一入口内部要落到具体实现（`stats` → `get_statistics`），若再走一遍
+  /// 重定向就会自己转自己死循环。
+  Future<dynamic> _executeTool(String name, Map<String, dynamic> args,
+      {bool resolveRedirects = true}) async {
     // 工具启用检查：被禁用的工具返回错误，不执行。
     // 注意要在「合并入口 → 细粒度」重写**之前**做 —— 用户关掉的是列表里
     // 看到的名字（environment），重写后就查不到了。
@@ -3080,19 +3124,19 @@ class McpServer {
             'Tool is disabled: $name. Enable it in the MCP settings page first.',
       };
     }
-    // 流量类旧名 → 统一入口（flows / flow），参数同时归一。
-    final flowAlias = _flowAliases[name];
-    if (flowAlias != null) {
-      args = _normalizeFlowArgs(args);
-      name = flowAlias.tool;
-      if (flowAlias.part != null && args['part'] == null) {
-        args['part'] = flowAlias.part;
+    if (resolveRedirects) {
+      // 1) 旧名 / 被吸收的细粒度名 → 实际实现（一张表，见 _toolRedirects）
+      final redirect = _toolRedirects[name];
+      if (redirect != null) {
+        args = _normalizeFlowArgs(args);
+        final extra = redirect.setArgs;
+        if (extra != null) args = {...args, ...extra};
+        name = redirect.to;
       }
+      // 2) 合并入口 + action → 实现名（environment 的六个动作等）
+      final resolved = _resolveGroupedTool(name, args);
+      if (resolved != name) name = resolved;
     }
-    // 合并入口（environment / weak_network / scripts / breakpoint / websocket）
-    // 翻回细粒度工具名，再走下面原封不动的 switch。
-    final resolved = _resolveGroupedTool(name, args);
-    if (resolved != name) name = resolved;
     switch (name) {
       case 'batch_call': {
         // 一次 HTTP 往返执行多个工具：局域网/跨进程场景下 RTT 是主要耗时，
@@ -3273,54 +3317,6 @@ class McpServer {
           return {'error': 'Failed to import HAR: $e'};
         }
 
-      case 'search_requests':
-        final limit = _clampLimit(args['limit'], 20);
-        final query = mcpAsString(args['query']);
-        final method = mcpAsString(args['method']);
-        final statusCode = mcpAsString(args['status_code']);
-        final domain = mcpAsString(args['domain']);
-        final headerSearch = mcpAsString(args['header_search']);
-        final requestBodySearch = mcpAsString(args['request_body_search']);
-        final responseBodySearch = mcpAsString(args['response_body_search']);
-        final minDuration = mcpAsInt(args['min_duration']);
-        final maxDuration = mcpAsInt(args['max_duration']);
-
-        try {
-          // 委托给 McpBridge 的增强过滤方法
-          var list = McpBridge().getRecentRequests(
-            limit: limit,
-            urlFilter: query,
-            method: method,
-            statusCode: statusCode,
-            domain: domain,
-            headerSearch: headerSearch,
-            requestBodySearch: requestBodySearch,
-            responseBodySearch: responseBodySearch,
-            minDuration: minDuration,
-            maxDuration: maxDuration,
-          );
-
-          return list
-              .map(
-                (r) => {
-                  'id': r.requestId,
-                  'url': r.requestUrl,
-                  'method': r.methodLabel,
-                  'statusCode': r.response?.status.code,
-                  'contentType': r.response?.headers.contentType,
-                  'timestamp': r.requestTime.toIso8601String(),
-                  'duration': r.response != null
-                      ? r.response!.responseTime
-                            .difference(r.requestTime)
-                            .inMilliseconds
-                      : 0,
-                },
-              )
-              .toList();
-        } catch (e) {
-          return {'error': 'Failed to search requests: $e'};
-        }
-
       case 'generate_code':
         final id = args['request_id'];
         final lang = args['language'];
@@ -3343,46 +3339,6 @@ class McpServer {
         } catch (e) {
           return {'error': 'Request not found or generation failed: $e'};
         }
-
-      case 'get_curl':
-        final id = args['request_id'];
-        try {
-          var req = McpBridge().source.firstWhere((r) => r.requestId == id);
-          return {'curl': _generateCurl(req)};
-        } catch (e) {
-          return {'error': 'Request not found'};
-        }
-
-      case 'get_request_details':
-        final id = args['request_id'];
-
-        final req = McpBridge().getRequestById(id);
-        if (req == null) return {'error': 'Request not found'};
-
-        final bodyOffset = mcpAsInt(args['body_offset']) ?? 0;
-        final bodyLimit = mcpAsInt(args['body_limit']);
-        // 大 body 分页：只取 [body_offset, body_offset + body_limit) 这一段。
-        // 内联 body 有 64KB 上限（见 McpBridge.maxInlineBodyBytes），超过的正文必须靠这里翻页，
-        // 否则模型只能拿到前缀、又没有任何办法取剩下的部分。
-        if (bodyOffset > 0 || bodyLimit != null) {
-          final window = (bodyLimit ?? FlowView.defaultPreviewBytes)
-              .clamp(1, FlowView.maxBodySliceBytes)
-              .toInt();
-          return {
-            'id': req.requestId,
-            'url': req.requestUrl,
-            'method': req.methodLabel,
-            'statusCode': req.response?.status.code,
-            'duration': req.response?.responseTime.difference(req.requestTime).inMilliseconds,
-            'requestHeaders': _headersJson(req.headers),
-            'requestBody': await FlowView.bodySlice(req, offset: bodyOffset, limit: window),
-            'responseHeaders': req.response == null ? null : _headersJson(req.response!.headers),
-            'responseBody':
-                req.response == null ? null : await FlowView.bodySlice(req.response, offset: bodyOffset, limit: window),
-          };
-        }
-
-        return await McpBridge.requestToJsonWithBody(req, redact: _redactEnabled);
 
       case 'start_proxy':
         int port = mcpAsInt(args['port']) ?? 9099;
@@ -3583,8 +3539,15 @@ class McpServer {
       case 'decode_grpc':
         return _decodeGrpc(args);
 
-      case 'batch':
+      case 'batch': {
+        // 合并入口：mode=parallel（或直接给 calls）走并发实现 batch_call，
+        // 默认 chain 走串联实现（前一步的结果可被后一步引用）。
+        final mode = (mcpAsString(args['mode']) ?? 'chain').toLowerCase();
+        if (mode == 'parallel' || args['calls'] != null) {
+          return await _executeTool('batch_call', args, resolveRedirects: false);
+        }
         return await _handleBatch(args);
+      }
 
       case 'keep_alive':
         return await _handleKeepAlive(args);
@@ -3802,87 +3765,22 @@ class McpServer {
           'histories': histories.map((h) => h.toJson()).toList(),
         };
 
-      case 'get_history_requests':
-        final historyId = mcpAsInt(args['history_id']);
-        if (historyId == null) {
-          return {'error': 'history_id is required (call list_histories for valid ids)'};
+      case 'stats': {
+        // 三个统计工具收敛成一个入口：只按 scope 分派，实现在原来的 case 里。
+        final scope = (mcpAsString(args['scope']) ?? 'summary').toLowerCase();
+        switch (scope) {
+          case 'all':
+          case 'overview':
+            return await _executeTool('get_statistics', args,
+                resolveRedirects: false);
+          case 'domain':
+            return await _executeTool('get_domain_summary', args,
+                resolveRedirects: false);
+          default:
+            return await _executeTool('analyze_traffic', args,
+                resolveRedirects: false);
         }
-        final hLimit = _clampLimit(args['limit'], 20);
-        final hOffset = mcpAsInt(args['offset']) ?? 0;
-        final hKeyword = mcpAsString(args['keyword']);
-        final hStore = _getHistoryStore();
-        List<HttpRequest> hFlows;
-        try {
-          hFlows = (hKeyword != null && hKeyword.isNotEmpty)
-              ? await hStore.historySearch(historyId, hKeyword,
-                  side: mcpAsString(args['side']) ?? 'both', limit: hLimit, offset: hOffset)
-              : await hStore.historyQuery(historyId,
-                  limit: hLimit,
-                  offset: hOffset,
-                  host: mcpAsString(args['host']),
-                  method: mcpAsString(args['method']),
-                  statusFrom: mcpAsInt(args['status_from']),
-                  statusTo: mcpAsInt(args['status_to']),
-                  sinceMs: mcpAsInt(args['since_ms']));
-        } on ArgumentError catch (_) {
-          return {'error': 'history not found: $historyId (call list_histories for valid ids)'};
-        }
-        final hCompact = args['compact'] == true;
-        return {
-          'count': hFlows.length,
-          'requests': hCompact
-              ? hFlows.map(_compactRequestJson).toList()
-              : hFlows.map((r) => McpBridge.requestToJson(r, redact: _redactEnabled)).toList(),
-        };
-
-      case 'get_recent_requests':
-        final limit = _clampLimit(args['limit'], 20);
-        final page = mcpAsInt(args['page']) ?? 0;
-        final urlFilter = mcpAsString(args['url_filter']);
-        final method = mcpAsString(args['method']);
-        final domain = mcpAsString(args['domain']);
-        final compact = args['compact'] == true;
-        final since = _parseTimeArg(mcpAsString(args['since_time']));
-        final until = _parseTimeArg(mcpAsString(args['end_time']));
-        final sinceId = mcpAsString(args['since_id']);
-
-        // 取到目标页所需的最大条数，再按时间范围过滤 + 分页（借鉴 MCP4HttpCanary 的 AI 友好输出）
-        var requests = McpBridge().getRecentRequests(
-          limit: (page + 1) * limit,
-          urlFilter: urlFilter,
-          method: method,
-          domain: domain,
-        );
-
-        // 增量拉取：只返回比 since_id 更新（更晚）的流。
-        // 轮询型用法（看一眼有没有新请求）不必每次重复解析同样的 20 条 —— 省 token 也省时间。
-        if (sinceId != null && sinceId.isNotEmpty) {
-          final anchor = McpBridge().getRequestById(sinceId);
-          if (anchor != null) {
-            final t = anchor.requestTime;
-            requests = requests
-                .where((r) => r.requestId != sinceId && r.requestTime.isAfter(t))
-                .toList();
-          }
-        }
-
-        if (since != null || until != null) {
-          requests = requests.where((r) {
-            if (since != null && r.requestTime.isBefore(since)) return false;
-            if (until != null && r.requestTime.isAfter(until)) return false;
-            return true;
-          }).toList();
-        }
-
-        final start = page * limit;
-        final pageItems =
-            start < requests.length ? requests.skip(start).take(limit).toList() : <HttpRequest>[];
-
-        if (compact) {
-          return pageItems.map(_compactRequestJson).toList();
-        }
-        return pageItems.map((r) => McpBridge.requestToJson(r, redact: _redactEnabled)).toList();
-
+      }
       case 'flows': {
         final historyId = mcpAsInt(args['history_id']);
         final limit = _clampLimit(args['limit'], 20);
@@ -6195,4 +6093,15 @@ class _McpHistoryBridge implements HistoryProvider {
     if (history == null) throw ArgumentError('history not found: $id');
     return await storage.readRequests(history);
   }
+}
+
+/// 一个工具名的重定向：目标实现 + 强制附加的参数。
+class _ToolRedirect {
+  const _ToolRedirect(this.to, {this.setArgs});
+
+  /// 实际实现的名字。
+  final String to;
+
+  /// 调用时强制并入的参数（`action: list` / `part: curl` 这类）。
+  final Map<String, dynamic>? setArgs;
 }

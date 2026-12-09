@@ -549,7 +549,7 @@ class McpBridge implements EventListener {
   static void _markClipped(Map<String, dynamic> meta) {
     meta['bodyClipped'] = true;
     meta['bodyClippedAt'] = maxInlineBodyBytes;
-    meta['bodyHint'] = 'body exceeds the 64KB inline limit; call get_request_details with '
+    meta['bodyHint'] = 'body exceeds the 64KB inline limit; call flow with part="body" and '
         'body_offset/body_limit to page through the rest';
   }
 
@@ -593,7 +593,7 @@ class McpBridge implements EventListener {
     if (clipped) {
       meta['bodyClipped'] = true;
       meta['bodyClippedAt'] = maxInlineBodyBytes;
-      meta['bodyHint'] = 'body exceeds the 64KB inline limit; call get_request_details with '
+      meta['bodyHint'] = 'body exceeds the 64KB inline limit; call flow with part="body" and '
           'body_offset/body_limit to page through the rest';
     }
 

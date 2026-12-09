@@ -5,61 +5,6 @@ part of 'mcp_server.dart';
 List<Map<String, dynamic>> _nativeToolsJson() {
   return [
       {
-        'name': 'batch_call',
-        'description':
-            'Run several tools in ONE round-trip. Call this when you need results of '
-            'multiple tools (for example list_flows then replay_request) and do not want '
-            'to pay one network round-trip per call. Each entry is {"tool": name, '
-            '"args": {...}}; results come back in the same order and one failing tool '
-            'does not abort the rest (unless stop_on_error=true). Set parallel=true for '
-            'read-only batches.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'calls': {
-              'type': 'array',
-              'maxItems': 50,
-              'items': {
-                'type': 'object',
-                'properties': {
-                  'tool': {'type': 'string', 'description': 'Tool name to invoke'},
-                  'args': {
-                    'type': 'object',
-                    'description': 'Arguments passed to that tool',
-                  },
-                },
-                'required': ['tool'],
-              },
-              'description': 'Up to 50 {tool, args} entries, executed in order',
-            },
-            'parallel': {
-              'type': 'boolean',
-              'default': false,
-              'description':
-                  'Run entries concurrently (results still returned in input order). '
-                  'Only use for read-only batches: ordering is part of the semantics '
-                  'for write tools.',
-            },
-            'width': {
-              'type': 'integer',
-              'minimum': 1,
-              'maximum': 16,
-              'description':
-                  'Concurrency for parallel batches. Defaults to CPU count clamped to '
-                  '2-8, where pure-IO queries stop getting faster.',
-            },
-            'stop_on_error': {
-              'type': 'boolean',
-              'default': false,
-              'description':
-                  'Stop at the first failing entry and report aborted/remaining. '
-                  'Useful for write chains where later steps assume earlier success.',
-            },
-          },
-          'required': ['calls'],
-        },
-      },
-      {
         'name': 'set_config',
         'description':
             'Update ProxyPin configuration (system proxy, SSL capture). Call this when ' 
@@ -129,56 +74,6 @@ List<Map<String, dynamic>> _nativeToolsJson() {
         },
       },
       {
-        'name': 'search_requests',
-        'description':
-            'Search and filter captured HTTP requests by URL, method, status code, header ' 
-            'or body content. Call this when the user asks for a subset such as all 500 ' 
-            'responses or every request containing a token, instead of listing ' 
-            'everything.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'query': {'type': 'string', 'description': 'Keyword in URL'},
-            'method': {
-              'type': 'string',
-              'description': 'HTTP Method (GET, POST...)',
-            },
-            'status_code': {
-              'type': 'string',
-              'description': 'Status code pattern (e.g. "200", "4xx", "5xx")',
-            },
-            'domain': {'type': 'string', 'description': 'Domain name filter'},
-            'header_search': {
-              'type': 'string',
-              'description':
-                  'Search in request/response headers (key or value)',
-            },
-            'request_body_search': {
-              'type': 'string',
-              'description': 'Search in request body',
-            },
-            'response_body_search': {
-              'type': 'string',
-              'description': 'Search in response body',
-            },
-            'min_duration': {
-              'type': 'integer',
-              'description': 'Minimum duration in ms',
-            },
-            'max_duration': {
-              'type': 'integer',
-              'description': 'Maximum duration in ms',
-            },
-            'limit': {
-              'type': 'integer',
-              'minimum': 1,
-              'maximum': 2000,
-              'description': 'Max results (default 20)',
-            },
-          },
-        },
-      },
-      {
         'name': 'generate_code',
         'description':
             'Generate code for a specific request in Python, JavaScript, Go, Node.js or ' 
@@ -201,87 +96,12 @@ List<Map<String, dynamic>> _nativeToolsJson() {
         },
       },
       {
-        'name': 'get_curl',
-        'description':
-            'Generate a cURL command for a specific request. Call this when the user ' 
-            'wants a quick copy-paste shell command; use generate_code when a real ' 
-            'language binding is needed.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'request_id': {
-              'type': 'string',
-              'description': 'The ID of the request',
-            },
-          },
-          'required': ['request_id'],
-        },
-      },
-      {
         'name': 'list_histories',
         'description':
             'List saved capture-history sessions (the desktop History tab / mobile history records), newest first. Call this when the user asks to analyze traffic from a previous capture session; take an entry id and pass it as history_id to get_history_requests. Each entry has id, name, requestCount, fileSize and createTime.',
         'inputSchema': {
           'type': 'object',
           'properties': {},
-        },
-      },
-      {
-        'name': 'get_history_requests',
-        'description':
-            'List HTTP requests saved in a history session (see list_histories). Newest first, with host/method/status/keyword filters, paging and a compact mode. Call this after list_histories when the user wants to analyze the traffic of a previous capture session instead of the live buffer; then use get_request_details with the returned id.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'history_id': {
-              'type': 'integer',
-              'description': 'History session id from list_histories (required)',
-            },
-            'keyword': {
-              'type': 'string',
-              'description': 'Substring search across request/response bodies',
-            },
-            'side': {
-              'type': 'string',
-              'description': 'Search side for keyword: request, response or both (default both)',
-              'enum': ['request', 'response', 'both'],
-            },
-            'host': {
-              'type': 'string',
-              'description': 'Filter by host keyword',
-            },
-            'method': {
-              'type': 'string',
-              'description': 'Filter by HTTP method (GET, POST...)',
-            },
-            'status_from': {
-              'type': 'integer',
-              'description': 'Minimum status code',
-            },
-            'status_to': {
-              'type': 'integer',
-              'description': 'Maximum status code',
-            },
-            'since_ms': {
-              'type': 'integer',
-              'description': 'Only requests at/after this epoch time in milliseconds',
-            },
-            'limit': {
-              'type': 'integer',
-              'minimum': 1,
-              'maximum': 2000,
-              'description': 'Max results (default 20)',
-            },
-            'offset': {
-              'type': 'integer',
-              'description': 'Offset for paging (default 0)',
-            },
-            'compact': {
-              'type': 'boolean',
-              'description': 'If true, return core fields only to cut tokens',
-            },
-          },
-          'required': ['history_id'],
         },
       },
       {
@@ -312,106 +132,6 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'ignore_case': {'type': 'boolean', 'description': 'Case-insensitive compare'},
           },
           'required': ['id_a', 'id_b'],
-        },
-      },
-      {
-        'name': 'get_recent_requests',
-        'description':
-            'List recent HTTP requests, with domain and time filters, paging and a ' 
-            'compact mode for token-efficient reads. Call this first when the user asks ' 
-            'to see traffic, then follow up with get_request_details for a specific id.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'limit': {
-              'type': 'integer',
-              'minimum': 1,
-              'maximum': 2000,
-              'description': 'Max number of requests (default 20)',
-            },
-            'url_filter': {
-              'type': 'string',
-              'description': 'Filter by URL keyword',
-            },
-            'method': {
-              'type': 'string',
-              'description': 'Filter by HTTP Method (GET, POST...)',
-            },
-            'domain': {
-              'type': 'string',
-              'description': 'Filter by host / domain keyword',
-            },
-            'since_time': {
-              'type': 'string',
-              'description': 'Only requests at/after this time (YYYY-MM-DD or YYYY-MM-DD HH:mm)',
-            },
-            'end_time': {
-              'type': 'string',
-              'description': 'Only requests at/before this time (YYYY-MM-DD or YYYY-MM-DD HH:mm)',
-            },
-            'since_id': {
-              'type': 'string',
-              'description':
-                  'Incremental poll: only return flows newer than this flow id. '
-                  'Pass the id of the newest flow you already saw instead of re-reading it.',
-            },
-            'page': {
-              'type': 'integer',
-              'description': 'Page index (0-based) to page through older data (default 0)',
-            },
-            'compact': {
-              'type': 'boolean',
-              'description':
-                  'If true, return core fields only (id/method/url/status/duration/contentType) to cut tokens',
-            },
-          },
-        },
-      },
-      {
-        'name': 'get_request_details',
-        'description':
-            '''Get full details (headers, body) of a specific request.
-
-Response includes:
-- request.body: Request body content
-- request.bodySize: Body size in bytes
-- request.bodyEncoding: Encoding type ('utf8', 'base64', or 'none')
-- response.body: Response body content
-- response.bodySize: Body size in bytes
-- response.bodyEncoding: Encoding type ('utf8', 'base64', or 'none')
-
-Body Encoding Rules:
-- bodyEncoding='utf8': Text data (JSON, HTML, XML, etc.), use directly
-- bodyEncoding='base64': Binary data (images, files, etc.), decode with base64.b64decode() in Python
-- bodyEncoding='none': Empty body
-
-Inline bodies are capped at 64KB (see bodyClipped / bodyHint). For larger bodies page
-through them with body_offset/body_limit: each call returns a slice plus total/returned/
-truncated, so keep increasing body_offset until truncated is false.
-
-Call this when the user asks for the headers or body of one specific request; take the
-request_id from get_recent_requests or search_requests.''',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'request_id': {
-              'type': 'string',
-              'description': 'The ID of the request',
-            },
-            'body_offset': {
-              'type': 'integer',
-              'minimum': 0,
-              'description': 'Byte offset into the body (request and response). '
-                  'Omit for the whole inline preview; use with body_limit to page a big body.',
-            },
-            'body_limit': {
-              'type': 'integer',
-              'minimum': 1,
-              'maximum': 65536,
-              'description': 'Max bytes per page when body_offset is used (default 16KB, max 64KB)',
-            },
-          },
-          'required': ['request_id'],
         },
       },
       {
@@ -468,60 +188,6 @@ request_id from get_recent_requests or search_requests.''',
             },
           },
           'required': ['request_id'],
-        },
-      },
-      {
-        'name': 'update_script',
-        'description':
-            'Create or update a JavaScript script that rewrites requests and responses. ' 
-            'Call this when the user wants to inject, mock or sign traffic; check ' 
-            'get_scripts or get_script_detail first if the script may already exist.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'name': {'type': 'string', 'description': 'Script name'},
-            'url_pattern': {
-              'type': 'string',
-              'description': 'URL pattern to match (supports wildcard *)',
-            },
-            'script_content': {
-              'type': 'string',
-              'description': 'JavaScript code (onRequest/onResponse functions)',
-            },
-          },
-          'required': ['name', 'url_pattern', 'script_content'],
-        },
-      },
-      {
-        'name': 'get_scripts',
-        'description':
-            'List all configured JavaScript rewrite scripts with their enabled state and match rules. Call this when '
-                'the user asks which scripts exist, or before editing one with update_script.',
-        'inputSchema': {'type': 'object', 'properties': {}},
-      },
-      {
-        'name': 'analyze_traffic',
-        'description':
-            'Aggregate the recent flows into a compact summary: totals, success/fail/pending, '
-            'average duration, top hosts, status codes, content types, and the slowest / '
-            'largest requests. Use this instead of pulling hundreds of flows and counting '
-            'them yourself — one call, a few hundred tokens.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'limit': {
-              'type': 'integer',
-              'description': 'How many recent flows to analyze (default 500, max 2000)',
-            },
-            'top_n': {
-              'type': 'integer',
-              'description': 'Entries per bucket (default 8, max 30)',
-            },
-            'domain': {
-              'type': 'string',
-              'description': 'Only analyze flows whose host contains this keyword',
-            },
-          },
         },
       },
       {
@@ -634,6 +300,31 @@ request_id from get_recent_requests or search_requests.''',
       // 真正的区别只有「侧重点」和「分页参数名」。这里收敛成两个入口：
       // `flows` 负责「找」，`flow` 负责「取」，参数名统一（offset/limit/id/redact），
       // 官方那套参数（history_id / redact / include_binary）一个不落地实现了。
+      {
+        'name': 'stats',
+        'description':
+            'Traffic statistics in one entry point. scope=summary (default) aggregates recent '
+            'flows into totals / success / fail / pending plus top domains and paths — far '
+            'cheaper than pulling hundreds of flows. scope=all gives method / status / domain '
+            '/ size distributions for everything captured. scope=domain (with `domain`) '
+            'summarises one host. Runtime metrics (memory, QPS) stay in get_performance_metrics.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'scope': {
+              'type': 'string',
+              'enum': ['summary', 'all', 'domain'],
+              'description': 'What to aggregate (default: summary)',
+            },
+            'domain': {'type': 'string', 'description': 'Host substring (scope=domain / summary)'},
+            'limit': {
+              'type': 'integer',
+              'description': 'How many recent flows to analyze (default 500)',
+            },
+            'top_n': {'type': 'integer', 'description': 'Entries per bucket (default 8)'},
+          },
+        },
+      },
       {
         'name': 'flows',
         'description':
@@ -974,14 +665,6 @@ request_id from get_recent_requests or search_requests.''',
         },
       },
       {
-        'name': 'get_statistics',
-        'description':
-            'Get statistics of captured requests (methods, status codes, domains, sizes, ' 
-            'durations). Call this when the user asks for an overview such as the error ' 
-            'rate or the busiest domains.',
-        'inputSchema': {'type': 'object', 'properties': {}},
-      },
-      {
         'name': 'compare_requests',
         'description':
             'Compare two requests side by side. Call this when the user wants to know ' 
@@ -1084,253 +767,9 @@ request_id from get_recent_requests or search_requests.''',
           },
         },
       },
-      {
-        'name': 'get_domain_summary',
-        'description':
-            'Get a traffic summary for one domain (methods, status codes, average ' 
-            'duration, error count). Call this when the user asks how a particular host ' 
-            'is behaving.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'domain': {
-              'type': 'string',
-              'description': 'Domain to analyze (required)',
-            },
-          },
-          'required': ['domain'],
-        },
-      },
       // ==================== Breakpoint Debugging Tools (1.3.1+) ====================
-      {
-        'name': 'toggle_breakpoint',
-        'description':
-            'Enable or disable breakpoint debugging globally. Call this when the user ' 
-            'wants to pause traffic for manual inspection; pair it with ' 
-            'get_pending_intercepts, approve_intercept and reject_intercept.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'enabled': {
-              'type': 'boolean',
-              'description': 'true to enable, false to disable',
-            },
-          },
-          'required': ['enabled'],
-        },
-      },
       // ==================== Weak Network Simulation Tools (1.3.1+) ====================
-      {
-        'name': 'add_weak_network_rule',
-        'description':
-            'Add a weak-network simulation rule for a URL pattern (bandwidth limit, ' 
-            'latency, jitter, packet loss or offline). Call this when the user wants to ' 
-            'test how an app behaves on a poor connection.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'url_pattern': {
-              'type': 'string',
-              'description': 'URL pattern to match (supports wildcard *)',
-            },
-            'profile_id': {
-              'type': 'string',
-              'description':
-                  'Preset profile ID. Built-in: weak, slow, g2, g3, g4, g5, wifi. Or use a custom profile ID.',
-            },
-            'enabled': {
-              'type': 'boolean',
-              'description': 'Enable this rule (default true)',
-            },
-          },
-          'required': ['url_pattern', 'profile_id'],
-        },
-      },
-      {
-        'name': 'add_custom_network_profile',
-        'description':
-            'Create a custom weak-network profile with specific parameters (bandwidth, ' 
-            'latency, jitter, loss rate). Call this before add_weak_network_rule when ' 
-            'none of the built-in profiles match the conditions to simulate.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'name': {'type': 'string', 'description': 'Profile name'},
-            'upload_kbps': {
-              'type': 'integer',
-              'description':
-                  'Upload bandwidth limit in kbps (null = unlimited)',
-            },
-            'download_kbps': {
-              'type': 'integer',
-              'description':
-                  'Download bandwidth limit in kbps (null = unlimited)',
-            },
-            'request_latency_ms': {
-              'type': 'integer',
-              'description': 'Request latency in milliseconds (default 0)',
-            },
-            'response_latency_ms': {
-              'type': 'integer',
-              'description': 'Response latency in milliseconds (default 0)',
-            },
-            'jitter_ms': {
-              'type': 'integer',
-              'description': 'Jitter in milliseconds (default 0)',
-            },
-            'loss_rate': {
-              'type': 'number',
-              'description': 'Packet loss rate 0.0-1.0 (default 0)',
-            },
-            'offline': {
-              'type': 'boolean',
-              'description': 'Simulate offline mode (default false)',
-            },
-          },
-          'required': ['name'],
-        },
-      },
-      {
-        'name': 'list_weak_network_rules',
-        'description':
-            'List all weak-network simulation rules and profiles. Call this when the user ' 
-            'asks which network conditions are configured, or to get a profile_id for ' 
-            'add_weak_network_rule.',
-        'inputSchema': {'type': 'object', 'properties': {}},
-      },
-      {
-        'name': 'remove_weak_network_rule',
-        'description':
-            'Remove a weak-network rule by URL pattern. Call this when the user wants to ' 
-            'stop simulating poor conditions for a specific pattern.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'url_pattern': {
-              'type': 'string',
-              'description': 'URL pattern of the rule to remove',
-            },
-          },
-          'required': ['url_pattern'],
-        },
-      },
-      {
-        'name': 'toggle_weak_network',
-        'description':
-            'Enable or disable weak-network simulation globally. Call this when the user ' 
-            'wants to turn the feature on or off without deleting individual rules.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'enabled': {
-              'type': 'boolean',
-              'description': 'true to enable, false to disable',
-            },
-          },
-          'required': ['enabled'],
-        },
-      },
       // ==================== Environment Variable Tools (1.3.1+) ====================
-      {
-        'name': 'list_environments',
-        'description':
-            'List all environments and their variables, and which one is active. Call ' 
-            'this when the user asks what variables exist, or before switching ' 
-            'environments.',
-        'inputSchema': {'type': 'object', 'properties': {}},
-      },
-      {
-        'name': 'set_environment_variable',
-        'description':
-            'Set or update an environment variable, referenced in requests as ' 
-            '{{variable_name}}. Call this when the user wants to change a value such as a ' 
-            'host, token or version across many requests at once.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'key': {'type': 'string', 'description': 'Variable name'},
-            'value': {
-              'type': 'string',
-              'description': 'Variable value (null to delete)',
-            },
-            'environment_id': {
-              'type': 'string',
-              'description':
-                  'Target environment ID (default: global or active environment)',
-            },
-            'enabled': {
-              'type': 'boolean',
-              'description': 'Enable the variable (default true)',
-            },
-          },
-          'required': ['key'],
-        },
-      },
-      {
-        'name': 'create_environment',
-        'description':
-            'Create a new named environment (e.g. Dev, Staging, Prod). Call this when the ' 
-            'user needs a separate variable set for a different backend, then use ' 
-            'set_active_environment to switch to it.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'name': {'type': 'string', 'description': 'Environment name'},
-          },
-          'required': ['name'],
-        },
-      },
-      {
-        'name': 'set_active_environment',
-        'description':
-            'Set the active environment by id, or pass null to deactivate it (only Global ' 
-            'remains). Call this when the user wants requests to pick up a different ' 
-            'variable set.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'environment_id': {
-              'type': 'string',
-              'description':
-                  'Environment ID to activate, or empty string to deactivate',
-            },
-          },
-        },
-      },
-      {
-        'name': 'remove_environment',
-        'description':
-            'Remove a named environment by id; the Global environment cannot be removed. ' 
-            'Call this when the user wants to delete a variable set that is no longer ' 
-            'needed.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'environment_id': {
-              'type': 'string',
-              'description': 'Environment ID to remove',
-            },
-          },
-          'required': ['environment_id'],
-        },
-      },
-      {
-        'name': 'toggle_environment_variables',
-        'description':
-            'Enable or disable the environment variable feature globally. Call this when ' 
-            'the user wants {{...}} placeholders left untouched, for example while ' 
-            'debugging substitution.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'enabled': {
-              'type': 'boolean',
-              'description': 'true to enable, false to disable',
-            },
-          },
-          'required': ['enabled'],
-        },
-      },
       // ==================== Device Control Tools (Android only) ====================
       {
         'name': 'get_device_info',
@@ -1502,110 +941,7 @@ request_id from get_recent_requests or search_requests.''',
           'required': ['command'],
         },
       },
-      {
-        'name': 'get_pending_intercepts',
-        'description':
-            'Get all requests and responses currently paused by breakpoint interception. ' 
-            'Call this when the user wants to see what is waiting for a decision, then ' 
-            'approve_intercept or reject_intercept each one.',
-        'inputSchema': {'type': 'object', 'properties': {}},
-      },
-      {
-        'name': 'approve_intercept',
-        'description':
-            'Approve (release) a paused intercept, optionally modifying the request ' 
-            'first. Call this to let a frozen request continue, with or without edits.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'request_id': {
-              'type': 'string',
-              'description': 'ID of the paused intercept',
-            },
-            'modifier': {
-              'type': 'object',
-              'description':
-                  'Optional request modifications: method, url, headers, body',
-              'properties': {
-                'method': {'type': 'string'},
-                'url': {'type': 'string'},
-                'headers': {'type': 'object'},
-                'body': {'type': 'string'},
-              },
-            },
-          },
-          'required': ['request_id'],
-        },
-      },
-      {
-        'name': 'reject_intercept',
-        'description':
-            'Reject a paused intercept; the request is aborted and the response is ' 
-            'dropped. Call this when the user wants to block a specific call rather than ' 
-            'edit it.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'request_id': {
-              'type': 'string',
-              'description': 'ID of the paused intercept',
-            },
-            'reason': {
-              'type': 'string',
-              'description': 'Rejection reason (optional)',
-            },
-          },
-          'required': ['request_id'],
-        },
-      },
       // ==================== WebSocket Message Tools (v1.6.0+) ====================
-      {
-        'name': 'get_paused_websocket_messages',
-        'description':
-            'Get all WebSocket messages currently paused by interception. Call this when ' 
-            'the user wants to inspect or decide on frozen WebSocket frames.',
-        'inputSchema': {'type': 'object', 'properties': {}},
-      },
-      {
-        'name': 'resume_websocket_message',
-        'description':
-            'Resume (release) a paused WebSocket message, optionally replacing the ' 
-            'payload. Call this to let a frozen frame through, with or without edits.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'frame_id': {
-              'type': 'string',
-              'description': 'ID of the paused WebSocket frame',
-            },
-            'payload': {
-              'type': 'string',
-              'description': 'Optional modified payload (text messages only)',
-            },
-          },
-          'required': ['frame_id'],
-        },
-      },
-      {
-        'name': 'abort_websocket_message',
-        'description':
-            'Abort a paused WebSocket message so it is dropped. Call this when the user ' 
-            'wants to block a specific frame.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'frame_id': {
-              'type': 'string',
-              'description': 'ID of the paused WebSocket frame',
-            },
-            'reason': {
-              'type': 'string',
-              'description': 'Abort reason (optional)',
-            },
-          },
-          'required': ['frame_id'],
-        },
-      },
       {
         'name': 'diagnose_capture',
         'description':
@@ -1867,21 +1203,39 @@ request_id from get_recent_requests or search_requests.''',
                 'later step can pull a value out of an earlier result with a reference object of the '
                 'form {"\$step": 0, "field": "result.hex"} (field supports dotted paths). Steps run in '
                 'order; by default it stops at the first failure (set stop_on_error=false to continue). '
-                'Nesting batch inside batch is rejected. Call this when a task needs several dependent '
-                'steps, such as decode a base64 field then swap endianness then compute its CRC.',
+                'Nesting batch inside batch is rejected. Set mode=parallel (or pass parallel=true) to '
+                'run independent read-only calls concurrently in one round-trip instead. Call this when '
+                'a task needs several steps, such as decode a base64 field then swap endianness then '
+                'compute its CRC.',
         'inputSchema': {
           'type': 'object',
           'properties': {
+            'mode': {
+              'type': 'string',
+              'enum': ['chain', 'parallel'],
+              'description':
+                  'chain (default) runs `steps` in order and lets a later step reference an '
+                  'earlier result; parallel runs `calls` concurrently in one round-trip '
+                  '(read-only tools only).',
+            },
             'steps': {
               'type': 'array',
-              'description': 'Ordered list of {"tool": "...", "args": {...}} objects (max 20)',
+              'description': 'mode=chain: ordered list of {"tool": "...", "args": {...}} (max 20)',
+            },
+            'calls': {
+              'type': 'array',
+              'maxItems': 50,
+              'description': 'mode=parallel: list of {"tool": "...", "args": {...}}',
+            },
+            'parallel': {
+              'type': 'boolean',
+              'description': 'Alias of mode=parallel',
             },
             'stop_on_error': {
               'type': 'boolean',
-              'description': 'Stop at the first failed step (default true)',
+              'description': 'Stop at the first failure (default: true for chain, false for parallel)',
             },
           },
-          'required': ['steps'],
         },
       },
       // ==================== Hosts / DNS override tools ====================

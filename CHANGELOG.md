@@ -1,5 +1,48 @@
 # Changelog
 
+## v1.69.85 (2026-12-10) — MCP 彻底整合：删实现、并表、再减 3
+
+上一版只是把重复的工具「藏起来」（实现还在、三套过滤集合还在）。这次是真的清掉：
+
+### 删掉重复实现
+`get_recent_requests` / `search_requests` / `get_request_details` / `get_curl` /
+`get_history_requests` 这 5 个 case 的逻辑已经全部搬进 `flows` / `flow`，
+case 本身删除（**169 行**）。defs 里对应的 25 个已下线工具定义也一并删除
+（`mcp_tools_defs.dart` 从 98 条降到 73 条）。
+
+### 4 套重定向机制合并成 1 套
+以前是 `_flowAliases` + `_groupedOldNames` + `_shadowedOfficialTools` + 各入口的
+内部分派表，改一个工具要同步改三处，漏一处就是「藏了但还能调通」或者
+「列表里有但调用报未知工具」。现在只有一张 `_toolRedirects`（31 条）：
+
+```dart
+static const Map<String, _ToolRedirect> _toolRedirects = {
+  'list_flows': _ToolRedirect('flows'),
+  'get_flow_detail': _ToolRedirect('flow', setArgs: {'part': 'all'}),
+  'get_curl': _ToolRedirect('flow', setArgs: {'part': 'curl'}),
+  'list_environments': _ToolRedirect('environment', setArgs: {'action': 'list'}),
+  ...
+};
+```
+
+### 继续合并语义重复（3 组）
+- `get_statistics` / `get_domain_summary` / `analyze_traffic` → **`stats`**
+  （`scope: summary|all|domain`）
+- `batch_call` → **`batch`**（`mode: chain|parallel`，`parallel=true` 也认）
+- 合计 **105 → 102**
+
+`_executeTool` 新增 `resolveRedirects` 参数：统一入口内部落到具体实现时关掉重定向，
+否则 `stats → get_statistics` 会自己转自己死循环。
+
+### 设置页对齐
+MCP 工具开关页的静态备注表里删掉了 23 个已下线工具的中文说明，补上 8 个新入口
+（flows / flow / stats / environment / weak_network / scripts / breakpoint / websocket）。
+l10n 清掉 23 个零引用键（9 语言各一份），现有 3821 个键、0 未引用。
+
+### 顺带
+`mcp_bridge` 里 body 超限的提示从「call get_request_details」改成
+「call flow with part="body"」—— 指向真实存在的入口。
+
 ## v1.69.84 (2026-12-10) — 官方 MCP 工具彻底整合（11 → 2）
 
 ### 为什么之前没整合干净
