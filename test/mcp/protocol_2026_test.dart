@@ -7,8 +7,8 @@
  * 锁什么：
  *   1) 协议版本字符串 = 2026-07-28（无状态核心），旧版仍在兼容列表里；
  *   2) bundle 的五种「省往返」手段在 schema 里真的有：group / names / compact
- *      走的是 tools/list 的 params（不是工具定义），这里只锁 batch_call 的
- *      width / stop_on_error；
+ *      走的是 tools/list 的 params（不是工具定义），这里只锁 batch 的
+ *      batch 的 mode / calls / stop_on_error；
  *   3) 工具总数与 diff_flows 的存在（防止某次 merge 把它丢了）。
  */
 import 'package:flutter_test/flutter_test.dart';
@@ -35,39 +35,39 @@ void main() {
     });
   });
 
-  group('batch_call：省往返的批量入口', () {
+  group('batch：串联 + 并发两种模式', () {
     Map<String, dynamic> schemaOf() {
-      final tool = server.getTools().firstWhere((t) => t['name'] == 'batch_call');
+      final tool = server.getTools().firstWhere((t) => t['name'] == 'batch');
       return tool['inputSchema'] as Map<String, dynamic>;
     }
 
-    test('calls 必填且上限 50', () {
-      final s = schemaOf();
-      expect(s['required'], contains('calls'));
-      final calls = (s['properties'] as Map)['calls'] as Map;
+    test('mode 有 chain / parallel 两个值', () {
+      final props = (schemaOf()['properties'] as Map);
+      final mode = props['mode'] as Map;
+      expect(mode['enum'], containsAll(<String>['chain', 'parallel']));
+    });
+
+    test('calls 上限 50（并发模式）', () {
+      final props = (schemaOf()['properties'] as Map);
+      final calls = props['calls'] as Map;
       expect(calls['maxItems'], 50);
     });
 
-    test('width 可选，范围 1~16', () {
+    test('parallel 是 mode=parallel 的别名', () {
       final props = (schemaOf()['properties'] as Map);
-      final w = props['width'] as Map;
-      expect(w['type'], 'integer');
-      expect(w['minimum'], 1);
-      expect(w['maximum'], 16);
+      expect(props.containsKey('parallel'), isTrue);
+      expect((props['parallel'] as Map)['type'], 'boolean');
     });
 
-    test('stop_on_error 可选，默认 false', () {
+    test('stop_on_error 可选', () {
       final props = (schemaOf()['properties'] as Map);
-      final s = props['stop_on_error'] as Map;
-      expect(s['type'], 'boolean');
-      expect(s['default'], false);
+      expect((props['stop_on_error'] as Map)['type'], 'boolean');
     });
 
-    test('parallel 描述不再写死「4 at a time」', () {
-      final props = (schemaOf()['properties'] as Map);
-      final desc = (props['parallel'] as Map)['description'] as String;
-      expect(desc.contains('4 at a time'), isFalse);
-      expect(desc.contains('input order'), isTrue);
+    test('batch_call 作为旧名不再单列（但仍在重定向表里）', () {
+      final names = server.getTools().map((t) => t['name'] as String).toSet();
+      expect(names.contains('batch_call'), isFalse);
+      expect(names.contains('batch'), isTrue);
     });
   });
 

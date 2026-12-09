@@ -1805,11 +1805,12 @@ class _TextEditorPageState extends State<TextEditorPage> {
 
   /// 当前文档里的 TODO / FIXME 等标记（按文本指纹缓存）。
   ///
-  /// 二十万字符以上的文件直接跳过：整篇正则扫一遍在主线程上会明显掉帧，
-  /// 而那种体量的文件本来也不适合在手机上读。
+  /// 以前超过 20 万字符就不高亮 TODO —— 可日志、生成的代码这类大文件恰恰最需要它。
+  /// 扫描是单遍正则、按文本指纹缓存（只算一次），这里把阈值提到 2MB；
+  /// 再大的文件才跳过（那是真的不该在手机上整篇扫）。
   List<TodoHit> _todoHitsOf(String text) {
     if (!_prefs.highlightTodos || text.isEmpty) return const <TodoHit>[];
-    if (text.length > 200000) return const <TodoHit>[];
+    if (text.length > 2000000) return const <TodoHit>[];
     final h = text.hashCode;
     if (h == _todoTextHash) return _todoHits;
     _todoTextHash = h;
@@ -4252,9 +4253,9 @@ class _TextEditorPageState extends State<TextEditorPage> {
     }
 
     // 3) 当前词的所有出现
-    //    大文件（>50 万字符）里这一步每次光标移动都要全文扫一遍，直接把开关忽略掉；
-    //    括号配对仍然保留（那只扫光标附近）。
-    if (_prefs.highlightOccurrences && text.length <= 500000) {
+    //    大文件以前是**直接跳过这一步**（>50 万字符就不高亮当前词）。改成只搜光标
+    //    附近 ±5 万字符的窗口：看不见的地方不用高亮，看得见的那一屏照样一致。
+    if (_prefs.highlightOccurrences) {
       var start = sel.isValid ? sel.start : caret;
       var end = sel.isValid ? sel.end : caret;
       if (start == end) {
@@ -4268,14 +4269,24 @@ class _TextEditorPageState extends State<TextEditorPage> {
           // 一趟扫完并把结果收在手里：以前是「先数一遍、再收一遍」，等于每次挪光标
           // 都把全文扫两遍（50 万字符 = 1MB×2）。超过 200 处也当场放弃
           // （`return`、`}` 这种满屏都是的词上色反而看不清重点），第二遍根本不用走。
+          // 大文件只扫窗口：substring 只在超限时切一次（约 200KB），
+          // 换掉「每次光标移动全文 indexOf」。
+          final bool big = text.length > 500000;
+          final from = big ? (caret - 50000).clamp(0, text.length) : 0;
+          final to = big ? (caret + 50000).clamp(0, text.length) : text.length;
+          final segment = (from == 0 && to == text.length)
+              ? text
+              : text.substring(from, to);
           final hits = <int>[];
           var overflow = false;
-          for (var i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + word.length)) {
+          for (var i = segment.indexOf(word);
+              i >= 0;
+              i = segment.indexOf(word, i + word.length)) {
             if (hits.length >= 200) {
               overflow = true;
               break;
             }
-            hits.add(i);
+            hits.add(from + i);
           }
           if (!overflow) {
             for (final i in hits) {
@@ -8844,7 +8855,9 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final doc = _doc;
     if (doc == null) return;
     final text = doc.text;
-    if (text.length > 262144) {
+    // 256KB → 1MB：符号扫描有缓存（按文本指纹），只算一次，
+    // 而面包屑对大文件恰恰更有用（不然只能滚到顶部看 class 名）。
+    if (text.length > 1000000) {
       _symbolCacheText = text;
       _symbolCacheItems = const <_SymbolItem>[];
       return;
