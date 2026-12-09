@@ -22,30 +22,40 @@ void main() {
   final names = server.getTools().map((t) => t['name'] as String).toSet();
 
   group('上游 builtin 工具全部可用', () {
-    test('9 个官方工具名都能在 tools/list 里找到', () {
-      const builtin = [
-        'get_proxy_status',
-        'list_histories',
+    test('9 个官方工具名都还能调用（6 个已收进 flows/flow，作为别名）', () {
+      // v1.69.84 起：读取流量的 6 个官方 builtin 不再单列，统一由
+      // flows（找）/ flow（取）承载，官方参数（history_id / redact /
+      // include_binary / offset / limit）全部实现，旧名保留为别名。
+      final tools = server.getTools();
+      final exposed = tools.map((t) => t['name'] as String).toSet();
+      expect(exposed.containsAll(<String>['get_proxy_status', 'list_histories', 'get_ssl_proxying_list']),
+          isTrue, reason: '三个同名工具仍应直接出现在列表里');
+      expect(exposed.containsAll(<String>['flows', 'flow']), isTrue,
+          reason: '统一入口必须在列表里');
+      // 被吸收的 6 个不应再单列
+      const absorbed = [
         'list_flows',
         'search_flows',
         'get_flow_detail',
         'get_flow_body',
         'get_flow_messages',
-        'get_ssl_proxying_list',
         'export_flow_curl',
       ];
-      final missing = builtin.where((n) => !names.contains(n)).toList();
-      expect(missing, isEmpty, reason: '这些上游 builtin 工具没有注册：$missing');
+      final stillListed = absorbed.where(exposed.contains).toList();
+      expect(stillListed, isEmpty, reason: '这些已并入 flows/flow，不应再单列：$stillListed');
     });
 
-    test('非同名的那 6 个来自官方工具源（描述带能力分组前缀）', () {
+    test('统一入口的 schema 覆盖了官方参数', () {
       final tools = server.getTools();
-      for (final name in ['list_flows', 'search_flows', 'get_flow_detail', 'get_flow_body', 'get_flow_messages', 'export_flow_curl']) {
-        final tool = tools.firstWhere((t) => t['name'] == name);
-        final desc = tool['description'] as String;
-        expect(desc.startsWith('['), isTrue, reason: '$name 的描述缺少 [group] 前缀');
-        final schema = tool['inputSchema'] as Map;
-        expect(schema['type'], 'object');
+      final flows = tools.firstWhere((t) => t['name'] == 'flows');
+      final flow = tools.firstWhere((t) => t['name'] == 'flow');
+      final flowsProps = (flows['inputSchema'] as Map)['properties'] as Map;
+      for (final k in ['history_id', 'keyword', 'side', 'limit']) {
+        expect(flowsProps.containsKey(k), isTrue, reason: 'flows 缺参数 $k');
+      }
+      final flowProps = (flow['inputSchema'] as Map)['properties'] as Map;
+      for (final k in ['id', 'history_id', 'part', 'offset', 'limit', 'redact', 'include_binary']) {
+        expect(flowProps.containsKey(k), isTrue, reason: 'flow 缺参数 $k');
       }
     });
 
