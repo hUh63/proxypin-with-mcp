@@ -1,5 +1,35 @@
 # Changelog
 
+## v1.69.84 (2026-12-10) — 官方 MCP 工具彻底整合（11 → 2）
+
+### 为什么之前没整合干净
+官方上游把「读流量」拆成 6 个工具（list_flows / search_flows / get_flow_detail /
+get_flow_body / get_flow_messages / export_flow_curl），fork 又各有一套
+（get_recent_requests / search_requests / get_request_details / get_curl /
+get_history_requests）。上一轮我发现官方版有 `history_id` / `redact` /
+`include_binary` 三个参数自研没有，判断「直接隐藏会造成负提升」就停手了 ——
+**这是错的**：正确做法是先把参数补齐再隐藏，而不是留着两套。
+
+### 现在：两个入口，官方参数一个不少
+- **`flows`**（找流量）：`history_id`（读历史会话）/ `keyword` + `side`（全文搜 body）/
+  `query`或`url_filter` / `domain`或`host` / `method` / `status_code` /
+  `status_from`+`status_to` / `header_search` / `request_body_search` /
+  `response_body_search` / `min_duration`+`max_duration` / `since_time`+`end_time` /
+  `since_id`（增量轮询）/ `page` 或 `offset` / `limit` / `compact`
+- **`flow`**（读一条）：`id`（`request_id` 也认）/ `history_id` /
+  `part` = all·meta·body·messages·curl / `side` / `offset`+`limit`（body 分页）/
+  `redact` / `include_binary`
+
+### 数量
+**114 → 105**。11 个旧名字全部保留为别名（内部映射到 flows/flow 并归一参数名），
+`tools/list` 里不再重复出现。官方 builtin 那 6 个从 `_shadowedOfficialTools` 里彻底隐藏。
+
+### 编辑页：一处错误限制改正确
+彩虹括号以前对 >20 万字符的文本**直接返回空** —— 打开一份 5MB 的 JSON，括号层级
+一个颜色都没有，看起来就是「这功能坏了」。现在改为只扫光标附近 ±3 万字符的窗口：
+看不见的地方不用上色，看得见的那一屏照样有结构；「当前光标在哪几层」那条深色链
+本来就是从真实位置算的，不受影响。
+
 ## v1.69.83 (2026-12-09) — MCP 精简：数量 -15，token 更省
 
 ### 工具合并（20 → 5，`tools/list` 里少了 15 条）

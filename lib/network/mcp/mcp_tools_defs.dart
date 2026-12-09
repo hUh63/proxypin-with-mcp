@@ -627,6 +627,105 @@ request_id from get_recent_requests or search_requests.''',
           'required': ['base', 'mine', 'theirs'],
         },
       },
+      // ==================== 统一流量入口（替代 11 个细粒度工具） ====================
+      // 官方上游把「列流量 / 搜流量 / 看详情 / 取 body / 取 WS 帧 / 导出 curl」拆成
+      // 6 个工具，fork 又各有一套（get_recent_requests / search_requests /
+      // get_request_details / get_curl / get_history_requests）——12 个名字里
+      // 真正的区别只有「侧重点」和「分页参数名」。这里收敛成两个入口：
+      // `flows` 负责「找」，`flow` 负责「取」，参数名统一（offset/limit/id/redact），
+      // 官方那套参数（history_id / redact / include_binary）一个不落地实现了。
+      {
+        'name': 'flows',
+        'description':
+            'Find captured flows — the single entry point for listing, searching and '
+            'reading saved sessions. Omit `history_id` for the live buffer; pass it to read '
+            'a saved session (see list_histories). Pass `keyword` to full-text search '
+            'request/response bodies (`side` = both|request|response), or `query` / '
+            '`url_filter` to match the URL; combine with method / domain / host / status / '
+            'duration filters. Returns newest first with {count, requests}.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'history_id': {
+              'type': 'integer',
+              'description': 'Saved session id from list_histories; omit for live capture',
+            },
+            'keyword': {
+              'type': 'string',
+              'description': 'Full-text search inside request/response bodies',
+            },
+            'query': {'type': 'string', 'description': 'Alias of url_filter (URL substring)'},
+            'url_filter': {'type': 'string', 'description': 'URL substring filter'},
+            'side': {
+              'type': 'string',
+              'enum': ['both', 'request', 'response'],
+              'description': 'Which side to search with keyword (default both)',
+            },
+            'domain': {'type': 'string', 'description': 'Host substring filter'},
+            'host': {'type': 'string', 'description': 'Alias of domain'},
+            'method': {'type': 'string', 'description': 'HTTP method, e.g. GET'},
+            'status_code': {'type': 'string', 'description': 'Exact status code (200)'},
+            'status_from': {'type': 'integer'},
+            'status_to': {'type': 'integer'},
+            'header_search': {'type': 'string', 'description': 'Substring in header names/values'},
+            'request_body_search': {'type': 'string'},
+            'response_body_search': {'type': 'string'},
+            'min_duration': {'type': 'integer', 'description': 'Minimum duration (ms)'},
+            'max_duration': {'type': 'integer', 'description': 'Maximum duration (ms)'},
+            'since_time': {'type': 'string', 'description': 'ISO time or epoch ms lower bound'},
+            'end_time': {'type': 'string', 'description': 'ISO time or epoch ms upper bound'},
+            'since_id': {'type': 'string', 'description': 'Incremental poll: only flows newer than this id'},
+            'page': {'type': 'integer', 'description': 'Page index, 0-based (default 0)'},
+            'offset': {'type': 'integer', 'description': 'Item offset; overrides page'},
+            'limit': {'type': 'integer', 'description': 'Items per page (default 20)'},
+            'compact': {
+              'type': 'boolean',
+              'description': 'Metadata only (no headers/body) — much cheaper',
+            },
+          },
+        },
+      },
+      {
+        'name': 'flow',
+        'description':
+            'Read one captured flow. `part` selects what you get back: meta (url/method/'
+            'status/headers/timing), body (request and/or response body, pageable with '
+            'offset/limit), messages (WebSocket frames), curl (runnable command), or all '
+            '(default: metadata + inline body preview, like the detail view). '
+            'Pass history_id for a saved session; redact=false returns Authorization/Cookie '
+            'unmasked when redaction is enabled in the app.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'id': {'type': 'string', 'description': 'Flow id (request_id also accepted)'},
+            'history_id': {
+              'type': 'integer',
+              'description': 'Saved session id; omit for live capture',
+            },
+            'part': {
+              'type': 'string',
+              'enum': ['all', 'meta', 'body', 'messages', 'curl'],
+              'description': 'Which view to return (default all)',
+            },
+            'side': {
+              'type': 'string',
+              'enum': ['both', 'request', 'response'],
+              'description': 'Body side for part=body (default both)',
+            },
+            'offset': {'type': 'integer', 'description': 'Body/frame offset (default 0)'},
+            'limit': {'type': 'integer', 'description': 'Body bytes or frame count'},
+            'redact': {
+              'type': 'boolean',
+              'description': 'Mask Authorization/Cookie; default follows the app setting',
+            },
+            'include_binary': {
+              'type': 'boolean',
+              'description': 'part=messages: include binary frames as base64 (default false)',
+            },
+          },
+          'required': ['id'],
+        },
+      },
       // ==================== 合并入口（替代 20 个细粒度工具） ====================
       // 这些资源各有 3~6 个 CRUD 动作。拆成独立工具时，模型要在一百多条里
       // 逐条比对「哪个是 list、哪个是 create」；合成一个 `action` 枚举后

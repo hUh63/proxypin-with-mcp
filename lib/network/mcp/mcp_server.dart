@@ -1969,7 +1969,17 @@ class McpServer {
 
   /// 语义与自建工具重复、从工具表隐藏的官方工具（实现保留，可随时恢复）：
   /// clear_session ≡ clear_requests；replay_flow ≡ replay_request。
-  static const Set<String> _shadowedOfficialTools = {'clear_session', 'replay_flow'};
+  static const Set<String> _shadowedOfficialTools = {
+    'clear_session',
+    'replay_flow',
+    // 流量读取全部收敛进 flows / flow（参数一个不少，见 _flowAliases）：
+    'list_flows',
+    'search_flows',
+    'get_flow_detail',
+    'get_flow_body',
+    'get_flow_messages',
+    'export_flow_curl',
+  };
 
   /// 官方工具源的默认脱敏开关（启动时从配置读取，默认开启）
   bool _redactEnabled = true;
@@ -2120,6 +2130,62 @@ class McpServer {
   }
 
   /// 工具分组（用于 get_tool_catalog）：按能力归类，便于模型快速定位工具。
+  /// 流量类旧名 → 统一入口（`flows` / `flow`）+ 该名字隐含的 part。
+  ///
+  /// 官方上游有 6 个（list_flows / search_flows / get_flow_detail / get_flow_body /
+  /// get_flow_messages / export_flow_curl），fork 又有 5 个（get_recent_requests /
+  /// search_requests / get_request_details / get_curl / get_history_requests）——
+  /// 12 个名字真正的差别只有「找还是取」和「分页参数叫什么」。这里全部收敛到
+  /// 两个入口，旧名保留为别名，参数顺手归一。
+  static const Map<String, ({String tool, String? part})> _flowAliases = {
+    'list_flows': (tool: 'flows', part: null),
+    'search_flows': (tool: 'flows', part: null),
+    'get_recent_requests': (tool: 'flows', part: null),
+    'search_requests': (tool: 'flows', part: null),
+    'get_history_requests': (tool: 'flows', part: null),
+    'get_flow_detail': (tool: 'flow', part: 'all'),
+    'get_request_details': (tool: 'flow', part: 'all'),
+    'get_flow_body': (tool: 'flow', part: 'body'),
+    'get_flow_messages': (tool: 'flow', part: 'messages'),
+    'export_flow_curl': (tool: 'flow', part: 'curl'),
+    'get_curl': (tool: 'flow', part: 'curl'),
+  };
+
+  /// 旧参数名 → 统一参数名。分页、时间、侧向、脱敏都只留一套写法。
+  static Map<String, dynamic> _normalizeFlowArgs(Map<String, dynamic> a) {
+    final out = Map<String, dynamic>.from(a);
+    void alias(String to, List<String> from) {
+      if (out[to] != null) return;
+      for (final f in from) {
+        if (out[f] != null) {
+          out[to] = out[f];
+          return;
+        }
+      }
+    }
+
+    alias('id', ['request_id']);
+    alias('offset', ['body_offset']);
+    alias('limit', ['body_limit']);
+    alias('domain', ['host']);
+    alias('url_filter', ['query']);
+    // 不要在这里把 since_time（ISO 字符串）塞进 since_ms（整数毫秒）——
+    // mcpAsInt 会静默返回 null，条件整条失效。时间在用到的地方解析。
+    // page + limit → offset（老客户端的写法）
+    if (out['offset'] == null && out['page'] != null) {
+      final lim = mcpAsInt(out['limit']) ?? 20;
+      out['offset'] = (mcpAsInt(out['page']) ?? 0) * (lim <= 0 ? 20 : lim);
+    }
+    return out;
+  }
+
+  /// `redact` 参数：显式传就用传的，否则跟随应用里的脱敏开关。
+  bool _redactFor(Map<String, dynamic> args) {
+    final v = args['redact'];
+    if (v == null) return _redactEnabled;
+    return mcpAsBool(v) ?? (v == true);
+  }
+
   /// 合并入口 → 细粒度工具名。
   ///
   /// 20 个 CRUD 动作合成 5 个带 `action` 的入口后，`tools/list` 只输出新名字，
@@ -2162,6 +2228,8 @@ class McpServer {
   /// 被合并掉的旧工具名：不再出现在 tools/list 里（但调用仍然有效）。
   static final Set<String> _groupedOldNames = {
     for (final m in _groupedTools.values) ...m.values,
+    // 流量读取被 flows / flow 吸收（见 _flowAliases）。
+    ..._flowAliases.keys,
   };
 
   /// 新入口名 + action → 旧工具名；不是合并入口或 action 非法时原样返回。
@@ -2688,10 +2756,11 @@ class McpServer {
       'Prefer read-only tools first. Before updating or removing a rule, list it and use its exact '
       'id / name / url pattern; never guess an index. Large payloads are paginated - use offset/limit '
       'instead of retrying with a bigger limit. '
-      'Upstream protocol names are available as-is: list_flows / search_flows / get_flow_detail / '
-      'get_flow_body / get_flow_messages / export_flow_curl / get_ssl_proxying_list (pass history_id '
-      'to read a saved session). They read the same data as get_recent_requests / search_requests / '
-      'get_request_details, so use whichever name a client documents. '
+      'Reading traffic has exactly two entry points: `flows` (list / search / history sessions) and '
+      '`flow` (one flow: meta / body / messages / curl). Both accept history_id and redact. '
+      'Older names still work as aliases and are mapped onto those two: list_flows, search_flows, '
+      'get_flow_detail, get_flow_body, get_flow_messages, export_flow_curl, get_recent_requests, '
+      'search_requests, get_request_details, get_curl, get_history_requests. '
       'Resource-style tools take one `action` argument instead of being split into a dozen '
       'names: environment (list/create/remove/set_active/set_variable/toggle_variables), '
       'weak_network (list/add/remove/toggle/add_profile), scripts (list/update), '
@@ -2700,7 +2769,7 @@ class McpServer {
       'Token savers: `tools/list` accepts {"group": "<name>"} for one group\'s schemas, '
       '{"names": [...]} for exactly those tools, or {"compact": true} for a name+summary '
       'table (~7% of the bytes); '
-      '`get_recent_requests` accepts since_id for incremental polls; `analyze_traffic` gives a full '
+      '`flows` accepts since_id for incremental polls; `analyze_traffic` gives a full '
       'traffic summary in one call instead of pulling hundreds of flows; `batch_call` runs up to 50 '
       'tools in one round-trip (pass parallel:true for read-only batches).';
 
@@ -3010,6 +3079,15 @@ class McpServer {
         'error':
             'Tool is disabled: $name. Enable it in the MCP settings page first.',
       };
+    }
+    // 流量类旧名 → 统一入口（flows / flow），参数同时归一。
+    final flowAlias = _flowAliases[name];
+    if (flowAlias != null) {
+      args = _normalizeFlowArgs(args);
+      name = flowAlias.tool;
+      if (flowAlias.part != null && args['part'] == null) {
+        args['part'] = flowAlias.part;
+      }
     }
     // 合并入口（environment / weak_network / scripts / breakpoint / websocket）
     // 翻回细粒度工具名，再走下面原封不动的 switch。
@@ -3805,6 +3883,182 @@ class McpServer {
         }
         return pageItems.map((r) => McpBridge.requestToJson(r, redact: _redactEnabled)).toList();
 
+      case 'flows': {
+        final historyId = mcpAsInt(args['history_id']);
+        final limit = _clampLimit(args['limit'], 20);
+        final offsetArg = mcpAsInt(args['offset']);
+        final start = (offsetArg != null && offsetArg > 0) ? offsetArg : 0;
+        final keyword = mcpAsString(args['keyword']);
+        final side = (mcpAsString(args['side']) ?? 'both').toLowerCase();
+        final compact = args['compact'] == true;
+        final redacted = _redactFor(args);
+        final domain = mcpAsString(args['domain']);
+        final method = mcpAsString(args['method']);
+
+        Map<String, dynamic> pack(List<HttpRequest> items) => {
+              'count': items.length,
+              'requests': items
+                  .map((r) => compact
+                      ? _compactRequestJson(r)
+                      : McpBridge.requestToJson(r, redact: redacted))
+                  .toList(),
+            };
+
+        // 历史会话：请求/响应都在，WS 帧不在（见 flow(part=messages)）。
+        if (historyId != null) {
+          final store = _getHistoryStore();
+          List<HttpRequest> flows;
+          try {
+            if (keyword != null && keyword.isNotEmpty) {
+              flows = await store.historySearch(historyId, keyword,
+                  side: side, limit: limit, offset: start);
+            } else {
+              flows = await store.historyQuery(historyId,
+                  limit: limit,
+                  offset: start,
+                  host: domain,
+                  method: method,
+                  statusFrom: mcpAsInt(args['status_from']),
+                  statusTo: mcpAsInt(args['status_to']),
+                  sinceMs: _parseTimeArg(mcpAsString(args['since_time']))
+                          ?.millisecondsSinceEpoch ??
+                      mcpAsInt(args['since_ms']));
+            }
+          } on ArgumentError catch (_) {
+            return {
+              'error': 'history not found: $historyId '
+                  '(call list_histories for valid ids)',
+            };
+          }
+          return {'history_id': historyId, ...pack(flows)};
+        }
+
+        final searchRequest = keyword != null &&
+            keyword.isNotEmpty &&
+            (side == 'both' || side == 'request');
+        final searchResponse = keyword != null &&
+            keyword.isNotEmpty &&
+            (side == 'both' || side == 'response');
+        var requests = McpBridge().getRecentRequests(
+          limit: start + limit,
+          urlFilter: mcpAsString(args['url_filter']),
+          method: method,
+          statusCode: mcpAsString(args['status_code']),
+          domain: domain,
+          headerSearch: mcpAsString(args['header_search']),
+          requestBodySearch: searchRequest
+              ? keyword
+              : mcpAsString(args['request_body_search']),
+          responseBodySearch: searchResponse
+              ? keyword
+              : mcpAsString(args['response_body_search']),
+          minDuration: mcpAsInt(args['min_duration']),
+          maxDuration: mcpAsInt(args['max_duration']),
+        );
+
+        // 增量轮询：只返回比 since_id 更新的流，避免每次重复解析同样 20 条。
+        final sinceId = mcpAsString(args['since_id']);
+        if (sinceId != null && sinceId.isNotEmpty) {
+          final anchorReq = McpBridge().getRequestById(sinceId);
+          if (anchorReq != null) {
+            final t = anchorReq.requestTime;
+            requests = requests
+                .where((r) => r.requestId != sinceId && r.requestTime.isAfter(t))
+                .toList();
+          }
+        }
+
+        // 状态范围与时间窗：getRecentRequests 只支持精确 statusCode，这里补范围。
+        final statusFrom = mcpAsInt(args['status_from']);
+        final statusTo = mcpAsInt(args['status_to']);
+        final since = _parseTimeArg(mcpAsString(args['since_time']));
+        final until = _parseTimeArg(mcpAsString(args['end_time']));
+        if (statusFrom != null ||
+            statusTo != null ||
+            since != null ||
+            until != null) {
+          requests = requests.where((r) {
+            final code = r.response?.status.code;
+            if (statusFrom != null && (code == null || code < statusFrom)) {
+              return false;
+            }
+            if (statusTo != null && (code == null || code > statusTo)) return false;
+            if (since != null && r.requestTime.isBefore(since)) return false;
+            if (until != null && r.requestTime.isAfter(until)) return false;
+            return true;
+          }).toList();
+        }
+
+        final items = start < requests.length
+            ? requests.skip(start).take(limit).toList()
+            : <HttpRequest>[];
+        return pack(items);
+      }
+      case 'flow': {
+        final idArg = mcpAsString(args['id']);
+        if (idArg == null || idArg.isEmpty) return {'error': 'id is required'};
+        final part = (mcpAsString(args['part']) ?? 'all').toLowerCase();
+        final redacted = _redactFor(args);
+        final historyId = mcpAsInt(args['history_id']);
+        final offset = mcpAsInt(args['offset']) ?? 0;
+        final limitArg = mcpAsInt(args['limit']);
+        final side = (mcpAsString(args['side']) ?? 'both').toLowerCase();
+
+        HttpRequest? req;
+        if (historyId != null) {
+          try {
+            req = await _getHistoryStore().historyGetById(historyId, idArg);
+          } on ArgumentError catch (_) {
+            return {'error': 'history not found: $historyId'};
+          }
+        } else {
+          req = McpBridge().getRequestById(idArg);
+        }
+        if (req == null) return {'error': 'flow not found: $idArg'};
+
+        if (part == 'curl') {
+          return {'id': req.requestId, 'curl': _generateCurl(req)};
+        }
+        if (part == 'messages') {
+          if (historyId != null) {
+            return {
+              'available': false,
+              'reason': 'websocket frames are not saved in history records',
+            };
+          }
+          final frames = _getHistoryStore().frames(req.requestId);
+          return FlowView.messages(
+            frames,
+            offset: offset,
+            limit: limitArg ?? 200,
+            includeBinary: args['include_binary'] == true,
+          );
+        }
+        if (part == 'meta') {
+          return McpBridge.requestToJson(req, redact: redacted);
+        }
+        // body 或显式分页：只回正文片段（大 body 靠这里翻页）。
+        if (part == 'body' || offset > 0 || limitArg != null) {
+          final window = (limitArg ?? FlowView.defaultPreviewBytes)
+              .clamp(1, FlowView.maxBodySliceBytes)
+              .toInt();
+          return {
+            'id': req.requestId,
+            'url': req.requestUrl,
+            'method': req.methodLabel,
+            'statusCode': req.response?.status.code,
+            'requestBody': (side == 'both' || side == 'request')
+                ? await FlowView.bodySlice(req, offset: offset, limit: window)
+                : null,
+            'responseBody': (side == 'both' || side == 'response') &&
+                    req.response != null
+                ? await FlowView.bodySlice(req.response!,
+                    offset: offset, limit: window)
+                : null,
+          };
+        }
+        return await McpBridge.requestToJsonWithBody(req, redact: redacted);
+      }
       case 'get_json_path': {
         final path = mcpAsString(args['path']);
         if (path == null || path.trim().isEmpty) {

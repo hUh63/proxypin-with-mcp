@@ -4224,7 +4224,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final list = <SearchHighlight>[];
 
     // 1) 全篇括号着色（可关）：整篇按嵌套深度上淡色，扫一眼就能看出块结构。
-    list.addAll(_allBracketHighlights(text));
+    list.addAll(_allBracketHighlights(text, caret));
 
     // 1b) 包住光标的括号链：颜色更深，画在全篇之上（后加的会覆盖先画的）。
     //     全篇那些是「淡底」，这里才是「你现在在哪一层」。
@@ -4431,22 +4431,39 @@ class _TextEditorPageState extends State<TextEditorPage> {
   /// 单遍扫描，跳过字符串 / 行注释 / 块注释。两处限制：
   ///   * 文本 > 20 万字符不扫（每次移动光标都全文扫一遍会明显卡）；
   ///   * 最多 3000 个括号（再多的文件本来也看不清颜色）。
-  List<SearchHighlight> _allBracketHighlights(String text) {
-    if (!_prefs.rainbowBrackets || text.length > 200000) {
-      return const <SearchHighlight>[];
+  List<SearchHighlight> _allBracketHighlights(String text, int caret) {
+    if (!_prefs.rainbowBrackets) return const <SearchHighlight>[];
+    // 以前大文件（>20 万字符）直接返回空 —— 打开一份 5MB 的 JSON，括号层级
+    // 一个颜色都没有，看起来就是「这个功能坏了」。现在只扫光标附近那段窗口：
+    // 看不见的地方本来也不用上色，看得见的那一屏照样有结构。
+    //
+    // 窗口内的 depth 从 0 起算（不回溯文件开头），只影响颜色的深浅轮换，
+    // 不影响配色的一致性 —— 而「当前光标所在那几层」由 _enclosingBracketChain
+    // 单独算，那条链永远是从真实位置开始的。
+    const scanLimit = 200000;
+    const windowRadius = 30000;
+    var from = 0;
+    var to = text.length;
+    if (text.length > scanLimit) {
+      from = (caret - windowRadius).clamp(0, text.length);
+      to = (caret + windowRadius).clamp(0, text.length);
+      // 起点落在单词中间时往前退到行首，避免把标识符切断当成语法边界。
+      while (from > 0 && text[from - 1] != '\n') {
+        from--;
+      }
     }
-    final key = '${text.length}|${text.hashCode}';
+    final key = '${text.length}|${text.hashCode}|$from|$to';
     if (key == _bracketScanKey) return _bracketScanCache;
 
     final out = <SearchHighlight>[];
     var depth = 0;
-    var i = 0;
+    var i = from;
     String? quote;
     var lineComment = false;
     var blockComment = false;
-    while (i < text.length && out.length < 3000) {
+    while (i < to && out.length < 3000) {
       final c = text[i];
-      final next = i + 1 < text.length ? text[i + 1] : '';
+      final next = i + 1 < to ? text[i + 1] : '';
       if (lineComment) {
         if (c == '\n') lineComment = false;
         i++;
