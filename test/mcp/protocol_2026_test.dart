@@ -12,6 +12,7 @@
  *   3) 工具总数与 compare（diff_flows / compare_requests 合并后的入口）的存在。
  */
 import 'package:flutter_test/flutter_test.dart';
+import 'package:proxypin/mcp/protocol/mcp_tool.dart';
 import 'package:proxypin/network/mcp/mcp_server.dart';
 
 void main() {
@@ -64,10 +65,14 @@ void main() {
       expect((props['stop_on_error'] as Map)['type'], 'boolean');
     });
 
-    test('batch_call 作为旧名不再单列（但仍在重定向表里）', () {
+    test('batch_call 旧名既不单列，也不再可调用', () async {
       final names = server.getTools().map((t) => t['name'] as String).toSet();
       expect(names.contains('batch_call'), isFalse);
       expect(names.contains('batch'), isTrue);
+      await expectLater(
+        server.executeTool('batch_call', {'calls': []}),
+        throwsA(isA<ToolException>()),
+      );
     });
   });
 
@@ -86,9 +91,11 @@ void main() {
       final names = server.getTools().map((t) => t['name'] as String).toList();
       expect(names.toSet().length, names.length);
       // 演进：129 → 114（20 个 CRUD → 5 个 action）→ 105（11 个流量读取 → flows/flow）
-      // → 101（stats / batch / compare）→ 93（9 个设备动作 → device）。
-      // 旧名全部保留为别名，只是不再出现在列表里。
-      expect(names.length, greaterThanOrEqualTo(90));
+      // → 101（stats / batch / compare）→ 93（9 个设备动作 → device）
+      // → 92（har 导入/导出合并）→ 89（4 个分析工具 → inspect）。
+      // 旧名一律不再保留为别名：列表里没有的名字就是不可调用的。
+      // 旧名不再保留（调用会报 Unknown tool），列表与实现一一对应。
+      expect(names.length, greaterThanOrEqualTo(85));
       expect(names.length, lessThan(150));
     });
   });

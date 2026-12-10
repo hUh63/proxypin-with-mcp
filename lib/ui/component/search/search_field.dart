@@ -66,8 +66,23 @@ class _SearchFieldState extends State<SearchField> {
                     border: OutlineInputBorder(),
                     isDense: true,
                     contentPadding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-                    suffixIcon: Obx(() {
-                      return ToggleButtons(
+                    suffixIcon: SizedBox(
+                      width: 94,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          // 清空关键词（上游 #992）：以前只能全选删除或关掉整个
+                          // 搜索框再打开。clear() 会触发监听，搜索结果自动复位。
+                          InkWell(
+                            onTap: widget.searchController.patternController.clear,
+                            customBorder: const CircleBorder(),
+                            child: const Padding(
+                              padding: EdgeInsets.all(6),
+                              child: Icon(Icons.backspace_outlined, size: 15),
+                            ),
+                          ),
+                          Obx(() {
+                            return ToggleButtons(
                         constraints: const BoxConstraints(minWidth: 30, minHeight: 43),
                         onPressed: (index) {
                           switch (index) {
@@ -90,9 +105,13 @@ class _SearchFieldState extends State<SearchField> {
                           Text('.*'),
                         ],
                       );
-                    })),
+                          }),
+                        ],
+                      ),
+                    ),
               ),
             ),
+          ),
             if (Platforms.isDesktop()) Obx(() => SizedBox(width: 85, child: _getText())),
             if (Platforms.isMobile()) SizedBox(width: 10),
             InkWell(

@@ -15,6 +15,7 @@
  */
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:proxypin/mcp/protocol/mcp_tool.dart';
 import 'package:proxypin/network/mcp/mcp_server.dart';
 
 void main() {
@@ -22,10 +23,12 @@ void main() {
   final names = server.getTools().map((t) => t['name'] as String).toSet();
 
   group('上游 builtin 工具全部可用', () {
-    test('9 个官方工具名都还能调用（6 个已收进 flows/flow，作为别名）', () {
+    test('3 个同名工具可直接调用，6 个旧名已彻底移除（不可调用）', () async {
       // v1.69.84 起：读取流量的 6 个官方 builtin 不再单列，统一由
       // flows（找）/ flow（取）承载，官方参数（history_id / redact /
-      // include_binary / offset / limit）全部实现，旧名保留为别名。
+      // include_binary / offset / limit）全部实现。
+      // v1.69.89 起：这 6 个旧名不再保留为别名 —— 调用会抛 ToolException。
+      // 「列表里没了但还能调」等于没整合，模型会照旧习惯走老路径。
       final tools = server.getTools();
       final exposed = tools.map((t) => t['name'] as String).toSet();
       expect(exposed.containsAll(<String>['get_proxy_status', 'list_histories', 'get_ssl_proxying_list']),
@@ -43,6 +46,13 @@ void main() {
       ];
       final stillListed = absorbed.where(exposed.contains).toList();
       expect(stillListed, isEmpty, reason: '这些已并入 flows/flow，不应再单列：$stillListed');
+      for (final legacy in absorbed) {
+        await expectLater(
+          server.executeTool(legacy, {}),
+          throwsA(isA<ToolException>()),
+          reason: '$legacy 是旧名，应报 Unknown tool',
+        );
+      }
     });
 
     test('统一入口的 schema 覆盖了官方参数', () {

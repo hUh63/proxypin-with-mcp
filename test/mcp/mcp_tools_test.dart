@@ -56,7 +56,7 @@ void main() {
       final names = tools.map((t) => t['name']).toSet();
       expect(
         names,
-        containsAll(['get_tool_catalog', 'list_hosts', 'get_certificate_status', 'set_config', 'import_har']),
+        containsAll(['get_tool_catalog', 'list_hosts', 'get_certificate_status', 'set_config', 'har']),
       );
     });
 
@@ -203,8 +203,8 @@ void main() {
   });
 
   group('参数校验与错误语义', () {
-    test('必填参数缺失 → 参数校验错误（import_har.har_content）', () async {
-      final result = await server.executeTool('import_har', {});
+    test('必填参数缺失 → 参数校验错误（har.action）', () async {
+      final result = await server.executeTool('har', {});
       expect(result, isA<Map>());
       final m = result as Map;
       expect(m['error'], isA<String>());

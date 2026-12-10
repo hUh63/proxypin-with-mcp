@@ -34,43 +34,37 @@ List<Map<String, dynamic>> _nativeToolsJson() {
         },
       },
       {
-        'name': 'export_har',
+        'name': 'har',
         'description':
-            'Export captured requests to HAR (HTTP Archive) format. Call this when the ' 
-            'user wants to save traffic into a file, or hand it to another tool such as ' 
-            'Chrome DevTools, Charles or Postman.',
+            'HAR (HTTP Archive) import / export. action=export writes captured traffic '
+            'into a HAR file (hand it to Chrome DevTools, Charles or Postman); '
+            'action=import loads a .har JSON string into the current session so you can '
+            'inspect and replay it inside ProxyPin.',
         'inputSchema': {
           'type': 'object',
           'properties': {
+            'action': {
+              'type': 'string',
+              'enum': ['export', 'import'],
+              'description': 'export (default) or import',
+            },
             'limit': {
               'type': 'integer',
               'minimum': 1,
               'maximum': 2000,
-              'description': 'Max requests to export (default 100)',
+              'description': 'action=export: max requests to export (default 100)',
             },
             'request_ids': {
               'type': 'array',
               'items': {'type': 'string'},
-              'description': 'Specific request IDs to export',
+              'description': 'action=export: specific request IDs to export',
             },
-          },
-        },
-      },
-      {
-        'name': 'import_har',
-        'description':
-            'Import HAR (HTTP Archive) data into the current ProxyPin session. Call this ' 
-            'when the user has a .har file from another tool and wants to inspect or ' 
-            'replay it inside ProxyPin.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
             'har_content': {
               'type': 'string',
-              'description': 'HAR JSON content string',
+              'description': 'action=import: HAR JSON content string',
             },
           },
-          'required': ['har_content'],
+          'required': ['action'],
         },
       },
       {
@@ -592,8 +586,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'Pause traffic for manual inspection: list pending paused flows, approve '
             '(optionally rewriting method/url/headers/body), reject, or toggle the '
             'breakpoint switch globally. '
-            'action: list (default) | approve {request_id, modifier?, method?, url?, '
-            'headers?, body?} | reject {request_id, reason?} | toggle {enabled}.',
+            'action: list (default) | approve {request_id, method?, url?, headers?, '
+            'body?} | reject {request_id, reason?} | toggle {enabled}.',
         'inputSchema': {
           'type': 'object',
           'properties': {
@@ -603,14 +597,13 @@ List<Map<String, dynamic>> _nativeToolsJson() {
               'description': 'What to do (default: list)',
             },
             'request_id': {'type': 'string', 'description': 'Paused flow id (approve / reject)'},
-            'modifier': {
-              'type': 'string',
-              'description': 'Optional rule describing the rewrite to apply on approve',
+            'method': {'type': 'string', 'description': 'approve: rewrite the method'},
+            'url': {'type': 'string', 'description': 'approve: rewrite the URL'},
+            'headers': {
+              'type': 'object',
+              'description': 'approve: replace all headers (name -> value or [values])',
             },
-            'method': {'type': 'string'},
-            'url': {'type': 'string'},
-            'headers': {'type': 'object'},
-            'body': {'type': 'string'},
+            'body': {'type': 'string', 'description': 'approve: replace the request body'},
             'reason': {'type': 'string', 'description': 'Rejection reason (reject)'},
             'enabled': {'type': 'boolean', 'description': 'Global breakpoint switch (toggle)'},
           },
@@ -723,85 +716,49 @@ List<Map<String, dynamic>> _nativeToolsJson() {
         },
       },
       {
-        'name': 'find_similar_requests',
+        'name': 'inspect',
         'description':
-            'Find requests similar to a given one (same URL pattern, method). Call this ' 
-            'when the user wants to see every call to the same endpoint, for example to ' 
-            'check whether a behaviour is consistent.',
+            'Analysis over captured traffic — pick one with `action`:\n'
+            '  similar {request_id} — other calls to the same endpoint (same URL pattern '
+            'and method);\n'
+            '  endpoints [domain] — unique API surface grouped by host and path;\n'
+            '  sensitive [request_id, search_body] — hunt for passwords / API keys / '
+            'tokens / private keys / phone numbers / ID cards (defaults to the recent 100 '
+            'flows);\n'
+            '  cookies [domain | request_id] — cookie analysis: names, values, HttpOnly, '
+            'Secure, domains.',
         'inputSchema': {
           'type': 'object',
           'properties': {
+            'action': {
+              'type': 'string',
+              'enum': ['similar', 'endpoints', 'sensitive', 'cookies'],
+              'description': 'What to analyse',
+            },
             'request_id': {
               'type': 'string',
-              'description': 'Reference request ID',
+              'description': 'similar / sensitive / cookies: reference flow id',
+            },
+            'domain': {
+              'type': 'string',
+              'description': 'endpoints / cookies: domain filter',
+            },
+            'domain_filter': {
+              'type': 'string',
+              'description': 'Alias of domain (endpoints)',
+            },
+            'search_body': {
+              'type': 'boolean',
+              'description': 'sensitive: also search request bodies (default true)',
             },
             'limit': {
               'type': 'integer',
               'minimum': 1,
               'maximum': 2000,
-              'description': 'Max results (default 10)',
+              'description': 'similar: max results (default 10)',
             },
           },
-          'required': ['request_id'],
-        },
-      },
-      {
-        'name': 'extract_api_endpoints',
-        'description':
-            'Extract and group unique API endpoints from captured traffic. Call this when ' 
-            'the user wants the API surface of a host or an app rather than individual ' 
-            'requests.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'domain_filter': {
-              'type': 'string',
-              'description': 'Filter by domain (optional)',
-            },
-          },
-        },
-      },
-      // ==================== 安全分析工具（2.x 增强） ====================
-      {
-        'name': 'find_sensitive_data',
-        'description':
-            'Search captured requests for sensitive data: passwords, API keys, tokens, ' 
-            'secrets, private keys, phone numbers and ID cards. Call this when the user ' 
-            'asks whether secrets leak in traffic, or wants a request checked before ' 
-            'sharing it.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'request_id': {
-              'type': 'string',
-              'description':
-                  'Specific request ID (optional, defaults to recent 100)',
-            },
-            'search_body': {
-              'type': 'boolean',
-              'description': 'Search request bodies (default true)',
-            },
-          },
-        },
-      },
-      {
-        'name': 'get_cookie_info',
-        'description':
-            'Get cookie analysis for a domain or request (names, values, HttpOnly, ' 
-            'Secure, domains). Call this when the user asks about session cookies or why ' 
-            'a request appears unauthenticated.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'domain': {
-              'type': 'string',
-              'description': 'Domain to filter (e.g. example.com)',
-            },
-            'request_id': {
-              'type': 'string',
-              'description': 'Specific request ID (overrides domain)',
-            },
-          },
+          'required': ['action'],
         },
       },
       // ==================== Breakpoint Debugging Tools (1.3.1+) ====================

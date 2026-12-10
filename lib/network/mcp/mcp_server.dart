@@ -2108,8 +2108,8 @@ class McpServer {
     try {
       return _officialTools()
           .where((t) => !_nativeToolNames.contains(t.name))
-          // 进了重定向表的名字（如 list_flows）由统一入口承载，不单列。
-          .where((t) => !_toolRedirects.containsKey(t.name))
+          // 能力已被新形态承载的官方工具，不单列也不可调用。
+          .where((t) => !_hiddenOfficialNames.contains(t.name))
           .map((t) => t.toJson())
           .toList();
     } catch (e) {
@@ -2118,104 +2118,10 @@ class McpServer {
     }
   }
 
-  /// 工具重定向总表：旧名 / 被吸收的细粒度名 → 实际实现。
+  /// 合并入口 + action → 具体实现名（environment 的六个动作等）。
   ///
-  /// 一张表做三件事：
-  /// 1. 旧名兼容（list_flows / get_flow_detail / get_curl …）；
-  /// 2. 合并入口（environment / weak_network / scripts / breakpoint / websocket）
-  ///    把 20 个动作名收进一个带 `action` 的入口；
-  /// 3. 被吸收的名字从 tools/list 消失（[redirectedToolNames]）。
-  ///
-  /// 以前这里是 4 个分散的 Set/Map（旧名表 / 隐藏表 / 被吸收表 / 各入口的
-  /// 内部映射），改一个工具要同步改三处，
-  /// 漏一处就是「隐藏了但还能调通」或者「列表里有但调用报未知工具」。
-  static const Map<String, _ToolRedirect> _toolRedirects = {
-    // ---- 流量读取：官方 6 个 + fork 5 个 → flows（找）/ flow（取）----
-    'list_flows': _ToolRedirect('flows'),
-    'search_flows': _ToolRedirect('flows'),
-    'get_recent_requests': _ToolRedirect('flows'),
-    'search_requests': _ToolRedirect('flows'),
-    'get_history_requests': _ToolRedirect('flows'),
-    'get_flow_detail': _ToolRedirect('flow', setArgs: {'part': 'all'}),
-    'get_request_details': _ToolRedirect('flow', setArgs: {'part': 'all'}),
-    'get_flow_body': _ToolRedirect('flow', setArgs: {'part': 'body'}),
-    'get_flow_messages': _ToolRedirect('flow', setArgs: {'part': 'messages'}),
-    'export_flow_curl': _ToolRedirect('flow', setArgs: {'part': 'curl'}),
-    'get_curl': _ToolRedirect('flow', setArgs: {'part': 'curl'}),
-
-    // ---- 脚本环境变量（6 个动作 → environment）----
-    'list_environments': _ToolRedirect('environment', setArgs: {'action': 'list'}),
-    'create_environment': _ToolRedirect('environment', setArgs: {'action': 'create'}),
-    'remove_environment': _ToolRedirect('environment', setArgs: {'action': 'remove'}),
-    'set_active_environment':
-        _ToolRedirect('environment', setArgs: {'action': 'set_active'}),
-    'set_environment_variable':
-        _ToolRedirect('environment', setArgs: {'action': 'set_variable'}),
-    'toggle_environment_variables':
-        _ToolRedirect('environment', setArgs: {'action': 'toggle_variables'}),
-
-    // ---- 弱网（5 个动作 → weak_network）----
-    'list_weak_network_rules': _ToolRedirect('weak_network', setArgs: {'action': 'list'}),
-    'add_weak_network_rule': _ToolRedirect('weak_network', setArgs: {'action': 'add'}),
-    'remove_weak_network_rule':
-        _ToolRedirect('weak_network', setArgs: {'action': 'remove'}),
-    'toggle_weak_network': _ToolRedirect('weak_network', setArgs: {'action': 'toggle'}),
-    'add_custom_network_profile':
-        _ToolRedirect('weak_network', setArgs: {'action': 'add_profile'}),
-
-    // ---- 脚本（2 个动作 → scripts）----
-    'get_scripts': _ToolRedirect('scripts', setArgs: {'action': 'list'}),
-    'update_script': _ToolRedirect('scripts', setArgs: {'action': 'update'}),
-
-    // ---- 断点（4 个动作 → breakpoint）----
-    'get_pending_intercepts': _ToolRedirect('breakpoint', setArgs: {'action': 'list'}),
-    'approve_intercept': _ToolRedirect('breakpoint', setArgs: {'action': 'approve'}),
-    'reject_intercept': _ToolRedirect('breakpoint', setArgs: {'action': 'reject'}),
-    'toggle_breakpoint': _ToolRedirect('breakpoint', setArgs: {'action': 'toggle'}),
-
-    // ---- 官方语义重复项 → fork 的等价实现（以前只能 shadow 掉，等于丢功能）----
-    'clear_session': _ToolRedirect('clear_requests'),
-    'replay_flow': _ToolRedirect('replay_request', paramAlias: {'id': 'request_id'}),
-
-    // ---- 设备操控（9 个 → device）----
-    'screenshot': _ToolRedirect('device', setArgs: {'action': 'screenshot'}),
-    'dump_ui': _ToolRedirect('device', setArgs: {'action': 'dump_ui'}),
-    'get_current_activity': _ToolRedirect('device', setArgs: {'action': 'activity'}),
-    'tap_screen': _ToolRedirect('device', setArgs: {'action': 'tap'}),
-    'long_press': _ToolRedirect('device', setArgs: {'action': 'long_press'}),
-    'swipe_screen': _ToolRedirect('device', setArgs: {'action': 'swipe'}),
-    'input_text': _ToolRedirect('device', setArgs: {'action': 'input'}),
-    'key_event': _ToolRedirect('device', setArgs: {'action': 'key'}),
-    'open_accessibility_settings':
-        _ToolRedirect('device', setArgs: {'action': 'settings'}),
-
-    // ---- 两条 flow 的对比（2 个 → compare）----
-    'compare_requests': _ToolRedirect('compare',
-        setArgs: {'mode': 'meta'},
-        paramAlias: {'request_id_1': 'id_a', 'request_id_2': 'id_b'}),
-    'diff_flows': _ToolRedirect('compare', setArgs: {'mode': 'patch'}),
-
-    // ---- 统计（3 个 → stats）----
-    'get_statistics': _ToolRedirect('stats', setArgs: {'scope': 'all'}),
-    'get_domain_summary': _ToolRedirect('stats', setArgs: {'scope': 'domain'}),
-    'analyze_traffic': _ToolRedirect('stats', setArgs: {'scope': 'summary'}),
-
-    // ---- 批量调用（batch_call → batch(mode=parallel)）----
-    'batch_call': _ToolRedirect('batch', setArgs: {'mode': 'parallel'}),
-
-    // ---- WebSocket 帧（3 个动作 → websocket）----
-    'get_paused_websocket_messages':
-        _ToolRedirect('websocket', setArgs: {'action': 'list'}),
-    'resume_websocket_message':
-        _ToolRedirect('websocket', setArgs: {'action': 'resume'}),
-    'abort_websocket_message':
-        _ToolRedirect('websocket', setArgs: {'action': 'abort'}),
-  };
-
-  /// 合并入口 + action → 具体实现名（`environment` 的六个动作等）。
-  ///
-  /// 入口本身不写业务逻辑：它只把 `action` 翻成实现名，逻辑仍在原来的 case 里。
-  /// 这样「一个功能只有一份实现」，入口是零成本的薄壳。
+  /// 入口本身不写业务逻辑：它只把 `action` 翻成实现名，逻辑仍在原来的实现
+  /// 分支里。这样「一个能力只有一份实现」，入口是零成本的薄壳。
   static const Map<String, Map<String, String>> _groupedTools = {
     'environment': {
       'list': 'list_environments',
@@ -2257,46 +2163,50 @@ class McpServer {
     },
   };
 
-  /// 不再出现在 tools/list 里的名字（调用仍然有效）。
-  static Set<String> get redirectedToolNames => _toolRedirects.keys.toSet();
+  /// 合并入口背后的实现名：只供内部按 `action` 分派，对外不出现。
+  static final Set<String> _groupedToolImpls = {
+    for (final m in _groupedTools.values) ...m.values,
+  };
 
-  /// 新入口名 + action → 实现名；不是入口或 action 非法时原样返回。
-  static String _resolveGroupedTool(String name, Map<String, dynamic> args) {
-    final actions = _groupedTools[name];
-    if (actions == null) return name;
-    final raw = args['action'];
-    final act = (raw is String && raw.trim().isNotEmpty)
-        ? raw.trim().toLowerCase()
-        : 'list';
-    return actions[act] ?? name;
-  }
+  /// 内部实现名的兜底黑名单（tools/list 过滤用）。
+  ///
+  /// 这些名字的 case 还在 `_dispatchImpl` 里，但**不是**公开工具：
+  /// 一部分由合并入口分派（见 [_groupedToolImpls]），一部分是旧的细粒度
+  /// 工具被新工具吸收后剩下的实现（batch_call / diff_flows / get_statistics …）。
+  /// 正常情况下 defs 里已经没有了，这里再拦一层，避免以后误加回来
+  /// 造成「同一能力出现两条路径」。
+  static const Set<String> _internalImplNames = {
+    'batch_call',
+    'export_har',
+    'import_har',
+    'find_similar_requests',
+    'extract_api_endpoints',
+    'find_sensitive_data',
+    'get_cookie_info',
+    'compare_requests',
+    'diff_flows',
+    'get_statistics',
+    'get_domain_summary',
+    'analyze_traffic',
+    'get_recent_requests',
+    'search_requests',
+    'get_history_requests',
+    'get_request_details',
+    'get_curl',
+  };
 
-  /// 旧参数名 → 统一参数名。分页、时间、侧向、脱敏都只留一套写法。
-  static Map<String, dynamic> _normalizeFlowArgs(Map<String, dynamic> a) {
-    final out = Map<String, dynamic>.from(a);
-    void alias(String to, List<String> from) {
-      if (out[to] != null) return;
-      for (final f in from) {
-        if (out[f] != null) {
-          out[to] = out[f];
-          return;
-        }
-      }
-    }
-
-    alias('id', ['request_id']);
-    alias('offset', ['body_offset']);
-    alias('limit', ['body_limit']);
-    alias('domain', ['host']);
-    alias('url_filter', ['query']);
-    // 不要在这里把 since_time（ISO 字符串）塞进 since_ms（整数毫秒）——
-    // mcpAsInt 会静默返回 null，条件整条失效。时间在用到的地方解析。
-    if (out['offset'] == null && out['page'] != null) {
-      final lim = mcpAsInt(out['limit']) ?? 20;
-      out['offset'] = (mcpAsInt(out['page']) ?? 0) * (lim <= 0 ? 20 : lim);
-    }
-    return out;
-  }
+  /// 不进 tools/list 的官方工具名（同时也不可调用）。
+  ///
+  /// 全部都是「能力已由 fork 侧用更薄的新形态承载」的那批：一条新工具 +
+  /// 一个 action 顶掉原来一串细粒度工具。它们既不出现在列表里，
+  /// 也不会被重定向过去 —— 调它们会直接报 Unknown tool。
+  static const Set<String> _hiddenOfficialNames = {
+    // 官方 builtin 的流量读取 6 个（由 flows / flow 承载）
+    'list_flows', 'search_flows', 'get_flow_detail', 'get_flow_body',
+    'get_flow_messages', 'export_flow_curl',
+    // 官方 builtin 的会话/重放（由 clear_requests / replay_request 承载）
+    'clear_session', 'replay_flow',
+  };
 
   /// `redact` 参数：显式传就用传的，否则跟随应用里的脱敏开关。
   bool _redactFor(Map<String, dynamic> args) {
@@ -2336,7 +2246,8 @@ class McpServer {
     if (name.contains('reachability')) return 'diagnose';
     // 纯文本 diff：给 AI 自己手里两段内容用的，不涉及抓包数据。
     if (name == 'device') return 'device';
-    if (name == 'stats') return 'analyze';
+    if (name == 'stats' || name == 'inspect') return 'analyze';
+    if (name == 'har') return 'capture';
     if (name == 'compare') return 'capture';
     if (name == 'text_stats') return 'analyze';
     if (name == 'get_json_path') return 'analyze';
@@ -2783,8 +2694,11 @@ class McpServer {
     // 不必逐条读长描述。构建一次即缓存，不影响每次 tools/list 的开销。
     return [
       for (final tool in raw)
-        // 合并入口吸收掉的细粒度工具不再列出（调用仍然有效，见 _groupedTools）。
-        if (!_toolRedirects.containsKey(tool['name']))
+        // 只列公开工具。实现名（入口背后的动作、被吸收的旧细粒度工具）
+        // 一律不列出 —— 它们只供内部按 action 分派。
+        if (!_groupedToolImpls.contains(tool['name']) &&
+            !_internalImplNames.contains(tool['name']) &&
+            !_hiddenOfficialNames.contains(tool['name']))
           {
             ...tool,
             'description': _describeTool(tool),
@@ -3136,41 +3050,47 @@ class McpServer {
     );
   }
 
-  /// [resolveRedirects] 为 false 时不做「旧名 → 统一入口」的转换。
-  /// 统一入口内部要落到具体实现（`stats` → `get_statistics`），若再走一遍
-  /// 重定向就会自己转自己死循环。
-  Future<dynamic> _executeTool(String name, Map<String, dynamic> args,
-      {bool resolveRedirects = true}) async {
-    // 工具启用检查：被禁用的工具返回错误，不执行。
-    // 注意要在「合并入口 → 细粒度」重写**之前**做 —— 用户关掉的是列表里
-    // 看到的名字（environment），重写后就查不到了。
+  /// 全部工具调用的唯一入口：启用检查 → 合并入口分派 → 名字校验 → 实现。
+  Future<dynamic> _executeTool(String name, Map<String, dynamic> args) async {
+    // 启用检查放在分派之前 —— 用户关掉的是列表里看到的那个名字（environment）。
     if (!_isToolEnabled(name)) {
       return {
         'error':
             'Tool is disabled: $name. Enable it in the MCP settings page first.',
       };
     }
-    if (resolveRedirects) {
-      // 1) 旧名 / 被吸收的细粒度名 → 实际实现（一张表，见 _toolRedirects）
-      final redirect = _toolRedirects[name];
-      if (redirect != null) {
-        args = _normalizeFlowArgs(args);
-        final pa = redirect.paramAlias;
-        if (pa != null) {
-          final renamed = <String, dynamic>{};
-          for (final e in args.entries) {
-            renamed[pa[e.key] ?? e.key] = e.value;
-          }
-          args = renamed;
-        }
-        final extra = redirect.setArgs;
-        if (extra != null) args = {...args, ...extra};
-        name = redirect.to;
+    // 合并入口（environment / weak_network / scripts / breakpoint /
+    // websocket / device）只带一个 `action`，业务逻辑全在各自的实现分支里。
+    final actions = _groupedTools[name];
+    if (actions != null) {
+      final act = _actionOf(args);
+      final impl = actions[act];
+      if (impl == null) {
+        throw ToolException(
+            'Unknown action: $act for $name. Valid: ${actions.keys.join(', ')}');
       }
-      // 2) 合并入口 + action → 实现名（environment 的六个动作等）
-      final resolved = _resolveGroupedTool(name, args);
-      if (resolved != name) name = resolved;
+      return _dispatchImpl(impl, args);
     }
+    // 旧名一律不再接受。早期用一张重定向表把 20 多个旧名字指到新工具上，
+    // 结果是「tools/list 精简了、旧路径还在」：模型照旧习惯调照样能通，
+    // 整合只剩表面效果。现在旧名只是内部实现（由上面的入口分派），
+    // 对外必须报未知工具 —— 校验用 tools/list 的名字表，成本 O(1)（有缓存）。
+    if (!_schemaIndex().containsKey(name)) {
+      throw ToolException('Unknown tool: $name');
+    }
+    return _dispatchImpl(name, args);
+  }
+
+  /// `action` 参数归一：缺省视为 `list`，容忍 `op` 别名与多余空白/大小写。
+  static String _actionOf(Map<String, dynamic> args) {
+    final raw = args['action'] ?? args['op'];
+    return raw is String && raw.trim().isNotEmpty
+        ? raw.trim().toLowerCase()
+        : 'list';
+  }
+
+  /// 真正执行（入口分派后的内部实现）。不做名字校验 —— 调用方已完成。
+  Future<dynamic> _dispatchImpl(String name, Map<String, dynamic> args) async {
     switch (name) {
       case 'batch_call': {
         // 一次 HTTP 往返执行多个工具：局域网/跨进程场景下 RTT 是主要耗时，
@@ -3308,6 +3228,40 @@ class McpServer {
           'ssl_capture': config.enableSsl,
           'vpn_http_proxy_notice': config.vpnHttpProxyNotice,
         };
+
+      case 'inspect': {
+        // 四个「对已抓流量做分析」的工具合成一个入口，按 action 分派。
+        // domain_filter 是 endpoints 的老参数名，一并接住。
+        final act = (mcpAsString(args['action']) ?? '').toLowerCase();
+        final a = (args['domain'] == null && args['domain_filter'] != null)
+            ? <String, dynamic>{...args, 'domain': args['domain_filter']}
+            : args;
+        switch (act) {
+          case 'similar':
+            return await _dispatchImpl('find_similar_requests', a);
+          case 'endpoints':
+            return await _dispatchImpl('extract_api_endpoints', a);
+          case 'sensitive':
+            return await _dispatchImpl('find_sensitive_data', a);
+          case 'cookies':
+            return await _dispatchImpl('get_cookie_info', a);
+          default:
+            return {
+              'error': "action must be similar | endpoints | sensitive | cookies, "
+                  "got: '$act'"
+            };
+        }
+      }
+
+      case 'har': {
+        // 一个入口两个方向：action=import 走导入，export（默认）走导出。
+        final act = (mcpAsString(args['action']) ?? 'export').toLowerCase();
+        if (act == 'import') return await _dispatchImpl('import_har', args);
+        if (act != 'export') {
+          return {'error': "action must be 'export' or 'import', got: $act"};
+        }
+        return await _dispatchImpl('export_har', args);
+      }
 
       case 'export_har':
         final limit = _clampLimit(args['limit'], 100);
@@ -3578,7 +3532,7 @@ class McpServer {
         // 默认 chain 走串联实现（前一步的结果可被后一步引用）。
         final mode = (mcpAsString(args['mode']) ?? 'chain').toLowerCase();
         if (mode == 'parallel' || args['calls'] != null) {
-          return await _executeTool('batch_call', args, resolveRedirects: false);
+          return await _dispatchImpl('batch_call', args);
         }
         return await _handleBatch(args);
       }
@@ -3830,16 +3784,14 @@ class McpServer {
           return {'error': 'id_a and id_b are required'};
         }
         if (mode == 'meta') {
-          return await _executeTool(
+          return await _dispatchImpl(
             'compare_requests',
             {...args, 'request_id_1': idA, 'request_id_2': idB},
-            resolveRedirects: false,
           );
         }
-        return await _executeTool(
+        return await _dispatchImpl(
           'diff_flows',
           {...args, 'id_a': idA, 'id_b': idB},
-          resolveRedirects: false,
         );
       }
       case 'stats': {
@@ -3848,26 +3800,31 @@ class McpServer {
         switch (scope) {
           case 'all':
           case 'overview':
-            return await _executeTool('get_statistics', args,
-                resolveRedirects: false);
+            return await _dispatchImpl('get_statistics', args);
           case 'domain':
-            return await _executeTool('get_domain_summary', args,
-                resolveRedirects: false);
+            return await _dispatchImpl('get_domain_summary', args);
           default:
-            return await _executeTool('analyze_traffic', args,
-                resolveRedirects: false);
+            return await _dispatchImpl('analyze_traffic', args);
         }
       }
       case 'flows': {
         final historyId = mcpAsInt(args['history_id']);
         final limit = _clampLimit(args['limit'], 20);
         final offsetArg = mcpAsInt(args['offset']);
-        final start = (offsetArg != null && offsetArg > 0) ? offsetArg : 0;
+        // page 是 offset 的另一种写法（schema 里就声明了），两者都给时 offset 优先。
+        final pageArg = mcpAsInt(args['page']);
+        final start = (offsetArg != null && offsetArg > 0)
+            ? offsetArg
+            : (pageArg != null && pageArg > 0 ? pageArg * limit : 0);
         final keyword = mcpAsString(args['keyword']);
         final side = (mcpAsString(args['side']) ?? 'both').toLowerCase();
         final compact = args['compact'] == true;
         final redacted = _redactFor(args);
-        final domain = mcpAsString(args['domain']);
+        // schema 里 host / query 是 domain / url_filter 的别名，两者都必须生效。
+        final domain =
+            mcpAsString(args['domain']) ?? mcpAsString(args['host']);
+        final urlFilter =
+            mcpAsString(args['url_filter']) ?? mcpAsString(args['query']);
         final method = mcpAsString(args['method']);
 
         Map<String, dynamic> pack(List<HttpRequest> items) => {
@@ -3916,7 +3873,7 @@ class McpServer {
             (side == 'both' || side == 'response');
         var requests = McpBridge().getRecentRequests(
           limit: start + limit,
-          urlFilter: mcpAsString(args['url_filter']),
+          urlFilter: urlFilter,
           method: method,
           statusCode: mcpAsString(args['status_code']),
           domain: domain,
@@ -3970,7 +3927,8 @@ class McpServer {
         return pack(items);
       }
       case 'flow': {
-        final idArg = mcpAsString(args['id']);
+        final idArg =
+            mcpAsString(args['id']) ?? mcpAsString(args['request_id']);
         if (idArg == null || idArg.isEmpty) return {'error': 'id is required'};
         final part = (mcpAsString(args['part']) ?? 'all').toLowerCase();
         final redacted = _redactFor(args);
@@ -4832,7 +4790,14 @@ class McpServer {
       case 'approve_intercept':
         try {
           final requestId = mcpRequireString(args['request_id'], 'request_id');
-          final modifier = mcpAsMap(args['modifier']);
+          // 改写参数两种写法都接受：schema 里的顶层 method/url/headers/body，
+          // 以及旧版的 modifier 对象。以前只读 modifier，按 schema 顶层传
+          // 会「静默放行原请求」—— 声明了却不生效，比报错更糟。
+          final modifier = Map<String, dynamic>.from(
+              mcpAsMap(args['modifier']) ?? const <String, dynamic>{});
+          for (final k in const ['method', 'url', 'headers', 'body']) {
+            if (args[k] != null && !modifier.containsKey(k)) modifier[k] = args[k];
+          }
           final interceptor = RequestBreakpointInterceptor.instance;
 
           if (interceptor.isRequestPaused(requestId)) {
@@ -6172,16 +6137,3 @@ class _McpHistoryBridge implements HistoryProvider {
   }
 }
 
-/// 一个工具名的重定向：目标实现 + 强制附加的参数。
-class _ToolRedirect {
-  const _ToolRedirect(this.to, {this.setArgs, this.paramAlias});
-
-  /// 实际实现的名字。
-  final String to;
-
-  /// 调用时强制并入的参数（`action: list` / `part: curl` 这类）。
-  final Map<String, dynamic>? setArgs;
-
-  /// 旧参数名 → 新参数名（如官方 `id` → 自研 `request_id`）。
-  final Map<String, String>? paramAlias;
-}

@@ -1,5 +1,51 @@
 # Changelog
 
+## v1.69.89 (2026-12-11) — MCP 旧名彻底移除（92 → 89）+ 搜到即修的三处真 bug
+
+### MCP：旧名不再保留为别名（结构性变化）
+以前为了让老脚本继续跑，有一张 `_toolRedirects` 表把 20 多个旧名字指到新工具上。
+结果是 **tools/list 精简了、旧路径还在**：模型照旧习惯调 `list_flows` /
+`batch_call` / `list_environments` 照样能通，「整合」只剩表面效果。
+
+现在整张表删掉，机制改成一条规则：
+
+- 公开工具 = `tools/list` 里声明过的名字（`_schemaIndex()` 校验，O(1) 有缓存）；
+- 合并入口（`environment` / `weak_network` / `scripts` / `breakpoint` /
+  `websocket` / `device` / `inspect` / `har`）只把 `action` 翻成内部实现名；
+- 其它任何名字（旧名、被吸收的细粒度名）→ `Unknown tool`。
+
+实现侧也一并瘦身：`_executeTool` 只做「启用检查 → 入口分派 → 名字校验」，
+真正的 switch 抽成 `_dispatchImpl`，入口与内部实现共用同一份逻辑，
+不再有 `resolveRedirects` 这种「自己转自己会死循环」的防御参数。
+
+### MCP：再精简 3 个（92 → 89）
+- `export_har` + `import_har` → **`har`**（`action: export|import`）；
+- `find_similar_requests` / `extract_api_endpoints` / `find_sensitive_data` /
+  `get_cookie_info` → **`inspect`**（`action: similar|endpoints|sensitive|cookies`）。
+
+数量链：129 → 114 → 105 → 101 → 93 → 92 → **89**。
+
+### 修：schema 声明了却不生效的参数（三处）
+1. `flows.page` —— 声明了分页页码，实现只认 `offset`，传 `page` 完全没反应。
+   现在 `offset` 缺省时用 `page × limit`。
+2. `flows.host` / `flows.query` —— schema 里写明是 `domain` / `url_filter` 的别名，
+   实现只读后两者。现在两者都生效。
+3. `breakpoint` 的 approve 改写 —— schema 把 `method` / `url` / `headers` / `body`
+   声明成顶层参数，实现只从 `modifier` 对象里取 → 按 schema 传就**静默放行原请求**，
+   比报错更糟。现在顶层参数与 `modifier` 两种写法都认（顶层优先），
+   schema 里删掉了含糊的 `modifier` 描述。
+
+### 上游 #992：搜索框加清空按钮
+关键词只能全选删除、或关掉整个搜索框再打开。现在输入框右侧多一个「清空」
+（`backspace_outlined`），点击即 `patternController.clear()`，搜索结果自动复位。
+
+### 顺带
+- 移除 10 个因工具合并而零引用的 l10n 键（9 语言共 90 条），新增
+  `mcpToolHar` / `mcpToolInspect` / `mcpToolCompare` / `mcpToolBatch` / `mcpToolDevice`。
+- MCP 设置页的工具中文备注表跟着工具表一起更新（不再列 9 个设备工具）。
+- 三个契约测试同步：旧名现在断言「抛 ToolException」，不再是「仍可调用」。
+
+## v1.69.88 (2026-12-10) — 修「切换运行后端丢过滤级别」+ device 合并 + 导出兜底
 ## v1.69.88 (2026-12-10) — 修「切换运行后端丢过滤级别」+ device 合并 + 导出兜底
 
 ### 修：切换「运行后端」后过滤级别丢失
