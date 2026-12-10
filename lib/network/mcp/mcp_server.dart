@@ -2312,6 +2312,8 @@ class McpServer {
     // ICMP 探测日志：与「抓包」分开，它是网络层事实而不是流量内容。
     if (name.contains('reachability')) return 'diagnose';
     // 纯文本 diff：给 AI 自己手里两段内容用的，不涉及抓包数据。
+    if (name == 'stats') return 'analyze';
+    if (name == 'compare') return 'capture';
     if (name == 'text_stats') return 'analyze';
     if (name == 'get_json_path') return 'analyze';
     if (name == 'diff_texts') return 'analyze';
