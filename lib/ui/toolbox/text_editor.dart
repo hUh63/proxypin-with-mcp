@@ -4362,6 +4362,11 @@ class _TextEditorPageState extends State<TextEditorPage> {
   String? _hlText;
   bool _hlTextDirty = true;
 
+  /// 当前词出现位置的缓存：`文本身份|长度|词` → 出现位置（null 表示超过 200 处）。
+  /// 有了它，同一份文本里移动光标不再重扫全文，所以这个功能不需要大小上限。
+  String? _occCacheKey;
+  List<int>? _occCacheHits;
+
   // ── minimap / 粘性滚动 ──────────────────────────────────────────────
   // 纵向滚动的像素偏移与视口像素高：minimap 的视口框、粘性滚动的「顶部行」都靠它。
   double _vOffset = 0;
@@ -15932,10 +15937,6 @@ class _EditorStatusBarState extends State<_EditorStatusBar> {
   int _cacheOffset = -1;
   int _cacheLine = 0;
   int _cacheLineStart = 0;
-
-  /// 当前词出现位置的缓存：`文本身份|长度|词` → 出现位置（null 表示超过 200 处）。
-  String? _occCacheKey;
-  List<int>? _occCacheHits;
 
   // 选区字节数缓存：全选 10MB 时每帧手算一遍 UTF-8 长度是纯浪费。
   // 只有「文本对象或选区变了」才重算 —— 光标移动但选区不变时直接复用。
