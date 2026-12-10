@@ -31,9 +31,9 @@ void main() {
   group('工具定义完整性（tools/list）', () {
     final tools = server.getTools();
 
-    test('工具表非空，规模符合预期（约 98 条）', () {
+    test('工具表非空，规模符合预期（约 89 条）', () {
       expect(tools, isNotEmpty);
-      expect(tools.length, greaterThanOrEqualTo(90));
+      expect(tools.length, greaterThanOrEqualTo(85));
       expect(tools.length, lessThan(150), reason: '工具表异常膨胀，可能存在重复注册');
     });
 
@@ -209,7 +209,7 @@ void main() {
       final m = result as Map;
       expect(m['error'], isA<String>());
       expect(m['error'], contains('missing required parameter'));
-      expect(m['error'], contains('har_content'));
+      expect(m['error'], contains('action'));
     });
 
     test('未知工具名 → executeTool 抛出明确错误（不静默）', () async {
