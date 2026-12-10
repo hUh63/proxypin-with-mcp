@@ -9,7 +9,7 @@
  *   2) bundle 的五种「省往返」手段在 schema 里真的有：group / names / compact
  *      走的是 tools/list 的 params（不是工具定义），这里只锁 batch 的
  *      batch 的 mode / calls / stop_on_error；
- *   3) 工具总数与 diff_flows 的存在（防止某次 merge 把它丢了）。
+ *   3) 工具总数与 compare（diff_flows / compare_requests 合并后的入口）的存在。
  */
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxypin/network/mcp/mcp_server.dart';
@@ -72,10 +72,12 @@ void main() {
   });
 
   group('工具表', () {
-    test('diff_flows 在表里且描述了 id_a / id_b', () {
-      final tool = server.getTools().firstWhere((t) => t['name'] == 'diff_flows');
+    test('compare 在表里且描述了 id_a / id_b（diff_flows 已并入）', () {
+      final names = server.getTools().map((t) => t['name'] as String).toSet();
+      expect(names.contains('diff_flows'), isFalse);
+      final tool = server.getTools().firstWhere((t) => t['name'] == 'compare');
       final props = (tool['inputSchema'] as Map)['properties'] as Map;
-      expect(props.keys, containsAll(['id_a', 'id_b']));
+      expect(props.keys, containsAll(['id_a', 'id_b', 'mode']));
       expect((tool['inputSchema'] as Map)['required'],
           containsAll(['id_a', 'id_b']));
     });

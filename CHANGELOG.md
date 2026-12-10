@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.69.87 (2026-12-10) — shadow 机制清零 + 三处上限彻底去掉
+
+### MCP：不再有「只隐藏」的工具
+`clear_session` / `replay_flow` 补齐等价能力后进了重定向表，
+`_shadowedOfficialTools` 这个集合**整个删除**（现在没有任何工具是「藏起来但没实现」的）：
+
+- `clear_session` → `clear_requests`：`clear_requests` 新增 `confirm` 语义
+  （显式传了 confirm 且不是 true 就拒绝，与官方一致；不传则保持 fork 的宽松行为）。
+- `replay_flow` → `replay_request`：`replay_request` 新增 `history_id`，
+  可以从历史会话重放（以前只认实时抓包，这就是隐藏会负提升的地方）。
+  参数 `id` → `request_id` 由 `_ToolRedirect.paramAlias` 自动重命名。
+
+### 再合并一组：`compare`
+`compare_requests`（结构对比）+ `diff_flows`（正文 patch）→ **`compare`**
+（`mode: meta|patch`）。**105 → 101**。
+
+### 编辑页：三处「跳过/放弃」全部改成「缓存 + 防抖」
+| 位置 | 原来 | 现在 |
+|---|---|---|
+| TODO 高亮 | >20 万字符返回空（上一版提到 2MB） | **无上限**；扫描移到 480ms 防抖路径，渲染侧只读缓存 |
+| 顶部面包屑 | >1MB 放弃 | **无上限**；符号预热挪到下一帧，不在 lint 回调里同步扫全文 |
+| 当前词高亮 | >50 万字符整个跳过（上一版改 ±5 万窗口） | **全文扫、无上限**；按「文本身份 + 词」缓存，同一份文本里移动光标零成本 |
+
+切文档时同步清 TODO 缓存，避免行号栏挂着上一份文件的标记。
+
 ## v1.69.86 (2026-12-10) — 两处「错误限制」改正 + 测试跟随
 
 ### 编辑页

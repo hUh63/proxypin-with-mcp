@@ -1969,15 +1969,6 @@ class McpServer {
 
   /// 语义与自建工具重复、从工具表隐藏的官方工具（实现保留，可随时恢复）：
   /// clear_session ≡ clear_requests；replay_flow ≡ replay_request。
-  /// 官方工具里语义与 fork 已有工具重复、且**不进入**重定向表的（没有等价实现可转）。
-  ///
-  /// 流量读取那 6 个不在这里 —— 它们有自己的等价实现（flows / flow），
-  /// 统一由 [_toolRedirects] 处理，这样旧名字仍然能调通。
-  static const Set<String> _shadowedOfficialTools = {
-    'clear_session', // ≡ clear_requests
-    'replay_flow', // ≡ replay_request
-  };
-
   /// 官方工具源的默认脱敏开关（启动时从配置读取，默认开启）
   bool _redactEnabled = true;
 
@@ -2117,7 +2108,6 @@ class McpServer {
     try {
       return _officialTools()
           .where((t) => !_nativeToolNames.contains(t.name))
-          .where((t) => !_shadowedOfficialTools.contains(t.name))
           // 进了重定向表的名字（如 list_flows）由统一入口承载，不单列。
           .where((t) => !_toolRedirects.containsKey(t.name))
           .map((t) => t.toJson())
@@ -2136,8 +2126,8 @@ class McpServer {
   ///    把 20 个动作名收进一个带 `action` 的入口；
   /// 3. 被吸收的名字从 tools/list 消失（[redirectedToolNames]）。
   ///
-  /// 以前这里是 4 个分散的 Set/Map（_flowAliases / _groupedOldNames /
-  /// _shadowedOfficialTools / 各入口的内部映射），改一个工具要同步改三处，
+  /// 以前这里是 4 个分散的 Set/Map（旧名表 / 隐藏表 / 被吸收表 / 各入口的
+  /// 内部映射），改一个工具要同步改三处，
   /// 漏一处就是「隐藏了但还能调通」或者「列表里有但调用报未知工具」。
   static const Map<String, _ToolRedirect> _toolRedirects = {
     // ---- 流量读取：官方 6 个 + fork 5 个 → flows（找）/ flow（取）----
@@ -2182,6 +2172,16 @@ class McpServer {
     'approve_intercept': _ToolRedirect('breakpoint', setArgs: {'action': 'approve'}),
     'reject_intercept': _ToolRedirect('breakpoint', setArgs: {'action': 'reject'}),
     'toggle_breakpoint': _ToolRedirect('breakpoint', setArgs: {'action': 'toggle'}),
+
+    // ---- 官方语义重复项 → fork 的等价实现（以前只能 shadow 掉，等于丢功能）----
+    'clear_session': _ToolRedirect('clear_requests'),
+    'replay_flow': _ToolRedirect('replay_request', paramAlias: {'id': 'request_id'}),
+
+    // ---- 两条 flow 的对比（2 个 → compare）----
+    'compare_requests': _ToolRedirect('compare',
+        setArgs: {'mode': 'meta'},
+        paramAlias: {'request_id_1': 'id_a', 'request_id_2': 'id_b'}),
+    'diff_flows': _ToolRedirect('compare', setArgs: {'mode': 'patch'}),
 
     // ---- 统计（3 个 → stats）----
     'get_statistics': _ToolRedirect('stats', setArgs: {'scope': 'all'}),
@@ -3129,6 +3129,14 @@ class McpServer {
       final redirect = _toolRedirects[name];
       if (redirect != null) {
         args = _normalizeFlowArgs(args);
+        final pa = redirect.paramAlias;
+        if (pa != null) {
+          final renamed = <String, dynamic>{};
+          for (final e in args.entries) {
+            renamed[pa[e.key] ?? e.key] = e.value;
+          }
+          args = renamed;
+        }
         final extra = redirect.setArgs;
         if (extra != null) args = {...args, ...extra};
         name = redirect.to;
@@ -3568,6 +3576,12 @@ class McpServer {
         };
 
       case 'clear_requests':
+        // 兼容官方 clear_session 的确认语义：调用方显式传了 confirm 但没给 true
+        // 就拒绝执行（官方就是这么要求的）。不传 confirm 的调用照旧 —— 那是
+        // fork 自己的用法，UI 上本来就有二次确认。
+        if (args.containsKey('confirm') && args['confirm'] != true) {
+          return {'error': 'Pass confirm:true to clear the session'};
+        }
         // 调用真正的清除方法（对应UI垃圾桶图标）
         final success = McpBridge().clearWithUI();
         if (success) {
@@ -3587,7 +3601,23 @@ class McpServer {
       case 'replay_request':
         final id = args['request_id'];
         try {
-          var req = McpBridge().source.firstWhere((r) => r.requestId == id);
+          // history_id：官方 replay_flow 支持从历史会话重放，这里补齐，
+          // 否则隐藏官方版就是负提升（历史会话里的请求再也重放不了）。
+          final replayHistoryId = mcpAsInt(args['history_id']);
+          late HttpRequest req;
+          if (replayHistoryId != null) {
+            final fromHistory = await _getHistoryStore()
+                .historyGetById(replayHistoryId, id?.toString() ?? '');
+            if (fromHistory == null) {
+              return {
+                'error': 'flow not found in history: $id '
+                    '(call list_histories for valid ids)',
+              };
+            }
+            req = fromHistory;
+          } else {
+            req = McpBridge().source.firstWhere((r) => r.requestId == id);
+          }
 
           var startTime = DateTime.now();
           var response = await HttpClients.proxyRequest(
@@ -3765,6 +3795,27 @@ class McpServer {
           'histories': histories.map((h) => h.toJson()).toList(),
         };
 
+      case 'compare': {
+        // 两种「对比两条 flow」收敛成一个：meta 看结构差异，patch 看正文差异。
+        final mode = (mcpAsString(args['mode']) ?? 'patch').toLowerCase();
+        final idA = mcpAsString(args['id_a']) ?? mcpAsString(args['request_id_1']);
+        final idB = mcpAsString(args['id_b']) ?? mcpAsString(args['request_id_2']);
+        if (idA == null || idA.isEmpty || idB == null || idB.isEmpty) {
+          return {'error': 'id_a and id_b are required'};
+        }
+        if (mode == 'meta') {
+          return await _executeTool(
+            'compare_requests',
+            {...args, 'request_id_1': idA, 'request_id_2': idB},
+            resolveRedirects: false,
+          );
+        }
+        return await _executeTool(
+          'diff_flows',
+          {...args, 'id_a': idA, 'id_b': idB},
+          resolveRedirects: false,
+        );
+      }
       case 'stats': {
         // 三个统计工具收敛成一个入口：只按 scope 分派，实现在原来的 case 里。
         final scope = (mcpAsString(args['scope']) ?? 'summary').toLowerCase();
@@ -5535,10 +5586,10 @@ class McpServer {
 
       default:
         // 自有工具未命中：转交官方工具源（规则 CRUD / 脚本 / Hosts / SSL / 构造请求等）。
-        // 但必须先确认该名字在对外工具表里声明过：`clear_session` / `replay_flow`
-        // 已被 _shadowedOfficialTools 从 tools/list 移除（因此没有 inputSchema，
-        // 参数校验会被完全跳过），default 分支却仍能转给官方实现 —— AI 只要猜中
-        // 名字就能不可撤销地清空用户抓包列表，且返回 success。
+        // 但必须先确认该名字在对外工具表里声明过：被重定向表吸收的名字
+        // （clear_session 等）在进入 switch 前就已经改写成等价的自研工具，
+        // 根本走不到这里；能走到 default 的只有工具表里真有、但 fork 没实现的
+        // 官方规则类工具。没声明过的名字一律拒绝，避免「猜中名字就能调」。
         if (name.startsWith('artex_')) {
           return await _executeArtexTool(name, args);
         }
@@ -6097,11 +6148,14 @@ class _McpHistoryBridge implements HistoryProvider {
 
 /// 一个工具名的重定向：目标实现 + 强制附加的参数。
 class _ToolRedirect {
-  const _ToolRedirect(this.to, {this.setArgs});
+  const _ToolRedirect(this.to, {this.setArgs, this.paramAlias});
 
   /// 实际实现的名字。
   final String to;
 
   /// 调用时强制并入的参数（`action: list` / `part: curl` 这类）。
   final Map<String, dynamic>? setArgs;
+
+  /// 旧参数名 → 新参数名（如官方 `id` → 自研 `request_id`）。
+  final Map<String, String>? paramAlias;
 }

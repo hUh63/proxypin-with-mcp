@@ -105,36 +105,6 @@ List<Map<String, dynamic>> _nativeToolsJson() {
         },
       },
       {
-        'name': 'diff_flows',
-        'description':
-            'Compare the request or response BODY of two captured flows and return a unified '
-                'stat summary plus per-block samples (removed/added lines). Use it to answer "what '
-                'changed between these two calls" without pulling both bodies and diffing yourself.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'id_a': {'type': 'string', 'description': 'Flow id (left side)'},
-            'id_b': {'type': 'string', 'description': 'Flow id (right side)'},
-            'side': {
-              'type': 'string',
-              'enum': ['request', 'response'],
-              'description': 'Which side of the flow to compare, default response',
-            },
-            'history_id': {
-              'type': 'integer',
-              'description':
-                  'Saved history session id (from list_histories). Omit to look in the live buffer.',
-            },
-            'ignore_whitespace': {
-              'type': 'boolean',
-              'description': 'Treat whitespace-only differences as identical (default false)',
-            },
-            'ignore_case': {'type': 'boolean', 'description': 'Case-insensitive compare'},
-          },
-          'required': ['id_a', 'id_b'],
-        },
-      },
-      {
         'name': 'start_proxy',
         'description':
             'Start the ProxyPin server on a specific port. Call this when the user wants ' 
@@ -171,7 +141,17 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'Clear all captured requests (session history and UI list). Call this when ' 
             'the user wants a fresh start or to free memory; it discards data, so confirm ' 
             'unless the traffic is obviously disposable.',
-        'inputSchema': {'type': 'object', 'properties': {}},
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'confirm': {
+              'type': 'boolean',
+              'description':
+                  'Official clear_session compatibility: if passed and not true, the call is '
+                  'rejected. Optional — the app asks for confirmation in its UI anyway.',
+            },
+          },
+        },
       },
       {
         'name': 'replay_request',
@@ -185,6 +165,12 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'request_id': {
               'type': 'string',
               'description': 'The ID of the request to replay',
+            },
+            'history_id': {
+              'type': 'integer',
+              'description':
+                  'Saved session id from list_histories; omit to replay a live capture. '
+                  'Same as the upstream replay_flow parameter.',
             },
           },
           'required': ['request_id'],
@@ -323,6 +309,38 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             },
             'top_n': {'type': 'integer', 'description': 'Entries per bucket (default 8)'},
           },
+        },
+      },
+      {
+        'name': 'compare',
+        'description':
+            'Compare two captured flows. mode=patch (default) diffs the request or response '
+            'BODY and returns a unified patch plus stats; mode=meta compares status / headers / '
+            'timing side by side. Pass history_id to read from a saved session. '
+            'ignore_case / ignore_whitespace make the body diff tolerant of formatting noise.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'id_a': {'type': 'string', 'description': 'First flow id'},
+            'id_b': {'type': 'string', 'description': 'Second flow id'},
+            'mode': {
+              'type': 'string',
+              'enum': ['patch', 'meta'],
+              'description': 'patch = body diff (default), meta = header/status comparison',
+            },
+            'side': {
+              'type': 'string',
+              'enum': ['request', 'response'],
+              'description': 'Which side to diff in mode=patch (default response)',
+            },
+            'history_id': {
+              'type': 'integer',
+              'description': 'Read both flows from this saved session',
+            },
+            'ignore_case': {'type': 'boolean'},
+            'ignore_whitespace': {'type': 'boolean'},
+          },
+          'required': ['id_a', 'id_b'],
         },
       },
       {
@@ -662,27 +680,6 @@ List<Map<String, dynamic>> _nativeToolsJson() {
               'description': 'Return only addresses that did not reply',
             },
           },
-        },
-      },
-      {
-        'name': 'compare_requests',
-        'description':
-            'Compare two requests side by side. Call this when the user wants to know ' 
-            'what differs between two calls, such as before and after a fix, or two login ' 
-            'attempts.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'request_id_1': {
-              'type': 'string',
-              'description': 'First request ID',
-            },
-            'request_id_2': {
-              'type': 'string',
-              'description': 'Second request ID',
-            },
-          },
-          'required': ['request_id_1', 'request_id_2'],
         },
       },
       {

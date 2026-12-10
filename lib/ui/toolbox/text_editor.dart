@@ -795,7 +795,10 @@ class _TextEditorPageState extends State<TextEditorPage> {
       _clearLintDecorations();
       _scheduleLint();
     }
-    // 括号提示 / region 折叠跟着文档走，切过去立刻重算一份（不用防抖）。
+    // TODO 缓存属于上一份文档，必须清掉，否则切过去行号栏上挂的是别人的 TODO。
+    _todoTextHash = 0;
+    _todoHits = const <TodoHit>[];
+    // 括号提示 / region 折叠 / TODO 扫描跟着文档走，切过去立刻重算一份（不用防抖）。
     _hintTimer?.cancel();
     _runTextAnnotations();
     // 标签条上可能有十几个文档，切过去要保证那个标签在可视区里。
@@ -1401,6 +1404,14 @@ class _TextEditorPageState extends State<TextEditorPage> {
   void _runTextAnnotations() {
     _runHints();
     _refreshRegionFolds();
+    // TODO 扫描：停手 480ms 才算一次（原来是每次按键都算）。
+    // 因此这里不需要「文件太大就跳过」—— 大文件也就 20ms 一次，而且只在手停下后。
+    final c = _doc?.controller;
+    if (c != null && _prefs.highlightTodos) {
+      final before = _todoTextHash;
+      _todoHitsOf(c.text);
+      if (_todoTextHash != before) _refreshDecorations();
+    }
   }
 
   /// 扫 `#region` / `#endregion`，交给内核当「宿主注入的折叠范围」。
@@ -1805,12 +1816,11 @@ class _TextEditorPageState extends State<TextEditorPage> {
 
   /// 当前文档里的 TODO / FIXME 等标记（按文本指纹缓存）。
   ///
-  /// 以前超过 20 万字符就不高亮 TODO —— 可日志、生成的代码这类大文件恰恰最需要它。
-  /// 扫描是单遍正则、按文本指纹缓存（只算一次），这里把阈值提到 2MB；
-  /// 再大的文件才跳过（那是真的不该在手机上整篇扫）。
+  /// 不再按文件大小跳过。频率问题靠「防抖 + 指纹缓存」解决：
+  /// 扫描只在停手 480ms 后（[_runTextAnnotations]）和用户主动跳转时发生，
+  /// 每份文本各扫一次；渲染侧 [_refreshDecorations] 直接用缓存结果，不重扫。
   List<TodoHit> _todoHitsOf(String text) {
     if (!_prefs.highlightTodos || text.isEmpty) return const <TodoHit>[];
-    if (text.length > 2000000) return const <TodoHit>[];
     final h = text.hashCode;
     if (h == _todoTextHash) return _todoHits;
     _todoTextHash = h;
@@ -2039,8 +2049,9 @@ class _TextEditorPageState extends State<TextEditorPage> {
     }
 
     // 注释里的 TODO / FIXME：行号栏一条细橙条（VS 的 TODO Highlight 插件）。
-    // 整篇扫描要按文本指纹缓存，否则每次光标移动都会重扫一遍。
-    final todos = _todoHitsOf(_doc?.text ?? '');
+    // 这里只读缓存 —— 全量扫描放在 480ms 防抖的 [_runTextAnnotations] 里，
+    // 否则每敲一个键就要整篇正则扫一遍（大文件必卡）。
+    final todos = _prefs.highlightTodos ? _todoHits : const <TodoHit>[];
     for (final t in todos) {
       final line = t.line - 1;
       if (line < 0) continue;
@@ -4269,26 +4280,31 @@ class _TextEditorPageState extends State<TextEditorPage> {
           // 一趟扫完并把结果收在手里：以前是「先数一遍、再收一遍」，等于每次挪光标
           // 都把全文扫两遍（50 万字符 = 1MB×2）。超过 200 处也当场放弃
           // （`return`、`}` 这种满屏都是的词上色反而看不清重点），第二遍根本不用走。
-          // 大文件只扫窗口：substring 只在超限时切一次（约 200KB），
-          // 换掉「每次光标移动全文 indexOf」。
-          final bool big = text.length > 500000;
-          final from = big ? (caret - 50000).clamp(0, text.length) : 0;
-          final to = big ? (caret + 50000).clamp(0, text.length) : text.length;
-          final segment = (from == 0 && to == text.length)
-              ? text
-              : text.substring(from, to);
-          final hits = <int>[];
+          // 全文扫，但按「文本身份 + 词」缓存：同一份文本里移动光标直接复用上次
+          // 的结果，只有换词（或文本真的改了）才重扫一次。所以不需要窗口降级 ——
+          // 大文件里同一屏内的多次光标移动是零成本的。
+          final cacheKey = '${identityHashCode(text)}|${text.length}|$word';
+          List<int>? hits;
           var overflow = false;
-          for (var i = segment.indexOf(word);
-              i >= 0;
-              i = segment.indexOf(word, i + word.length)) {
-            if (hits.length >= 200) {
-              overflow = true;
-              break;
+          if (cacheKey == _occCacheKey) {
+            hits = _occCacheHits;
+            overflow = hits == null;
+          } else {
+            final collected = <int>[];
+            for (var i = text.indexOf(word);
+                i >= 0;
+                i = text.indexOf(word, i + word.length)) {
+              if (collected.length >= 200) {
+                overflow = true;
+                break;
+              }
+              collected.add(i);
             }
-            hits.add(from + i);
+            hits = overflow ? null : collected;
+            _occCacheKey = cacheKey;
+            _occCacheHits = hits;
           }
-          if (!overflow) {
+          if (!overflow && hits != null) {
             for (final i in hits) {
               list.add(SearchHighlight(start: i, end: i + word.length));
             }
@@ -8854,16 +8870,16 @@ class _TextEditorPageState extends State<TextEditorPage> {
   void _refreshSymbolCache() {
     final doc = _doc;
     if (doc == null) return;
-    final text = doc.text;
-    // 256KB → 1MB：符号扫描有缓存（按文本指纹），只算一次，
-    // 而面包屑对大文件恰恰更有用（不然只能滚到顶部看 class 名）。
-    if (text.length > 1000000) {
-      _symbolCacheText = text;
-      _symbolCacheItems = const <_SymbolItem>[];
-      return;
-    }
+    // 不再按大小放弃：面包屑对大文件恰恰更有用（否则只能滚到顶部找 class 名）。
+    // 扫描本身有指纹缓存，只算一次；把预热挪到下一帧，避免在 lint 回调里
+    // 同步扫全文把这一帧拖长。
     _symbolCacheText = null;
-    _collectSymbols(text);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final current = _doc;
+      if (current == null || !identical(current, doc)) return;
+      _collectSymbols(current.text);
+    });
   }
 
   /// 光标所在行属于哪条符号链（VS 顶部面包屑的 `Namespace › Class › Method`）。
@@ -15916,6 +15932,10 @@ class _EditorStatusBarState extends State<_EditorStatusBar> {
   int _cacheOffset = -1;
   int _cacheLine = 0;
   int _cacheLineStart = 0;
+
+  /// 当前词出现位置的缓存：`文本身份|长度|词` → 出现位置（null 表示超过 200 处）。
+  String? _occCacheKey;
+  List<int>? _occCacheHits;
 
   // 选区字节数缓存：全选 10MB 时每帧手算一遍 UTF-8 长度是纯浪费。
   // 只有「文本对象或选区变了」才重算 —— 光标移动但选区不变时直接复用。
