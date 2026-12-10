@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:proxypin/network/util/logger.dart';
 
 class Platforms {
   /// 判断是否是桌面端
@@ -52,6 +53,15 @@ class Platforms {
       dialogTitle: dialogTitle,
     );
     if (uri == null) return null;
-    return uri.scheme == 'file' ? uri.toFilePath() : null;
+    if (uri.scheme == 'file') return uri.toFilePath();
+    // 少数平台/插件版本会返回没有 scheme 的本地路径，或者把 Windows 盘符
+    // 当成 scheme（`c:`）。以前这里直接返回 null，调用方 `if (path == null) return;`
+    // 静默结束 —— 用户看到的就是「点了导出什么都没发生」（上游 #1053 / #1048）。
+    // 这里尽力还原成路径，还原不了再记日志暴露出来。
+    final raw = uri.toString();
+    if (uri.scheme.length == 1) return Uri.decodeFull(raw); // Windows: c:/a/b.har
+    if (uri.scheme.isEmpty && raw.isNotEmpty) return Uri.decodeFull(raw);
+    logger.w('saveFileAdaptive: unsupported uri scheme "${uri.scheme}" ($raw)');
+    return null;
   }
 }

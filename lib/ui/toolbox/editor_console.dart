@@ -34,6 +34,7 @@ import 'package:proxypin/utils/code_lint.dart';
 import 'package:proxypin/ui/toolbox/console_state.dart';
 import 'package:proxypin/utils/expr_eval.dart';
 import 'package:proxypin/utils/js_debug.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// 底部面板的两个页签。
 enum EditorConsoleTab { problems, console, debug }
@@ -186,7 +187,17 @@ class _EditorConsolePanelState extends State<EditorConsolePanel> {
   List<ConsoleLine> get _out => _state.lines;
 
   /// 0=全部 1=仅错误 2=错误+警告
+  ///
+  /// 这个选择和下面的「运行后端」都要跨面板重建保留 —— 它们描述的是「我想怎么看」，
+  /// 而不是某个文档的状态。以前它们只是 State 字段：关掉面板再打开、切文档、或者
+  /// 换一下后端，选择就回到默认，用户会以为「我刚选的过滤级别被清了」。
   int _filter = 0;
+
+  static const String _backendPrefKey = 'editor_console_backend_v1';
+  static const String _filterPrefKey = 'editor_console_filter_v1';
+
+  /// 上次落盘的运行后端（`js` / `expr`），用于「从 .py 切回 .js」时恢复用户的选择。
+  String? _prefBackend;
   int _cursor = 0;
 
   /// 问题列表的搜索词（VS「错误列表」顶部那行搜索）。
@@ -203,6 +214,45 @@ class _EditorConsolePanelState extends State<EditorConsolePanel> {
   AppLocalizations get localizations => AppLocalizations.of(context)!;
 
   @override
+  void initState() {
+    super.initState();
+    unawaited(_restorePrefs());
+  }
+
+  /// 读回上次选的运行后端与问题过滤级别。
+  Future<void> _restorePrefs() async {
+    try {
+      final prefs = SharedPreferencesAsync();
+      final backend = await prefs.getString(_backendPrefKey);
+      final filter = await prefs.getInt(_filterPrefKey);
+      if (!mounted) return;
+      _prefBackend = backend;
+      if ((backend == null && filter == null)) return;
+      setState(() {
+        if (backend == 'expr') {
+          _backend = ConsoleBackend.expr;
+        } else if (backend == 'js' && widget.jsBackend) {
+          _backend = ConsoleBackend.js;
+        }
+        if (filter != null && filter >= 0 && filter <= 2) _filter = filter;
+      });
+    } catch (_) {
+      // 读不到就用默认值，不影响任何功能。
+    }
+  }
+
+  void _persistPrefs() {
+    unawaited(() async {
+      try {
+        final prefs = SharedPreferencesAsync();
+        await prefs.setString(
+            _backendPrefKey, _backend == ConsoleBackend.js ? 'js' : 'expr');
+        await prefs.setInt(_filterPrefKey, _filter);
+      } catch (_) {}
+    }());
+  }
+
+  @override
   void didUpdateWidget(covariant EditorConsolePanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     // 换文档/换语言后，按规则过滤就不该留着了（那些规则可能已经不存在）。
@@ -214,6 +264,11 @@ class _EditorConsolePanelState extends State<EditorConsolePanel> {
     }
     if (!widget.jsBackend && _backend == ConsoleBackend.js) {
       _backend = ConsoleBackend.expr;
+    } else if (widget.jsBackend &&
+        !oldWidget.jsBackend &&
+        _prefBackend == 'js') {
+      // 从非 JS 文件切回 JS 文件：恢复用户上次选的运行时，而不是悄悄留在 expr。
+      _backend = ConsoleBackend.js;
     }
     // 语言从编程语言切到数据格式（例如 .json）：控制台页签直接收起。
     if (!widget.programming &&
@@ -1134,7 +1189,10 @@ class _EditorConsolePanelState extends State<EditorConsolePanel> {
       _ => localizations.editorLintFilterAll,
     };
     return TextButton(
-      onPressed: () => setState(() => _filter = (_filter + 1) % 3),
+      onPressed: () {
+        setState(() => _filter = (_filter + 1) % 3);
+        _persistPrefs();
+      },
       style: TextButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 8), minimumSize: const Size(0, 28)),
       child: Text(label, style: const TextStyle(fontSize: 10.5)),
@@ -1437,9 +1495,12 @@ class _EditorConsolePanelState extends State<EditorConsolePanel> {
               if (v == null) return;
               setState(() {
                 _backend = v;
+                // 换运行时后旧的输出/变量确实失效，清掉；
+                // 但 _filter / _search / _ruleFilter 是「我在看什么」的选择，必须原样保留。
                 _state.clearOutput();
                 _state.lastResult = null;
               });
+              _persistPrefs();
             },
           ),
           const Spacer(),

@@ -312,6 +312,46 @@ List<Map<String, dynamic>> _nativeToolsJson() {
         },
       },
       {
+        'name': 'device',
+        'description':
+            'Drive the connected Android device (needs the accessibility service). One entry, '
+            '`action` selects what to do: screenshot | dump_ui | activity | tap {x,y} | '
+            'long_press {x,y,duration?} | swipe {x1,y1,x2,y2,duration?} | input {text} | '
+            'key {keycode} | settings (open the accessibility settings page). '
+            'Coordinates are screen pixels.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'action': {
+              'type': 'string',
+              'enum': [
+                'screenshot', 'dump_ui', 'activity', 'tap', 'long_press',
+                'swipe', 'input', 'key', 'settings'
+              ],
+              'description': 'What to do',
+            },
+            'x': {'type': 'number', 'description': 'tap / long_press x'},
+            'y': {'type': 'number', 'description': 'tap / long_press y'},
+            'x1': {'type': 'number', 'description': 'swipe start x'},
+            'y1': {'type': 'number', 'description': 'swipe start y'},
+            'x2': {'type': 'number', 'description': 'swipe end x'},
+            'y2': {'type': 'number', 'description': 'swipe end y'},
+            'duration': {'type': 'integer', 'description': 'long_press / swipe duration in ms'},
+            'text': {'type': 'string', 'description': 'input text'},
+            'keycode': {'type': 'integer', 'description': 'Android key code'},
+            'clickable_only': {
+              'type': 'boolean',
+              'description': 'dump_ui: only return clickable nodes',
+            },
+            'package_filter': {
+              'type': 'string',
+              'description': 'dump_ui: only nodes from this package',
+            },
+          },
+          'required': ['action'],
+        },
+      },
+      {
         'name': 'compare',
         'description':
             'Compare two captured flows. mode=patch (default) diffs the request or response '
@@ -775,136 +815,6 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'accessibility status). Call this first when device automation is needed: the ' 
             'root / accessibility / Shizuku / Dhizuku readiness flags tell you which device tools will actually ' 
             'work.',
-        'inputSchema': {'type': 'object', 'properties': {}},
-      },
-      {
-        'name': 'get_current_activity',
-        'description':
-            'Get the current foreground activity and package name. Call this when the ' 
-            'user asks which app is in front, or before driving a specific app with the ' 
-            'tap and input tools.',
-        'inputSchema': {'type': 'object', 'properties': {}},
-      },
-      {
-        'name': 'dump_ui',
-        'description':
-            'Dump the current Android UI hierarchy as a JSON array of elements (via the accessibility service, or via uiautomator over Shizuku / root when it is off). Call this ' 
-            'when you need to locate a control by text or id before tapping it, which is ' 
-            'more reliable than guessing coordinates.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'clickable_only': {
-              'type': 'boolean',
-              'description': 'Only include clickable elements (default false)',
-            },
-            'package_filter': {
-              'type': 'string',
-              'description': 'Filter by package name',
-            },
-          },
-        },
-      },
-      {
-        'name': 'tap_screen',
-        'description':
-            'Perform a tap at the given screen coordinates. Call this when the user wants ' 
-            'to press somewhere on the device; prefer dump_ui to find the coordinates ' 
-            'rather than guessing.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'x': {'type': 'integer', 'description': 'X coordinate'},
-            'y': {'type': 'integer', 'description': 'Y coordinate'},
-          },
-          'required': ['x', 'y'],
-        },
-      },
-      {
-        'name': 'long_press',
-        'description':
-            'Perform a long press at the given coordinates for a duration. Call this when ' 
-            'a plain tap is not enough, for example to open a context menu or trigger a ' 
-            'copy action.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'x': {'type': 'integer', 'description': 'X coordinate'},
-            'y': {'type': 'integer', 'description': 'Y coordinate'},
-            'duration': {
-              'type': 'integer',
-              'description': 'Press duration in ms (default 50)',
-            },
-          },
-          'required': ['x', 'y'],
-        },
-      },
-      {
-        'name': 'swipe_screen',
-        'description':
-            'Perform a swipe gesture from one point to another. Call this when the user ' 
-            'wants to scroll a list, dismiss a card or reveal a drawer; adjust the ' 
-            'duration for a fling instead of a slow drag.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'x1': {'type': 'integer', 'description': 'Start X'},
-            'y1': {'type': 'integer', 'description': 'Start Y'},
-            'x2': {'type': 'integer', 'description': 'End X'},
-            'y2': {'type': 'integer', 'description': 'End Y'},
-            'duration': {
-              'type': 'integer',
-              'description': 'Swipe duration in ms (default 300)',
-            },
-          },
-          'required': ['x1', 'y1', 'x2', 'y2'],
-        },
-      },
-      {
-        'name': 'key_event',
-        'description':
-            'Send a hardware key event. Keycodes: 3=HOME, 4=BACK, 26=POWER, 82=MENU, ' 
-            '187=RECENTS. Only 3/4/26/187 work via the accessibility service; other keycodes need root or Shizuku. Call this when the user wants to navigate back or home, or wake ' 
-            'the screen.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'keycode': {
-              'type': 'integer',
-              'description':
-                  'Android keycode (3=HOME, 4=BACK, 26=POWER, 82=MENU, 187=RECENTS)',
-            },
-          },
-          'required': ['keycode'],
-        },
-      },
-      {
-        'name': 'input_text',
-        'description':
-            'Set text on the currently focused input element. Call this when the user ' 
-            'wants to type into a field; tap it first so that it has focus.',
-        'inputSchema': {
-          'type': 'object',
-          'properties': {
-            'text': {'type': 'string', 'description': 'Text to input'},
-          },
-          'required': ['text'],
-        },
-      },
-      {
-        'name': 'screenshot',
-        'description':
-            'Take a screenshot and return it as Base64 PNG (requires root or Shizuku; the accessibility service cannot capture the screen). Call this ' 
-            'when the user wants to see the current screen, or to visually confirm the ' 
-            'result of a tap or input sequence.',
-        'inputSchema': {'type': 'object', 'properties': {}},
-      },
-      {
-        'name': 'open_accessibility_settings',
-        'description':
-            'Open the Android accessibility settings page. Call this when the ' 
-            'accessibility permission is missing and the device tools (tap, dump_ui, ' 
-            'screenshot) are failing for that reason.',
         'inputSchema': {'type': 'object', 'properties': {}},
       },
       {

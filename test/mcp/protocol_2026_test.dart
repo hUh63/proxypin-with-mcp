@@ -85,10 +85,10 @@ void main() {
     test('工具名唯一且数量在合理区间', () {
       final names = server.getTools().map((t) => t['name'] as String).toList();
       expect(names.toSet().length, names.length);
-      // v1.69.83 把 20 个 CRUD 动作合并成 5 个 action 入口（129 → 114）；
-      // v1.69.84 又把 11 个流量读取工具收敛成 flows / flow（114 → 105）。
+      // 演进：129 → 114（20 个 CRUD → 5 个 action）→ 105（11 个流量读取 → flows/flow）
+      // → 101（stats / batch / compare）→ 93（9 个设备动作 → device）。
       // 旧名全部保留为别名，只是不再出现在列表里。
-      expect(names.length, greaterThanOrEqualTo(100));
+      expect(names.length, greaterThanOrEqualTo(90));
       expect(names.length, lessThan(150));
     });
   });

@@ -1,5 +1,35 @@
 # Changelog
 
+## v1.69.88 (2026-12-10) — 修「切换运行后端丢过滤级别」+ device 合并 + 导出兜底
+
+### 修：切换「运行后端」后过滤级别丢失
+控制台面板的「运行后端」（JavaScript ↔ 表达式）和问题列表的「过滤级别」以前只是
+State 字段：关掉面板再打开、切文档、切后端回来，全部回到默认值 —— 用户看到的就是
+「我刚选的过滤级别没了」。现在两者都落盘（`editor_console_backend_v1` /
+`editor_console_filter_v1`），面板重建、切文档、重启都保留；从 `.py` 切回 `.js`
+时还会恢复用户上次选的 JS 运行时（不会悄悄留在表达式后端）。
+
+换后端时**只清输出和会话变量**（旧运行时的结果确实失效），过滤级别、搜索词、
+规则过滤一律保留。
+
+### MCP：设备操控 9 → 1（101 → 93）
+`screenshot` / `dump_ui` / `get_current_activity` / `tap_screen` / `long_press` /
+`swipe_screen` / `input_text` / `key_event` / `open_accessibility_settings`
+→ **`device`**（`action: screenshot|dump_ui|activity|tap|long_press|swipe|input|key|settings`）。
+旧名全部保留为别名（走 `_toolRedirects`），调用方式不变。
+
+### 上游 #1053 / #1048：macOS 导出「没反应」
+`Platforms.saveFileAdaptive` 以前只认 `scheme == 'file'`，其它情况一律返回 null，
+调用方 `if (path == null) return;` 静默结束 —— 表现就是点了导出什么都没发生。
+现在：
+- Windows 盘符型 URI（`c:/...`）与无 scheme 的本地路径都会还原成路径；
+- 真的还原不了才返回 null，并 `logger.w` 打出实际 scheme，便于定位；
+- macOS `Release.entitlements` 去掉重复的 `user-selected.read-write`（同一 key 写了两遍）。
+
+### 上游 #973 / #925：已在此前版本修复
+- #973 远程脚本没有本地缓存 → v1.67.77/78 已实现磁盘缓存 + 后台刷新。
+- #925 请求重写正则分组失效 → 已改用 `replaceAllMapped`（不再把 `$1` 当字面量）。
+
 ## v1.69.87 (2026-12-10) — shadow 机制清零 + 三处上限彻底去掉
 
 ### MCP：不再有「只隐藏」的工具

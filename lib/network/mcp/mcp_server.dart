@@ -2177,6 +2177,18 @@ class McpServer {
     'clear_session': _ToolRedirect('clear_requests'),
     'replay_flow': _ToolRedirect('replay_request', paramAlias: {'id': 'request_id'}),
 
+    // ---- 设备操控（9 个 → device）----
+    'screenshot': _ToolRedirect('device', setArgs: {'action': 'screenshot'}),
+    'dump_ui': _ToolRedirect('device', setArgs: {'action': 'dump_ui'}),
+    'get_current_activity': _ToolRedirect('device', setArgs: {'action': 'activity'}),
+    'tap_screen': _ToolRedirect('device', setArgs: {'action': 'tap'}),
+    'long_press': _ToolRedirect('device', setArgs: {'action': 'long_press'}),
+    'swipe_screen': _ToolRedirect('device', setArgs: {'action': 'swipe'}),
+    'input_text': _ToolRedirect('device', setArgs: {'action': 'input'}),
+    'key_event': _ToolRedirect('device', setArgs: {'action': 'key'}),
+    'open_accessibility_settings':
+        _ToolRedirect('device', setArgs: {'action': 'settings'}),
+
     // ---- 两条 flow 的对比（2 个 → compare）----
     'compare_requests': _ToolRedirect('compare',
         setArgs: {'mode': 'meta'},
@@ -2231,6 +2243,17 @@ class McpServer {
       'list': 'get_paused_websocket_messages',
       'resume': 'resume_websocket_message',
       'abort': 'abort_websocket_message',
+    },
+    'device': {
+      'screenshot': 'screenshot',
+      'dump_ui': 'dump_ui',
+      'activity': 'get_current_activity',
+      'tap': 'tap_screen',
+      'long_press': 'long_press',
+      'swipe': 'swipe_screen',
+      'input': 'input_text',
+      'key': 'key_event',
+      'settings': 'open_accessibility_settings',
     },
   };
 
@@ -2312,6 +2335,7 @@ class McpServer {
     // ICMP 探测日志：与「抓包」分开，它是网络层事实而不是流量内容。
     if (name.contains('reachability')) return 'diagnose';
     // 纯文本 diff：给 AI 自己手里两段内容用的，不涉及抓包数据。
+    if (name == 'device') return 'device';
     if (name == 'stats') return 'analyze';
     if (name == 'compare') return 'capture';
     if (name == 'text_stats') return 'analyze';
