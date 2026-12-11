@@ -187,8 +187,8 @@ class DetailMenuWidget extends StatelessWidget {
                                         FlutterToastr.show(localizations.copied, context);
                                       },
                                     ),
-                                    // 现在有请求 + 响应两份原始报文（上游 #1019）。
-                                    if (response != null)
+                                    // 有响应时才出现（上游 #1019）。
+                                    if (request?.response != null)
                                       ListTile(
                                         visualDensity: const VisualDensity(vertical: -3),
                                         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
@@ -196,7 +196,8 @@ class DetailMenuWidget extends StatelessWidget {
                                         onTap: () async {
                                           // 用 export_request 里那一版：它会先做有界解码，
                                           // gzip / br 的响应体不会变成乱码。
-                                          final text = await copyRawResponse(response!);
+                                          final text =
+                                              await copyRawResponse(request!.response!);
                                           await Clipboard.setData(
                                               ClipboardData(text: text));
                                           if (!dialogContext.mounted) return;
