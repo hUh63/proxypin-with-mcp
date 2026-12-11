@@ -253,6 +253,9 @@ class RequestSequenceState extends State<RequestSequence> with AutomaticKeepAliv
 
     return Obx(() {
       final selectionMode = selectionController.isSelectionMode;
+      // `view` 是 Queue，`elementAt(i)` 是 O(i)：builder 每个可见 item 取一次的话
+      // 滚动成本是 O(n × 可见数)。一次 toList 后按下标取，O(1)。
+      final items = view.toList(growable: false);
 
       return Column(children: [
         if (selectionMode)
@@ -272,19 +275,19 @@ class RequestSequenceState extends State<RequestSequence> with AutomaticKeepAliv
                     scrollCacheExtent: ScrollCacheExtent.viewport(2.0),
                     separatorBuilder: (context, index) =>
                         Divider(thickness: 0.2, height: 0, color: Theme.of(context).dividerColor),
-                    itemCount: view.length,
+                    itemCount: items.length,
                     itemBuilder: (context, index) {
-                      // 安全边界检查：防止 view 数据变化时索引越界
-                      if (index >= view.length) {
+                      // 安全边界检查：防止数据变化时索引越界
+                      if (index >= items.length) {
                         return const SizedBox.shrink();
                       }
-                      final request = view.elementAt(index);
+                      final request = items[index];
                       final requestId = request.requestId;
 
                       return RequestRow(
                           key: ValueKey(requestId),
                           index: _seqMap?[requestId] ??
-                              (sortDesc ? view.length - index : index),
+                              (sortDesc ? items.length - index : index),
                           request: request,
                           proxyServer: widget.proxyServer,
                           displayDomain: widget.displayDomain,

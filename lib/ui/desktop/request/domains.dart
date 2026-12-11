@@ -154,9 +154,13 @@ class DomainWidgetState extends State<DomainList> with AutomaticKeepAliveClientM
       searchView.clear();
     }
 
+    // 先落成一个 List 再交给 builder：`containerMap.values` / `searchView.values`
+    // 的 `elementAt(i)` 是 O(n)，而 builder 每个可见 item 都会取一次 —— 域名下
+    // 几千条请求时滚动是 O(n × 可见数)。一次性 toList 后按下标取是 O(1)。
+    final items = list.toList(growable: false);
     return widget.shrinkWrap
-        ? SingleChildScrollView(child: Column(children: list.toList()))
-        : ListView.builder(itemCount: list.length, itemBuilder: (_, index) => list.elementAt(index));
+        ? SingleChildScrollView(child: Column(children: items))
+        : ListView.builder(itemCount: items.length, itemBuilder: (_, index) => items[index]);
   }
 
   ///搜索

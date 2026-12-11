@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.69.93 (2026-12-12) — 请求列表滚动 O(n²) → O(n) + 上游核对
+
+### 性能：请求列表的滚动从 O(n × 可见数) 降到 O(n)（一次性）
+移动端 `view` 是 `Queue`、桌面端 `list` 是 `Map.values` —— 两者的 `elementAt(i)`
+都是 O(i)，而 `ListView.builder` 每个可见 item 都要取一次，域名下几千条请求时
+滚动成本随列表长度线性放大。两处都在 build 开头一次 `toList(growable: false)`，
+之后按下标取（O(1)）。序号计算也改用同一份快照，避免 build 期间视图变化导致错位。
+
+### 上游核对（已实现，无需改动）
+- **#719 脚本加载第三方 JS 库** — `lib/network/components/js/require.dart` 已经在
+  运行时注入全局 `require(url)` / `loadLibrary(url)`：按 URL 拉源码、CommonJS 包装
+  执行（`module` / `exports` / `globalThis`）、同一 URL 只拉一次并缓存。JS 引擎不能
+  同步阻塞拉网络，所以返回 Promise，脚本里 `await require(url)`。
+- **#722 脚本捕获 WebSocket 数据** — `ScriptManager.dispatchWebSocketFrame` 在每次
+  帧到达时把 `url / direction / opcode / binary / text / payload / rawBody / length /
+  time` 派发给脚本的 `onWebSocket(context, ws)`，语义是只读捕获、不影响转发字节。
+
 ## v1.69.92 (2026-12-12) — 三方合并按 hunk 级切分 + 编辑器「选区内替换」
 
 ### 对比页：三方合并的行内合并（hunk 级）
