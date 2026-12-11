@@ -5661,5 +5661,6 @@
   "mcpConnSearchTool": "按名稱或說明篩選工具",
   "mcpConnSearchToolEmpty": "沒有符合的工具",
   "editorReplaceInSelection": "選取範圍內取代",
-  "editorReplaceNeedSelection": "請先選取要取代的範圍"
+  "editorReplaceNeedSelection": "請先選取要取代的範圍",
+  "mergeOnlyConflicts": "只看衝突"
 }

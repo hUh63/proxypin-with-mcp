@@ -65,6 +65,10 @@ class _ThreeWayMergePageState extends State<ThreeWayMergePage> {
   MergeResult? _result;
   bool _busy = false;
 
+  /// 只看冲突区：行内合并之后「自动解决」的区会变多，大文件里这时只想看
+  /// 真正需要人工决策的那几段。
+  bool _onlyConflicts = false;
+
   @override
   void initState() {
     super.initState();
@@ -346,6 +350,15 @@ class _ThreeWayMergePageState extends State<ThreeWayMergePage> {
             style: const TextStyle(fontSize: 12),
           ),
         ),
+        if (conflict > 0)
+          FilterChip(
+            label: Text(loc.mergeOnlyConflicts, style: const TextStyle(fontSize: 11)),
+            selected: _onlyConflicts,
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            onSelected: (v) => setState(() => _onlyConflicts = v),
+          ),
+        const SizedBox(width: 4),
         TextButton(
           style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
           onPressed: () => _chooseAll(MergeChoice.mine),
@@ -378,10 +391,14 @@ class _ThreeWayMergePageState extends State<ThreeWayMergePage> {
     if (r.regions.isEmpty) {
       return Center(child: Text(loc.mergeNoChange, style: TextStyle(fontSize: 12.5, color: theme.colorScheme.onSurfaceVariant)));
     }
+    final items = <(int, MergeRegion)>[
+      for (var i = 0; i < r.regions.length; i++)
+        if (!_onlyConflicts || r.regions[i].conflict) (i, r.regions[i]),
+    ];
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
-      itemCount: r.regions.length,
-      itemBuilder: (_, i) => _regionCard(i, r.regions[i], loc, theme),
+      itemCount: items.length,
+      itemBuilder: (_, i) => _regionCard(items[i].$1, items[i].$2, loc, theme),
     );
   }
 

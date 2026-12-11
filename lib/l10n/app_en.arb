@@ -6819,5 +6819,6 @@
   "mcpConnSearchTool": "Filter tools by name or description",
   "mcpConnSearchToolEmpty": "No tool matches this filter",
   "editorReplaceInSelection": "Replace in selection",
-  "editorReplaceNeedSelection": "Select the range to replace first"
+  "editorReplaceNeedSelection": "Select the range to replace first",
+  "mergeOnlyConflicts": "Only conflicts"
 }
