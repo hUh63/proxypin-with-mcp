@@ -651,6 +651,8 @@ const List<EditorMenuItem> kEditorMenuItems = [
       aliases: 'zt 逐条替换 step confirm replace'),
   EditorMenuItem('replacePreserveCase', _replacePreserveLabel, group: 'edit',
       aliases: 'tihuan 保留大小写 preserve case replace'),
+  EditorMenuItem('replaceInSelection', _replaceInSelectionLabel, group: 'edit',
+      aliases: 'xq 选区内替换 replace in selection'),
   EditorMenuItem('replaceLine', _replaceLineLabel, group: 'edit', aliases: 'th 替换行 replace line'),
   EditorMenuItem('comment', _commentLabel, group: 'edit', aliases: 'zs zhushi comment'),
   EditorMenuItem('expandSel', _expandSelLabel, group: 'edit', aliases: 'kx 扩大选区 expand selection'),
@@ -1006,6 +1008,7 @@ String _caseOpsLabel(AppLocalizations l) => l.editorCaseOps;
 String _selectToBracketLabel(AppLocalizations l) => l.editorSelectToBracket;
 String _replaceStepLabel(AppLocalizations l) => l.editorReplaceStepByStep;
 String _replacePreserveLabel(AppLocalizations l) => l.editorReplacePreserveCase;
+String _replaceInSelectionLabel(AppLocalizations l) => l.editorReplaceInSelection;
 String _quickFixLabel(AppLocalizations l) => l.editorQuickFix;
 String _compareDocLabel(AppLocalizations l) => l.editorCompareWithDoc;
 String _trimTrailingLabel(AppLocalizations l) => l.editorTrimTrailing;
@@ -1200,6 +1203,8 @@ IconData menuIconOf(String id) {
       return Icons.lightbulb_outline;
     case 'replacePreserveCase':
       return Icons.text_fields;
+    case 'replaceInSelection':
+      return Icons.select_all;
     case 'replaceStep':
       return Icons.rule;
     case 'saveAs':

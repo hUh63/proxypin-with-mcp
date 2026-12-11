@@ -3955,5 +3955,7 @@
   "mcpToolInspect": "Analyse traffic (similar / endpoints / secrets / cookies)",
   "copyRawResponse": "Copy Raw Response",
   "mcpConnSearchTool": "Filter tools by name or description",
-  "mcpConnSearchToolEmpty": "No tool matches this filter"
+  "mcpConnSearchToolEmpty": "No tool matches this filter",
+  "editorReplaceInSelection": "Replace in selection",
+  "editorReplaceNeedSelection": "Select the range to replace first"
 }

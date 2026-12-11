@@ -2767,6 +2767,52 @@ class _TextEditorPageState extends State<TextEditorPage> {
   ///
   /// 正则写错一个字符就能把整篇改烂（`\s+` 写成 `\s*` 之类），而且「全部替换」
   /// 通常一次改几十处、靠 Ctrl+Z 也很难一一核对。先给一份 diff，扫一眼确认了再落地。
+  /// 只在选区里执行「全部替换」。
+  ///
+  /// 「全部替换」在大文件里经常是过头的：用户已经框好了要改的那一段，
+  /// 却只能整个文档一起换。这里取选区的子串做替换，再用一次 replaceRange 写回，
+  /// 撤销粒度也是「一次」。
+  Future<void> _replaceAllInSelection() async {
+    final c = _controller;
+    if (c == null) return;
+    final sel = c.selection;
+    if (!sel.isValid || sel.isCollapsed) {
+      _toast(localizations.editorReplaceNeedSelection);
+      return;
+    }
+    final fc = _doc?.findController;
+    if (fc == null) return;
+    final query = fc.findInputController.text;
+    final repl = fc.replaceInputController.text;
+    if (query.isEmpty) {
+      _toast(localizations.editorReplacePreserveNone);
+      return;
+    }
+    final text = c.text;
+    final from = sel.start.clamp(0, text.length);
+    final to = sel.end.clamp(0, text.length);
+    if (from >= to) return;
+    var pattern = fc.isRegex ? query : RegExp.escape(query);
+    if (fc.matchWholeWord) pattern = '\\b$pattern\\b';
+    final RegExp re;
+    try {
+      re = RegExp(pattern, caseSensitive: fc.caseSensitive);
+    } catch (e) {
+      _toast('$e');
+      return;
+    }
+    final seg = text.substring(from, to);
+    final matches = re.allMatches(seg).length;
+    if (matches == 0) {
+      _toast(localizations.editorReplacePreserveNone);
+      return;
+    }
+    // replaceAllMapped：替换串里的 `$1` 不能当组引用（和「全部替换」保持一致）。
+    final replaced = seg.replaceAllMapped(re, (_) => repl);
+    c.replaceRange(from, to, replaced);
+    _toast(localizations.editorReplacedCount('$matches'));
+  }
+
   Future<void> _replaceAllWithPreview(FindController fc) async {
     final c = _controller;
     if (c == null) return;
@@ -13983,6 +14029,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
           _menuItem('replaceLine', Icons.sync_alt, loc.editorReplaceLine),
           _menuItem('replaceStep', Icons.rule, loc.editorReplaceStepByStep),
           _menuItem('replacePreserveCase', Icons.text_fields, loc.editorReplacePreserveCase),
+          _menuItem('replaceInSelection', Icons.select_all, loc.editorReplaceInSelection),
           const PopupMenuDivider(),
           _menuItem('comment', Icons.code, loc.editorToggleComment),
           PopupMenuItem(value: 'lineOps', child: _menuRow(loc.editorLineOps, Icons.arrow_right, id: 'lineOps')),
@@ -14299,6 +14346,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
           unawaited(_replaceStepByStep());
         case 'replacePreserveCase':
           unawaited(_runReplacePreserveCase());
+        case 'replaceInSelection':
+          unawaited(_replaceAllInSelection());
         case 'quickFix':
           _quickFixAtCaret();
         case 'selectAllOccurrences':

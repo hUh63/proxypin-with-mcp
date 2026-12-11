@@ -5659,5 +5659,7 @@
   "mcpToolInspect": "分析流量（相似请求 / 接口面 / 敏感信息 / Cookie）",
   "copyRawResponse": "复制 原始响应",
   "mcpConnSearchTool": "按名称或说明筛选工具",
-  "mcpConnSearchToolEmpty": "没有匹配的工具"
+  "mcpConnSearchToolEmpty": "没有匹配的工具",
+  "editorReplaceInSelection": "选区内替换",
+  "editorReplaceNeedSelection": "请先选中要替换的范围"
 }

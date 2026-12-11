@@ -1297,7 +1297,8 @@ bool sameLineLists(List<String> a, List<String> b) {
 /// 闭区间是刻意的：`e` 端点上的**纯插入**属于本区间（例如「删掉 b、换成 X」这种
 /// 改动块，删除是 `[1,2)`、插入点在边界 2，若按半开区间就会把 X 丢掉）。
 /// 相邻区间在 [mergeThreeWay] 里已经先合并成一个，所以不会被两个区间重复收集。
-List<String> _mapRange(List<LineDiff> diffs, int s, int e) {
+List<String> _mapRange(List<LineDiff> diffs, int s, int e,
+    {bool includeStartInsert = true}) {
   final out = <String>[];
   var b = 0;
   for (final d in diffs) {
@@ -1309,7 +1310,13 @@ List<String> _mapRange(List<LineDiff> diffs, int s, int e) {
         // 该基线行在自己这一侧被删掉，不进结果（但基线游标要前进）。
         b++;
       case LineDiffType.insert:
-        if (b >= s && b <= e) out.add(d.text);
+        // 插入点 b 的语义是「在基线第 b 行之前插入」，归「以 b 为右端点」的区间。
+        // 把一个粗区间再切成相邻子区间时，相邻两块会共享边界 b —— 必须让这个插入
+        // 只被左边那块收走（includeStartInsert=false 的右块跳过），否则同一行会
+        // 输出两遍。粗区间本身不切分，默认收起点插入以保住文件开头的插入。
+        if (b <= e && (b > s || (includeStartInsert && b == s))) {
+          out.add(d.text);
+        }
     }
   }
   return out;
@@ -1332,11 +1339,13 @@ MergeResult mergeThreeWay(String base, String mine, String theirs,
   final diffsM = diffLines(base, mine, ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace);
   final diffsT = diffLines(base, theirs, ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace);
 
+  final blocksM = buildDiffBlocks(diffsM, ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace);
+  final blocksT = buildDiffBlocks(diffsT, ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace);
   final spans = <({int start, int end})>[];
-  for (final b in buildDiffBlocks(diffsM, ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace)) {
+  for (final b in blocksM) {
     spans.add((start: b.leftStart, end: b.leftStart + b.leftLines.length));
   }
-  for (final b in buildDiffBlocks(diffsT, ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace)) {
+  for (final b in blocksT) {
     spans.add((start: b.leftStart, end: b.leftStart + b.leftLines.length));
   }
   if (spans.isEmpty) {
@@ -1364,16 +1373,49 @@ MergeResult mergeThreeWay(String base, String mine, String theirs,
   for (final m in merged) {
     final s = m.start.clamp(0, baseLines.length);
     final e = m.end.clamp(s, baseLines.length);
-    final region = MergeRegion(
-      baseStart: s,
-      baseEnd: e,
-      baseLines: baseLines.sublist(s, e),
-      mineLines: _mapRange(diffsM, s, e),
-      theirsLines: _mapRange(diffsT, s, e),
-    );
-    // 只有「他」改过时默认取「他」——否则自动合并会把他的改动整段丢掉。
-    if (!region.mineChanged && region.theirsChanged) region.choice = MergeChoice.theirs;
-    regions.add(region);
+
+    // 行内合并（hunk 级）：两个变更块「首尾相接」时会被上面并成一个粗区间，
+    // 于是「我改第 2 行、他改第 3 行」也被判成冲突 —— 明明两边改的是不同的行。
+    // 这里按两侧的块边界把粗区间再切开，能自动合并的就自动合并，剩下的才是真冲突。
+    final cuts = <int>{s, e};
+    void addCuts(List<DiffBlock> blocks) {
+      for (final b in blocks) {
+        final bs = b.leftStart;
+        final be = b.leftStart + b.leftLines.length;
+        if (bs > s && bs < e) cuts.add(bs);
+        if (be > s && be < e) cuts.add(be);
+      }
+    }
+
+    addCuts(blocksM);
+    addCuts(blocksT);
+    final sortedCuts = cuts.toList()..sort();
+    final subSpans = <({int start, int end})>[];
+    for (var i = 0; i < sortedCuts.length - 1; i++) {
+      if (sortedCuts[i] < sortedCuts[i + 1]) {
+        subSpans.add((start: sortedCuts[i], end: sortedCuts[i + 1]));
+      }
+    }
+    if (subSpans.isEmpty) subSpans.add((start: s, end: e));
+
+    for (var i = 0; i < subSpans.length; i++) {
+      final sub = subSpans[i];
+      final region = MergeRegion(
+        baseStart: sub.start,
+        baseEnd: sub.end,
+        baseLines: baseLines.sublist(sub.start, sub.end),
+        mineLines: _mapRange(diffsM, sub.start, sub.end,
+            includeStartInsert: i == 0),
+        theirsLines: _mapRange(diffsT, sub.start, sub.end,
+            includeStartInsert: i == 0),
+      );
+      // 切细之后可能出现「这一段两边都没改」的缝隙：不需要作为变更区呈现，
+      // compose 会自动用基线补齐（`r.baseStart > cursor` 分支）。
+      if (i > 0 && !region.mineChanged && !region.theirsChanged) continue;
+      // 只有「他」改过时默认取「他」——否则自动合并会把他的改动整段丢掉。
+      if (!region.mineChanged && region.theirsChanged) region.choice = MergeChoice.theirs;
+      regions.add(region);
+    }
   }
 
   return MergeResult(
