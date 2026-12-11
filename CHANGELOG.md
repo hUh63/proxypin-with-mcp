@@ -1,5 +1,48 @@
 # Changelog
 
+## v1.69.91 (2026-12-12) — 搜索序号不再重排（#843）+ MCP 工具表分组折叠
+
+### 修：搜索后序号重排，找不到原位置（上游 #843）
+桌面端早就是「序号在创建时固定成全局位置」，移动端还在用过滤后的下标：
+
+```dart
+index: sortDesc ? view.length - index : index   // view 是过滤结果
+```
+
+于是同一个请求搜索前后显示两个编号，用户没法靠 `#N` 回到未搜索时的上下文。
+现在进入搜索态时记一份 `requestId → 全量位置` 的映射，渲染时优先取它；
+清空搜索/重新载入时丢弃映射，回到原公式。
+
+### 简洁：MCP 设置页的 89 个工具改成按能力分组折叠
+以前移动端和桌面端都是把 89 条工具**平铺**成一长串（桌面端还是一次性构建
+89 个 `SwitchListTile`）。现在：
+
+- 按工具描述里的 `[group]` 前缀分组（capture / rules / device / analyze …），
+  组名就是服务端给的能力分组，工具表变了分组自动跟着变，不用再维护映射；
+- 每组一个 `ExpansionTile`，组头显示「组名（数量）」；
+- 顶部加过滤框：按**工具名 / 中文备注 / 英文描述**匹配，有搜索词时自动展开
+  所有命中的组，清空后回到折叠态。
+
+分组逻辑抽到 `lib/ui/component/mcp_tool_groups.dart`（移动/桌面共用一份），
+桌面端顺带从「一次构建 89 个 tile」变成「只构建组头 + 当前展开的组」。
+
+### 上游核对（已修复，无需改动）
+对 73 个 open issue 逐个核对后确认以下已经修过：
+
+- **#217 记录历史搜索结果** — 移动端 `MobileSearchState` 与桌面端
+  `_history` 都接了 `SearchHistory.load/record`，搜索面板里有历史列表。
+- **#674 / #1008 / #1039 停止后仍在处理流量** — `Server.stop()` 会关客户端
+  channel、**关远程侧 channel**（否则远程 socket 的读订阅悬挂）、取消
+  `serverSubscription`、关 `serverSocket`、停 cleanup 定时器；`ProxyServer.stop()`
+  先 `_combinedListener.stopped = true` 闸住残留读事件。macOS 上「两个子进程
+  共享监听 FD」属系统级 fd 继承，本环境无法验证。
+- **#701 大响应（10MB）返回错误 + 空响应** — `BodyReader.readBody` 超
+  `Codec.maxBodyLength` 时不再抛 `ParserException`，改为放弃解析、降级原样
+  转发：客户端拿到完整响应，列表里保留前缀 + `bodyTruncated` 标记。
+- **#825 外部代理不支持 socks5** — `ExternalProxy.isSocks5` + 设置页类型下拉
+  + `http_client` 的 socks5 握手通道都在。
+
+## v1.69.90 (2026-12-11) — 上游 #1038 / #1016 / #1019 / #986 核对 + region 折叠放开
 ## v1.69.90 (2026-12-11) — 上游 #1038 / #1016 / #1019 / #986 核对 + region 折叠放开
 
 ### 修：重定向忽略 method（上游 #1038）

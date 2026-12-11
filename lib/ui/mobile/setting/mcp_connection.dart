@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
+import 'package:proxypin/ui/component/mcp_tool_groups.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/mcp/mcp_names.dart';
@@ -43,6 +44,11 @@ class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindi
   // 工具启用状态（工具名 -> 是否启用）
   Map<String, bool> _toolsEnabled = {};
 
+  /// 工具列表的搜索词。89 个工具平铺一屏放不下，先按能力分组折叠，
+  /// 再给一个过滤框 —— 找某个工具不用一直往下滚。
+  final TextEditingController _toolSearchController = TextEditingController();
+  String _toolQuery = '';
+
   @override
   void initState() {
     super.initState();
@@ -56,6 +62,7 @@ class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindi
 
   @override
   void dispose() {
+    _toolSearchController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     // 清除回调，避免页面销毁后仍被调用
     McpServer().onStatusChanged = null;
@@ -1256,21 +1263,27 @@ class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindi
                   style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                 ),
                 const SizedBox(height: 8),
-                Card(
-                  child: Column(
-                    children: [
-                      for (var i = 0; i < tools.length; i++) ...[
-                        if (i > 0) const Divider(height: 0, indent: 16),
-                        _ToolTile(
-                          tool: tools[i],
-                          enabled: _toolsEnabled[tools[i]['name']] ?? true,
-                          onChanged: (v) =>
-                              _toggleTool(tools[i]['name'] as String, v),
-                        ),
-                      ],
-                    ],
+                TextField(
+                  controller: _toolSearchController,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    hintText: loc.mcpConnSearchTool,
+                    suffixIcon: _toolQuery.isEmpty
+                        ? null
+                        : IconButton(
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () {
+                              _toolSearchController.clear();
+                              setState(() => _toolQuery = '');
+                            },
+                          ),
                   ),
+                  onChanged: (v) => setState(() => _toolQuery = v.trim()),
                 ),
+                const SizedBox(height: 8),
+                ..._groupedToolCards(loc, tools),
                 const SizedBox(height: 16),
                 Center(
                   child: TextButton.icon(
@@ -1282,6 +1295,46 @@ class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindi
               ],
             ),
     );
+  }
+
+  /// 工具按 `[group]` 前缀分组折叠（组名就是工具描述里的能力分组）。
+  /// 有搜索词时自动展开、只留命中的组。
+  List<Widget> _groupedToolCards(
+      AppLocalizations loc, List<Map<String, dynamic>> tools) {
+    final groups = groupMcpTools(tools,
+        query: _toolQuery, noteOf: (n) => _ToolTile.notes(loc)[n] ?? '');
+    if (groups.isEmpty) {
+      return [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Text(loc.mcpConnSearchToolEmpty,
+              style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+        ),
+      ];
+    }
+    final expand = _toolQuery.isNotEmpty;
+    return [
+      for (final g in groups)
+        Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          child: ExpansionTile(
+            shape: const Border(),
+            collapsedShape: const Border(),
+            initiallyExpanded: expand,
+            title: Text('${g.name} (${g.tools.length})',
+                style: const TextStyle(fontSize: 14)),
+            childrenPadding: const EdgeInsets.only(bottom: 4),
+            children: [
+              for (final t in g.tools)
+                _ToolTile(
+                  tool: t,
+                  enabled: _toolsEnabled[t['name']] ?? true,
+                  onChanged: (v) => _toggleTool(t['name'] as String, v),
+                ),
+            ],
+          ),
+        ),
+    ];
   }
 }
 
@@ -1298,6 +1351,8 @@ class _ToolTile extends StatelessWidget {
   });
 
   /// 工具中文备注
+  static Map<String, String> notes(AppLocalizations loc) => _notes(loc);
+
   static Map<String, String> _notes(AppLocalizations loc) => <String, String>{
     'flows': loc.mcpToolFlows,
     'flow': loc.mcpToolFlow,

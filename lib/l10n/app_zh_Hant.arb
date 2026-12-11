@@ -5657,5 +5657,7 @@
   "mcpToolDevice": "设备操作（截图 / 点击 / 输入）",
   "mcpToolHar": "HAR 匯入 / 匯出",
   "mcpToolInspect": "分析流量（相似請求 / 介面面 / 敏感資訊 / Cookie）",
-  "copyRawResponse": "複製 原始回應"
+  "copyRawResponse": "複製 原始回應",
+  "mcpConnSearchTool": "按名稱或說明篩選工具",
+  "mcpConnSearchToolEmpty": "沒有符合的工具"
 }

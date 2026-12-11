@@ -19,6 +19,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
+import 'package:proxypin/ui/component/mcp_tool_groups.dart';
 import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/bin/server.dart';
 import 'package:proxypin/network/mcp/mcp_server.dart';
@@ -45,6 +46,10 @@ class _DesktopMcpConnectionState extends State<DesktopMcpConnection> {
   bool _mcpAutoStart = false;
   Map<String, bool> _toolsEnabled = {};
 
+  /// 工具搜索词：89 个工具全平铺时一屏放不下，先分组折叠 + 过滤。
+  final TextEditingController _toolSearchController = TextEditingController();
+  String _toolQuery = '';
+
   @override
   void initState() {
     super.initState();
@@ -55,6 +60,7 @@ class _DesktopMcpConnectionState extends State<DesktopMcpConnection> {
 
   @override
   void dispose() {
+    _toolSearchController.dispose();
     McpServer().onStatusChanged = null;
     _portController.dispose();
     super.dispose();
@@ -469,33 +475,73 @@ class _DesktopMcpConnectionState extends State<DesktopMcpConnection> {
                 const SizedBox(height: 16),
 
                 // 可用工具列表
-                if (tools.isNotEmpty)
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(loc.mcpConnAvailableTools, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                          const SizedBox(height: 12),
-                          ...tools.map((tool) {
-                            final name = tool['name'] as String;
-                            final description = tool['description'] as String?;
-                            return SwitchListTile(
-                              title: Text(name),
-                              subtitle: Text(description ?? ''),
-                              value: _toolsEnabled[name] ?? true,
-                              onChanged: (value) => _toggleTool(name, value),
-                              dense: true,
-                            );
-                          }),
-                        ],
-                      ),
+                if (tools.isNotEmpty) ...[
+                  Text(loc.mcpConnAvailableTools, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _toolSearchController,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      hintText: loc.mcpConnSearchTool,
+                      suffixIcon: _toolQuery.isEmpty
+                          ? null
+                          : IconButton(
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: () {
+                                _toolSearchController.clear();
+                                setState(() => _toolQuery = '');
+                              },
+                            ),
                     ),
+                    onChanged: (v) => setState(() => _toolQuery = v.trim()),
                   ),
+                  const SizedBox(height: 8),
+                  ..._groupedToolCards(loc, tools),
+                ],
               ],
             ),
     );
+  }
+
+  /// 按 `[group]` 前缀分组折叠。
+  List<Widget> _groupedToolCards(
+      AppLocalizations loc, List<Map<String, dynamic>> tools) {
+    final groups = groupMcpTools(tools, query: _toolQuery);
+    if (groups.isEmpty) {
+      return [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Text(loc.mcpConnSearchToolEmpty,
+              style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+        ),
+      ];
+    }
+    final expand = _toolQuery.isNotEmpty;
+    return [
+      for (final g in groups)
+        Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          child: ExpansionTile(
+            shape: const Border(),
+            collapsedShape: const Border(),
+            initiallyExpanded: expand,
+            title: Text('${g.name} (${g.tools.length})',
+                style: const TextStyle(fontSize: 14)),
+            children: [
+              for (final t in g.tools)
+                SwitchListTile(
+                  title: Text((t['name'] as String?) ?? ''),
+                  subtitle: Text((t['description'] as String?) ?? ''),
+                  value: _toolsEnabled[t['name']] ?? true,
+                  onChanged: (value) => _toggleTool(t['name'] as String, value),
+                  dense: true,
+                ),
+            ],
+          ),
+        ),
+    ];
   }
 
   Widget _buildInfoRow(String label, String value, IconData icon) {

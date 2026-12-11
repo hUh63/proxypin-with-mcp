@@ -53,6 +53,13 @@ class RequestSequenceState extends State<RequestSequence> with AutomaticKeepAliv
 
   ///显示的请求列表 最新的在前面
   Queue<HttpRequest> view = Queue();
+
+  /// 请求 ID → 「未搜索时」的序号（1 起）。
+  ///
+  /// 搜索会把结果重新排序（#843）：如果序号还按过滤后的下标算，同一个请求在
+  /// 搜索前后会显示两个编号，用户就没法用序号定位「它在全量列表里的位置」。
+  /// 这里在进入搜索态时把全量列表的位置记下来，渲染时优先用它。
+  Map<String, int>? _seqMap;
   bool changing = false;
 
   ///请求id对应的响应刷新回调
@@ -138,6 +145,7 @@ class RequestSequenceState extends State<RequestSequence> with AutomaticKeepAliv
     setState(() {
       view.clear();
       responseCallbacks.clear();
+      _seqMap = null;
 
       view.addAll(widget.container.source.reversed);
     });
@@ -164,6 +172,9 @@ class RequestSequenceState extends State<RequestSequence> with AutomaticKeepAliv
       var filtered = widget.container.where((it) => searchModel.filter(it, it.response)).toList();
       searchModel.sortResults(filtered);
       view = Queue.of(filtered.reversed);
+      // 记录「未搜索时」的序号（上游 #843）：container 的原始顺序就是列表默认顺序。
+      final src = widget.container.source;
+      _seqMap = {for (var i = 0; i < src.length; i++) src[i].requestId: i + 1};
     }
     selectionController.prune(view.map((request) => request.requestId));
     changeState();
@@ -272,7 +283,8 @@ class RequestSequenceState extends State<RequestSequence> with AutomaticKeepAliv
 
                       return RequestRow(
                           key: ValueKey(requestId),
-                          index: sortDesc ? view.length - index : index,
+                          index: _seqMap?[requestId] ??
+                              (sortDesc ? view.length - index : index),
                           request: request,
                           proxyServer: widget.proxyServer,
                           displayDomain: widget.displayDomain,
