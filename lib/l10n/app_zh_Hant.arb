@@ -5656,5 +5656,6 @@
   "mcpToolBatch": "一次往返批量调用多个工具",
   "mcpToolDevice": "设备操作（截图 / 点击 / 输入）",
   "mcpToolHar": "HAR 匯入 / 匯出",
-  "mcpToolInspect": "分析流量（相似請求 / 介面面 / 敏感資訊 / Cookie）"
+  "mcpToolInspect": "分析流量（相似請求 / 介面面 / 敏感資訊 / Cookie）",
+  "copyRawResponse": "複製 原始回應"
 }

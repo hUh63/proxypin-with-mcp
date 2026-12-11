@@ -187,6 +187,23 @@ class DetailMenuWidget extends StatelessWidget {
                                         FlutterToastr.show(localizations.copied, context);
                                       },
                                     ),
+                                    // 现在有请求 + 响应两份原始报文（上游 #1019）。
+                                    if (response != null)
+                                      ListTile(
+                                        visualDensity: const VisualDensity(vertical: -3),
+                                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                                        title: Text(localizations.copyRawResponse),
+                                        onTap: () async {
+                                          // 用 export_request 里那一版：它会先做有界解码，
+                                          // gzip / br 的响应体不会变成乱码。
+                                          final text = await copyRawResponse(response!);
+                                          await Clipboard.setData(
+                                              ClipboardData(text: text));
+                                          if (!dialogContext.mounted) return;
+                                          Navigator.of(dialogContext).pop();
+                                          FlutterToastr.show(localizations.copied, context);
+                                        },
+                                      ),
                                     ListTile(
                                       visualDensity: const VisualDensity(vertical: -3),
                                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),

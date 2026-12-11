@@ -1,5 +1,64 @@
 # Changelog
 
+## v1.69.90 (2026-12-11) — 上游 #1038 / #1016 / #1019 / #986 核对 + region 折叠放开
+
+### 修：重定向忽略 method（上游 #1038）
+`getRedirectRule(url)` 只按 URL 匹配，`RewriteItem.method` 选了也白选 —— 于是
+「只把 POST 转到新地址、OPTIONS 预检走原服务器」这个最常见的跨域需求做不到，
+所有方法都被转走。
+
+现在 `method` 参与匹配，优先级是「method 精确匹配 > 不限制 method」：
+
+```dart
+hit = items.firstWhereOrNull((e) => e.enabled && e.method != null && e.method == method);
+hit ??= items.firstWhereOrNull((e) => e.enabled && e.method == null);
+```
+
+调用点传 `request.method`。
+
+### 修：Windows 允许重复启动（上游 #1016）
+Windows / Linux 没有「第二次启动交给已有实例」的系统行为，双击两次就是两份完整
+进程：抢 9099、各写一份配置、各跑一份定时任务。
+
+现在在 `main()` 里、**所有副作用之前**拿一个 OS 级文件锁
+（`<数据目录>/proxypin.instance.lock`，`FileLock.exclusive`）：
+
+- 拿不到 → 记日志后 `exit(0)`；
+- 多窗口子进程（`args` 含 `multi_window`）不参与锁，多窗口功能不受影响；
+- macOS 不需要（Dock 本来就会把第二次点击交给已运行实例）；
+- 锁机制自身出错时不阻断启动 —— 宁可重复启动，也不能让用户开不了软件。
+
+### 加：复制原始响应（上游 #1019 的后半）
+`copyRawResponse` 早就写好了（还会做有界解码，gzip/br 响应体不会变乱码），
+但**没有任何 UI 入口**。现在详情页「复制」对话框里，有响应时多一项
+「复制原始响应」，与已有的「复制原始请求」对称。
+
+### 校正：region 折叠的 30 万字符上限
+`_refreshRegionFolds` 超过 30 万字符就直接关掉 —— 而 30 万字符的普通工程文件
+恰恰是最需要 `#region` 分段的那一类。实际成本在 `scanRegionFolds` 内部（逐行
+`contains('region')` 预筛，不含 region 的文件几乎零成本），所以上限提到 400 万字符，
+只挡住极端文件。
+
+### 核对结论（无需改动）
+- **#986 请求体 80KB 导致无响应**：已在 v1.69.8x 修过 —— 虚拟化阈值从 10 万字符
+  降到 3.2 万，且「解码 / 格式化」的两个 Future 按内容指纹缓存（以前每次
+  `setState` 都重跑一遍 isolate 美化）。等用户在新版本上验证。
+- **#1025 VPN 固定 10.0.0.2 与局域网冲突**：`ProxyVpnService` 现在先走
+  `TunAddressSelector.select(snapshot)` 挑不冲突地址，10.0.0.2 只是选不出时的兜底
+  并打 warning；网络切换时还会 `replaceTunnelLocked` 重新选地址。
+- **#1051 证书模块开机时序竞态**：Magisk 模块脚本已按上游作者建议重写 ——
+  等 `sys.boot_completed`（最多 180s）、挂载前先 `umount` 摘旧层、挂后校验
+  「原证书数 +1 且 ≥ 20」否则整体回滚。
+- **#1053 / #1048 macOS 导出没反应**：v1.69.88 已修 `Platforms.saveFileAdaptive`
+  只认 `scheme == 'file'` 的问题，并去掉 `Release.entitlements` 里重复的 entitlement。
+
+### MCP：为什么停在 89
+把 `list_hosts`+`set_host`、`list_reverse_proxy`+`set_reverse_proxy` 再合成两个入口
+是可行的（89 → 87），但这两对的「set」本身已经带 `action: add|update|remove|toggle`，
+再套一层就变成 `hosts{action:'set',...}` 的双层 action —— 模型更容易填错，
+属于负提升。剩下 89 个每个都是独立能力，不再合并。
+
+## v1.69.89 (2026-12-11) — MCP 旧名彻底移除（92 → 89）+ 搜到即修的三处真 bug
 ## v1.69.89 (2026-12-11) — MCP 旧名彻底移除（92 → 89）+ 搜到即修的三处真 bug
 
 ### MCP：旧名不再保留为别名（结构性变化）

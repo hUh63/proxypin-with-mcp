@@ -1426,9 +1426,11 @@ class _TextEditorPageState extends State<TextEditorPage> {
       return;
     }
     final text = c.text;
-    // 大文件上每轮全文扫一次不划算；region 折叠本来也是给长文件分段用的，
-    // 这里给个和括号提示一致的上限。
-    if (text.length > 300000) {
+    // 真正的成本在 scanRegionFolds 内部：它先做一次 substring 查找
+    // （`'region'` 不出现就直接返回），只有确实含 region 的文件才走正则。
+    // 所以上限只用来挡住「几 MB 以上的极端文件」，而不是把中大型文件直接关掉 ——
+    // 30 万字符的普通工程文件正是最需要 region 折叠的那一类。
+    if (text.length > 4000000) {
       if (c.customFoldRanges != null) c.setCustomFoldRanges(null);
       return;
     }

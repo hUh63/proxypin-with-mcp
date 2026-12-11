@@ -3953,5 +3953,6 @@
   "mcpToolBatch": "Batch tool calls in one round trip",
   "mcpToolDevice": "Device control (screenshot / tap / input)",
   "mcpToolHar": "HAR import / export",
-  "mcpToolInspect": "Analyse traffic (similar / endpoints / secrets / cookies)"
+  "mcpToolInspect": "Analyse traffic (similar / endpoints / secrets / cookies)",
+  "copyRawResponse": "Copy Raw Response"
 }

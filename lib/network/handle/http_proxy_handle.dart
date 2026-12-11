@@ -252,7 +252,8 @@ class HttpProxyChannelHandler extends ChannelHandler<HttpRequest> {
 
       //重定向
       var uri = request.domainPath;
-      String? redirectUrl = await (RequestRewriteInterceptor.instance).getRedirectRule(uri);
+      String? redirectUrl = await (RequestRewriteInterceptor.instance)
+          .getRedirectRule(uri, method: request.method);
       if (redirectUrl?.isNotEmpty == true) {
         await redirect(channelContext, channel, request, redirectUrl!);
         return;

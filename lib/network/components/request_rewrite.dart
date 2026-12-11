@@ -155,8 +155,13 @@ class RequestRewriteInterceptor extends Interceptor {
     return response;
   }
 
-  ///获取重定向
-  Future<String?> getRedirectRule(String? url) async {
+  /// 获取重定向。
+  ///
+  /// [method] 参与匹配（上游 #1038）：规则里可以只对某个方法生效 ——
+  /// 典型的跨域场景要放 OPTIONS 预检走原服务器，只把 POST 转到新地址。
+  /// 以前这里只按 URL 取第一条 enabled 项，`method` 选了也白选。
+  /// 优先级：method 精确匹配 > 不限制 method（null）。
+  Future<String?> getRedirectRule(String? url, {HttpMethod? method}) async {
     var manager = await requestRewriteManager;
     var rewriteRule = manager.getRewriteRule(url, [RuleType.redirect]);
     if (rewriteRule == null) {
@@ -164,7 +169,13 @@ class RequestRewriteInterceptor extends Interceptor {
     }
 
     var rewriteItems = await manager.getRewriteItems(rewriteRule);
-    var redirectUrl = rewriteItems?.firstWhereOrNull((element) => element.enabled)?.redirectUrl;
+    RewriteItem? hit;
+    if (rewriteItems != null) {
+      hit = rewriteItems
+          .firstWhereOrNull((e) => e.enabled && e.method != null && e.method == method);
+      hit ??= rewriteItems.firstWhereOrNull((e) => e.enabled && e.method == null);
+    }
+    var redirectUrl = hit?.redirectUrl;
     logger.d('getRedirectRule: $url => $redirectUrl');
 
     // 先做通配符替换(基于模板中的字面 `*`),再做环境变量渲染;

@@ -35,6 +35,7 @@ import 'package:proxypin/network/rules/websocket_rule_manager.dart';
 import 'package:proxypin/network/mcp/mcp_scheduler.dart';
 import 'package:proxypin/network/mcp/mcp_task_executor.dart';
 import 'package:proxypin/network/util/root_proxy.dart';
+import 'package:proxypin/storage/path.dart';
 import 'package:proxypin/utils/kv_file_store.dart';
 import 'package:proxypin/ui/component/chinese_font.dart';
 import 'package:proxypin/ui/component/multi_window_compat.dart';
@@ -53,6 +54,39 @@ import 'package:window_manager/window_manager.dart';
 
 import 'l10n/app_localizations.dart';
 
+/// 主窗口持有的实例锁。进程退出时由 OS 释放，所以只声明不关闭。
+RandomAccessFile? _instanceLock;
+
+/// 单实例保护（上游 #1016）。
+///
+/// Windows / Linux 没有「第二次启动转发给已有实例」的系统行为，双击两次就会
+/// 起两份完整进程：两份抢 9099、两份写配置文件、两份各跑一份定时任务。
+/// 这里用 OS 级文件锁：拿不到锁说明已有主窗口在跑，直接退出。
+///
+/// - macOS 的 Dock 本身会把第二次点击交给已运行的实例，不需要（也不会
+///   干扰多窗口：多窗口子进程在 [main] 里走 `multi_window` 分支提前返回）。
+/// - 锁机制本身出问题（目录不可写等）时不阻断启动 —— 宁可重复启动，
+///   也不要让用户开不了软件。
+Future<bool> _acquirePrimaryInstance() async {
+  if (!Platforms.isDesktop() || Platform.isMacOS) return true;
+  try {
+    final root = await Paths.homePath();
+    final file = File('$root/proxypin.instance.lock');
+    final raf = await file.open(mode: FileMode.write);
+    try {
+      await raf.lock(FileLock.exclusive);
+    } on FileSystemException {
+      await raf.close();
+      return false;
+    }
+    _instanceLock = raf;
+    return true;
+  } catch (e) {
+    logger.w('单实例锁不可用，按可重复启动处理：$e');
+    return true;
+  }
+}
+
 ///主入口
 ///@author wanghongen
 void main(List<String> args) async {
@@ -63,6 +97,14 @@ void main(List<String> args) async {
   }
 
   WidgetsFlutterBinding.ensureInitialized();
+
+  // 单实例（上游 #1016）：必须在任何副作用（定时任务注册、自动备份、root 规则
+  // 清理、悬浮球启动）之前判断 —— 否则第二份进程会先把这些做一遍才退出。
+  // 多窗口子进程不参与锁：它本来就要和主进程共存。
+  if (args.firstOrNull != 'multi_window' && !await _acquirePrimaryInstance()) {
+    logger.w('检测到另一个 ProxyPin 实例在运行，退出本次启动');
+    exit(0);
+  }
 
   // 清理 kv_store 里没人引用的文件（键改名/旧版本遗留），失败不影响启动
   unawaited(KvFileStore.gc(const {
