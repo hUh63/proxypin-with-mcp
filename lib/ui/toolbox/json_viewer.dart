@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -67,6 +68,16 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
   late final TabController _tabs;
 
   dynamic _parsed;
+
+  /// 树视图解析中（大 JSON 走 isolate，避免卡主线程）
+  bool _parsing = false;
+
+  /// 小于这个长度直接同步解析；超过则丢 isolate（主线程 jsonDecode 会掉帧）
+  static const int _treeSyncParseLimit = 262144;
+
+  /// 树视图节点上限：超过就不建树（全量构建几万个 widget 必卡死），
+  /// 按节点数而不是文本长度判断，结构简单的超大 JSON 依然能看
+  static const int _treeNodeLimit = 200000;
 
   String? _parseError;
 
@@ -127,7 +138,7 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
     }
     _tabs.addListener(() {
       if (_tabs.index == 1) {
-        _reparse();
+        unawaited(_reparse());
       }
     });
   }
@@ -157,28 +168,61 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
     return false;
   }
 
-  void _reparse() {
+  Future<void> _reparse() async {
     final text = _controller.text.trim();
-    if (text == _parsedSource) return;
+    if (text == _parsedSource && !_parsing) return;
     _parsedSource = text;
 
     if (text.isEmpty) {
-      if (_parsed != null || _parseError != null) {
-        _parsed = null;
-        _parseError = null;
+      if (_parsed != null || _parseError != null || _parsing) {
+        setState(() {
+          _parsed = null;
+          _parseError = null;
+          _parsing = false;
+        });
       }
       return;
     }
-    // 树视图要遍历整棵树建 widget，超大 JSON 建完就是几万个节点、必卡。
-    if (text.length > 524288) {
-      _parsed = null;
-      _parseError = localizations.editorTooLargeToProcess;
+
+    // 大 JSON：解析 + 节点计数丢到 isolate，主线程不掉帧
+    if (text.length > _treeSyncParseLimit) {
+      setState(() => _parsing = true);
+      final result = await compute(_parseJsonForTree, text);
+      if (!mounted) return;
+      if (result['ok'] != true) {
+        setState(() {
+          _parsed = null;
+          _parsing = false;
+          _parseError = result['error']?.toString();
+        });
+        return;
+      }
+      final nodes = (result['nodes'] as int?) ?? 0;
+      setState(() {
+        _parsing = false;
+        if (nodes > _treeNodeLimit) {
+          _parsed = null;
+          _parseError = localizations.jsonTreeTooManyNodes(nodes);
+        } else {
+          _parsed = result['value'];
+          _parseError = null;
+        }
+      });
       return;
     }
+
     try {
       final value = jsonDecode(text);
-      _parsed = value;
-      _parseError = null;
+      final nodes = _jsonNodeCount(value);
+      setState(() {
+        if (nodes > _treeNodeLimit) {
+          _parsed = null;
+          _parseError = localizations.jsonTreeTooManyNodes(nodes);
+        } else {
+          _parsed = value;
+          _parseError = null;
+        }
+      });
     } on FormatException catch (e, st) {
       logger.w('JSON parse error: ${e.message} at ${e.offset}', error: e, stackTrace: st);
       // 失败时清掉旧的解析结果，让树视图显示错误
@@ -498,6 +542,11 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
         ),
       );
     }
+    if (_parsing) {
+      return const Center(
+        child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+      );
+    }
     if (_parsed == null) {
       return Center(
         child: Text(
@@ -511,6 +560,33 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
       child: SelectionArea(child: proxy_json.JsonViewer(_parsed, colorTheme: ColorTheme.of(context))),
     );
   }
+}
+
+/// isolate 入口：解析 JSON 并统计节点数。
+/// 返回 Map（异常不能跨 isolate 传），value 为解码结果。
+Map<String, dynamic> _parseJsonForTree(String text) {
+  try {
+    final value = jsonDecode(text);
+    return {'ok': true, 'value': value, 'nodes': _jsonNodeCount(value)};
+  } on FormatException catch (e) {
+    return {'ok': false, 'error': '${e.message} at ${e.offset}'};
+  }
+}
+
+/// 统计 JSON 节点数（迭代实现，避免深嵌套爆栈）。超过 20 万即提前返回。
+int _jsonNodeCount(Object? root, {int limit = 200001}) {
+  var count = 0;
+  final stack = <Object?>[root];
+  while (stack.isNotEmpty) {
+    final value = stack.removeLast();
+    if (++count >= limit) return count;
+    if (value is Map) {
+      stack.addAll(value.values);
+    } else if (value is List) {
+      stack.addAll(value);
+    }
+  }
+  return count;
 }
 
 /// isolate 入口：美化 JSON。解析失败返回 null（异常不能跨 isolate 传）。

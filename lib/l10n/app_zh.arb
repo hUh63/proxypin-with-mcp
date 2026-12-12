@@ -5662,5 +5662,22 @@
   "mcpConnSearchToolEmpty": "没有匹配的工具",
   "editorReplaceInSelection": "选区内替换",
   "editorReplaceNeedSelection": "请先选中要替换的范围",
-  "mergeOnlyConflicts": "只看冲突"
+  "mergeOnlyConflicts": "只看冲突",
+  "sourceDevice": "来源",
+  "sourceLocal": "本机",
+  "sourceUnknown": "未知设备",
+  "jsonTreeTooManyNodes": "JSON 太大，树视图无法展开：共 {nodes} 个节点（上限约 20 万），请用文本视图查看。",
+  "virtualDisplay": "虚拟屏",
+  "virtualDisplayDesc": "把目标 App 投到一块看不见的虚拟屏上后台运行，手机前台照常使用。需要 Shizuku（或 root）。",
+  "virtualDisplayStart": "启动",
+  "virtualDisplayStop": "停止",
+  "virtualDisplayRunning": "运行中",
+  "virtualDisplayNotRunning": "未运行",
+  "virtualDisplayNeedPrivilege": "虚拟屏仅在 Android 且已授予 Shizuku（或 root）时可用。",
+  "virtualDisplayResolution": "分辨率",
+  "virtualDisplayRefreshShot": "刷新画面",
+  "virtualDisplayLaunchHint": "点击应用将其启动到虚拟屏",
+  "virtualDisplayTapHint": "点击画面即可操作该应用",
+  "virtualDisplayLog": "宿主日志",
+  "virtualDisplayNoApp": "没有匹配的应用"
 }

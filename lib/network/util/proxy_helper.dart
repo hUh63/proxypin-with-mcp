@@ -30,6 +30,7 @@ import 'package:proxypin/network/util/crts.dart';
 import 'package:proxypin/network/util/localizations.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/storage/histories.dart';
+import 'package:proxypin/utils/share_devices.dart';
 import 'package:proxypin/utils/har.dart';
 
 import '../components/host_filter.dart';
@@ -68,6 +69,8 @@ class ProxyHelper {
       try {
         final payload = jsonDecode(msg.bodyAsString);
         final shareType = payload is Map ? payload['shareType'] : null;
+        // 来源设备（上游 #1018）：老客户端不带这个字段，留空即可
+        final shareDevice = payload is Map ? (payload['device'] ?? '').toString().trim() : '';
 
         if (shareType == 'history') {
           if (payload is! Map || payload['entries'] is! List) {
@@ -76,7 +79,8 @@ class ProxyHelper {
 
           final entries = (payload['entries'] as List)
               .whereType<Map>()
-              .map((entry) => Har.toRequest(Map<String, dynamic>.from(entry)))
+              .map((entry) => _markShareSource(
+                  Har.toRequest(Map<String, dynamic>.from(entry)), shareDevice))
               .toList();
           final historyName = payload['historyName']?.toString();
 
@@ -127,8 +131,7 @@ class ProxyHelper {
           throw const FormatException('invalid share payload');
         }
 
-        final request = Har.toRequest(Map<String, dynamic>.from(entry));
-        request.attributes['quickShare'] = true;
+        final request = _markShareSource(Har.toRequest(Map<String, dynamic>.from(entry)), shareDevice);
         listener?.onRequest(channel, request);
         if (request.response != null) {
           listener?.onResponse(channelContext, request.response!);
@@ -148,6 +151,17 @@ class ProxyHelper {
     response.headers.set("os", Platform.operatingSystem);
     response.headers.set("hostname", Platform.isAndroid ? Platform.operatingSystem : Platform.localHostname);
     channel.writeAndClose(channelContext, response);
+  }
+
+  /// 给推送进来的请求打上来源标记：quickShare + shareDevice。
+  /// 请求列表的「来源」筛选（上游 #1018）依赖这两个属性。
+  static HttpRequest _markShareSource(HttpRequest request, String device) {
+    request.attributes['quickShare'] = true;
+    if (device.isNotEmpty) {
+      request.attributes['shareDevice'] = device;
+      ShareDevices.note(device);
+    }
+    return request;
   }
 
   static int? _toPositiveInt(dynamic value) {

@@ -1,5 +1,42 @@
 # Changelog
 
+## v1.69.95 (2026-12-13) — 手机协同「来源」筛选 + Android 虚拟屏 + MCP 扩展
+
+### 上游 #1018：电脑抓手机流量时，按来源设备筛选
+问题：电脑一边抓手机、一边自己上网，两种请求混在一起，用户"不知道关键词就只能一个个找"。
+
+- 推送端（`quick_share.dart`）在单条与批量历史两种 payload 里都带上 `device`（手机型号 / 电脑名，
+  启动时预热，取不到回退 hostname）；
+- 接收端（`proxy_helper.dart`）把它写进 `request.attributes['shareDevice']`，并登记到
+  `ShareDevices`（只记本次会话真的收到过的设备，不写盘、不扫局域网）；
+- 搜索条件面板多一段「来源」：`本机` + 每台推送过的设备，多选即可只看手机推来的流量。
+  **没开手机协同的用户完全看不到这一段**；
+- 详情页概览显示「来源：<设备名>」，MCP 的 `flows` / `flow` 结果里也带 `sourceDevice`，
+  并且 `flows` 新增 `source_device` 参数（`local` = 只看本机，其它按设备名子串匹配）。
+
+### 整合 vdisplay-android：Android 隐藏虚拟屏（非 root）
+把目标 App 投到一块用户看不见的屏上后台跑，手机前台照常使用，流量照样被代理抓下来。
+
+- 新增 `android/app/src/main/java/vd/VdHost.java`：由 Shizuku（shell uid 2000）以
+  `app_process` 拉起，`createVirtualDisplay(PUBLIC|OWN_CONTENT_ONLY)` 自己建屏（owner 是 shell，
+  系统才允许 `setLaunchDisplayId`；用 `overlay_display_devices` 建的屏 owner 是 system，会被拒）；
+  宿主与 App 之间只用两个文件通信（`state` 读状态、`cmd` 收命令），不需要长连接；
+- `IShellService` 增加 `screencapDisplay(displayId)`：虚拟屏不是默认屏，`screencap -p` 拿不到内容，
+  必须带 `-d`；
+- Dart 侧 `VirtualDisplay`（status / start / stop / launch / tap / swipe / key / text / screenshot）；
+- 设置 → 高级功能 → 虚拟屏：状态卡、截图预览（**点画面就把点击转发到虚拟屏**）、应用列表一键投屏；
+- MCP 新增工具 `virtual_display`（9 个 action），AI 可以直接在虚拟屏里操作 App。
+
+### MCP 扩展/精简
+- 新工具 `virtual_display`；`flows` 增加 `source_device`；
+- `FlowView.summary` / `detail` 与 `McpBridge.requestToJson` 带来源设备（本机流量不带该键，省 token）。
+
+### 性能与「不要莫名限制」
+- `json_viewer` 树视图：原来「文本 > 512KB 直接不给看树」，改为**按解析后的节点数**判断
+  （上限 20 万节点），结构简单的超大 JSON 现在能看；解析与计数全部丢 isolate，切到树视图不再卡主线程；
+- 对比页主菜单：`只看差异 / 新增 / 删除 / 修改 / 格式差异` 五项合并成一行循环切换，
+  少四行但功能一个不少。
+
 ## v1.69.94 (2026-12-12) — 三方合并「只看冲突」
 
 行内合并之后「自动解决」的区会明显变多，大文件里往往只想看真正需要决策的那几段。

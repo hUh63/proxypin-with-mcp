@@ -2850,6 +2850,23 @@ class _TextDiffPageState extends State<TextDiffPage> {
             _changeFontSize(-1);
           case 'stats':
             unawaited(_showDiffStats());
+          case 'filterType':
+            setState(() {
+              if (!_onlyDiff && _typeFilter == null) {
+                _onlyDiff = true;
+              } else if (_onlyDiff) {
+                _onlyDiff = false;
+                _typeFilter = 'added';
+              } else if (_typeFilter == 'added') {
+                _typeFilter = 'deleted';
+              } else if (_typeFilter == 'deleted') {
+                _typeFilter = 'modified';
+              } else if (_typeFilter == 'modified') {
+                _typeFilter = 'format';
+              } else {
+                _typeFilter = null;
+              }
+            });
           case 'filterAdd':
             setState(() => _typeFilter = _typeFilter == 'added' ? null : 'added');
           case 'filterDel':
@@ -3170,24 +3187,11 @@ class _TextDiffPageState extends State<TextDiffPage> {
         PopupMenuItem(value: 'stats', child: Text(localizations.editorStats)),
         PopupMenuItem(value: 'presets', child: Text(localizations.diffPresets)),
         _menuHeader(localizations.diffMenuFilter),
-        CheckedPopupMenuItem(
-            value: 'onlyDiff', checked: _onlyDiff, child: Text(localizations.diffOnlyChanges)),
-        CheckedPopupMenuItem(
-            value: 'filterAdd',
-            checked: _typeFilter == 'added',
-            child: Text(localizations.diffOnlyAdded)),
-        CheckedPopupMenuItem(
-            value: 'filterDel',
-            checked: _typeFilter == 'deleted',
-            child: Text(localizations.diffOnlyDeleted)),
-        CheckedPopupMenuItem(
-            value: 'filterMod',
-            checked: _typeFilter == 'modified',
-            child: Text(localizations.diffOnlyModified)),
-        CheckedPopupMenuItem(
-            value: 'filterFormat',
-            checked: _typeFilter == 'format',
-            child: Text(localizations.diffFormatOnlyFilter)),
+        // 五项过滤合并成一行循环切换（全部 → 仅差异 → 新增 → 删除 → 修改 → 格式），
+        // 主菜单因此少四行，和「简洁」的取向一致，功能一点没少。
+        PopupMenuItem(
+            value: 'filterType',
+            child: Text('${localizations.diffMenuFilter}: ${_typeFilterLabel(localizations)}')),
         PopupMenuItem(value: 'orderAgnostic', child: Text(localizations.diffOrderAgnostic)),
         _menuHeader(localizations.diffMenuExport),
         PopupMenuItem(value: 'exportMarkdown', child: Text(localizations.diffExportMarkdown)),
@@ -3280,6 +3284,23 @@ class _TextDiffPageState extends State<TextDiffPage> {
       if (r >= b.rightStart && r < b.rightStart + rightSpan) return i;
     }
     return -1;
+  }
+
+  /// 当前「只看」状态的显示名
+  String _typeFilterLabel(AppLocalizations loc) {
+    if (_onlyDiff) return loc.diffOnlyChanges;
+    switch (_typeFilter) {
+      case 'added':
+        return loc.diffOnlyAdded;
+      case 'deleted':
+        return loc.diffOnlyDeleted;
+      case 'modified':
+        return loc.diffOnlyModified;
+      case 'format':
+        return loc.diffFormatOnlyFilter;
+      default:
+        return loc.all;
+    }
   }
 
   /// 长按对齐视图的某一行 → 这一处差异的快捷操作。

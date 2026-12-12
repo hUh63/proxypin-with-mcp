@@ -16,6 +16,7 @@
 import 'package:get/get.dart';
 import 'package:proxypin/network/http/content_type.dart';
 import 'package:proxypin/network/http/http.dart';
+import 'package:proxypin/utils/share_devices.dart';
 
 /// @author wanghongen
 /// 2023/8/4
@@ -51,6 +52,10 @@ class SearchModel {
   // 协议过滤，可选：HTTP (any), WS, SSE, HTTP1, H2. 如果为空则不过滤
   Set<Protocol> protocols = {};
 
+  /// 来源设备过滤（空集合=不限）。键见 [ShareDevices.keyOf]：
+  /// 空串=本机流量、设备名=快捷分享推送、'?'=老客户端推送 (#1018)
+  Set<String> shareDevices = {};
+
   // 排序字段：time(时间), duration(耗时), statusCode(状态码)
   SortBy sortBy = SortBy.original;
   // 排序方向：asc(升序), desc(降序)
@@ -67,7 +72,8 @@ class SearchModel {
         statusCodeTo != null ||
         durationFromMs != null ||
         durationToMs != null ||
-        protocols.isNotEmpty;
+        protocols.isNotEmpty ||
+        shareDevices.isNotEmpty;
   }
 
   bool get isEmpty {
@@ -86,6 +92,7 @@ class SearchModel {
     searchModel.durationFromMs = durationFromMs;
     searchModel.durationToMs = durationToMs;
     searchModel.protocols = Set.from(protocols);
+    searchModel.shareDevices = Set.from(shareDevices);
     searchModel.caseSensitive = RxBool(caseSensitive.value);
     searchModel.isRegExp = RxBool(isRegExp.value);
     searchModel.sortBy = sortBy;
@@ -259,6 +266,11 @@ class SearchModel {
   bool filter(HttpRequest request, HttpResponse? response) {
     if (isEmpty) {
       return true;
+    }
+
+    // 来源设备（本机 / 手机推送）：先判，最便宜且能一次性砍掉大半流量
+    if (shareDevices.isNotEmpty && !shareDevices.contains(ShareDevices.keyOf(request))) {
+      return false;
     }
 
     if (requestMethod != null && requestMethod != request.method) {

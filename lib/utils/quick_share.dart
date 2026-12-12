@@ -6,6 +6,7 @@ import 'package:proxypin/network/channel/host_port.dart';
 import 'package:proxypin/network/http/http.dart';
 import 'package:proxypin/network/http/http_client.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/utils/share_devices.dart';
 import 'package:proxypin/utils/har.dart';
 
 class QuickShareBatchResult {
@@ -18,6 +19,8 @@ class QuickShareBatchResult {
 class QuickShareService {
   static const int _maxHistoryPayloadBytes = 3500 * 1024;
   static final Random _random = Random();
+
+
 
   static bool isRemoteConnected(ProxyServer? proxyServer) {
     final remoteHost = proxyServer?.configuration.remoteHost;
@@ -33,7 +36,7 @@ class QuickShareService {
 
     try {
       final shareUrl = _buildShareUrl(remoteHost);
-      final payload = utf8.encode(jsonEncode({'entry': Har.toHar(request)}));
+      final payload = utf8.encode(jsonEncode({'device': ShareDevices.localLabel, 'entry': Har.toHar(request)}));
       if (payload.length > _maxHistoryPayloadBytes) {
         logger.w('Quick share payload too large', error: 'bytes=${payload.length}');
         return false;
@@ -119,6 +122,7 @@ class QuickShareService {
       required Duration timeout}) async {
     final payload = utf8.encode(jsonEncode({
       'shareType': 'history',
+      'device': ShareDevices.localLabel,
       'historyName': historyName,
       'batchId': batchId,
       'batchIndex': batchIndex,
@@ -172,6 +176,7 @@ class QuickShareService {
     return utf8
         .encode(jsonEncode({
           'shareType': 'history',
+          'device': ShareDevices.localLabel,
           'historyName': historyName,
           'batchId': '0',
           'batchIndex': 1,

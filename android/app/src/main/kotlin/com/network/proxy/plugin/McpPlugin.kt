@@ -301,6 +301,15 @@ class McpPlugin : FlutterPlugin {
                 val timeoutMs = (args["timeoutMs"] as? Number)?.toLong() ?: 10000L
                 if (mode != null) shellWithMode(command, mode, timeoutMs) else shell(command, useSu, timeoutMs)
             }
+            // 虚拟屏截图：虚拟屏不是默认屏，screencap -p 拿不到，必须带 -d <displayId>。
+            // 走 Shizuku UserService（shell 身份），返回 PNG 原始字节。
+            "screencapDisplay" -> {
+                val displayId = (args["displayId"] as? Number)?.toInt() ?: -1
+                if (displayId < 0) throw IllegalArgumentException("displayId is required")
+                val svc = ensureShizukuUserService()
+                    ?: throw UnsupportedOperationException(shizukuShellError ?: "Shizuku unavailable")
+                svc.screencapDisplay(displayId)
+            }
             else -> throw UnsupportedOperationException("Unknown method: $method")
         }
     }

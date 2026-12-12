@@ -36,3 +36,11 @@
 -dontwarn android.os.IUserManager
 -dontwarn android.os.ServiceManager
 -dontwarn com.android.modules.utils.**
+
+# ---------------------------------------------------------------------------
+# 隐藏虚拟屏宿主（vd.VdHost）
+# 该进程由 app_process 以 `CLASSPATH=<base.apk> app_process /system/bin vd.VdHost`
+# 启动，类名与 main 必须原样保留，否则 R8 改名后独立进程找不到入口。
+# ---------------------------------------------------------------------------
+-keep class vd.** { *; }
+-dontwarn vd.**

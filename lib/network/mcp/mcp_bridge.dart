@@ -13,6 +13,7 @@ import 'package:proxypin/network/util/cache.dart';
 import 'package:proxypin/network/rules/websocket_rule_manager.dart';
 import 'package:proxypin/network/http/http_headers.dart';
 import 'package:proxypin/mcp/capture/sensitive_data.dart';
+import 'package:proxypin/utils/share_devices.dart';
 
 /// MCP 数据桥接，负责从 ProxyPin 收集流量并提供给 MCP Server
 class McpBridge implements EventListener {
@@ -443,6 +444,8 @@ class McpBridge implements EventListener {
       'timestamp': request.requestTime.toIso8601String(),
       'statusCode': request.response?.status.code,
       'duration': request.response?.responseTime.difference(request.requestTime).inMilliseconds,
+      // 快捷分享进来的请求标明来源设备（上游 #1018），本机流量不带该字段以省 token
+      if (request.attributes['quickShare'] == true) 'sourceDevice': ShareDevices.nameOf(request),
       if (includeBody) ...{
         'request': {
           'headers': _headersToJson(request.headers, redact),

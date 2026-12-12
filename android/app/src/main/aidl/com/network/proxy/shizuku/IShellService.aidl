@@ -26,4 +26,10 @@ interface IShellService {
 
     /** 执行 screencap，返回 PNG 原始字节；失败时返回长度为 0 的数组。 */
     byte[] screencap() = 3;
+
+    /**
+     * 截指定 display（虚拟屏）的 PNG 原始字节；失败时返回长度为 0 的数组。
+     * 虚拟屏不是默认屏，`screencap -p` 拿不到，必须带 -d <displayId>。
+     */
+    byte[] screencapDisplay(int displayId) = 4;
 }

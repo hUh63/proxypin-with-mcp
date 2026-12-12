@@ -3958,5 +3958,22 @@
   "mcpConnSearchToolEmpty": "No tool matches this filter",
   "editorReplaceInSelection": "Replace in selection",
   "editorReplaceNeedSelection": "Select the range to replace first",
-  "mergeOnlyConflicts": "Only conflicts"
+  "mergeOnlyConflicts": "Only conflicts",
+  "sourceDevice": "Nguồn",
+  "sourceLocal": "Thiết bị này",
+  "sourceUnknown": "Thiết bị không xác định",
+  "jsonTreeTooManyNodes": "JSON quá lớn cho dạng cây: {nodes} nút (giới hạn ~200k). Hãy dùng dạng văn bản.",
+  "virtualDisplay": "Màn hình ẩn",
+  "virtualDisplayDesc": "Chạy ứng dụng trên màn hình ảo ẩn: ứng dụng vẫn chạy nền trong khi bạn dùng điện thoại bình thường. Cần Shizuku (hoặc root).",
+  "virtualDisplayStart": "Bắt đầu",
+  "virtualDisplayStop": "Dừng",
+  "virtualDisplayRunning": "Đang chạy",
+  "virtualDisplayNotRunning": "Chưa chạy",
+  "virtualDisplayNeedPrivilege": "Màn hình ẩn chỉ khả dụng trên Android có Shizuku hoặc root.",
+  "virtualDisplayResolution": "Độ phân giải",
+  "virtualDisplayRefreshShot": "Làm mới màn hình",
+  "virtualDisplayLaunchHint": "Chạm vào ứng dụng để mở trên màn hình ẩn",
+  "virtualDisplayTapHint": "Chạm màn hình để điều khiển ứng dụng",
+  "virtualDisplayLog": "Nhật ký host",
+  "virtualDisplayNoApp": "Không có ứng dụng phù hợp"
 }

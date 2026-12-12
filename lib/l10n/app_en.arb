@@ -6820,5 +6820,30 @@
   "mcpConnSearchToolEmpty": "No tool matches this filter",
   "editorReplaceInSelection": "Replace in selection",
   "editorReplaceNeedSelection": "Select the range to replace first",
-  "mergeOnlyConflicts": "Only conflicts"
+  "mergeOnlyConflicts": "Only conflicts",
+  "sourceDevice": "Source",
+  "sourceLocal": "This device",
+  "sourceUnknown": "Unknown device",
+  "jsonTreeTooManyNodes": "JSON too large for tree view: {nodes} nodes (limit ~200k). Use the text view instead.",
+  "@jsonTreeTooManyNodes": {
+    "description": "树视图节点超限提示",
+    "placeholders": {
+      "nodes": {
+        "type": "int"
+      }
+    }
+  },
+  "virtualDisplay": "Hidden display",
+  "virtualDisplayDesc": "Run a target app on a hidden virtual screen: the app keeps running in the background while you use the phone normally. Requires Shizuku (or root).",
+  "virtualDisplayStart": "Start",
+  "virtualDisplayStop": "Stop",
+  "virtualDisplayRunning": "Running",
+  "virtualDisplayNotRunning": "Not running",
+  "virtualDisplayNeedPrivilege": "Hidden display is only available on Android with Shizuku or root.",
+  "virtualDisplayResolution": "Resolution",
+  "virtualDisplayRefreshShot": "Refresh screen",
+  "virtualDisplayLaunchHint": "Tap an app to launch it on the hidden display",
+  "virtualDisplayTapHint": "Tap the screen to control the app",
+  "virtualDisplayLog": "Host log",
+  "virtualDisplayNoApp": "No matching app"
 }

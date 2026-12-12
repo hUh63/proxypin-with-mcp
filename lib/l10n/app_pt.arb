@@ -3959,5 +3959,22 @@
   "mcpConnSearchToolEmpty": "No tool matches this filter",
   "editorReplaceInSelection": "Replace in selection",
   "editorReplaceNeedSelection": "Select the range to replace first",
-  "mergeOnlyConflicts": "Only conflicts"
+  "mergeOnlyConflicts": "Only conflicts",
+  "sourceDevice": "Origem",
+  "sourceLocal": "Este dispositivo",
+  "sourceUnknown": "Dispositivo desconhecido",
+  "jsonTreeTooManyNodes": "JSON grande demais para a visualização em árvore: {nodes} nós (limite ~200k). Use a visualização de texto.",
+  "virtualDisplay": "Ecrã oculto",
+  "virtualDisplayDesc": "Execute uma app num ecrã virtual oculto: continua em segundo plano enquanto usa o telefone. Requer Shizuku (ou root).",
+  "virtualDisplayStart": "Iniciar",
+  "virtualDisplayStop": "Parar",
+  "virtualDisplayRunning": "Em execução",
+  "virtualDisplayNotRunning": "Parado",
+  "virtualDisplayNeedPrivilege": "O ecrã oculto só está disponível no Android com Shizuku ou root.",
+  "virtualDisplayResolution": "Resolução",
+  "virtualDisplayRefreshShot": "Atualizar ecrã",
+  "virtualDisplayLaunchHint": "Toque numa app para a abrir no ecrã oculto",
+  "virtualDisplayTapHint": "Toque no ecrã para controlar a app",
+  "virtualDisplayLog": "Registo do host",
+  "virtualDisplayNoApp": "Nenhuma app corresponde"
 }

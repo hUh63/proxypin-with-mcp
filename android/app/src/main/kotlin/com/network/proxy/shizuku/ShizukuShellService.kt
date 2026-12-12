@@ -77,6 +77,17 @@ class ShizukuShellService : IShellService.Stub {
         return json.toString()
     }
 
+    override fun screencapDisplay(displayId: Int): ByteArray {
+        return try {
+            val process = ProcessBuilder("sh", "-c", "screencap -d $displayId -p").start()
+            val bytes = process.inputStream.readBytes()
+            process.waitFor(10, TimeUnit.SECONDS)
+            bytes
+        } catch (e: Throwable) {
+            ByteArray(0)
+        }
+    }
+
     override fun screencap(): ByteArray {
         return try {
             val process = ProcessBuilder("sh", "-c", "screencap -p").start()

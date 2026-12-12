@@ -32,6 +32,8 @@ import 'package:proxypin/network/mcp/mcp_runtime.dart';
 import 'package:proxypin/network/mcp/mcp_h2_server.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/utils/text_diff.dart';
+import 'package:proxypin/utils/share_devices.dart';
+import 'package:proxypin/native/virtual_display.dart';
 import 'package:proxypin/utils/text_stats.dart';
 import 'package:proxypin/utils/traffic_stats.dart';
 import 'package:proxypin/network/util/calc_engine.dart';
@@ -2245,7 +2247,7 @@ class McpServer {
     // ICMP 探测日志：与「抓包」分开，它是网络层事实而不是流量内容。
     if (name.contains('reachability')) return 'diagnose';
     // 纯文本 diff：给 AI 自己手里两段内容用的，不涉及抓包数据。
-    if (name == 'device') return 'device';
+    if (name == 'device' || name == 'virtual_display') return 'device';
     if (name == 'stats' || name == 'inspect') return 'analyze';
     if (name == 'har') return 'capture';
     if (name == 'compare') return 'capture';
@@ -3826,15 +3828,28 @@ class McpServer {
         final urlFilter =
             mcpAsString(args['url_filter']) ?? mcpAsString(args['query']);
         final method = mcpAsString(args['method']);
+        // 来源设备（上游 #1018）："local" 只看本机，其它按设备名子串匹配
+        final sourceDevice = mcpAsString(args['source_device'])?.trim();
 
-        Map<String, dynamic> pack(List<HttpRequest> items) => {
-              'count': items.length,
-              'requests': items
-                  .map((r) => compact
-                      ? _compactRequestJson(r)
-                      : McpBridge.requestToJson(r, redact: redacted))
-                  .toList(),
-            };
+        bool matchSource(HttpRequest r) {
+          if (sourceDevice == null || sourceDevice.isEmpty) return true;
+          final key = ShareDevices.keyOf(r);
+          if (sourceDevice.toLowerCase() == 'local') return key == ShareDevices.localKey;
+          return key != ShareDevices.localKey &&
+              key.toLowerCase().contains(sourceDevice.toLowerCase());
+        }
+
+        Map<String, dynamic> pack(List<HttpRequest> items) {
+          final list = items.where(matchSource).toList();
+          return {
+            'count': list.length,
+            'requests': list
+                .map((r) => compact
+                    ? _compactRequestJson(r)
+                    : McpBridge.requestToJson(r, redact: redacted))
+                .toList(),
+          };
+        }
 
         // 历史会话：请求/响应都在，WS 帧不在（见 flow(part=messages)）。
         if (historyId != null) {
@@ -4609,6 +4624,82 @@ class McpServer {
         } catch (e) {
           return {'error': 'Failed to get domain summary: $e'};
         }
+
+      // 虚拟屏：把目标应用投到一块用户看不见的屏上后台跑，前台照常使用。
+      // 坐标都是虚拟屏像素（先 status 拿尺寸）。
+      case 'virtual_display': {
+        if (!McpScreen.isSupported) {
+          return {'error': 'Virtual display is only available on Android'};
+        }
+        final action = (mcpAsString(args['action']) ?? 'status').toLowerCase();
+        Map<String, dynamic> stateJson(VirtualDisplayState state) => {
+              'running': true,
+              'displayId': state.displayId,
+              'width': state.width,
+              'height': state.height,
+              'dpi': state.dpi,
+              'pid': state.pid,
+            };
+
+        if (action == 'status') {
+          final state = await VirtualDisplay.status();
+          return state == null ? {'running': false} : stateJson(state);
+        }
+        if (action == 'start') {
+          final state = await VirtualDisplay.start(
+            width: mcpAsInt(args['width']) ?? 720,
+            height: mcpAsInt(args['height']) ?? 1280,
+            dpi: mcpAsInt(args['dpi']) ?? 320,
+          );
+          if (state == null) {
+            final log = await VirtualDisplay.logTail(lines: 20);
+            return {
+              'running': false,
+              'error': 'start failed (needs Shizuku or root)',
+              if (log.trim().isNotEmpty) 'log': log,
+            };
+          }
+          return stateJson(state);
+        }
+        if (action == 'stop') {
+          await VirtualDisplay.stop();
+          return {'running': false};
+        }
+        if (action == 'launch') {
+          final pkg = mcpAsString(args['package']);
+          if (pkg == null || pkg.isEmpty) return {'error': 'package is required'};
+          return {'success': await VirtualDisplay.launch(pkg), 'package': pkg};
+        }
+        if (action == 'tap') {
+          return {'success': await VirtualDisplay.tap(mcpAsInt(args['x']) ?? 0, mcpAsInt(args['y']) ?? 0)};
+        }
+        if (action == 'swipe') {
+          return {
+            'success': await VirtualDisplay.swipe(
+                mcpAsInt(args['x1']) ?? 0, mcpAsInt(args['y1']) ?? 0,
+                mcpAsInt(args['x2']) ?? 0, mcpAsInt(args['y2']) ?? 0)
+          };
+        }
+        if (action == 'key') {
+          return {'success': await VirtualDisplay.key(mcpAsInt(args['keycode']) ?? 0)};
+        }
+        if (action == 'text') {
+          return {'success': await VirtualDisplay.text(mcpAsString(args['text']) ?? '')};
+        }
+        if (action == 'screenshot') {
+          final state = await VirtualDisplay.status();
+          if (state?.displayId == null) return {'error': 'virtual display is not running'};
+          final bytes = await VirtualDisplay.screenshot(state!.displayId!);
+          if (bytes == null) return {'error': 'screenshot failed'};
+          final includeImage = args['include_image'] == true;
+          return {
+            'displayId': state.displayId,
+            'size': bytes.length,
+            if (includeImage) 'pngBase64': base64Encode(bytes),
+          };
+        }
+        return {'error': 'unknown action: $action'};
+      }
 
       case 'get_device_info':
         if (!McpScreen.isSupported) {

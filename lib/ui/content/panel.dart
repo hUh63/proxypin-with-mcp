@@ -38,6 +38,7 @@ import 'package:proxypin/ui/content/mqtt.dart';
 import 'package:proxypin/utils/lang.dart';
 import 'package:proxypin/utils/platform.dart';
 import 'package:proxypin/utils/request_timing.dart';
+import 'package:proxypin/utils/share_devices.dart';
 
 import 'body.dart';
 import 'headers.dart';
@@ -615,6 +616,8 @@ class _OverviewState extends State<Overview> {
     }
     var localizations = AppLocalizations.of(context)!;
     var response = widget.response.get();
+    // 快捷分享进来的请求：显示来源设备（上游 #1018）
+    final shareSource = ShareDevices.nameOf(request);
     String requestUrl = request.requestUrl;
     try {
       requestUrl = Uri.decodeFull(request.requestUrl);
@@ -655,6 +658,14 @@ class _OverviewState extends State<Overview> {
                   '${response?.remoteHost ?? ''}${response?.remotePort == null ? '' : ':${response?.remotePort}'}'),
               overviewRow(context, localizations.requestTime, request.requestTime.formatMillisecond()),
               if (request.processInfo != null) overviewRow(context, localizations.app, request.processInfo!.name),
+              // 来源设备：快捷分享（手机协同）进来的请求标明是哪一台手机推的
+              if (shareSource != null)
+                overviewRow(
+                    context,
+                    localizations.sourceDevice,
+                    shareSource == ShareDevices.unknownKey
+                        ? localizations.sourceUnknown
+                        : shareSource),
               // 发起方地址：多台设备接同一个 ProxyPin 时，靠它区分流量来自哪一台
               if (request.remoteHost != null)
                 overviewRow(context, localizations.clientAddress,

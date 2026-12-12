@@ -20,6 +20,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/http/content_type.dart';
 import 'package:proxypin/network/http/http.dart';
 import 'package:proxypin/utils/lang.dart';
+import 'package:proxypin/utils/share_devices.dart';
 
 import 'model/search_model.dart';
 
@@ -175,6 +176,8 @@ class SearchConditionsState extends State<SearchConditions> {
           const SizedBox(height: 10),
           // protocol quick selectors placed under the keyword input (very compact)
           protocolsWidget(),
+          // 来源设备（上游 #1018）：只有真的收到过快捷分享推送时才出现
+          sourceDeviceWidget(),
           const SizedBox(height: 6),
           // 状态码分组快捷筛选（2xx/3xx/4xx/5xx），一键写入状态码范围，再点一次取消
           statusGroupWidget(),
@@ -315,6 +318,55 @@ class SearchConditionsState extends State<SearchConditions> {
       ),
     )
       ),
+    );
+  }
+
+  /// 来源设备筛选（上游 #1018）。没开手机协同的用户完全看不到这一段。
+  Widget sourceDeviceWidget() {
+    return ValueListenableBuilder<int>(
+      valueListenable: ShareDevices.revision,
+      builder: (context, _, __) {
+        // 已选中的设备也要显示（会话重启后 SharesDevices 是空的，但用户筛选项仍有值）
+        final names = <String>{
+          ...ShareDevices.all,
+          ...searchModel.shareDevices.where((key) => key.isNotEmpty),
+        };
+        if (names.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        final entries = <MapEntry<String, String>>[
+          MapEntry(ShareDevices.localKey, localizations.sourceLocal),
+          for (final d in names)
+            MapEntry(d, d == ShareDevices.unknownKey ? localizations.sourceUnknown : d),
+        ];
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const SizedBox(height: 10),
+          Text('${localizations.sourceDevice}:', style: const TextStyle(fontSize: 13)),
+          const SizedBox(height: 2),
+          Wrap(
+            spacing: 6,
+            runSpacing: -6,
+            children: [
+              for (final entry in entries)
+                FilterChip(
+                  label: Text(entry.value, style: const TextStyle(fontSize: 12)),
+                  selected: searchModel.shareDevices.contains(entry.key),
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  onSelected: (selected) {
+                    setState(() {
+                      if (selected) {
+                        searchModel.shareDevices.add(entry.key);
+                      } else {
+                        searchModel.shareDevices.remove(entry.key);
+                      }
+                    });
+                  },
+                ),
+            ],
+          ),
+        ]);
+      },
     );
   }
 

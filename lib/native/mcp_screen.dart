@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 
@@ -122,6 +123,16 @@ class McpScreen {
     } catch (_) {
       return const {};
     }
+  }
+
+  /// 截指定 display（虚拟屏）的 PNG 原始字节；失败返回 null。
+  /// 虚拟屏不是默认屏，`screencap -p` 拿不到内容，必须带 -d <displayId>。
+  static Future<Uint8List?> screencapDisplay(int displayId) async {
+    final result = await _channel
+        .invokeMethod<Uint8List>('screencapDisplay', {'displayId': displayId})
+        .timeout(const Duration(seconds: 20));
+    if (result == null || result.isEmpty) return null;
+    return result;
   }
 
   /// 执行 Shell 命令

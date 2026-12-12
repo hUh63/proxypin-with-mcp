@@ -346,6 +346,45 @@ List<Map<String, dynamic>> _nativeToolsJson() {
         },
       },
       {
+        'name': 'virtual_display',
+        'description':
+            'Hidden virtual screen (Android, needs Shizuku or root): run a target app on a display '
+            'the user cannot see, so the phone stays usable while the app keeps running in the '
+            'background — traffic is still captured by the proxy. One entry, `action` selects: '
+            'status | start {width,height,dpi} | stop | launch {package} | tap {x,y} | '
+            'swipe {x1,y1,x2,y2} | key {keycode} | text {text} | screenshot. '
+            'Coordinates are pixels of the virtual display (see status for its size).',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'action': {
+              'type': 'string',
+              'enum': [
+                'status', 'start', 'stop', 'launch', 'tap', 'swipe', 'key', 'text', 'screenshot'
+              ],
+              'description': 'What to do',
+            },
+            'width': {'type': 'integer', 'description': 'start: display width (default 720)'},
+            'height': {'type': 'integer', 'description': 'start: display height (default 1280)'},
+            'dpi': {'type': 'integer', 'description': 'start: display density (default 320)'},
+            'package': {'type': 'string', 'description': 'launch: package name'},
+            'x': {'type': 'number', 'description': 'tap x'},
+            'y': {'type': 'number', 'description': 'tap y'},
+            'x1': {'type': 'number', 'description': 'swipe start x'},
+            'y1': {'type': 'number', 'description': 'swipe start y'},
+            'x2': {'type': 'number', 'description': 'swipe end x'},
+            'y2': {'type': 'number', 'description': 'swipe end y'},
+            'keycode': {'type': 'integer', 'description': 'key: Android key code'},
+            'text': {'type': 'string', 'description': 'text: characters to type'},
+            'include_image': {
+              'type': 'boolean',
+              'description': 'screenshot: return base64 PNG (default false = size only)',
+            },
+          },
+          'required': ['action'],
+        },
+      },
+      {
         'name': 'compare',
         'description':
             'Compare two captured flows. mode=patch (default) diffs the request or response '
@@ -418,6 +457,11 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'since_time': {'type': 'string', 'description': 'ISO time or epoch ms lower bound'},
             'end_time': {'type': 'string', 'description': 'ISO time or epoch ms upper bound'},
             'since_id': {'type': 'string', 'description': 'Incremental poll: only flows newer than this id'},
+            'source_device': {
+              'type': 'string',
+              'description': 'Only flows pushed from a device via quick share: "local" for '
+                  'this machine, otherwise a device name substring (see sourceDevice in results)',
+            },
             'page': {'type': 'integer', 'description': 'Page index, 0-based (default 0)'},
             'offset': {'type': 'integer', 'description': 'Item offset; overrides page'},
             'limit': {'type': 'integer', 'description': 'Items per page (default 20)'},

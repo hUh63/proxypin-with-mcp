@@ -5662,5 +5662,22 @@
   "mcpConnSearchToolEmpty": "沒有符合的工具",
   "editorReplaceInSelection": "選取範圍內取代",
   "editorReplaceNeedSelection": "請先選取要取代的範圍",
-  "mergeOnlyConflicts": "只看衝突"
+  "mergeOnlyConflicts": "只看衝突",
+  "sourceDevice": "來源",
+  "sourceLocal": "本機",
+  "sourceUnknown": "未知裝置",
+  "jsonTreeTooManyNodes": "JSON 太大，樹狀檢視無法展開：共 {nodes} 個節點（上限約 20 萬），請用文字檢視查看。",
+  "virtualDisplay": "虛擬螢幕",
+  "virtualDisplayDesc": "把目標 App 投到一塊看不見的虛擬螢幕上背景執行，手機前景照常使用。需要 Shizuku（或 root）。",
+  "virtualDisplayStart": "啟動",
+  "virtualDisplayStop": "停止",
+  "virtualDisplayRunning": "執行中",
+  "virtualDisplayNotRunning": "未執行",
+  "virtualDisplayNeedPrivilege": "虛擬螢幕僅在 Android 且已授予 Shizuku（或 root）時可用。",
+  "virtualDisplayResolution": "解析度",
+  "virtualDisplayRefreshShot": "重新整理畫面",
+  "virtualDisplayLaunchHint": "點擊應用將其啟動到虛擬螢幕",
+  "virtualDisplayTapHint": "點擊畫面即可操作該應用",
+  "virtualDisplayLog": "宿主日誌",
+  "virtualDisplayNoApp": "沒有符合的應用"
 }

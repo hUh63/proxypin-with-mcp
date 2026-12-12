@@ -3958,5 +3958,22 @@
   "mcpConnSearchToolEmpty": "No tool matches this filter",
   "editorReplaceInSelection": "Replace in selection",
   "editorReplaceNeedSelection": "Select the range to replace first",
-  "mergeOnlyConflicts": "Only conflicts"
+  "mergeOnlyConflicts": "Only conflicts",
+  "sourceDevice": "Sumber",
+  "sourceLocal": "Perangkat ini",
+  "sourceUnknown": "Perangkat tidak dikenal",
+  "jsonTreeTooManyNodes": "JSON terlalu besar untuk tampilan pohon: {nodes} node (batas ~200k). Gunakan tampilan teks.",
+  "virtualDisplay": "Layar tersembunyi",
+  "virtualDisplayDesc": "Jalankan aplikasi di layar virtual tersembunyi: tetap berjalan di latar belakang saat Anda memakai ponsel. Perlu Shizuku (atau root).",
+  "virtualDisplayStart": "Mulai",
+  "virtualDisplayStop": "Hentikan",
+  "virtualDisplayRunning": "Berjalan",
+  "virtualDisplayNotRunning": "Tidak berjalan",
+  "virtualDisplayNeedPrivilege": "Layar tersembunyi hanya tersedia di Android dengan Shizuku atau root.",
+  "virtualDisplayResolution": "Resolusi",
+  "virtualDisplayRefreshShot": "Segarkan layar",
+  "virtualDisplayLaunchHint": "Ketuk aplikasi untuk menjalankannya di layar tersembunyi",
+  "virtualDisplayTapHint": "Ketuk layar untuk mengendalikan aplikasi",
+  "virtualDisplayLog": "Log host",
+  "virtualDisplayNoApp": "Tidak ada aplikasi yang cocok"
 }

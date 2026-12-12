@@ -1,0 +1,214 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:proxypin/native/mcp_screen.dart';
+import 'package:proxypin/network/util/logger.dart';
+
+/// 隐藏虚拟屏（非 root）—— 把目标 App 投到一块用户看不见的屏上后台跑，
+/// 前台的手机屏幕仍然归用户自己用，抓包照常进行。
+///
+/// 实现方式：由 ProxyPin 通过 Shizuku（shell uid 2000）以 `app_process` 拉起宿主进程
+/// `vd.VdHost`，它自己 createVirtualDisplay（owner 是 shell，系统才允许把别的 App 投上去）。
+/// 宿主与本类之间只用两个文件通信：
+///   /data/local/tmp/proxypin_vd.state —— displayId / pid / 尺寸
+///   /data/local/tmp/proxypin_vd.cmd   —— 一行命令，宿主读完即删
+/// 这样不需要长连接，宿主被系统杀掉也不会留下悬空 socket。
+class VirtualDisplay {
+  static const String packageId = 'com.network.proxy';
+  static const String _stateFile = '/data/local/tmp/proxypin_vd.state';
+  static const String _cmdFile = '/data/local/tmp/proxypin_vd.cmd';
+  static const String _logFile = '/data/local/tmp/proxypin_vd.log';
+
+  static bool get isSupported => Platform.isAndroid;
+
+  /// 执行一条特权 shell（默认走 Shizuku；调用方也可显式指定 root / dhizuku）
+  static Future<Map<String, dynamic>> _shell(String command, {int timeoutMs = 10000, String? mode}) {
+    return McpScreen.shell(command, mode: mode ?? 'shizuku', timeoutMs: timeoutMs);
+  }
+
+  static String _q(String value) => "'${value.replaceAll("'", r"'\''")}'";
+
+  /// 读取当前虚拟屏状态；未运行时返回 null。
+  static Future<VirtualDisplayState?> status({String? mode}) async {
+    if (!isSupported) return null;
+    const command = 'if [ -f $_stateFile ]; then '
+        'cat $_stateFile; '
+        'PID=\$(sed -n "s/^pid=//p" $_stateFile); '
+        'if [ -n "\$PID" ] && kill -0 \$PID 2>/dev/null; then echo alive=1; else echo alive=0; fi; '
+        'else echo alive=0; fi';
+    try {
+      final result = await _shell(command, timeoutMs: 8000, mode: mode);
+      final stdout = (result['stdout'] ?? '').toString();
+      if (result['success'] != true && stdout.isEmpty) return null;
+      final state = VirtualDisplayState.parse(stdout);
+      return state.alive ? state : null;
+    } catch (e) {
+      logger.w('virtual display status failed', error: e);
+      return null;
+    }
+  }
+
+  /// 启动虚拟屏。成功后返回状态（含 displayId）。
+  static Future<VirtualDisplayState?> start({
+    int width = 720,
+    int height = 1280,
+    int dpi = 320,
+    String? mode,
+    bool keepExisting = true,
+  }) async {
+    if (!isSupported) return null;
+    if (keepExisting) {
+      final existing = await status(mode: mode);
+      if (existing != null) return existing;
+    }
+
+    final command = 'APK=\$(pm path $packageId | head -n1 | sed "s/^package://"); '
+        'if [ -z "\$APK" ]; then echo NO_APK; exit 3; fi; '
+        'rm -f $_cmdFile $_stateFile; '
+        'CLASSPATH="\$APK" nohup app_process /system/bin --nice-name=proxypin_vd vd.VdHost '
+        '--start $width $height $dpi $_cmdFile $_stateFile > $_logFile 2>&1 & '
+        'i=0; while [ \$i -lt 25 ]; do i=\$((i+1)); '
+        'if [ -f $_stateFile ]; then cat $_stateFile; exit 0; fi; sleep 0.2; done; '
+        'echo TIMEOUT; tail -n 20 $_logFile';
+    try {
+      final result = await _shell(command, timeoutMs: 20000, mode: mode);
+      final stdout = (result['stdout'] ?? '').toString();
+      final state = VirtualDisplayState.parse(stdout);
+      if (state.displayId == null) {
+        logger.w('virtual display start failed',
+            error: 'stdout=$stdout stderr=${result['stderr']} exit=${result['exitCode']}');
+        return null;
+      }
+      // 宿主刚写出 state 时还没来得及打印 alive=1，这里按「有 displayId 即视为活着」收尾
+      return state.copyWith(alive: true);
+    } catch (e) {
+      logger.w('virtual display start failed', error: e);
+      return null;
+    }
+  }
+
+  /// 写一条命令给宿主（宿主每 200ms 取一次）
+  static Future<bool> _sendCommand(String command, {String? mode}) async {
+    try {
+      final result = await _shell('echo ${_q(command)} > $_cmdFile', timeoutMs: 8000, mode: mode);
+      return result['success'] == true;
+    } catch (e) {
+      logger.w('virtual display command failed', error: e);
+      return false;
+    }
+  }
+
+  /// 把应用启动到虚拟屏
+  static Future<bool> launch(String packageName, {String? mode}) =>
+      _sendCommand('launch $packageName', mode: mode);
+
+  static Future<bool> tap(int x, int y, {String? mode}) => _sendCommand('tap $x $y', mode: mode);
+
+  static Future<bool> swipe(int x1, int y1, int x2, int y2, {String? mode}) =>
+      _sendCommand('swipe $x1 $y1 $x2 $y2', mode: mode);
+
+  static Future<bool> key(int keyCode, {String? mode}) => _sendCommand('key $keyCode', mode: mode);
+
+  static Future<bool> text(String value, {String? mode}) => _sendCommand('text $value', mode: mode);
+
+  /// 截虚拟屏（PNG 字节）。虚拟屏不是默认屏，只有 Shizuku/root 通道能做。
+  static Future<Uint8List?> screenshot(int displayId) async {
+    if (!isSupported) return null;
+    try {
+      return await McpScreen.screencapDisplay(displayId);
+    } catch (e) {
+      logger.w('virtual display screenshot failed', error: e);
+      return null;
+    }
+  }
+
+  /// 停止虚拟屏：先发 stop（让宿主自己 release），再按 pid 兜底 kill。
+  static Future<void> stop({String? mode}) async {
+    if (!isSupported) return;
+    const command = 'if [ -f $_stateFile ]; then '
+        'PID=\$(sed -n "s/^pid=//p" $_stateFile); '
+        'echo stop > $_cmdFile; sleep 0.6; '
+        'if [ -n "\$PID" ] && kill -0 \$PID 2>/dev/null; then kill \$PID 2>/dev/null; fi; '
+        'rm -f $_stateFile $_cmdFile; '
+        'fi';
+    try {
+      await _shell(command, timeoutMs: 12000, mode: mode);
+    } catch (e) {
+      logger.w('virtual display stop failed', error: e);
+    }
+  }
+
+  /// 宿主日志尾部（启动失败时用于定位，例如 APK 路径取不到 / 类加载失败）
+  static Future<String> logTail({int lines = 40, String? mode}) async {
+    if (!isSupported) return '';
+    try {
+      final result = await _shell('tail -n $lines $_logFile 2>/dev/null', timeoutMs: 8000, mode: mode);
+      return (result['stdout'] ?? '').toString();
+    } catch (e) {
+      return '';
+    }
+  }
+}
+
+/// 虚拟屏状态（宿主进程写出的 state 文件）
+class VirtualDisplayState {
+  final int? displayId;
+  final int? pid;
+  final int width;
+  final int height;
+  final int dpi;
+  final bool alive;
+
+  const VirtualDisplayState({
+    required this.displayId,
+    required this.pid,
+    required this.width,
+    required this.height,
+    required this.dpi,
+    required this.alive,
+  });
+
+  VirtualDisplayState copyWith({int? displayId, int? pid, int? width, int? height, int? dpi, bool? alive}) {
+    return VirtualDisplayState(
+      displayId: displayId ?? this.displayId,
+      pid: pid ?? this.pid,
+      width: width ?? this.width,
+      height: height ?? this.height,
+      dpi: dpi ?? this.dpi,
+      alive: alive ?? this.alive,
+    );
+  }
+
+  static VirtualDisplayState parse(String output) {
+    int? displayId;
+    int? pid;
+    int width = 0;
+    int height = 0;
+    int dpi = 0;
+    var alive = false;
+    for (final line in output.split('\n')) {
+      final text = line.trim();
+      if (text.startsWith('display=')) {
+        displayId = int.tryParse(text.substring(8));
+      } else if (text.startsWith('pid=')) {
+        pid = int.tryParse(text.substring(4));
+      } else if (text.startsWith('width=')) {
+        width = int.tryParse(text.substring(6)) ?? 0;
+      } else if (text.startsWith('height=')) {
+        height = int.tryParse(text.substring(7)) ?? 0;
+      } else if (text.startsWith('dpi=')) {
+        dpi = int.tryParse(text.substring(4)) ?? 0;
+      } else if (text == 'alive=1') {
+        alive = true;
+      }
+    }
+    return VirtualDisplayState(
+      displayId: displayId,
+      pid: pid,
+      width: width,
+      height: height,
+      dpi: dpi,
+      alive: alive,
+    );
+  }
+}

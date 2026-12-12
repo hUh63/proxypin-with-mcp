@@ -44,6 +44,7 @@ import 'package:proxypin/network/components/manager/script_manager.dart';
 import 'package:proxypin/network/components/js/script_engine.dart';
 import 'package:proxypin/network/util/crts.dart';
 import 'package:proxypin/utils/platform.dart';
+import 'package:proxypin/utils/share_devices.dart';
 
 import '../components/request_map.dart';
 import '../http/codec.dart';
@@ -122,6 +123,8 @@ class ProxyServer {
   }
 
   Future<Server> _startServer() async {
+    // 预热本机设备名：快捷分享推送带上它做来源标识（上游 #1018）
+    unawaited(ShareDevices.warmUp());
     // 启动 QUIC 元数据探测监听（VPN 层会将 UDP:443 首包抄送到本机端口）
     unawaited(_startQuicProbeListener());
     // 启动 WebSocket 流量推送服务（上游 #756）

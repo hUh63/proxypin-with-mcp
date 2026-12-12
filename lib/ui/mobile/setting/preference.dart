@@ -23,6 +23,7 @@ import 'package:proxypin/ui/content/websocket_intercept_manager.dart';
 import 'package:proxypin/ui/mobile/setting/config_management.dart';
 import 'package:proxypin/ui/mobile/setting/root_proxy.dart';
 import 'package:proxypin/ui/mobile/setting/reachability_probe.dart';
+import 'package:proxypin/ui/mobile/setting/virtual_display.dart';
 import 'package:proxypin/ui/mobile/setting/theme.dart';
 
 ///设置
@@ -902,6 +903,17 @@ class _PreferenceState extends State<Preference> {
                   MaterialPageRoute(builder: (context) => const MCPTaskManagerPage())),
             ),
             Divider(height: 0, thickness: 0.3, color: dividerColor),
+            // 虚拟屏：把 App 投到看不见的屏上后台跑（需要 Shizuku / root）
+            if (Platform.isAndroid)
+              ListTile(
+                leading: const Icon(Icons.smartphone, color: Colors.blueGrey),
+                title: Text(localizations.virtualDisplay),
+                subtitle: Text(localizations.virtualDisplayDesc,
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                onTap: () => VirtualDisplayPage.show(context),
+              ),
+            if (Platform.isAndroid) Divider(height: 0, thickness: 0.3, color: dividerColor),
             ListTile(
               leading: const Icon(Icons.wifi_tethering, color: Colors.teal),
               title: Text(localizations.reachabilityProbe),

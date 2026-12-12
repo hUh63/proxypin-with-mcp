@@ -3958,5 +3958,22 @@
   "mcpConnSearchToolEmpty": "No tool matches this filter",
   "editorReplaceInSelection": "Replace in selection",
   "editorReplaceNeedSelection": "Select the range to replace first",
-  "mergeOnlyConflicts": "Only conflicts"
+  "mergeOnlyConflicts": "Only conflicts",
+  "sourceDevice": "แหล่งที่มา",
+  "sourceLocal": "อุปกรณ์นี้",
+  "sourceUnknown": "อุปกรณ์ที่ไม่รู้จัก",
+  "jsonTreeTooManyNodes": "JSON ใหญ่เกินไปสำหรับมุมมองแบบต้นไม้: {nodes} โหนด (จำกัด ~200k) โปรดใช้มุมมองข้อความ",
+  "virtualDisplay": "หน้าจอซ่อน",
+  "virtualDisplayDesc": "รันแอปเป้าหมายบนหน้าจอเสมือนที่มองไม่เห็น แอปทำงานเบื้องหลังได้ขณะใช้มือถือตามปกติ ต้องมี Shizuku (หรือ root)",
+  "virtualDisplayStart": "เริ่ม",
+  "virtualDisplayStop": "หยุด",
+  "virtualDisplayRunning": "กำลังทำงาน",
+  "virtualDisplayNotRunning": "ไม่ได้ทำงาน",
+  "virtualDisplayNeedPrivilege": "หน้าจอซ่อนใช้ได้เฉพาะ Android ที่มี Shizuku หรือ root",
+  "virtualDisplayResolution": "ความละเอียด",
+  "virtualDisplayRefreshShot": "รีเฟรชหน้าจอ",
+  "virtualDisplayLaunchHint": "แตะแอปเพื่อเปิดบนหน้าจอซ่อน",
+  "virtualDisplayTapHint": "แตะหน้าจอเพื่อควบคุมแอป",
+  "virtualDisplayLog": "บันทึกโฮสต์",
+  "virtualDisplayNoApp": "ไม่พบแอปที่ตรงกัน"
 }

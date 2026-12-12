@@ -59,6 +59,12 @@ class FlowView {
   static const int maxWsBinaryBytes = 64 * 1024;
 
 
+  /// 快捷分享来源设备名；老客户端没带设备名时给 '?'（界面/模型都能理解）
+  static String _shareDeviceName(HttpRequest request) {
+    final name = request.attributes['shareDevice']?.toString().trim();
+    return (name == null || name.isEmpty) ? '?' : name;
+  }
+
   /// 列表项元数据（不含 headers/body）
   static Map<String, dynamic> summary(HttpRequest request) {
     var response = request.response;
@@ -79,6 +85,9 @@ class FlowView {
       'durationMs': durationMs,
       'time': request.requestTime.toUtc().toIso8601String(),
       'websocket': request.isWebSocket || (response?.isWebSocket ?? false),
+      // 快捷分享（手机协同）进来的流量标明来源设备，本机流量不带这个键（省 token）
+      if (request.attributes['quickShare'] == true)
+        'sourceDevice': _shareDeviceName(request),
     };
   }
 
@@ -92,6 +101,8 @@ class FlowView {
       'url': request.requestUrl,
       'httpVersion': request.protocolVersion,
       'time': request.requestTime.toUtc().toIso8601String(),
+      if (request.attributes['quickShare'] == true)
+        'sourceDevice': _shareDeviceName(request),
       'durationMs': response == null
           ? -1
           : response.responseTime.difference(request.requestTime).inMilliseconds,
