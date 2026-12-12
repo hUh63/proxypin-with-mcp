@@ -113,6 +113,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       _loading = false;
       if (state == null) {
         _shot = null;
+        _autoRefresh = false;
         _stopAutoRefresh();
       } else if (state.width > 0 && state.height > 0) {
         // 让尺寸下拉跟随实际运行尺寸，避免显示与实际不一致
@@ -148,6 +149,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     _autoTimer?.cancel();
     _autoTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
       if (!mounted || _state?.displayId == null) return;
+      // 页面被别的页面盖住时别继续跑 shell（用户看不到，纯浪费）
+      final route = ModalRoute.of(context);
+      if (route != null && !route.isCurrent) return;
       // 上一帧还没回来就跳过这一拍，避免请求堆积
       if (_shotInflight != null) return;
       unawaited(_capture());

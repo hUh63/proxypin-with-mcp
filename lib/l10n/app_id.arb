@@ -3982,5 +3982,7 @@
   "virtualDisplayTakeoverDone": "Dipindah ke layar utama",
   "virtualDisplayAutoOn": "Hentikan pratinjau langsung",
   "virtualDisplayAutoOff": "Pratinjau langsung",
-  "virtualDisplayResize": "Terapkan ukuran"
+  "virtualDisplayResize": "Terapkan ukuran",
+  "diffCopyLeft": "Salin sisi kiri",
+  "diffCopyRight": "Salin sisi kanan"
 }

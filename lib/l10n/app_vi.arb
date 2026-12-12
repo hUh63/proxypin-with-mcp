@@ -3982,5 +3982,7 @@
   "virtualDisplayTakeoverDone": "Đã chuyển về màn hình chính",
   "virtualDisplayAutoOn": "Dừng xem trước trực tiếp",
   "virtualDisplayAutoOff": "Xem trước trực tiếp",
-  "virtualDisplayResize": "Áp dụng kích thước"
+  "virtualDisplayResize": "Áp dụng kích thước",
+  "diffCopyLeft": "Sao chép bên trái",
+  "diffCopyRight": "Sao chép bên phải"
 }

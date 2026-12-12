@@ -3983,5 +3983,7 @@
   "virtualDisplayTakeoverDone": "Movido para o ecrã principal",
   "virtualDisplayAutoOn": "Parar pré-visualização",
   "virtualDisplayAutoOff": "Pré-visualização em direto",
-  "virtualDisplayResize": "Aplicar tamanho"
+  "virtualDisplayResize": "Aplicar tamanho",
+  "diffCopyLeft": "Copiar lado esquerdo",
+  "diffCopyRight": "Copiar lado direito"
 }

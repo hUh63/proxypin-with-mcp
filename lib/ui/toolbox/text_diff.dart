@@ -2956,6 +2956,12 @@ class _TextDiffPageState extends State<TextDiffPage> {
             });
           case 'saveLeft':
             unawaited(_saveSide(left: true));
+          case 'saveRight':
+            unawaited(_saveSide(left: false));
+          case 'copyLeft':
+            unawaited(_copySide(left: true));
+          case 'copyRight':
+            unawaited(_copySide(left: false));
           case 'merge':
             unawaited(_showMergeResult());
           case 'dirDiff':
@@ -3218,6 +3224,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
         PopupMenuItem(value: 'baselineCompare', child: Text(localizations.diffBaselineCompare)),
         PopupMenuItem(value: 'baselineClear', child: Text(localizations.diffBaselineClear)),
         PopupMenuItem(value: 'saveLeft', child: Text(localizations.diffSaveLeft)),
+        PopupMenuItem(value: 'saveRight', child: Text(localizations.diffSaveRight)),
+        PopupMenuItem(value: 'copyLeft', child: Text(localizations.diffCopyLeft)),
+        PopupMenuItem(value: 'copyRight', child: Text(localizations.diffCopyRight)),
         PopupMenuItem(value: 'merge', child: Text(localizations.diffMerge)),
         PopupMenuItem(value: 'dirDiff', child: Text(localizations.dirDiff)),
         PopupMenuItem(value: 'threeWay', child: Text(localizations.diffThreeWay)),
@@ -4490,6 +4499,21 @@ class _TextDiffPageState extends State<TextDiffPage> {
   }
 
   Future<void> _saveResult() => _saveSide(left: false);
+
+  /// 复制某一侧全文（手机上想「把改好的版本发出去」比保存文件快）
+  Future<void> _copySide({required bool left}) async {
+    final text = left ? _left.text : _right.text;
+    if (text.isEmpty) {
+      _toastText(localizations.cannotBeEmpty);
+      return;
+    }
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      _toastText(localizations.copied);
+    } catch (e) {
+      _toastText('${localizations.fail}: $e');
+    }
+  }
 
   /// 文件名行：左「原文件」、中间差异计数、右「新文件」。
   ///

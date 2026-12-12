@@ -3982,5 +3982,7 @@
   "virtualDisplayTakeoverDone": "ย้ายไปหน้าจอหลักแล้ว",
   "virtualDisplayAutoOn": "หยุดดูตัวอย่างสด",
   "virtualDisplayAutoOff": "ดูตัวอย่างสด",
-  "virtualDisplayResize": "ใช้ขนาดนี้"
+  "virtualDisplayResize": "ใช้ขนาดนี้",
+  "diffCopyLeft": "คัดลอกด้านซ้าย",
+  "diffCopyRight": "คัดลอกด้านขวา"
 }

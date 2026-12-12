@@ -4591,7 +4591,7 @@
   "editorZoomOut": "縮小字級",
   "diffSwapSides": "交換左右",
   "diffSwapped": "已交換左右",
-  "diffSaveRight": "儲存右側文字",
+  "diffSaveRight": "儲存右側",
   "diffEditMode": "編輯",
   "diffStatsSummary": "新增 {a} · 刪除 {d} · 修改 {m}",
   "editorIndent": "增加縮排",
@@ -5686,5 +5686,7 @@
   "virtualDisplayTakeoverDone": "已拉回主螢幕",
   "virtualDisplayAutoOn": "關閉即時預覽",
   "virtualDisplayAutoOff": "即時預覽",
-  "virtualDisplayResize": "套用尺寸"
+  "virtualDisplayResize": "套用尺寸",
+  "diffCopyLeft": "複製左側全文",
+  "diffCopyRight": "複製右側全文"
 }

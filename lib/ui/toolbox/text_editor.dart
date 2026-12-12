@@ -12552,6 +12552,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
       onTapOtherIssues: _showOtherDocsIssues,
       onTapLanguage: _showLanguagePicker,
       onTapIndent: _openSettings,
+      onTapPosition: _selectToLine,
       encoding: _encoding.name,
       newline: _newlineLabel().split(' ').first,
       onTapEncoding: _pickEncodingFromStatus,
@@ -15924,6 +15925,9 @@ class _EditorStatusBar extends StatefulWidget {
   final VoidCallback? onTapLanguage;
   final VoidCallback? onTapIndent;
 
+  /// 点 `L12:5` 打开「转到行」（VS Code 同款入口）
+  final VoidCallback? onTapPosition;
+
   /// 编码名与换行符（VS 状态栏右半边也有这两段，点一下就能改）。
   final String? encoding;
   final String? newline;
@@ -15945,6 +15949,7 @@ class _EditorStatusBar extends StatefulWidget {
     this.onTapOtherIssues,
     this.onTapLanguage,
     this.onTapIndent,
+    this.onTapPosition,
     this.encoding,
     this.newline,
     this.onTapEncoding,
@@ -16071,7 +16076,13 @@ class _EditorStatusBarState extends State<_EditorStatusBar> {
             border: Border(top: BorderSide(color: theme.dividerColor, width: 0.5)),
           ),
           child: Row(children: [
-            Text('L${line + 1}:$column', style: style),
+            if (widget.onTapPosition != null)
+              InkWell(
+                onTap: widget.onTapPosition,
+                child: Text('L${line + 1}:$column', style: style),
+              )
+            else
+              Text('L${line + 1}:$column', style: style),
             if (widget.readOnly) ...[
               const SizedBox(width: 6),
               Icon(Icons.lock_outline, size: 10.5, color: Colors.orange.shade700),

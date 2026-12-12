@@ -6852,5 +6852,7 @@
   "virtualDisplayTakeoverDone": "Moved to the main screen",
   "virtualDisplayAutoOn": "Stop live preview",
   "virtualDisplayAutoOff": "Live preview",
-  "virtualDisplayResize": "Apply size"
+  "virtualDisplayResize": "Apply size",
+  "diffCopyLeft": "Copy left side",
+  "diffCopyRight": "Copy right side"
 }
