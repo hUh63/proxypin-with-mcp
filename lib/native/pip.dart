@@ -19,10 +19,34 @@ class PictureInPicture {
   static String? proxyHost;
   static int? proxyPort;
 
-  /// 启动抓包成功后记录当前代理地址，供小窗进入时同步取用
+  /// 启动抓包成功后记录当前代理地址，供小窗进入时同步取用。
+  ///
+  /// 同时下发给原生：`onUserLeaveHint` 会在**同一个同步栈**里直接用这份配置进小窗，
+  /// 不再等 Dart 往返（上游 #703 / #812 的根因就是那次往返错过了系统窗口期）。
   static void updateProxy(String host, int port) {
     proxyHost = host;
     proxyPort = port;
+    _pushConfig();
+  }
+
+  /// 「小窗」开关变化时同步给原生
+  static void updateAutoEnter(bool enabled) {
+    autoEnterEnabled = enabled;
+    _pushConfig();
+  }
+
+  static bool autoEnterEnabled = true;
+
+  static void _pushConfig() {
+    try {
+      _channel.invokeMethod('updateConfig', {
+        'autoEnter': autoEnterEnabled,
+        if (proxyHost != null) 'proxyHost': proxyHost,
+        if (proxyPort != null) 'proxyPort': proxyPort,
+      }).catchError((Object _) => null);
+    } catch (e) {
+      logger.w('pip updateConfig failed', error: e);
+    }
   }
 
   static final MethodChannel _channel = const MethodChannel('com.proxy/pictureInPicture')

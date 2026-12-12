@@ -98,9 +98,22 @@ class VirtualDisplay {
     }
   }
 
-  /// 把应用启动到虚拟屏
-  static Future<bool> launch(String packageName, {String? mode}) =>
-      _sendCommand('launch $packageName', mode: mode);
+  /// 把应用启动到虚拟屏（[activity] 省略时按 launcher intent 启动）
+  static Future<bool> launch(String packageName, {String? activity, String? mode}) =>
+      _sendCommand('launch $packageName${activity == null || activity.isEmpty ? '' : ' $activity'}', mode: mode);
+
+  /// 把应用拉回主屏（用户接管）
+  static Future<bool> takeover(String packageName, {String? activity, String? mode}) =>
+      _sendCommand('takeover $packageName${activity == null || activity.isEmpty ? '' : ' $activity'}',
+          mode: mode);
+
+  /// 重建虚拟屏（屏上的任务会被销毁，需要重新 launch）
+  static Future<bool> resize(int width, int height, int dpi, {String? mode}) =>
+      _sendCommand('resize $width $height $dpi', mode: mode);
+
+  /// 长按（虚拟屏坐标）
+  static Future<bool> longPress(int x, int y, {String? mode}) =>
+      _sendCommand('longpress $x $y', mode: mode);
 
   static Future<bool> tap(int x, int y, {String? mode}) => _sendCommand('tap $x $y', mode: mode);
 

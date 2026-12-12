@@ -144,9 +144,13 @@ class MobileHomeState extends State<MobileHomePage> implements EventListener, Li
     proxyServer.addListener(this);
     proxyServer.start();
 
-    // 预热本机地址：返回桌面进入小窗的窗口期很短，别把网卡枚举留在那一刻（上游 #812）
+    // 预热本机地址 + 下发小窗配置：原生 `onUserLeaveHint` 会在同一个同步栈里
+    // 直接用这份配置进入小窗，不再等 Dart 往返（上游 #703 / #812 的根因）。
     if (Platform.isAndroid) {
-      unawaited(localIp().catchError((_) => '127.0.0.1'));
+      PictureInPicture.updateAutoEnter(AppConfiguration.current?.pipEnabled.value ?? true);
+      unawaited(localIp().then((value) {
+        PictureInPicture.updateProxy(value, proxyServer.port);
+      }).catchError((Object _) {}));
     }
 
     _remoteHistorySubscription = HistoryStorage.onRemoteImported.listen((item) => _openHistoryPage(item));

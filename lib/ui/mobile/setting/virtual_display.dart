@@ -7,11 +7,13 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/native/installed_apps.dart';
 import 'package:proxypin/native/virtual_display.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// 虚拟屏：把目标 App 投到一块用户看不见的屏上后台运行，手机前台照常使用。
 ///
-/// 依赖 Shizuku（或 root）拉起 shell 身份的宿主进程；本页只做「状态 + 启动/停止 +
-/// 画面预览（点击即转发到虚拟屏）+ 应用列表」四件事，保持入口足够简单。
+/// 依赖 Shizuku（或 root）拉起 shell 身份的宿主进程；本页只做四件事：
+/// 状态 + 启动/停止、画面预览（**点=点击、长按=长按**都直接转发到虚拟屏）、
+/// 应用列表一键投屏、快捷按键（返回/主页/拉回主屏）。
 class VirtualDisplayPage extends StatefulWidget {
   const VirtualDisplayPage({super.key});
 
@@ -30,6 +32,9 @@ const List<({String label, int width, int height, int dpi})> _kSizes = [
   (label: '1080 × 2340', width: 1080, height: 2340, dpi: 440),
 ];
 
+/// 记住上次投屏的应用，重开页面时直接高亮/一键拉起
+const String _kLastAppKey = 'virtual_display_last_app_v1';
+
 class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   AppLocalizations get localizations => AppLocalizations.of(context)!;
 
@@ -40,15 +45,35 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   String _query = '';
   bool _loading = false;
   bool _busy = false;
+  bool _autoRefresh = false;
   int _sizeIndex = 0;
   String? _launchedPackage;
+  static String? _lastPackage;
   Future<void>? _shotInflight;
+  Timer? _autoTimer;
 
   @override
   void initState() {
     super.initState();
     _refresh();
     _loadApps();
+    _restoreLastApp();
+  }
+
+  @override
+  void dispose() {
+    _autoTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _restoreLastApp() async {
+    try {
+      final saved = await SharedPreferencesAsync().getString(_kLastAppKey);
+      if (saved != null && saved.isNotEmpty) {
+        _lastPackage = saved;
+        if (mounted) setState(() {});
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadApps() async {
@@ -86,7 +111,14 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     setState(() {
       _state = state;
       _loading = false;
-      if (state == null) _shot = null;
+      if (state == null) {
+        _shot = null;
+        _stopAutoRefresh();
+      } else if (state.width > 0 && state.height > 0) {
+        // 让尺寸下拉跟随实际运行尺寸，避免显示与实际不一致
+        final index = _kSizes.indexWhere((s) => s.width == state.width && s.height == state.height);
+        if (index >= 0) _sizeIndex = index;
+      }
     });
     if (state != null) unawaited(_capture());
   }
@@ -112,6 +144,21 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     }
   }
 
+  void _startAutoRefresh() {
+    _autoTimer?.cancel();
+    _autoTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
+      if (!mounted || _state?.displayId == null) return;
+      // 上一帧还没回来就跳过这一拍，避免请求堆积
+      if (_shotInflight != null) return;
+      unawaited(_capture());
+    });
+  }
+
+  void _stopAutoRefresh() {
+    _autoTimer?.cancel();
+    _autoTimer = null;
+  }
+
   Future<void> _start() async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -127,7 +174,6 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       if (!mounted) return;
       _toast(localizations.fail);
       if (log.trim().isNotEmpty) {
-        // 失败原因（APK 路径取不到 / 类加载失败 / 无 Shizuku 权限）直接展示，省一轮排查
         await showDialog<void>(
           context: context,
           builder: (context) => AlertDialog(
@@ -142,11 +188,17 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       return;
     }
     unawaited(_capture());
+    // 上次用过的应用直接拉起，省一次翻列表
+    final last = _lastPackage;
+    if (last != null && last.isNotEmpty) {
+      unawaited(_launchByPackage(last));
+    }
   }
 
   Future<void> _stop() async {
     if (_busy) return;
     setState(() => _busy = true);
+    _stopAutoRefresh();
     await VirtualDisplay.stop();
     if (!mounted) return;
     setState(() {
@@ -157,6 +209,34 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     });
   }
 
+  Future<void> _resize() async {
+    final state = _state;
+    if (state == null || _busy) return;
+    final size = _kSizes[_sizeIndex];
+    if (size.width == state.width && size.height == state.height) return;
+    setState(() => _busy = true);
+    await VirtualDisplay.resize(size.width, size.height, size.dpi);
+    await Future.delayed(const Duration(milliseconds: 600));
+    await _refresh();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    final last = _launchedPackage ?? _lastPackage;
+    if (last != null && last.isNotEmpty) {
+      // resize 会销毁屏上的任务，重新拉起刚才那个应用
+      unawaited(_launchByPackage(last));
+    }
+  }
+
+  Future<void> _launchByPackage(String packageName) async {
+    final ok = await VirtualDisplay.launch(packageName);
+    if (!mounted) return;
+    if (ok) {
+      setState(() => _launchedPackage = packageName);
+      await Future.delayed(const Duration(milliseconds: 1200));
+      unawaited(_capture());
+    }
+  }
+
   Future<void> _launch(AppInfo app) async {
     final packageName = app.packageName;
     if (packageName == null || packageName.isEmpty) return;
@@ -164,8 +244,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     if (!mounted) return;
     if (ok) {
       setState(() => _launchedPackage = packageName);
-      _toast('${app.name ?? packageName}');
-      // 应用冷启动需要一点时间，等一拍再抓画面
+      _lastPackage = packageName;
+      unawaited(SharedPreferencesAsync().setString(_kLastAppKey, packageName).catchError((Object _) {}));
+      _toast(app.name ?? packageName);
       await Future.delayed(const Duration(milliseconds: 1200));
       unawaited(_capture());
     } else {
@@ -173,9 +254,38 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     }
   }
 
+  /// 把当前应用拉回主屏，用户就可以正常接管它
+  Future<void> _takeover() async {
+    final pkg = _launchedPackage ?? _lastPackage;
+    if (pkg == null || pkg.isEmpty) {
+      _toast(localizations.virtualDisplayNoApp);
+      return;
+    }
+    final ok = await VirtualDisplay.takeover(pkg);
+    if (!mounted) return;
+    _toast(ok ? localizations.virtualDisplayTakeoverDone : localizations.fail);
+    if (ok) {
+      await Future.delayed(const Duration(milliseconds: 800));
+      unawaited(_refresh());
+    }
+  }
+
   void _handleShotTap(TapUpDetails details, Size boxSize) {
+    final point = _toDisplayPoint(details.localPosition, boxSize);
+    if (point == null) return;
+    unawaited(VirtualDisplay.tap(point.$1, point.$2));
+  }
+
+  void _handleShotLongPress(LongPressStartDetails details, Size boxSize) {
+    final point = _toDisplayPoint(details.localPosition, boxSize);
+    if (point == null) return;
+    unawaited(VirtualDisplay.longPress(point.$1, point.$2));
+  }
+
+  /// 预览是 BoxFit.contain，需要把点按位置换算回虚拟屏像素
+  (int, int)? _toDisplayPoint(Offset local, Size boxSize) {
     final state = _state;
-    if (state == null || state.width <= 0 || state.height <= 0) return;
+    if (state == null || state.width <= 0 || state.height <= 0) return null;
     final imageAspect = state.width / state.height;
     final boxAspect = boxSize.width / boxSize.height;
     double renderWidth;
@@ -189,10 +299,10 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     }
     final offsetX = (boxSize.width - renderWidth) / 2;
     final offsetY = (boxSize.height - renderHeight) / 2;
-    final x = ((details.localPosition.dx - offsetX) / renderWidth * state.width).round();
-    final y = ((details.localPosition.dy - offsetY) / renderHeight * state.height).round();
-    if (x < 0 || y < 0 || x >= state.width || y >= state.height) return;
-    unawaited(VirtualDisplay.tap(x, y));
+    final x = ((local.dx - offsetX) / renderWidth * state.width).round();
+    final y = ((local.dy - offsetY) / renderHeight * state.height).round();
+    if (x < 0 || y < 0 || x >= state.width || y >= state.height) return null;
+    return (x, y);
   }
 
   void _toast(String message) {
@@ -255,7 +365,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
                 trailing: _launchedPackage == app.packageName
                     ? Icon(Icons.play_circle_fill, color: Theme.of(context).colorScheme.primary)
-                    : const Icon(Icons.open_in_new, size: 18),
+                    : (_lastPackage == app.packageName && state != null
+                        ? const Icon(Icons.history, size: 18)
+                        : const Icon(Icons.open_in_new, size: 18)),
                 onTap: state == null ? null : () => _launch(app),
               ),
             if (_filtered.isEmpty)
@@ -358,12 +470,39 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       clipBehavior: Clip.antiAlias,
       child: Column(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 6, 0),
+          padding: const EdgeInsets.fromLTRB(12, 4, 4, 0),
           child: Row(children: [
-            Icon(Icons.smartphone, size: 16, color: Theme.of(context).colorScheme.primary),
-            const SizedBox(width: 6),
             Expanded(
-                child: Text(localizations.virtualDisplayTapHint, style: const TextStyle(fontSize: 11))),
+                child: Text(localizations.virtualDisplayTapHint,
+                    style: const TextStyle(fontSize: 11), overflow: TextOverflow.ellipsis)),
+            // 快捷按键：返回 / 主页 / 长按 / 拉回主屏
+            IconButton(
+              tooltip: localizations.virtualDisplayBack,
+              onPressed: () => unawaited(VirtualDisplay.key(4)),
+              icon: const Icon(Icons.arrow_back, size: 18),
+            ),
+            IconButton(
+              tooltip: localizations.virtualDisplayHome,
+              onPressed: () => unawaited(VirtualDisplay.key(3)),
+              icon: const Icon(Icons.home_outlined, size: 18),
+            ),
+            IconButton(
+              tooltip: localizations.virtualDisplayTakeover,
+              onPressed: _busy ? null : _takeover,
+              icon: const Icon(Icons.open_in_full, size: 18),
+            ),
+            IconButton(
+              tooltip: _autoRefresh ? localizations.virtualDisplayAutoOn : localizations.virtualDisplayAutoOff,
+              onPressed: () {
+                setState(() => _autoRefresh = !_autoRefresh);
+                if (_autoRefresh) {
+                  _startAutoRefresh();
+                } else {
+                  _stopAutoRefresh();
+                }
+              },
+              icon: Icon(_autoRefresh ? Icons.pause_circle_outline : Icons.play_circle_outline, size: 18),
+            ),
             IconButton(
               tooltip: localizations.virtualDisplayRefreshShot,
               onPressed: () => unawaited(_capture()),
@@ -382,11 +521,37 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
             }
             return GestureDetector(
               onTapUp: (details) => _handleShotTap(details, constraints.biggest),
+              onLongPressStart: (details) => _handleShotLongPress(details, constraints.biggest),
               child: Image.memory(shot, fit: BoxFit.contain, gaplessPlayback: true),
             );
           }),
         ),
-        const SizedBox(height: 6),
+        // 运行中也能切分辨率（重建屏 + 重新拉起当前应用）
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 4, 6),
+          child: Row(children: [
+            Text(localizations.virtualDisplayResolution,
+                style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(width: 8),
+            DropdownButton<int>(
+              value: _sizeIndex,
+              isDense: true,
+              items: [
+                for (var i = 0; i < _kSizes.length; i++)
+                  DropdownMenuItem(value: i, child: Text(_kSizes[i].label)),
+              ],
+              onChanged: (value) {
+                if (value != null) setState(() => _sizeIndex = value);
+              },
+            ),
+            const Spacer(),
+            if (_kSizes[_sizeIndex].width != state.width || _kSizes[_sizeIndex].height != state.height)
+              TextButton(
+                onPressed: _busy ? null : _resize,
+                child: Text(localizations.virtualDisplayResize),
+              ),
+          ]),
+        ),
       ]),
     );
   }

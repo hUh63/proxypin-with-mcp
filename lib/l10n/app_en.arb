@@ -6845,5 +6845,12 @@
   "virtualDisplayLaunchHint": "Tap an app to launch it on the hidden display",
   "virtualDisplayTapHint": "Tap the screen to control the app",
   "virtualDisplayLog": "Host log",
-  "virtualDisplayNoApp": "No matching app"
+  "virtualDisplayNoApp": "No matching app",
+  "virtualDisplayBack": "Back",
+  "virtualDisplayHome": "Home",
+  "virtualDisplayTakeover": "Bring to this screen",
+  "virtualDisplayTakeoverDone": "Moved to the main screen",
+  "virtualDisplayAutoOn": "Stop live preview",
+  "virtualDisplayAutoOff": "Live preview",
+  "virtualDisplayResize": "Apply size"
 }

@@ -4665,10 +4665,29 @@ class McpServer {
           await VirtualDisplay.stop();
           return {'running': false};
         }
-        if (action == 'launch') {
+        if (action == 'launch' || action == 'takeover') {
           final pkg = mcpAsString(args['package']);
           if (pkg == null || pkg.isEmpty) return {'error': 'package is required'};
-          return {'success': await VirtualDisplay.launch(pkg), 'package': pkg};
+          final ok = action == 'launch' ? await VirtualDisplay.launch(pkg) : await VirtualDisplay.takeover(pkg);
+          return {'success': ok, 'package': pkg};
+        }
+        if (action == 'resize') {
+          final width = mcpAsInt(args['width']);
+          final height = mcpAsInt(args['height']);
+          final dpi = mcpAsInt(args['dpi']);
+          if (width == null || height == null || dpi == null) {
+            return {'error': 'width, height and dpi are required for resize'};
+          }
+          final ok = await VirtualDisplay.resize(width, height, dpi);
+          // 重建屏后 displayId 可能变化，稍等宿主重新写 state 再回报
+          await Future.delayed(const Duration(milliseconds: 600));
+          final state = await VirtualDisplay.status();
+          return state == null ? {'success': ok} : {...stateJson(state), 'success': ok};
+        }
+        if (action == 'longpress') {
+          return {
+            'success': await VirtualDisplay.longPress(mcpAsInt(args['x']) ?? 0, mcpAsInt(args['y']) ?? 0)
+          };
         }
         if (action == 'tap') {
           return {'success': await VirtualDisplay.tap(mcpAsInt(args['x']) ?? 0, mcpAsInt(args['y']) ?? 0)};

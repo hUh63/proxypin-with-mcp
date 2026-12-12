@@ -3975,5 +3975,12 @@
   "virtualDisplayLaunchHint": "Ketuk aplikasi untuk menjalankannya di layar tersembunyi",
   "virtualDisplayTapHint": "Ketuk layar untuk mengendalikan aplikasi",
   "virtualDisplayLog": "Log host",
-  "virtualDisplayNoApp": "Tidak ada aplikasi yang cocok"
+  "virtualDisplayNoApp": "Tidak ada aplikasi yang cocok",
+  "virtualDisplayBack": "Kembali",
+  "virtualDisplayHome": "Beranda",
+  "virtualDisplayTakeover": "Bawa ke layar ini",
+  "virtualDisplayTakeoverDone": "Dipindah ke layar utama",
+  "virtualDisplayAutoOn": "Hentikan pratinjau langsung",
+  "virtualDisplayAutoOff": "Pratinjau langsung",
+  "virtualDisplayResize": "Terapkan ukuran"
 }

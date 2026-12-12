@@ -3975,5 +3975,12 @@
   "virtualDisplayLaunchHint": "Chạm vào ứng dụng để mở trên màn hình ẩn",
   "virtualDisplayTapHint": "Chạm màn hình để điều khiển ứng dụng",
   "virtualDisplayLog": "Nhật ký host",
-  "virtualDisplayNoApp": "Không có ứng dụng phù hợp"
+  "virtualDisplayNoApp": "Không có ứng dụng phù hợp",
+  "virtualDisplayBack": "Quay lại",
+  "virtualDisplayHome": "Trang chủ",
+  "virtualDisplayTakeover": "Đưa về màn hình này",
+  "virtualDisplayTakeoverDone": "Đã chuyển về màn hình chính",
+  "virtualDisplayAutoOn": "Dừng xem trước trực tiếp",
+  "virtualDisplayAutoOff": "Xem trước trực tiếp",
+  "virtualDisplayResize": "Áp dụng kích thước"
 }

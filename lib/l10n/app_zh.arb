@@ -5679,5 +5679,12 @@
   "virtualDisplayLaunchHint": "点击应用将其启动到虚拟屏",
   "virtualDisplayTapHint": "点击画面即可操作该应用",
   "virtualDisplayLog": "宿主日志",
-  "virtualDisplayNoApp": "没有匹配的应用"
+  "virtualDisplayNoApp": "没有匹配的应用",
+  "virtualDisplayBack": "返回",
+  "virtualDisplayHome": "主页",
+  "virtualDisplayTakeover": "拉回主屏",
+  "virtualDisplayTakeoverDone": "已拉回主屏",
+  "virtualDisplayAutoOn": "关闭实时预览",
+  "virtualDisplayAutoOff": "实时预览",
+  "virtualDisplayResize": "应用尺寸"
 }

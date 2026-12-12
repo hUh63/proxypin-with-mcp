@@ -3975,5 +3975,12 @@
   "virtualDisplayLaunchHint": "Toca una app para abrirla en la pantalla oculta",
   "virtualDisplayTapHint": "Toca la pantalla para controlar la app",
   "virtualDisplayLog": "Registro del host",
-  "virtualDisplayNoApp": "Ninguna app coincide"
+  "virtualDisplayNoApp": "Ninguna app coincide",
+  "virtualDisplayBack": "Atrás",
+  "virtualDisplayHome": "Inicio",
+  "virtualDisplayTakeover": "Traer a esta pantalla",
+  "virtualDisplayTakeoverDone": "Movido a la pantalla principal",
+  "virtualDisplayAutoOn": "Detener vista previa",
+  "virtualDisplayAutoOff": "Vista previa en vivo",
+  "virtualDisplayResize": "Aplicar tamaño"
 }

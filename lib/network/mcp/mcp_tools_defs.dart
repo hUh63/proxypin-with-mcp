@@ -351,8 +351,9 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'Hidden virtual screen (Android, needs Shizuku or root): run a target app on a display '
             'the user cannot see, so the phone stays usable while the app keeps running in the '
             'background — traffic is still captured by the proxy. One entry, `action` selects: '
-            'status | start {width,height,dpi} | stop | launch {package} | tap {x,y} | '
-            'swipe {x1,y1,x2,y2} | key {keycode} | text {text} | screenshot. '
+            'status | start {width,height,dpi} | stop | launch {package} | takeover {package} '
+            '(move the app back to the real screen) | resize {width,height,dpi} | tap {x,y} | '
+            'longpress {x,y} | swipe {x1,y1,x2,y2} | key {keycode} | text {text} | screenshot. '
             'Coordinates are pixels of the virtual display (see status for its size).',
         'inputSchema': {
           'type': 'object',
@@ -360,13 +361,14 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'action': {
               'type': 'string',
               'enum': [
-                'status', 'start', 'stop', 'launch', 'tap', 'swipe', 'key', 'text', 'screenshot'
+                'status', 'start', 'stop', 'launch', 'takeover', 'resize',
+                'tap', 'longpress', 'swipe', 'key', 'text', 'screenshot'
               ],
               'description': 'What to do',
             },
-            'width': {'type': 'integer', 'description': 'start: display width (default 720)'},
-            'height': {'type': 'integer', 'description': 'start: display height (default 1280)'},
-            'dpi': {'type': 'integer', 'description': 'start: display density (default 320)'},
+            'width': {'type': 'integer', 'description': 'start / resize: display width (default 720)'},
+            'height': {'type': 'integer', 'description': 'start / resize: display height (default 1280)'},
+            'dpi': {'type': 'integer', 'description': 'start / resize: display density (default 320)'},
             'package': {'type': 'string', 'description': 'launch: package name'},
             'x': {'type': 'number', 'description': 'tap x'},
             'y': {'type': 'number', 'description': 'tap y'},

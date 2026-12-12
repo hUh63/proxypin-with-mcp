@@ -36,6 +36,9 @@ class MainActivity : FlutterActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        // 先在同步栈里自己进小窗（不等 Dart 往返，上游 #703 / #812），
+        // 再通知 Dart 走原有逻辑（白名单 / 系统代理等需要 Dart 计算的参数）。
+        PictureInPicturePlugin.instance?.enterPipOnLeaveHint()
         lifecycleChannel.onUserLeaveHint()
     }
 

@@ -3975,5 +3975,12 @@
   "virtualDisplayLaunchHint": "แตะแอปเพื่อเปิดบนหน้าจอซ่อน",
   "virtualDisplayTapHint": "แตะหน้าจอเพื่อควบคุมแอป",
   "virtualDisplayLog": "บันทึกโฮสต์",
-  "virtualDisplayNoApp": "ไม่พบแอปที่ตรงกัน"
+  "virtualDisplayNoApp": "ไม่พบแอปที่ตรงกัน",
+  "virtualDisplayBack": "ย้อนกลับ",
+  "virtualDisplayHome": "หน้าหลัก",
+  "virtualDisplayTakeover": "ย้ายมาหน้าจอนี้",
+  "virtualDisplayTakeoverDone": "ย้ายไปหน้าจอหลักแล้ว",
+  "virtualDisplayAutoOn": "หยุดดูตัวอย่างสด",
+  "virtualDisplayAutoOff": "ดูตัวอย่างสด",
+  "virtualDisplayResize": "ใช้ขนาดนี้"
 }

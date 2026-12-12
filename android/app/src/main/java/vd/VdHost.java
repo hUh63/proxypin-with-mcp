@@ -31,8 +31,11 @@ import java.io.FileWriter;
  *
  * <p>控制方式：宿主每 200ms 读一次命令文件（读一条删一条），命令都是一行文本：
  * <ul>
- *   <li>{@code launch <pkg>} —— 把应用启动到虚拟屏</li>
- *   <li>{@code tap x y} / {@code swipe x1 y1 x2 y2} / {@code key <code>} / {@code text <s>}</li>
+ *   <li>{@code launch <pkg> [activity]} —— 把应用启动到虚拟屏（activity 可省）</li>
+ *   <li>{@code takeover <pkg>} —— 把应用拉回主屏（用户接管）</li>
+ *   <li>{@code resize <w> <h> <dpi>} —— 重建虚拟屏（任务会重建，App 需要重新 launch）</li>
+ *   <li>{@code tap x y} / {@code longpress x y} / {@code swipe x1 y1 x2 y2} /
+ *       {@code key <code>} / {@code text <s>}</li>
  *   <li>{@code stop} —— 释放虚拟屏并退出</li>
  * </ul>
  * 选文件而不是 socket：命令文件由 shell 侧用 echo 写入，App 侧不需要长连接、不担心断线重连。
@@ -43,6 +46,15 @@ import java.io.FileWriter;
 public final class VdHost {
     private static final String NAME = "proxypin_vd";
     private static volatile boolean stopped = false;
+
+    private static DisplayManager displayManager;
+    private static VirtualDisplay virtualDisplay;
+    private static ImageReader imageReader;
+    private static HandlerThread imageThread;
+    private static int width = 720;
+    private static int height = 1280;
+    private static int dpi = 320;
+    private static int displayId = -1;
 
     public static void main(String[] args) {
         try {
@@ -92,7 +104,6 @@ public final class VdHost {
     }
 
     private static void serve(Context ctx, String[] args) throws Exception {
-        int width = 720, height = 1280, dpi = 320;
         String cmdFile = "/data/local/tmp/proxypin_vd.cmd";
         String stateFile = "/data/local/tmp/proxypin_vd.state";
         // --start W H DPI CMD STATE
@@ -106,39 +117,16 @@ public final class VdHost {
         if (args.length >= base + 4) cmdFile = args[base + 3];
         if (args.length >= base + 5) stateFile = args[base + 4];
 
-        DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
-        if (dm == null) {
+        displayManager = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
+        if (displayManager == null) {
             System.out.println("VD_FAIL no DisplayManager");
             return;
         }
-
-        // 虚拟屏必须给一个 surface，否则 screencap 拿不到内容。
-        ImageReader reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
-        HandlerThread ht = new HandlerThread("vd-img");
-        ht.start();
-        reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
-            @Override
-            public void onImageAvailable(ImageReader r) {
-                Image img = null;
-                try {
-                    img = r.acquireLatestImage();
-                } catch (Throwable ignored) {
-                } finally {
-                    if (img != null) img.close();
-                }
-            }
-        }, new Handler(ht.getLooper()));
-
-        VirtualDisplay vd = dm.createVirtualDisplay(NAME, width, height, dpi, reader.getSurface(),
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
-                        | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
-                null, null);
-        if (vd == null || vd.getDisplay() == null) {
+        if (!createDisplay()) {
             System.out.println("VD_FAIL createVirtualDisplay returned null");
             return;
         }
-        final int displayId = vd.getDisplay().getDisplayId();
-        writeState(stateFile, displayId, width, height, dpi);
+        writeState(stateFile);
         System.out.println("VD_READY display=" + displayId + " " + width + "x" + height + "@" + dpi);
 
         File cmd = new File(cmdFile);
@@ -156,9 +144,16 @@ public final class VdHost {
                 if ("stop".equals(op)) {
                     break;
                 } else if ("launch".equals(op) && p.length >= 2) {
-                    launch(ctx, displayId, p[1]);
+                    launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, displayId);
+                } else if ("takeover".equals(op) && p.length >= 2) {
+                    // 拉回主屏：不指定 display，用户就能直接接管这个 App
+                    launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, -1);
+                } else if ("resize".equals(op) && p.length >= 4) {
+                    resize(ctx, parseInt(p[1], width), parseInt(p[2], height), parseInt(p[3], dpi), stateFile);
                 } else if ("tap".equals(op) && p.length >= 3) {
                     shell("input -d " + displayId + " tap " + p[1] + " " + p[2]);
+                } else if ("longpress".equals(op) && p.length >= 3) {
+                    shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[1] + " " + p[2] + " 600");
                 } else if ("swipe".equals(op) && p.length >= 5) {
                     shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[3] + " " + p[4]);
                 } else if ("key".equals(op) && p.length >= 2) {
@@ -171,14 +166,7 @@ public final class VdHost {
             }
         }
 
-        try {
-            vd.release();
-        } catch (Throwable ignored) {
-        }
-        try {
-            reader.close();
-        } catch (Throwable ignored) {
-        }
+        releaseDisplay();
         try {
             new File(stateFile).delete();
         } catch (Throwable ignored) {
@@ -192,19 +180,128 @@ public final class VdHost {
         System.exit(0);
     }
 
-    private static void launch(Context ctx, int displayId, String pkg) {
+    /** 创建虚拟屏（resize 时先 release 再由本方法重建） */
+    private static boolean createDisplay() {
+        // 虚拟屏必须给一个 surface，否则 screencap 拿不到内容。
+        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
+        imageThread = new HandlerThread("vd-img");
+        imageThread.start();
+        imageReader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
+            @Override
+            public void onImageAvailable(ImageReader r) {
+                Image img = null;
+                try {
+                    img = r.acquireLatestImage();
+                } catch (Throwable ignored) {
+                } finally {
+                    if (img != null) img.close();
+                }
+            }
+        }, new Handler(imageThread.getLooper()));
+
+        virtualDisplay = displayManager.createVirtualDisplay(NAME, width, height, dpi,
+                imageReader.getSurface(),
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+                        | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+                null, null);
+        if (virtualDisplay == null || virtualDisplay.getDisplay() == null) {
+            return false;
+        }
+        displayId = virtualDisplay.getDisplay().getDisplayId();
+        return true;
+    }
+
+    private static void releaseDisplay() {
         try {
-            Intent intent = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (virtualDisplay != null) virtualDisplay.release();
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (imageReader != null) imageReader.close();
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (imageThread != null) imageThread.quitSafely();
+        } catch (Throwable ignored) {
+        }
+        virtualDisplay = null;
+        imageReader = null;
+        imageThread = null;
+    }
+
+    /** 切换分辨率：release 后重建（屏上的任务会随之销毁，需要重新 launch） */
+    private static void resize(Context ctx, int w, int h, int d, String stateFile) {
+        if (w <= 0 || h <= 0 || d <= 0) {
+            System.out.println("RESIZE_FAIL invalid args");
+            return;
+        }
+        releaseDisplay();
+        width = w;
+        height = h;
+        dpi = d;
+        if (!createDisplay()) {
+            System.out.println("RESIZE_FAIL create failed");
+            return;
+        }
+        writeState(stateFile);
+        System.out.println("VD_RESIZED display=" + displayId + " " + width + "x" + height + "@" + dpi);
+    }
+
+    /**
+     * 把应用启动到指定 display；targetDisplay < 0 表示主屏（takeover）。
+     * 先试 launcher intent，拿不到就退回 `am start -n pkg/Activity`。
+     */
+    private static void launchToDisplay(Context ctx, String pkg, String activity, int targetDisplay) {
+        try {
+            Intent intent;
+            if (activity != null && !activity.isEmpty()) {
+                intent = new Intent(Intent.ACTION_MAIN).setClassName(pkg, activity);
+            } else {
+                intent = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+            }
             if (intent == null) {
-                System.out.println("LAUNCH_FAIL no launch intent for " + pkg);
-                return;
+                System.out.println("LAUNCH_FALLBACK " + pkg);
+                String explicit = resolveLauncherActivity(pkg);
+                if (explicit == null) {
+                    System.out.println("LAUNCH_FAIL no launch intent for " + pkg);
+                    return;
+                }
+                intent = new Intent(Intent.ACTION_MAIN).setClassName(pkg, explicit);
             }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            Bundle options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle();
-            ctx.startActivity(intent, options);
-            System.out.println("LAUNCH_OK " + pkg);
+            if (targetDisplay >= 0) {
+                Bundle options = ActivityOptions.makeBasic().setLaunchDisplayId(targetDisplay).toBundle();
+                ctx.startActivity(intent, options);
+                System.out.println("LAUNCH_OK " + pkg + " display=" + targetDisplay);
+            } else {
+                ctx.startActivity(intent);
+                System.out.println("TAKEOVER_OK " + pkg);
+            }
         } catch (Throwable t) {
             System.out.println("LAUNCH_FAIL " + t);
+        }
+    }
+
+    /** `cmd package resolve-activity --brief <pkg>` → "pkg/Activity" 取后半段 */
+    private static String resolveLauncherActivity(String pkg) {
+        try {
+            Process process = Runtime.getRuntime()
+                    .exec(new String[]{"sh", "-c", "cmd package resolve-activity --brief " + pkg + " | tail -n1"});
+            java.io.BufferedReader reader =
+                    new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream()));
+            String last = null;
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (!line.trim().isEmpty()) last = line.trim();
+            }
+            reader.close();
+            process.waitFor();
+            if (last == null) return null;
+            int slash = last.indexOf('/');
+            if (slash < 0 || slash == last.length() - 1) return null;
+            return last.substring(slash + 1);
+        } catch (Throwable t) {
+            return null;
         }
     }
 
@@ -217,13 +314,13 @@ public final class VdHost {
         }
     }
 
-    private static void writeState(String path, int displayId, int w, int h, int dpi) {
+    private static void writeState(String path) {
         try {
             FileWriter fw = new FileWriter(path);
             fw.write("display=" + displayId + "\n");
             fw.write("pid=" + android.os.Process.myPid() + "\n");
-            fw.write("width=" + w + "\n");
-            fw.write("height=" + h + "\n");
+            fw.write("width=" + width + "\n");
+            fw.write("height=" + height + "\n");
             fw.write("dpi=" + dpi + "\n");
             fw.close();
         } catch (Throwable t) {
@@ -236,8 +333,7 @@ public final class VdHost {
         BufferedReader reader = null;
         try {
             reader = new BufferedReader(new FileReader(file));
-            String line = reader.readLine();
-            return line;
+            return reader.readLine();
         } catch (Throwable t) {
             return null;
         } finally {

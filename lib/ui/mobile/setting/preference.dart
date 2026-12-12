@@ -22,6 +22,7 @@ import 'package:proxypin/ui/content/mcp_task_manager_page.dart';
 import 'package:proxypin/ui/content/websocket_intercept_manager.dart';
 import 'package:proxypin/ui/mobile/setting/config_management.dart';
 import 'package:proxypin/ui/mobile/setting/root_proxy.dart';
+import 'package:proxypin/native/pip.dart';
 import 'package:proxypin/ui/mobile/setting/reachability_probe.dart';
 import 'package:proxypin/ui/mobile/setting/virtual_display.dart';
 import 'package:proxypin/ui/mobile/setting/theme.dart';
@@ -618,6 +619,8 @@ class _PreferenceState extends State<Preference> {
                   onChanged: (value) {
                     appConfiguration.pipEnabled.value = value;
                     appConfiguration.flushConfig();
+                    // 原生 onUserLeaveHint 直接读这个开关，不等 Dart 往返（上游 #703）
+                    PictureInPicture.updateAutoEnter(value);
                   },
                 ),
               ),

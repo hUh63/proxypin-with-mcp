@@ -1,5 +1,36 @@
 # Changelog
 
+## v1.69.96 (2026-12-13) — 小窗根因修复 + 虚拟屏二轮（resize/takeover/快捷键）+ MCP 扩展
+
+### 上游 #703 / #812：`onUserLeaveHint` 不再跨语言往返
+根因不是"条件判断错了"，而是**时序**：`onUserLeaveHint` → MethodChannel → Dart → 再回原生，
+这一圈回来时 Activity 往往已经 stopped，`enterPictureInPictureMode` 被系统直接忽略。
+
+- `PictureInPicturePlugin` 新增 `enterPipOnLeaveHint()`：在**同一个同步栈**里直接用
+  `Rational(9,16)` 进小窗，不 await、不枚举网卡、不跨语言；
+- `MainActivity.onUserLeaveHint` 先调它，再走原有的 Dart 逻辑（白名单 / 系统代理参数仍需 Dart 计算）；
+- Dart 侧 `PictureInPicture.updateProxy/updateAutoEnter` 把地址与开关下发原生（`updateConfig`），
+  地址在 `MobileApp.initState` 预热时就写入 —— 这里原本 `proxyHost` **从未被赋值**，每次都退到
+  `await localIp()`，是「返回桌面却没小窗」的另一半原因。
+
+### Android 虚拟屏：二轮功能
+- 宿主支持 `resize <w> <h> <dpi>`（release 后重建，state 同步更新）；
+- `takeover <pkg>`：把 App 拉回主屏，用户可直接接管（原方案只有「杀掉/重开」）；
+- `longpress x y`；`launch` 可指定 activity，拿不到 launcher intent 时用
+  `cmd package resolve-activity` 兜底；
+- 页面新增快捷键（返回 / 主页 / 拉回主屏）、**实时预览开关**（1.2s，丢帧就跳过这一拍不堆积）、
+  运行中切分辨率（重建后自动重新拉起当前应用）、记住上次投屏的应用（重进页面高亮 + 一键拉起）；
+- 预览支持**长按**：点击=tap、长按=longpress（600ms）。
+
+### MCP
+- `virtual_display` 扩到 12 个 action：`status/start/stop/launch/takeover/resize/tap/longpress/swipe/key/text/screenshot`，
+  `resize` 后自动回读新的 displayId 与尺寸；
+- 上轮 `flows` 的 `source_device` 与本轮保持同语义（`local` = 本机）。
+
+### 上游 #815（iOS 不作为默认路由）说明
+iOS 上要"不成为默认路由"只能做 split tunnel（NEPacketTunnelProvider 只声明部分 includedRoutes），
+但它同时会让「抓全量流量」失效，属于两者不可兼得的产品取舍，本轮不引入半成品开关。
+
 ## v1.69.95 (2026-12-13) — 手机协同「来源」筛选 + Android 虚拟屏 + MCP 扩展
 
 ### 上游 #1018：电脑抓手机流量时，按来源设备筛选

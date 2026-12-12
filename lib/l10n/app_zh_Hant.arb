@@ -5679,5 +5679,12 @@
   "virtualDisplayLaunchHint": "點擊應用將其啟動到虛擬螢幕",
   "virtualDisplayTapHint": "點擊畫面即可操作該應用",
   "virtualDisplayLog": "宿主日誌",
-  "virtualDisplayNoApp": "沒有符合的應用"
+  "virtualDisplayNoApp": "沒有符合的應用",
+  "virtualDisplayBack": "返回",
+  "virtualDisplayHome": "主頁",
+  "virtualDisplayTakeover": "拉回主螢幕",
+  "virtualDisplayTakeoverDone": "已拉回主螢幕",
+  "virtualDisplayAutoOn": "關閉即時預覽",
+  "virtualDisplayAutoOff": "即時預覽",
+  "virtualDisplayResize": "套用尺寸"
 }

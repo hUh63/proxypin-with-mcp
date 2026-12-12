@@ -26,6 +26,7 @@ class PictureInPicturePlugin : AndroidFlutterPlugin() {
     var proxyPort: Int? = null
     var allowApps: ArrayList<String>? = null
     var disallowApps: ArrayList<String>? = null
+    var setSystemProxy = true
 
     ///广播事件接受者
     private val vpnBroadcastReceiver = object : BroadcastReceiver() {
@@ -45,7 +46,14 @@ class PictureInPicturePlugin : AndroidFlutterPlugin() {
             if (isRunning) {
                 activity.startService(ProxyVpnService.stopVpnIntent(activity))
             } else {
-                val prepareVpn = ProxyVpnService.prepareVpn(activity, proxyHost!!, proxyPort!!, allowApps, disallowApps)
+                val prepareVpn = ProxyVpnService.prepareVpn(
+                    activity,
+                    proxyHost!!,
+                    proxyPort!!,
+                    allowApps,
+                    disallowApps,
+                    setSystemProxy
+                )
                 if (prepareVpn) {
                     activity.startService(
                         ProxyVpnService.startVpnIntent(
@@ -53,7 +61,8 @@ class PictureInPicturePlugin : AndroidFlutterPlugin() {
                             proxyHost,
                             proxyPort,
                             allowApps,
-                            disallowApps
+                            disallowApps,
+                            setSystemProxy
                         )
                     )
                 }
@@ -70,9 +79,42 @@ class PictureInPicturePlugin : AndroidFlutterPlugin() {
         const val CHANNEL = "com.proxy/pictureInPicture"
         const val VPN_ACTION = "VPN_ACTION"
         const val CLEAN_ACTION = "CLEAN_ACTION"
+
+        /**
+         * MainActivity.onUserLeaveHint 需要在**同一个同步栈**里直接进小窗
+         * （上游 #703 / #812：走 Dart 往返会错过系统的窗口期，表现为「返回桌面却没有小窗」）。
+         */
+        @JvmStatic
+        var instance: PictureInPicturePlugin? = null
+    }
+
+    /** 是否允许在用户离开应用时自动进小窗（对应 Dart 侧「小窗」开关） */
+    var autoEnterEnabled = true
+
+    /**
+     * 在 onUserLeaveHint 的同步栈里直接进入小窗。
+     *
+     * 不做任何 await / 跨语言调用 / 网卡枚举：Activity 必须在 onUserLeaveHint 返回前
+     * 调用 enterPictureInPictureMode，否则系统直接忽略。
+     */
+    fun enterPipOnLeaveHint() {
+        if (!autoEnterEnabled) return
+        if (!ProxyVpnService.isRunning) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            if (activity.isInPictureInPictureMode) return
+            val param = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(9, 16))
+                .build()
+            val ok = activity.enterPictureInPictureMode(param)
+            Log.d("ProxyPin", "onUserLeaveHint enterPip=$ok")
+        } catch (e: Throwable) {
+            Log.w("ProxyPin", "onUserLeaveHint enterPip failed", e)
+        }
     }
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        instance = this
         channel = MethodChannel(binding.binaryMessenger, CHANNEL)
         channel!!.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -91,6 +133,7 @@ class PictureInPicturePlugin : AndroidFlutterPlugin() {
                         proxyPort = call.argument<Int>("proxyPort")
                         allowApps = call.argument<ArrayList<String>>("allowApps")
                         disallowApps = call.argument<ArrayList<String>>("disallowApps")
+                        setSystemProxy = call.argument<Boolean>("setSystemProxy") ?: true
 
                         val param = updatePictureInPictureParams(ProxyVpnService.isRunning)
                         if (!registerBroadcast) {
@@ -111,6 +154,16 @@ class PictureInPicturePlugin : AndroidFlutterPlugin() {
                         Log.w("ProxyPin", "enterPictureInPictureMode failed", e)
                         result.error("PIP_FAILED", e.message ?: e.toString(), null)
                     }
+                }
+
+                // Dart 在启动/停止抓包、切换「小窗」开关时下发，供 onUserLeaveHint 同步使用
+                "updateConfig" -> {
+                    autoEnterEnabled = call.argument<Boolean>("autoEnter") ?: true
+                    val host = call.argument<String>("proxyHost")
+                    val port = call.argument<Int>("proxyPort")
+                    if (!host.isNullOrEmpty()) proxyHost = host
+                    if (port != null && port > 0) proxyPort = port
+                    result.success(true)
                 }
 
                 else -> {
