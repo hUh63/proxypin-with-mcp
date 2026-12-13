@@ -237,7 +237,7 @@ class _MobileHistoryState extends State<MobileHistory> {
 
   @override
   void dispose() {
-    _searchSeq++;
+    _scanSeq++;
     _searchCtrl.dispose();
     selectionController.selectedIds.removeListener(_selectionListener);
     selectionController.clear();
@@ -344,6 +344,8 @@ class _MobileHistoryState extends State<MobileHistory> {
                         textInputAction: TextInputAction.search,
                         onSubmitted: _runHistorySearch,
                         onChanged: (v) {
+                          // 只为了刷新「清除」按钮的显示；真正的搜索在回车/清空时触发
+                          setState(() {});
                           if (v.trim().isEmpty) _runHistorySearch('');
                         },
                         decoration: InputDecoration(

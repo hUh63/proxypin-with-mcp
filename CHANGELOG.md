@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.69.109 (2026-12-13) — 修两处编译错误
+
+`body.dart` 的图片解码缓存加在了外层 `HttpBodyState`，而图片分支在 `_BodyState`；
+`history.dart` 的取消序号字段名写成 `_searchSeq`（实际是 `_scanSeq`）。
+Dart 里这类「未定义标识符」只有真正编译才报，`_dartcheck` 查不出 —— 记一笔。
+
 ## v1.69.108 (2026-12-13) — 整合上游 v1.4.2 / 历史搜索 / iOS 分隧道
 
 ### 整合上游 v1.4.2（按功能取舍，不含 eMudhra 泄露密钥链）

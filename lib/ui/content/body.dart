@@ -97,30 +97,6 @@ class HttpBodyState extends State<HttpBodyWidget> {
   bool showDecoded = false;
   CryptoDecodedResult? decoded;
 
-  // 图片预览：body 可能是 gzip/br 压缩过的（CDN 很常见），直接 Image.memory
-  // 会渲染失败（上游 v1.4.2 修复）。这里按 (body, content-encoding) 缓存解码结果，
-  // 同一份 body 只解一次——每次 build 都解压一遍几 MB 的解码开销很实在。
-  (List<int>?, String?)? _imageInput;
-  Future<List<int>?>? _imageBytes;
-
-  Future<List<int>?> _decodeImage(HttpMessage message) {
-    final input = (message.body, message.headers.contentEncoding);
-    if (input != _imageInput) {
-      _imageInput = input;
-      _imageBytes = _loadImage(message);
-    }
-    return _imageBytes!;
-  }
-
-  Future<List<int>?> _loadImage(HttpMessage message) async {
-    try {
-      return await message.decodeBodyBytes();
-    } catch (error, stackTrace) {
-      logger.d('Unable to decode captured image', error: error, stackTrace: stackTrace);
-      return null;
-    }
-  }
-
   //当前请求是否命中已启用的重写规则
   final RxBool rewriteEnabled = false.obs;
 
@@ -802,6 +778,31 @@ String _formatTextBodyIsolate(Map<String, String> args) {
 
 class _BodyState extends State<_Body> {
   AppLocalizations get localizations => AppLocalizations.of(context)!;
+
+  // 图片预览：body 可能是 gzip/br 压缩过的（CDN 很常见），直接 Image.memory
+  // 会渲染失败（上游 v1.4.2 修复）。这里按 (body, content-encoding) 缓存解码结果，
+  // 同一份 body 只解一次——每次 build 都解压一遍几 MB 的解码开销很实在。
+  (List<int>?, String?)? _imageInput;
+  Future<List<int>?>? _imageBytes;
+
+  Future<List<int>?> _decodeImage(HttpMessage message) {
+    final input = (message.body, message.headers.contentEncoding);
+    if (input != _imageInput) {
+      _imageInput = input;
+      _imageBytes = _loadImage(message);
+    }
+    return _imageBytes!;
+  }
+
+  Future<List<int>?> _loadImage(HttpMessage message) async {
+    try {
+      return await message.decodeBodyBytes();
+    } catch (error, stackTrace) {
+      logger.d('Unable to decode captured image', error: error, stackTrace: stackTrace);
+      return null;
+    }
+  }
+
 
   /// 超过这个字符数就换虚拟化渲染。
   ///
