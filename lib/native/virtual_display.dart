@@ -22,6 +22,18 @@ class VirtualDisplay {
 
   static bool get isSupported => Platform.isAndroid;
 
+  /// 当前投到虚拟屏上的包。用来把「这个 App 的流量」在列表/详情/MCP 里标出来。
+  static String? launchedPackage;
+
+  /// 本次投屏期间这个 App 被抓到的请求数（进页面就能看到，不用再翻列表找）。
+  static int requestCount = 0;
+
+  /// 心跳：请求进来时由监听到匹配包名的地方调用
+  static void noteRequestFor(String? packageName) {
+    if (packageName == null || packageName.isEmpty) return;
+    if (packageName == launchedPackage) requestCount++;
+  }
+
   /// 执行一条特权 shell（默认走 Shizuku；调用方也可显式指定 root / dhizuku）
   static Future<Map<String, dynamic>> _shell(String command, {int timeoutMs = 10000, String? mode}) {
     return McpScreen.shell(command, mode: mode ?? 'shizuku', timeoutMs: timeoutMs);
@@ -101,13 +113,26 @@ class VirtualDisplay {
   }
 
   /// 把应用启动到虚拟屏（[activity] 省略时按 launcher intent 启动）
-  static Future<bool> launch(String packageName, {String? activity, String? mode}) =>
-      _sendCommand('launch $packageName${activity == null || activity.isEmpty ? '' : ' $activity'}', mode: mode);
+  static Future<bool> launch(String packageName, {String? activity, String? mode}) async {
+    final ok =
+        await _sendCommand('launch $packageName${activity == null || activity.isEmpty ? '' : ' $activity'}',
+            mode: mode);
+    if (ok) {
+      if (launchedPackage != packageName) requestCount = 0;
+      launchedPackage = packageName;
+    }
+    return ok;
+  }
 
   /// 把应用拉回主屏（用户接管）
-  static Future<bool> takeover(String packageName, {String? activity, String? mode}) =>
-      _sendCommand('takeover $packageName${activity == null || activity.isEmpty ? '' : ' $activity'}',
-          mode: mode);
+  static Future<bool> takeover(String packageName, {String? activity, String? mode}) async {
+    final ok = await _sendCommand(
+        'takeover $packageName${activity == null || activity.isEmpty ? '' : ' $activity'}',
+        mode: mode);
+    // 已经拉回主屏，就不再把它当「虚拟屏上的 App」
+    if (ok && launchedPackage == packageName) launchedPackage = null;
+    return ok;
+  }
 
   /// 重建虚拟屏（屏上的任务会被销毁，需要重新 launch）
   static Future<bool> resize(int width, int height, int dpi, {String? mode}) =>
@@ -125,6 +150,53 @@ class VirtualDisplay {
   static Future<bool> key(int keyCode, {String? mode}) => _sendCommand('key $keyCode', mode: mode);
 
   static Future<bool> text(String value, {String? mode}) => _sendCommand('text $value', mode: mode);
+
+  /// 读虚拟屏里的控件树（无障碍）。
+  ///
+  /// 这是「虚拟屏无法自动化」的主要限制的解法：`rootInActiveWindow` 只覆盖用户当前
+  /// 操作的那块屏，而 `AccessibilityService.getWindows()` 能列出所有 display 的窗口。
+  /// 需要无障碍服务已开启（不需要 root/Shizuku）。
+  static Future<String?> dumpUi({bool clickableOnly = false, String? packageFilter}) async {
+    if (!isSupported) return null;
+    final state = await status();
+    final displayId = state?.displayId;
+    if (displayId == null) return null;
+    try {
+      return await McpScreen.dumpUi(
+          clickableOnly: clickableOnly, packageFilter: packageFilter, displayId: displayId);
+    } catch (e) {
+      logger.w('virtual display dumpUi failed', error: e);
+      return null;
+    }
+  }
+
+  /// 解锁屏幕（`wm dismiss-keyguard` + KEYCODE_MENU）。
+  ///
+  /// 锁屏/息屏时虚拟屏会被 Keyguard 盖住，画面全黑。设备没有密码时这一步能直接解除；
+  /// 有密码时只能让用户手动解锁后重试。
+  static Future<bool> unlock({String? mode}) async {
+    if (!isSupported) return false;
+    try {
+      final result = await _shell('wm dismiss-keyguard; input keyevent 82', timeoutMs: 10000, mode: mode);
+      return result['success'] == true;
+    } catch (e) {
+      logger.w('virtual display unlock failed', error: e);
+      return false;
+    }
+  }
+
+  /// 让屏幕保持常亮（`svc power stayon`），避免息屏后虚拟屏停止渲染。
+  static Future<bool> stayOn(bool enabled, {String? mode}) async {
+    if (!isSupported) return false;
+    try {
+      final result =
+          await _shell('svc power stayon ${enabled ? 'true' : 'false'}', timeoutMs: 8000, mode: mode);
+      return result['success'] == true;
+    } catch (e) {
+      logger.w('virtual display stayOn failed', error: e);
+      return false;
+    }
+  }
 
   /// 截虚拟屏（PNG 字节）。虚拟屏不是默认屏，只有 Shizuku/root 通道能做。
   static Future<Uint8List?> screenshot(int displayId) async {
@@ -164,6 +236,8 @@ class VirtualDisplay {
   /// 停止虚拟屏：先发 stop（让宿主自己 release），再按 pid 兜底 kill。
   static Future<void> stop({String? mode}) async {
     if (!isSupported) return;
+    launchedPackage = null;
+    requestCount = 0;
     const command = 'if [ -f $_stateFile ]; then '
         'PID=\$(sed -n "s/^pid=//p" $_stateFile); '
         'echo stop > $_cmdFile; sleep 0.6; '

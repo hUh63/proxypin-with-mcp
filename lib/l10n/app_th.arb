@@ -3984,5 +3984,6 @@
   "virtualDisplayAutoOff": "ดูตัวอย่างสด",
   "virtualDisplayResize": "ใช้ขนาดนี้",
   "diffCopyLeft": "คัดลอกด้านซ้าย",
-  "diffCopyRight": "คัดลอกด้านขวา"
+  "diffCopyRight": "คัดลอกด้านขวา",
+  "virtualDisplayFlows": "ดักจับได้ {n} คำขอ"
 }

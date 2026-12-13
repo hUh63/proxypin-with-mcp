@@ -354,7 +354,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'status | apps {filter} (installed packages that can be launched) | start {width,height,dpi} | '
             'stop | launch {package} | takeover {package} (move the app back to the real screen) | '
             'resize {width,height,dpi} | tap {x,y} | longpress {x,y} | swipe {x1,y1,x2,y2} | '
-            'key {keycode} | text {text} | screenshot. '
+            'key {keycode} | text {text} | screenshot | dump_ui (accessibility tree of the hidden '
+            'display — much cheaper than reading a screenshot) | unlock | stayon. '
             'Coordinates are pixels of the virtual display (see status for its size).',
         'inputSchema': {
           'type': 'object',
@@ -363,7 +364,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
               'type': 'string',
               'enum': [
                 'status', 'apps', 'start', 'stop', 'launch', 'takeover', 'resize',
-                'tap', 'longpress', 'swipe', 'key', 'text', 'screenshot'
+                'tap', 'longpress', 'swipe', 'key', 'text', 'screenshot',
+                'dump_ui', 'unlock', 'stayon'
               ],
               'description': 'What to do',
             },
@@ -387,6 +389,18 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'max_width': {
               'type': 'integer',
               'description': 'screenshot: downscale PNG to this width before base64 (smaller payload)',
+            },
+            'clickable_only': {
+              'type': 'boolean',
+              'description': 'dump_ui: only return clickable nodes',
+            },
+            'package_filter': {
+              'type': 'string',
+              'description': 'dump_ui: only nodes from this package',
+            },
+            'enabled': {
+              'type': 'boolean',
+              'description': 'stayon: keep the screen awake (default true)',
             },
           },
           'required': ['action'],
@@ -432,7 +446,7 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'a saved session (see list_histories). Pass `keyword` to full-text search '
             'request/response bodies (`side` = both|request|response), or `query` / '
             '`url_filter` to match the URL; combine with method / domain / host / status / '
-            'duration filters. Returns newest first with {count, requests}.',
+            'duration filters, or `app` to scope to one application. Returns newest first with {count, requests}.',
         'inputSchema': {
           'type': 'object',
           'properties': {
@@ -465,6 +479,11 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'since_time': {'type': 'string', 'description': 'ISO time or epoch ms lower bound'},
             'end_time': {'type': 'string', 'description': 'ISO time or epoch ms upper bound'},
             'since_id': {'type': 'string', 'description': 'Incremental poll: only flows newer than this id'},
+            'app': {
+              'type': 'string',
+              'description': 'Only flows from this app: package name or app name substring '
+                  '(e.g. com.tencent.mm, WeChat)',
+            },
             'source_device': {
               'type': 'string',
               'description': 'Only flows pushed from a device via quick share: "local" for '

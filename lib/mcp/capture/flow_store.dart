@@ -222,6 +222,7 @@ class FlowStore extends EventListener {
     int? statusTo,
     String? keyword,
     int? sinceMs,
+    String? app,
   }) async {
     // 倒序遍历 = 从最新往前，所以「前 N 条」正好在尾部窗口里；
     // 只有 offset+limit 越过窗口才需要读全量（且不缓存）。
@@ -236,7 +237,8 @@ class FlowStore extends EventListener {
           statusFrom: statusFrom,
           statusTo: statusTo,
           keyword: keyword,
-          sinceMs: sinceMs);
+          sinceMs: sinceMs,
+          app: app);
       // 窗口只覆盖最新的若干条：若条件把窗口内的条目滤掉，页可能不满，
       // 而更早的请求里还有匹配项——这时必须回退全量，否则表现为「翻到某页就空了」。
       if (page.length >= limit || window.total <= window.items.length) {
@@ -252,7 +254,8 @@ class FlowStore extends EventListener {
         statusFrom: statusFrom,
         statusTo: statusTo,
         keyword: keyword,
-        sinceMs: sinceMs);
+        sinceMs: sinceMs,
+        app: app);
   }
 
   Future<List<HttpRequest>> historySearch(int historyId, String keyword,
@@ -273,6 +276,7 @@ class FlowStore extends EventListener {
     int? statusTo,
     String? keyword,
     int? sinceMs,
+    String? app,
   }) {
     return _filter(_byId.values.toList(growable: false),
         limit: limit,
@@ -282,7 +286,8 @@ class FlowStore extends EventListener {
         statusFrom: statusFrom,
         statusTo: statusTo,
         keyword: keyword,
-        sinceMs: sinceMs);
+        sinceMs: sinceMs,
+        app: app);
   }
 
   /// 在给定请求集合上按条件过滤，按时间倒序（最新在前）返回，应用 limit/offset。
@@ -297,6 +302,7 @@ class FlowStore extends EventListener {
     int? statusTo,
     String? keyword,
     int? sinceMs,
+    String? app,
   }) {
     limit = limit.clamp(1, 100);
     offset = offset < 0 ? 0 : offset;
@@ -304,6 +310,8 @@ class FlowStore extends EventListener {
     var hostLower = host?.toLowerCase();
     var methodUpper = method?.toUpperCase();
     var keywordLower = keyword?.toLowerCase();
+    var appLower = app?.trim().toLowerCase();
+    if (appLower != null && appLower.isEmpty) appLower = null;
     var matched = <HttpRequest>[];
     // 只需要 offset+limit 条：以前不管要几条都把整表倒序扫完并收集**全部**命中，
     // 「取最新 20 条」在 1000 条的缓冲上就是白扫 980 次 + 多分配一个 1000 元素列表。
@@ -312,7 +320,7 @@ class FlowStore extends EventListener {
     // 倒序遍历（从最新往前）
     for (var i = source.length - 1; i >= 0; i--) {
       var request = source[i];
-      if (!_matches(request, hostLower, methodUpper, statusFrom, statusTo, keywordLower, sinceMs)) {
+      if (!_matches(request, hostLower, methodUpper, statusFrom, statusTo, keywordLower, sinceMs, appLower)) {
         continue;
       }
       matched.add(request);
@@ -385,7 +393,16 @@ class FlowStore extends EventListener {
   }
 
   bool _matches(HttpRequest request, String? host, String? method, int? statusFrom, int? statusTo,
-      String? keyword, int? sinceMs) {
+      String? keyword, int? sinceMs, String? app) {
+    // 进程过滤：包名或应用名子串（历史会话里 processInfo 可能为空 —— 当作不匹配）
+    if (app != null) {
+      final info = request.processInfo;
+      if (info == null) return false;
+      if (!info.id.toLowerCase().contains(app) && !info.name.toLowerCase().contains(app)) {
+        return false;
+      }
+    }
+
     if (method != null && method.isNotEmpty && request.methodLabel.toUpperCase() != method) {
       return false;
     }

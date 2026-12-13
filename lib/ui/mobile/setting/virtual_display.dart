@@ -47,7 +47,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   bool _busy = false;
   bool _autoRefresh = false;
   int _sizeIndex = 0;
-  String? _launchedPackage;
+  /// 当前投在虚拟屏上的包：以 [VirtualDisplay.launchedPackage] 为唯一真源
+  /// （MCP 那边发起的 launch 也会更新它，页面重进不会显示成「没投屏」）
+  String? get _launchedPackage => VirtualDisplay.launchedPackage;
   static String? _lastPackage;
   Future<void>? _shotInflight;
   Timer? _autoTimer;
@@ -209,7 +211,6 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       _busy = false;
       _state = null;
       _shot = null;
-      _launchedPackage = null;
     });
   }
 
@@ -235,7 +236,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     final ok = await VirtualDisplay.launch(packageName);
     if (!mounted) return;
     if (ok) {
-      setState(() => _launchedPackage = packageName);
+      setState(() {});
       await Future.delayed(const Duration(milliseconds: 1200));
       unawaited(_capture());
     }
@@ -247,7 +248,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     final ok = await VirtualDisplay.launch(packageName);
     if (!mounted) return;
     if (ok) {
-      setState(() => _launchedPackage = packageName);
+      setState(() {});
       _lastPackage = packageName;
       unawaited(SharedPreferencesAsync().setString(_kLastAppKey, packageName).catchError((Object _) {}));
       _toast(app.name ?? packageName);
@@ -454,7 +455,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
               Text(localizations.virtualDisplayRunning, style: theme.textTheme.titleMedium),
               const SizedBox(height: 2),
               Text(
-                'Display #${state.displayId ?? '?'} · ${state.width}×${state.height}@${state.dpi}',
+                'Display #${state.displayId ?? '?'} · ${state.width}×${state.height}@${state.dpi}'
+                '${VirtualDisplay.requestCount > 0 ? ' · ${localizations.virtualDisplayFlows(VirtualDisplay.requestCount)}' : ''}',
                 style: theme.textTheme.bodySmall,
               ),
             ]),

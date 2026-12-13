@@ -6854,5 +6854,13 @@
   "virtualDisplayAutoOff": "Live preview",
   "virtualDisplayResize": "Apply size",
   "diffCopyLeft": "Copy left side",
-  "diffCopyRight": "Copy right side"
+  "diffCopyRight": "Copy right side",
+  "virtualDisplayFlows": "{n} flows captured",
+  "@virtualDisplayFlows": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  }
 }

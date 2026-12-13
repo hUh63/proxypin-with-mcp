@@ -65,11 +65,22 @@ class McpBridge implements EventListener {
     String? headerSearch,      // 新增：搜索 header（key 或 value）
     String? requestBodySearch, // 新增：搜索请求 body
     String? responseBodySearch, // 新增：搜索响应 body
+    String? app,                // 按进程过滤：包名或应用名子串
   }) {
     if (_requestContainer == null) return [];
     
     var requests = _requestContainer!.source.toList();
     
+    // 进程过滤（包名 / 应用名子串）：抓某个 App 的流量时不用再靠 URL 猜
+    if (app != null && app.trim().isNotEmpty) {
+      final needle = app.trim().toLowerCase();
+      requests = requests.where((req) {
+        final info = req.processInfo;
+        if (info == null) return false;
+        return info.id.toLowerCase().contains(needle) || info.name.toLowerCase().contains(needle);
+      }).toList();
+    }
+
     // URL 过滤（支持大小写不敏感）
     if (urlFilter != null && urlFilter.isNotEmpty) {
       requests = requests.where((req) => 

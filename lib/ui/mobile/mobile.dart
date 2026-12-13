@@ -25,6 +25,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/native/app_lifecycle.dart';
 import 'package:proxypin/native/pip.dart';
+import 'package:proxypin/native/virtual_display.dart';
 import 'package:proxypin/native/vpn.dart';
 import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/bin/listener.dart';
@@ -107,6 +108,14 @@ class MobileHomeState extends State<MobileHomePage> implements EventListener, Li
 
   @override
   void onRequest(Channel channel, HttpRequest request) {
+    // 虚拟屏上的 App 流量打标：用户能一眼分清「这是我在虚拟屏里操作的那个 App」，
+    // 详情页 / MCP 的 flow 结果都会显示。
+    final virtualPkg = VirtualDisplay.launchedPackage;
+    final requestPkg = request.processInfo?.id;
+    if (virtualPkg != null && requestPkg != null && requestPkg == virtualPkg) {
+      request.attributes['virtualDisplay'] = true;
+      VirtualDisplay.requestCount++;
+    }
     MobileApp.requestStateKey.currentState!.add(channel, request);
     PictureInPicture.addData(request.requestUrl);
 

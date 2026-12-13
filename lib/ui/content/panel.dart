@@ -658,6 +658,9 @@ class _OverviewState extends State<Overview> {
                   '${response?.remoteHost ?? ''}${response?.remotePort == null ? '' : ':${response?.remotePort}'}'),
               overviewRow(context, localizations.requestTime, request.requestTime.formatMillisecond()),
               if (request.processInfo != null) overviewRow(context, localizations.app, request.processInfo!.name),
+              // 虚拟屏：这条流量来自投在隐藏屏上的那个 App
+              if (request.attributes['virtualDisplay'] == true)
+                overviewRow(context, localizations.virtualDisplay, request.processInfo?.name ?? ''),
               // 来源设备：快捷分享（手机协同）进来的请求标明是哪一台手机推的
               if (shareSource != null)
                 overviewRow(

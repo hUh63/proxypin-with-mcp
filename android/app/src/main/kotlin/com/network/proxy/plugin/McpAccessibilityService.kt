@@ -78,6 +78,32 @@ class McpAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * 读指定 display 的窗口树。
+     *
+     * 虚拟屏不是默认屏，`rootInActiveWindow` 只覆盖用户当前操作的那块屏，
+     * 所以读不到虚拟屏里的控件 —— 这是「虚拟屏无法自动化」的主要限制。
+     * `AccessibilityService.getWindows()` 能拿到所有 display 的窗口，
+     * 按 `AccessibilityWindowInfo.displayId` 过滤即可把虚拟屏的树读出来（API 30+）。
+     */
+    fun dumpUiForDisplay(displayId: Int, clickableOnly: Boolean, packageFilter: String?): String {
+        val jsonArray = JSONArray()
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+            return jsonArray.toString()
+        }
+        try {
+            for (window in windows) {
+                if (window.displayId != displayId) continue
+                val root = window.root ?: continue
+                traverseNode(root, jsonArray, clickableOnly, packageFilter)
+                root.recycle()
+            }
+        } catch (e: Throwable) {
+            android.util.Log.w("ProxyPin", "dumpUiForDisplay($displayId) failed", e)
+        }
+        return jsonArray.toString()
+    }
+
+    /**
      * Set text on the currently focused element.
      * @param text the text to set
      * @return true if successful

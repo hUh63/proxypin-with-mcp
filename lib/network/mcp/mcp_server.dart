@@ -3835,6 +3835,8 @@ class McpServer {
         final method = mcpAsString(args['method']);
         // 来源设备（上游 #1018）："local" 只看本机，其它按设备名子串匹配
         final sourceDevice = mcpAsString(args['source_device'])?.trim();
+        // 按进程过滤：包名 / 应用名子串（抓某个 App 的流量，不用再猜 URL）
+        final appFilter = mcpAsString(args['app'])?.trim();
 
         bool matchSource(HttpRequest r) {
           if (sourceDevice == null || sourceDevice.isEmpty) return true;
@@ -3870,6 +3872,7 @@ class McpServer {
                   offset: start,
                   host: domain,
                   method: method,
+                  app: appFilter,
                   statusFrom: mcpAsInt(args['status_from']),
                   statusTo: mcpAsInt(args['status_to']),
                   sinceMs: _parseTimeArg(mcpAsString(args['since_time']))
@@ -3898,6 +3901,7 @@ class McpServer {
           statusCode: mcpAsString(args['status_code']),
           domain: domain,
           headerSearch: mcpAsString(args['header_search']),
+          app: appFilter,
           requestBodySearch: searchRequest
               ? keyword
               : mcpAsString(args['request_body_search']),
@@ -4739,6 +4743,29 @@ class McpServer {
         }
         if (action == 'text') {
           return {'success': await VirtualDisplay.text(mcpAsString(args['text']) ?? '')};
+        }
+        // 读虚拟屏的控件树：比截图省得多（一张 720×1280 的 PNG base64 是几百 KB）
+        if (action == 'dump_ui') {
+          final json = await VirtualDisplay.dumpUi(
+              clickableOnly: args['clickable_only'] == true,
+              packageFilter: mcpAsString(args['package_filter']));
+          if (json == null) {
+            return {
+              'error': 'virtual display is not running, or the accessibility service is off',
+            };
+          }
+          final decoded = jsonDecode(json);
+          return {
+            'count': decoded is List ? decoded.length : 0,
+            'nodes': decoded,
+          };
+        }
+        if (action == 'unlock') {
+          return {'success': await VirtualDisplay.unlock()};
+        }
+        if (action == 'stayon') {
+          final enabled = args['enabled'] != false;
+          return {'success': await VirtualDisplay.stayOn(enabled), 'enabled': enabled};
         }
         if (action == 'screenshot') {
           final state = await VirtualDisplay.status();

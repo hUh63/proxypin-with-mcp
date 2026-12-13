@@ -35,10 +35,13 @@ class McpScreen {
   static Future<String> dumpUi({
     bool clickableOnly = false,
     String? packageFilter,
+    int? displayId,
   }) async {
     return await _channel.invokeMethod('dumpUi', {
       'clickableOnly': clickableOnly,
       if (packageFilter != null) 'packageFilter': packageFilter,
+      // 读虚拟屏（非默认屏）的窗口树：rootInActiveWindow 只覆盖用户正在操作的那块屏
+      if (displayId != null) 'displayId': displayId,
     }).timeout(const Duration(seconds: 20));
   }
 

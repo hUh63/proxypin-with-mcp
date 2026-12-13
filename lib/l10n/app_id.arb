@@ -3984,5 +3984,6 @@
   "virtualDisplayAutoOff": "Pratinjau langsung",
   "virtualDisplayResize": "Terapkan ukuran",
   "diffCopyLeft": "Salin sisi kiri",
-  "diffCopyRight": "Salin sisi kanan"
+  "diffCopyRight": "Salin sisi kanan",
+  "virtualDisplayFlows": "{n} permintaan tertangkap"
 }

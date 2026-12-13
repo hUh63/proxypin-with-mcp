@@ -5688,5 +5688,6 @@
   "virtualDisplayAutoOff": "实时预览",
   "virtualDisplayResize": "应用尺寸",
   "diffCopyLeft": "复制左侧全文",
-  "diffCopyRight": "复制右侧全文"
+  "diffCopyRight": "复制右侧全文",
+  "virtualDisplayFlows": "已抓 {n} 条请求"
 }

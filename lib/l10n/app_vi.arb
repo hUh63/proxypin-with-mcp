@@ -3984,5 +3984,6 @@
   "virtualDisplayAutoOff": "Xem trước trực tiếp",
   "virtualDisplayResize": "Áp dụng kích thước",
   "diffCopyLeft": "Sao chép bên trái",
-  "diffCopyRight": "Sao chép bên phải"
+  "diffCopyRight": "Sao chép bên phải",
+  "virtualDisplayFlows": "Đã bắt {n} yêu cầu"
 }

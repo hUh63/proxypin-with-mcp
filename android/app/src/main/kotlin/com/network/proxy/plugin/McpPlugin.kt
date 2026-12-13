@@ -258,7 +258,15 @@ class McpPlugin : FlutterPlugin {
             "dumpUi" -> {
                 val clickableOnly = args["clickableOnly"] as? Boolean ?: false
                 val packageFilter = args["packageFilter"] as? String
-                dumpUi(clickableOnly, packageFilter)
+                // displayId：读虚拟屏（非默认屏）的窗口树，rootInActiveWindow 读不到
+                val displayId = (args["displayId"] as? Number)?.toInt()
+                if (displayId != null) {
+                    val service = McpAccessibilityService.instance
+                        ?: throw UnsupportedOperationException("Accessibility service is not enabled")
+                    service.dumpUiForDisplay(displayId, clickableOnly, packageFilter)
+                } else {
+                    dumpUi(clickableOnly, packageFilter)
+                }
             }
             "tap" -> {
                 val x = (args["x"] as? Number)?.toInt() ?: 0

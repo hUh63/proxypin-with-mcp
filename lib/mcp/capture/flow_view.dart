@@ -88,6 +88,8 @@ class FlowView {
       // 快捷分享（手机协同）进来的流量标明来源设备，本机流量不带这个键（省 token）
       if (request.attributes['quickShare'] == true)
         'sourceDevice': _shareDeviceName(request),
+      // 来自投在隐藏虚拟屏上的 App（用户用虚拟屏跑的那个应用）
+      if (request.attributes['virtualDisplay'] == true) 'virtualDisplay': true,
     };
   }
 
@@ -103,6 +105,7 @@ class FlowView {
       'time': request.requestTime.toUtc().toIso8601String(),
       if (request.attributes['quickShare'] == true)
         'sourceDevice': _shareDeviceName(request),
+      if (request.attributes['virtualDisplay'] == true) 'virtualDisplay': true,
       'durationMs': response == null
           ? -1
           : response.responseTime.difference(request.requestTime).inMilliseconds,

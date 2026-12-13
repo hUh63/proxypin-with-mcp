@@ -1,5 +1,39 @@
 # Changelog
 
+## v1.69.101 (2026-12-13) — 虚拟屏攻克「读不到 UI」+ 与抓包深度融合
+
+### 攻克限制：无障碍能读到虚拟屏的控件树了
+这是虚拟屏此前最大的短板 —— `uiautomator dump` / `rootInActiveWindow` 只覆盖用户正在操作的那块屏，
+读不到虚拟屏里的东西，自动化只能靠截图猜坐标。
+
+关键点：`AccessibilityService.getWindows()` 返回的是**所有 display** 的窗口，
+按 `AccessibilityWindowInfo.displayId` 过滤就能把虚拟屏的树读出来（API 30+）：
+
+```kotlin
+for (window in windows) {
+    if (window.displayId != displayId) continue
+    val root = window.root ?: continue
+    traverseNode(root, jsonArray, clickableOnly, packageFilter)
+}
+```
+MCP 新增 `virtual_display(action=dump_ui)`，返回 `{count, nodes}`，支持 `clickable_only` /
+`package_filter`。**一次 dump 换掉一张几百 KB 的截图**，模型能直接按文本点按钮。
+
+### 绕过锁屏黑屏
+锁屏/息屏时 Keyguard 会盖住虚拟屏。新增 `unlock`（`wm dismiss-keyguard` + KEYCODE_MENU）
+与 `stayon`（`svc power stayon`）两个 MCP 动作 —— 设备无密码时能直接解除；有密码只能手动解锁。
+（视频 / DRM / Unity 这类 Secure surface 是系统级禁止抓取，属于不可绕过，这里不做假动作。）
+
+### 与软件其他功能融合
+- **虚拟屏流量标记**：投在虚拟屏上的 App，它的请求会带 `virtualDisplay` 标记 ——
+  详情页概览多一行「虚拟屏：<App>」，MCP 的 `flows` / `flow` 结果也带 `virtualDisplay: true`；
+- **页面实时计数**：虚拟屏页显示「已抓 N 条请求」，不用再去列表里翻；
+- **MCP `flows` 新增 `app` 参数**：按包名 / 应用名子串过滤（`com.tencent.mm`、`WeChat`），
+  实时缓冲与历史会话都支持（Filter 走 `McpBridge.getRecentRequests` 与 `FlowStore.historyQuery`，
+  分页口径一致）；
+- 虚拟屏「当前投屏包」改为**单一真源**（`VirtualDisplay.launchedPackage`）：
+  MCP 发起的 launch，页面重进也能看到，不会显示成「没投屏」。
+
 ## v1.69.100 (2026-12-13) — 虚拟屏自动拉回 + 应用清单缓存
 
 ### 虚拟屏：App 自己跳回主屏时自动拉回

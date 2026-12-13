@@ -3984,5 +3984,6 @@
   "virtualDisplayAutoOff": "Vista previa en vivo",
   "virtualDisplayResize": "Aplicar tamaño",
   "diffCopyLeft": "Copiar lado izquierdo",
-  "diffCopyRight": "Copiar lado derecho"
+  "diffCopyRight": "Copiar lado derecho",
+  "virtualDisplayFlows": "{n} peticiones capturadas"
 }
