@@ -3030,12 +3030,12 @@ class McpServer {
   ///
   /// 只认 `attributes['virtualDisplay']`：同一个 App 用户也可能在主屏上用过，
   /// 混进来会让模型以为脚本点的按钮生效了。
-  static List<Map<String, dynamic>> _captureSince(int before) {
+  static List<Map<String, dynamic>> _captureSince(int before, {int limit = 8}) {
     final source = McpBridge().source;
     final total = source.length;
     if (total <= before) return const <Map<String, dynamic>>[];
     final out = <Map<String, dynamic>>[];
-    for (var i = total - 1; i >= before && out.length < 8; i--) {
+    for (var i = total - 1; i >= before && out.length < limit; i--) {
       final request = source[i];
       if (request.attributes['virtualDisplay'] != true) continue;
       final response = request.response;
@@ -4926,8 +4926,10 @@ class McpServer {
           // background：长脚本（点登录、翻列表、等弹窗）会让 MCP 调用一直挂着，
           // 模型既不知道进度也没法去做别的事。给个开关：立刻返回，结果进日志。
           if (mcpAsBool(args['background']) == true) {
+            final bgBefore = McpBridge().source.length;
             unawaited(VdScriptRunner.run(parsed.steps,
-                    timeout: Duration(milliseconds: timeoutMs))
+                    timeout: Duration(milliseconds: timeoutMs),
+                    captured: () => _captureSince(bgBefore, limit: 40))
                 .then((r) => logger.i(
                     'vd script(background) ${r.ok ? 'ok' : 'failed'} · ${r.steps.length} steps'
                     '${r.error == null ? '' : ' · ${r.error}'}')));
@@ -4937,7 +4939,9 @@ class McpServer {
           // 一起带回去，自动化才算闭环（点了登录 → 有没有真的发出登录请求）。
           final sourceBefore = McpBridge().source.length;
           final result = await VdScriptRunner.run(parsed.steps,
-              timeout: Duration(milliseconds: timeoutMs));
+              timeout: Duration(milliseconds: timeoutMs),
+              // expect_request 步骤的探针：只认虚拟屏里新增的请求，主屏上的同名请求不算
+              captured: () => _captureSince(sourceBefore, limit: 40));
           final json = result.toJson();
           try {
             final captured = _captureSince(sourceBefore);

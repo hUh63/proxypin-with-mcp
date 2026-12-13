@@ -27,6 +27,7 @@ import 'package:proxypin/network/util/logger.dart';
 /// back / home / recents     返回 / 主屏 / 最近任务（都在隐藏屏里）
 /// scroll down               整屏滚动（down/up/left/right）
 /// open_url https://a.com    用 Intent 打开链接（不必把 App 拉到前台）
+/// expect_request /login 8000  等虚拟屏里出现匹配的请求（默认 8 秒；需要宿主提供抓包探针）
 /// shot                      截一张图（只回字节数，用于确认）
 /// stop                      关闭虚拟屏
 /// ```
@@ -70,6 +71,7 @@ class VdScript {
     'recents',
     'scroll',
     'open_url',
+    'expect_request',
   };
 
   static VdParseResult parse(String body) {
@@ -107,6 +109,7 @@ class VdScript {
         'key',
         'scroll',
         'open_url',
+        'expect_request',
       }.contains(op);
 }
 
@@ -161,6 +164,7 @@ class VdScriptRunner {
     List<VdStep> steps, {
     Duration timeout = const Duration(seconds: 120),
     void Function(VdStepResult step)? onStep,
+    List<Map<String, dynamic>> Function()? captured,
   }) async {
     final total = Stopwatch()..start();
     final results = <VdStepResult>[];
@@ -178,7 +182,7 @@ class VdScriptRunner {
       bool ok;
       String? message;
       try {
-        final r = await _exec(step);
+        final r = await _exec(step, captured);
         ok = r.$1;
         message = r.$2;
       } catch (e) {
@@ -202,9 +206,36 @@ class VdScriptRunner {
     return VdScriptRunResult(ok: true, steps: results);
   }
 
-  static Future<(bool, String?)> _exec(VdStep step) async {
+  /// 等某个请求出现：点完按钮后断言「真的发了请求」，比截图更可靠。
+  static Future<(bool, String?)> _expectRequest(
+      String arg, List<Map<String, dynamic>> Function()? captured) async {
+    if (captured == null) return (false, 'no capture probe attached');
+    final parts = arg.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    if (parts.isEmpty) return (false, 'pattern required');
+    final pattern = parts.first.toLowerCase();
+    final waitMs = parts.length > 1 ? (int.tryParse(parts[1]) ?? 8000) : 8000;
+    final clock = Stopwatch()..start();
+    var seen = 0;
+    while (clock.elapsedMilliseconds < waitMs) {
+      final list = captured();
+      seen = list.length;
+      for (final item in list) {
+        final url = '${item['url'] ?? ''}'.toLowerCase();
+        if (!url.contains(pattern)) continue;
+        final text = '${item['method'] ?? ''} ${item['url'] ?? ''}'.trim();
+        return (true, text.length > 160 ? text.substring(0, 160) : text);
+      }
+      await Future.delayed(const Duration(milliseconds: 300));
+    }
+    return (false, 'no request matching "$pattern" in ${clock.elapsedMilliseconds}ms ($seen seen)');
+  }
+
+  static Future<(bool, String?)> _exec(
+      VdStep step, List<Map<String, dynamic>> Function()? captured) async {
     final arg = step.arg;
     switch (step.op) {
+      case 'expect_request':
+        return await _expectRequest(arg, captured);
       case 'launch':
         return (await VirtualDisplay.launch(arg), null);
       case 'takeover':
@@ -351,5 +382,7 @@ tap_text 搜索
 wait 800
 text hello
 key 66
+# 断言：这一步之后虚拟屏里的 App 真的发出了请求（不需要就删掉）
+# expect_request example.com 8000
 ''';
 }

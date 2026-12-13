@@ -371,11 +371,13 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'from now — use it right after a tap instead of a fixed sleep) | '
             'run_script {script|name, timeout_ms, background} (one step per line: launch / takeover / '
             'wait / wait_text / wait_change / tap_text / tap / longpress / swipe / text / key / back / '
-            'home / recents / scroll / open_url / shot / stop) | '
+            'home / recents / scroll / open_url / shot / stop / expect_request {urlPart, timeout_ms} '
+            '(assert that the app really sent a request after your tap) | '
             'save_script {name, script} | back | home | recents (navigation inside the hidden screen) | '
             'scroll {direction} (down/up/left/right) | open_url {url} (open a link via Intent, the app '
             'never has to come to the foreground) | unlock | stayon. '
-            'Coordinates are pixels of the virtual display (see status for its size).',
+            'Coordinates are pixels of the virtual display (see status for its size). '
+            'run_script also returns `captured`: the requests the hidden app made while the script ran.',
         'inputSchema': {
           'type': 'object',
           'properties': {

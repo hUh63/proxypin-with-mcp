@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.69.114 (2026-12-14) — 虚拟屏脚本可断言抓包（expect_request）
+
+- `vd_script` 新增 `expect_request <urlPart> [timeoutMs]`：等虚拟屏里的 App 真的发出匹配的请求，
+  没等到就算这一步失败并带上「看到了几条」。之前只能靠 `captured` 事后看，现在可以
+  「点登录 → 断言 /login 出现 → 再点下一步」，脚本自己就能判断操作有没有生效。
+- 探针只认 `attributes['virtualDisplay'] == true` 的新请求：用户同时在主屏上用同一个 App
+  时，主屏请求不会让断言误通过。
+- `run_script` 的前台与 `background` 两条路径都接上了探针；内置示例脚本里给了注释写法。
+
 ## v1.69.113 (2026-12-14) — auto 模式（按 JA3 学习）/ 样本表 / MCP 工具
 
 上游 v1.4.2 的 `auto` 模式在它自己的仓库里是**空表**（`verifiedRules` 只有一行注释：真实样本验证后再加入）。
