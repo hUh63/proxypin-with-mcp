@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.69.107 (2026-12-13) — 修一处图标名
+
+`Icons.paste_go` 在当前 Flutter 的 `Icons` 表里没有（Material Symbols 里有，Flutter 慢一拍），
+`flutter build` 直接报 `Member not found`。二级面板的图标统一换成更老更稳的那批
+（`Icons.input` / `Icons.share` / `Icons.view_list` 等）。
+
+顺带：Dart 的 `analyze` 查不出「图标名不存在」，只有真正编译才会报 —— 这批图标以后一律用
+2019 年前就有的。
+
 ## v1.69.106 (2026-12-13) — 读无障碍树快 3 倍 / 对比页菜单瘦身
 
 ### 读界面：从「整棵 View 树」到「有信息量的节点」
