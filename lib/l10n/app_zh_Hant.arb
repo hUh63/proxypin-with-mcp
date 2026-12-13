@@ -5689,5 +5689,16 @@
   "virtualDisplayResize": "套用尺寸",
   "diffCopyLeft": "複製左側全文",
   "diffCopyRight": "複製右側全文",
-  "virtualDisplayFlows": "已抓 {n} 條請求"
+  "virtualDisplayFlows": "已抓 {n} 條請求",
+  "virtualDisplayAutomation": "自動化",
+  "virtualDisplayScriptHint": "一行一步。可用：launch / takeover / wait / wait_text / tap_text / tap / longpress / swipe / text / key / shot / stop。",
+  "virtualDisplayScriptSample": "範例",
+  "virtualDisplayScriptRun": "執行",
+  "virtualDisplayScriptSavedList": "已儲存的腳本",
+  "virtualDisplayScriptResult": "執行結果",
+  "virtualDisplayScriptSaveAs": "儲存腳本為",
+  "virtualDisplayScriptSaved": "腳本已儲存",
+  "virtualDisplayScriptDone": "腳本執行完成（{n} 步）",
+  "mcpAutoActionVdScript": "執行虛擬螢幕腳本",
+  "mcpAutoActionVdScriptHint": "填「虛擬螢幕 → 自動化」裡儲存的腳本名"
 }

@@ -6862,5 +6862,23 @@
         "type": "int"
       }
     }
-  }
+  },
+  "virtualDisplayAutomation": "Automation",
+  "virtualDisplayScriptHint": "One step per line. Steps: launch / takeover / wait / wait_text / tap_text / tap / longpress / swipe / text / key / shot / stop.",
+  "virtualDisplayScriptSample": "Sample",
+  "virtualDisplayScriptRun": "Run",
+  "virtualDisplayScriptSavedList": "Saved scripts",
+  "virtualDisplayScriptResult": "Result",
+  "virtualDisplayScriptSaveAs": "Save script as",
+  "virtualDisplayScriptSaved": "Script saved",
+  "virtualDisplayScriptDone": "Script finished ({n} steps)",
+  "@virtualDisplayScriptDone": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "mcpAutoActionVdScript": "Run hidden-display script",
+  "mcpAutoActionVdScriptHint": "Name of a script saved in Hidden display → Automation"
 }

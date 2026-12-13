@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/native/installed_apps.dart';
+import 'package:proxypin/native/vd_script.dart';
 import 'package:proxypin/native/virtual_display.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -315,6 +317,236 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     FlutterToastr.show(message, context, duration: 2);
   }
 
+  // ==================== 自动化 ====================
+
+  /// 自动化面板：写一行一步的脚本、保存、运行，逐步看结果。
+  ///
+  /// 虚拟屏不需要用户一直盯着看 —— 脚本跑在后台，手机前台照常用。
+  Future<void> _showAutomationSheet() async {
+    final textController = TextEditingController(text: await _loadLastScript());
+    final results = <VdStepResult>[];
+    var running = false;
+    var savedScripts = await _loadSavedScripts();
+
+    if (!mounted) {
+      textController.dispose();
+      return;
+    }
+    _stopAutoRefresh();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheet) {
+          Future<void> run() async {
+            final parsed = VdScript.parse(textController.text);
+            if (!parsed.ok) {
+              _toast(parsed.error ?? localizations.fail);
+              return;
+            }
+            setSheet(() {
+              running = true;
+              results.clear();
+            });
+            unawaited(_saveLastScript(textController.text));
+            final result = await VdScriptRunner.run(
+              parsed.steps,
+              onStep: (step) {
+                if (!sheetContext.mounted) return;
+                setSheet(() => results.add(step));
+              },
+            );
+            if (!sheetContext.mounted) return;
+            setSheet(() => running = false);
+            if (result.ok) {
+              _toast(localizations.virtualDisplayScriptDone(results.length));
+            } else {
+              _toast(result.error ?? localizations.fail);
+            }
+            // 脚本可能改了投屏的 App，回来同步页面状态
+            unawaited(_refresh());
+          }
+
+          Future<void> save() async {
+            final name = await _askScriptName();
+            if (name == null || name.trim().isEmpty) return;
+            final next = {...savedScripts, name.trim(): textController.text};
+            await _saveSavedScripts(next);
+            if (!sheetContext.mounted) return;
+            setSheet(() => savedScripts = next);
+            _toast(localizations.virtualDisplayScriptSaved);
+          }
+
+          final maxHeight = MediaQuery.sizeOf(sheetContext).height * 0.85;
+          return ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheetContext).bottom),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Row(children: [
+                    const Icon(Icons.bolt, size: 20),
+                    const SizedBox(width: 6),
+                    Text(localizations.virtualDisplayAutomation,
+                        style: Theme.of(sheetContext).textTheme.titleMedium),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: running
+                          ? null
+                          : () {
+                              setSheet(() => textController.text = VdScriptStore.sampleBody);
+                            },
+                      child: Text(localizations.virtualDisplayScriptSample),
+                    ),
+                  ]),
+                  Text(localizations.virtualDisplayScriptHint,
+                      style: Theme.of(sheetContext).textTheme.bodySmall),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: textController,
+                    minLines: 6,
+                    maxLines: 12,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    FilledButton.icon(
+                      onPressed: running ? null : () => unawaited(run()),
+                      icon: running
+                          ? const SizedBox(
+                              width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.play_arrow, size: 18),
+                      label: Text(localizations.virtualDisplayScriptRun),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: running ? null : () => unawaited(save()),
+                      icon: const Icon(Icons.save_outlined, size: 17),
+                      label: Text(localizations.save),
+                    ),
+                  ]),
+                  if (savedScripts.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(localizations.virtualDisplayScriptSavedList,
+                        style: Theme.of(sheetContext).textTheme.titleSmall),
+                    const SizedBox(height: 4),
+                    Wrap(spacing: 6, runSpacing: 4, children: [
+                      for (final entry in savedScripts.entries)
+                        InputChip(
+                          label: Text(entry.key),
+                          onPressed: running
+                              ? null
+                              : () => setSheet(() => textController.text = entry.value),
+                          onDeleted: () async {
+                            final next = {...savedScripts}..remove(entry.key);
+                            await _saveSavedScripts(next);
+                            if (!sheetContext.mounted) return;
+                            setSheet(() => savedScripts = next);
+                          },
+                        ),
+                    ]),
+                  ],
+                  if (results.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(localizations.virtualDisplayScriptResult,
+                        style: Theme.of(sheetContext).textTheme.titleSmall),
+                    const SizedBox(height: 4),
+                    for (final r in results)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Icon(r.ok ? Icons.check_circle : Icons.error,
+                              size: 15, color: r.ok ? Colors.green : Colors.red),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              '${r.op}${r.arg.isEmpty ? '' : ' ${r.arg}'}'
+                              '${r.message == null || r.message!.isEmpty ? '' : ' · ${r.message}'}',
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
+                          ),
+                          Text('${r.elapsedMs}ms',
+                              style: TextStyle(fontSize: 10.5, color: Theme.of(sheetContext).hintColor)),
+                        ]),
+                      ),
+                  ],
+                ]),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    // 关闭动画期间 builder 还会重建，延后释放
+    Future.delayed(const Duration(milliseconds: 400), textController.dispose);
+  }
+
+  Future<String> _loadLastScript() async {
+    try {
+      final saved = await SharedPreferencesAsync().getString('virtual_display_last_script_v1');
+      if (saved != null && saved.trim().isNotEmpty) return saved;
+    } catch (_) {}
+    return VdScriptStore.sampleBody;
+  }
+
+  Future<void> _saveLastScript(String body) async {
+    try {
+      await SharedPreferencesAsync().setString('virtual_display_last_script_v1', body);
+    } catch (_) {}
+  }
+
+  Future<Map<String, String>> _loadSavedScripts() async {
+    try {
+      final raw = await SharedPreferencesAsync().getString(VdScriptStore.key);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          return decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
+        }
+      }
+    } catch (e) {
+      logger.w('load vd scripts failed', error: e);
+    }
+    return const {};
+  }
+
+  Future<void> _saveSavedScripts(Map<String, String> scripts) async {
+    try {
+      await SharedPreferencesAsync().setString(VdScriptStore.key, jsonEncode(scripts));
+    } catch (e) {
+      logger.w('save vd scripts failed', error: e);
+    }
+  }
+
+  Future<String?> _askScriptName() async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(localizations.virtualDisplayScriptSaveAs),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(localizations.cancel)),
+          TextButton(
+              onPressed: () => Navigator.pop(context, controller.text), child: Text(localizations.save)),
+        ],
+      ),
+    );
+    Future.delayed(const Duration(milliseconds: 400), controller.dispose);
+    return name;
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = _state;
@@ -322,6 +554,11 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       appBar: AppBar(
         title: Text(localizations.virtualDisplay),
         actions: [
+          IconButton(
+            tooltip: localizations.virtualDisplayAutomation,
+            onPressed: () => unawaited(_showAutomationSheet()),
+            icon: const Icon(Icons.bolt),
+          ),
           IconButton(
             tooltip: localizations.refresh,
             onPressed: _loading ? null : _refresh,

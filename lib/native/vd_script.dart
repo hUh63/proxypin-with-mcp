@@ -1,0 +1,307 @@
+import 'dart:convert';
+
+import 'package:proxypin/native/virtual_display.dart';
+import 'package:proxypin/network/util/logger.dart';
+
+/// 虚拟屏自动化脚本：**一行一个步骤**。
+///
+/// 选文本格式而不是可视化编排，是因为它同时满足三种用法：
+///  - 用户自己手写（`tap_text 登录` 一眼就懂）；
+///  - AI 直接生成（不用理解一堆嵌套 JSON）；
+///  - 存进 SharedPreferences 就是一个字符串，不需要 schema 迁移。
+///
+/// 支持的步骤：
+/// ```
+/// # 注释
+/// launch com.tencent.mm     启动到虚拟屏
+/// takeover com.tencent.mm   拉回主屏
+/// wait 1500                 等 1.5 秒
+/// wait_text 通讯录 8000     等到某个文字出现（默认 8 秒超时）
+/// tap_text 搜索             按文字点击（先 dump 无障碍树找中心点）
+/// tap 360 812               按坐标点击
+/// longpress 360 812         长按
+/// swipe 360 1200 360 400    滑动
+/// text 你好                 输入文字（无障碍，支持中文）
+/// key 66                    按键（66 = 回车）
+/// shot                      截一张图（只回字节数，用于确认）
+/// stop                      关闭虚拟屏
+/// ```
+class VdStep {
+  final String op;
+  final String arg;
+
+  const VdStep(this.op, this.arg);
+
+  Map<String, dynamic> toJson() => {'op': op, 'arg': arg};
+}
+
+/// 解析结果：ok=false 时 [error] 指向具体哪一行看不懂。
+class VdParseResult {
+  final List<VdStep> steps;
+  final String? error;
+
+  const VdParseResult(this.steps, this.error);
+
+  bool get ok => error == null;
+}
+
+class VdScript {
+  /// 允许的步骤名（未知步骤在解析时就报错，而不是执行到一半才失败）
+  static const Set<String> ops = {
+    'launch',
+    'takeover',
+    'wait',
+    'wait_text',
+    'tap_text',
+    'tap',
+    'longpress',
+    'swipe',
+    'text',
+    'key',
+    'shot',
+    'stop',
+  };
+
+  static VdParseResult parse(String body) {
+    final steps = <VdStep>[];
+    final lines = body.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i].trim();
+      if (line.isEmpty || line.startsWith('#')) continue;
+      final space = line.indexOf(RegExp(r'\s'));
+      final op = (space < 0 ? line : line.substring(0, space)).toLowerCase();
+      final arg = space < 0 ? '' : line.substring(space + 1).trim();
+      if (!ops.contains(op)) {
+        return VdParseResult(steps, 'line ${i + 1}: unknown step "$op"');
+      }
+      final missingArg = _requiresArg(op) && arg.isEmpty;
+      if (missingArg) {
+        return VdParseResult(steps, 'line ${i + 1}: "$op" needs an argument');
+      }
+      steps.add(VdStep(op, arg));
+    }
+    if (steps.isEmpty) return const VdParseResult([], 'script is empty');
+    return VdParseResult(steps, null);
+  }
+
+  static bool _requiresArg(String op) => const {
+        'launch',
+        'takeover',
+        'wait',
+        'wait_text',
+        'tap_text',
+        'tap',
+        'longpress',
+        'swipe',
+        'text',
+        'key',
+      }.contains(op);
+}
+
+class VdStepResult {
+  final String op;
+  final String arg;
+  final bool ok;
+  final int elapsedMs;
+  final String? message;
+
+  const VdStepResult({
+    required this.op,
+    required this.arg,
+    required this.ok,
+    required this.elapsedMs,
+    this.message,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'op': op,
+        if (arg.isNotEmpty) 'arg': arg,
+        'ok': ok,
+        'elapsedMs': elapsedMs,
+        if (message != null && message!.isNotEmpty) 'message': message,
+      };
+
+  @override
+  String toString() => '${ok ? 'OK' : 'FAIL'} $op${arg.isEmpty ? '' : ' $arg'} (${elapsedMs}ms)'
+      '${message == null || message!.isEmpty ? '' : ' · $message'}';
+}
+
+class VdScriptRunResult {
+  final bool ok;
+  final List<VdStepResult> steps;
+  final String? error;
+
+  const VdScriptRunResult({required this.ok, required this.steps, this.error});
+
+  Map<String, dynamic> toJson() => {
+        'ok': ok,
+        if (error != null) 'error': error,
+        'steps': steps.map((s) => s.toJson()).toList(),
+      };
+}
+
+/// 逐步执行脚本。
+///
+/// 每一步失败即中止 —— 后面的步骤基本都依赖前一步的界面状态，硬跑下去只会产生一串假失败。
+/// 总时长有上限（默认 120 秒）：脚本里写了死循环 / 页面一直不出现时不能把宿主和 App 拖住。
+class VdScriptRunner {
+  static Future<VdScriptRunResult> run(
+    List<VdStep> steps, {
+    Duration timeout = const Duration(seconds: 120),
+    void Function(VdStepResult step)? onStep,
+  }) async {
+    final total = Stopwatch()..start();
+    final results = <VdStepResult>[];
+
+    for (final step in steps) {
+      if (total.elapsed > timeout) {
+        final item = VdStepResult(
+            op: step.op, arg: step.arg, ok: false, elapsedMs: 0, message: 'script timeout');
+        results.add(item);
+        onStep?.call(item);
+        return VdScriptRunResult(ok: false, steps: results, error: 'script timeout after ${timeout.inSeconds}s');
+      }
+
+      final sw = Stopwatch()..start();
+      bool ok;
+      String? message;
+      try {
+        final r = await _exec(step);
+        ok = r.$1;
+        message = r.$2;
+      } catch (e) {
+        ok = false;
+        message = '$e';
+        logger.w('vd step failed: ${step.op} ${step.arg}', error: e);
+      }
+      final item = VdStepResult(
+        op: step.op,
+        arg: step.arg,
+        ok: ok,
+        elapsedMs: sw.elapsedMilliseconds,
+        message: message,
+      );
+      results.add(item);
+      onStep?.call(item);
+      if (!ok) {
+        return VdScriptRunResult(ok: false, steps: results, error: '${step.op} failed: ${message ?? ''}');
+      }
+    }
+    return VdScriptRunResult(ok: true, steps: results);
+  }
+
+  static Future<(bool, String?)> _exec(VdStep step) async {
+    final arg = step.arg;
+    switch (step.op) {
+      case 'launch':
+        return (await VirtualDisplay.launch(arg), null);
+      case 'takeover':
+        return (await VirtualDisplay.takeover(arg), null);
+      case 'wait':
+        final ms = int.tryParse(arg) ?? 0;
+        if (ms <= 0) return (false, 'wait needs milliseconds');
+        await Future.delayed(Duration(milliseconds: ms));
+        return (true, null);
+      case 'wait_text':
+        return await _waitText(arg);
+      case 'tap_text':
+        final hit = await VirtualDisplay.tapText(arg);
+        return (hit != null, hit);
+      case 'tap':
+        final p = _ints(arg, 2);
+        if (p == null) return (false, 'tap needs x y');
+        return (await VirtualDisplay.tap(p[0], p[1]), null);
+      case 'longpress':
+        final p = _ints(arg, 2);
+        if (p == null) return (false, 'longpress needs x y');
+        return (await VirtualDisplay.longPress(p[0], p[1]), null);
+      case 'swipe':
+        final p = _ints(arg, 4);
+        if (p == null) return (false, 'swipe needs x1 y1 x2 y2');
+        return (await VirtualDisplay.swipe(p[0], p[1], p[2], p[3]), null);
+      case 'text':
+        return (await VirtualDisplay.text(arg), null);
+      case 'key':
+        final code = int.tryParse(arg);
+        if (code == null) return (false, 'key needs a keycode');
+        return (await VirtualDisplay.key(code), null);
+      case 'shot':
+        final state = await VirtualDisplay.status();
+        final displayId = state?.displayId;
+        if (displayId == null) return (false, 'virtual display is not running');
+        final bytes = await VirtualDisplay.screenshot(displayId);
+        return (bytes != null, bytes == null ? null : '${bytes.length} bytes');
+      case 'stop':
+        await VirtualDisplay.stop();
+        return (true, null);
+      default:
+        return (false, 'unknown step: ${step.op}');
+    }
+  }
+
+  /// `wait_text <label> [timeoutMs]`：轮询无障碍树，直到某个文字出现
+  static Future<(bool, String?)> _waitText(String arg) async {
+    // 「文字可以带空格，最后一段纯数字才当超时」——英文界面上的 "Sign in" 这类文案才写得出来
+    final parts = arg.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    var label = arg;
+    var timeoutMs = 8000;
+    if (parts.length >= 2) {
+      final tail = int.tryParse(parts.last);
+      if (tail != null && tail >= 200) {
+        timeoutMs = tail;
+        label = parts.sublist(0, parts.length - 1).join(' ');
+      }
+    }
+    final needle = label.toLowerCase();
+    final sw = Stopwatch()..start();
+    while (sw.elapsedMilliseconds < timeoutMs) {
+      final json = await VirtualDisplay.dumpUi();
+      if (json != null) {
+        try {
+          final nodes = jsonDecode(json);
+          if (nodes is List) {
+            for (final raw in nodes) {
+              if (raw is! Map) continue;
+              final text = '${raw['text'] ?? ''} ${raw['contentDesc'] ?? ''}'.toLowerCase();
+              if (text.contains(needle)) {
+                return (true, '$label after ${sw.elapsedMilliseconds}ms');
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      await Future.delayed(const Duration(milliseconds: 400));
+    }
+    return (false, 'timeout waiting for "$label" (${timeoutMs}ms)');
+  }
+
+  static List<int>? _ints(String arg, int count) {
+    final parts = arg.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    if (parts.length < count) return null;
+    final result = <int>[];
+    for (var i = 0; i < count; i++) {
+      final v = int.tryParse(parts[i]);
+      if (v == null) return null;
+      result.add(v);
+    }
+    return result;
+  }
+}
+
+/// 脚本仓库：名字 → 脚本文本（用户自定义的部分）
+class VdScriptStore {
+  static const String key = 'virtual_display_scripts_v1';
+
+  /// 内置示例：打开某个 App、等首页、点搜索。名字带前缀，和用户脚本区分开。
+  static const String sampleName = 'example';
+
+  static const String sampleBody = '''# 示例：把 App 投到虚拟屏，等首页出现后点搜索
+# 第一行必须是 launch（或虚拟屏已经在跑）
+launch com.android.settings
+wait_text 设置 8000
+tap_text 搜索
+wait 800
+text hello
+key 66
+''';
+}

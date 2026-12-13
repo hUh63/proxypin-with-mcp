@@ -35,6 +35,8 @@ import 'package:proxypin/utils/text_diff.dart';
 import 'package:proxypin/utils/share_devices.dart';
 import 'package:proxypin/native/virtual_display.dart';
 import 'package:proxypin/native/installed_apps.dart';
+import 'package:proxypin/native/vd_script.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:proxypin/utils/text_stats.dart';
 import 'package:proxypin/utils/traffic_stats.dart';
 import 'package:proxypin/network/util/calc_engine.dart';
@@ -3018,6 +3020,24 @@ class McpServer {
     };
   }
 
+  /// 虚拟屏自动化脚本：名字 → 脚本文本
+  static Future<Map<String, String>> _loadVdScripts() async {
+    try {
+      final raw = await (_prefsVd()).getString(VdScriptStore.key);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          return decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
+        }
+      }
+    } catch (e) {
+      logger.w('load vd scripts failed', error: e);
+    }
+    return <String, String>{};
+  }
+
+  static SharedPreferencesAsync _prefsVd() => SharedPreferencesAsync();
+
   /// 虚拟屏 `apps` action 的应用列表短缓存（枚举应用要 100~200ms）
   static List<AppInfo>? _appListCache;
   static DateTime? _appListCacheAt;
@@ -4768,6 +4788,83 @@ class McpServer {
           return hit == null
               ? {'success': false, 'error': 'no control matched "$label" (try dump_ui)'}
               : {'success': true, 'hit': hit};
+        }
+        // 等文本出现：模型最常用的「等页面加载好」动作，服务端轮询比让模型每轮 dump_ui 省十几倍 token
+        if (action == 'wait_text') {
+          final label = mcpAsString(args['text']);
+          if (label == null || label.trim().isEmpty) return {'error': 'text is required'};
+          final timeoutMs = mcpAsInt(args['timeout_ms']) ?? 8000;
+          final sw = Stopwatch()..start();
+          final needle = label.toLowerCase();
+          while (sw.elapsedMilliseconds < timeoutMs) {
+            final json = await VirtualDisplay.dumpUi();
+            if (json != null) {
+              try {
+                final nodes = jsonDecode(json);
+                if (nodes is List) {
+                  for (final raw in nodes) {
+                    if (raw is! Map) continue;
+                    final t = '${raw['text'] ?? ''} ${raw['contentDesc'] ?? ''}'.toLowerCase();
+                    if (t.contains(needle)) {
+                      return {'found': true, 'elapsedMs': sw.elapsedMilliseconds};
+                    }
+                  }
+                }
+              } catch (_) {}
+            }
+            await Future.delayed(const Duration(milliseconds: 400));
+          }
+          return {'found': false, 'timeoutMs': timeoutMs};
+        }
+        // 脚本：列出 / 运行 / 保存。脚本跑在后台，手机前台照常用（虚拟屏本来就不需要用户盯着看）
+        if (action == 'scripts') {
+          final scripts = await _loadVdScripts();
+          return {
+            'count': scripts.length,
+            'scripts': [
+              for (final entry in scripts.entries)
+                {'name': entry.key, 'lines': entry.value.split('\n').length},
+            ],
+          };
+        }
+        if (action == 'save_script') {
+          final name = mcpAsString(args['name'])?.trim();
+          final body = mcpAsString(args['script']);
+          if (name == null || name.isEmpty) return {'error': 'name is required'};
+          if (body == null || body.trim().isEmpty) return {'error': 'script is required'};
+          final parsed = VdScript.parse(body);
+          if (!parsed.ok) return {'error': parsed.error};
+          final scripts = await _loadVdScripts();
+          scripts[name] = body;
+          await (_prefsVd()).setString(VdScriptStore.key, jsonEncode(scripts));
+          return {'saved': name, 'steps': parsed.steps.length};
+        }
+        if (action == 'run_script') {
+          var body = mcpAsString(args['script']);
+          final name = mcpAsString(args['name'])?.trim();
+          if ((body == null || body.trim().isEmpty) && name != null && name.isNotEmpty) {
+            body = (await _loadVdScripts())[name];
+            if (body == null) return {'error': 'script not found: $name'};
+          }
+          if (body == null || body.trim().isEmpty) {
+            return {'error': 'script (or name) is required'};
+          }
+          final parsed = VdScript.parse(body);
+          if (!parsed.ok) return {'error': parsed.error};
+          final timeoutMs = mcpAsInt(args['timeout_ms']) ?? 60000;
+          // background：长脚本（点登录、翻列表、等弹窗）会让 MCP 调用一直挂着，
+          // 模型既不知道进度也没法去做别的事。给个开关：立刻返回，结果进日志。
+          if (mcpAsBool(args['background']) == true) {
+            unawaited(VdScriptRunner.run(parsed.steps,
+                    timeout: Duration(milliseconds: timeoutMs))
+                .then((r) => logger.i(
+                    'vd script(background) ${r.ok ? 'ok' : 'failed'} · ${r.steps.length} steps'
+                    '${r.error == null ? '' : ' · ${r.error}'}')));
+            return {'started': true, 'steps': parsed.steps.length};
+          }
+          final result = await VdScriptRunner.run(parsed.steps,
+              timeout: Duration(milliseconds: timeoutMs));
+          return result.toJson();
         }
         if (action == 'unlock') {
           return {'success': await VirtualDisplay.unlock()};

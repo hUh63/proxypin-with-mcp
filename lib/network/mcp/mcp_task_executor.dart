@@ -21,6 +21,8 @@ import 'package:proxypin/network/components/manager/script_manager.dart';
 import 'package:proxypin/network/mcp/mcp_server.dart';
 import 'package:proxypin/network/mcp/script_workflow_engine.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/native/vd_script.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// 定时任务动作的**公共执行器**。
 ///
@@ -42,7 +44,7 @@ class McpTaskExecutor {
   static bool get installed => _installed;
 
   /// 执行一条动作描述（`mcp_tasks.json` 里持久化的结构）：
-  /// `{type: 0 脚本 / 1 工具 / 2 工作流 / 3 Webhook, name, script|tool|workflow|webhookUrl}`
+  /// `{type: 0 脚本 / 1 工具 / 2 工作流 / 3 Webhook / 4 虚拟屏脚本, name, script|tool|workflow|webhookUrl|vdScript}`
   static Future<void> run(Map<String, dynamic> desc) async {
     final type = desc['type'] is int ? desc['type'] as int : int.tryParse('${desc['type']}') ?? 1;
     final taskName = '${desc['name'] ?? ''}';
@@ -56,6 +58,9 @@ class McpTaskExecutor {
           await _runWorkflow(taskName, desc['workflow']);
         case 3:
           await _postWebhook(taskName, '${desc['webhookUrl'] ?? ''}');
+        case 4:
+          // 虚拟屏自动化：后台把 App 投到隐藏屏上按脚本点/输入，手机前台不受影响
+          await _runVirtualDisplayScript(taskName, '${desc['vdScript'] ?? ''}');
         default:
           logger.w('[$taskName] 未知的动作类型：$type');
           return;
@@ -78,6 +83,42 @@ class McpTaskExecutor {
       }
     }
     logger.w('[$taskName] 脚本不存在：$name');
+  }
+
+  /// 跑一个已保存的虚拟屏脚本（名字来自「虚拟屏 → 自动化」里保存的列表）
+  static Future<void> _runVirtualDisplayScript(String taskName, String scriptName) async {
+    if (scriptName.isEmpty) {
+      logger.w('[$taskName] 未指定虚拟屏脚本名');
+      return;
+    }
+    String? body;
+    try {
+      final raw = await SharedPreferencesAsync().getString(VdScriptStore.key);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          final value = decoded[scriptName];
+          body = value?.toString();
+        }
+      }
+    } catch (e) {
+      logger.w('[$taskName] 读取虚拟屏脚本失败', error: e);
+    }
+    if (body == null || body.trim().isEmpty) {
+      logger.w('[$taskName] 虚拟屏脚本不存在：$scriptName');
+      return;
+    }
+    final parsed = VdScript.parse(body);
+    if (!parsed.ok) {
+      logger.w('[$taskName] 虚拟屏脚本解析失败：${parsed.error}');
+      return;
+    }
+    final result = await VdScriptRunner.run(parsed.steps);
+    if (result.ok) {
+      logger.i('[$taskName] 虚拟屏脚本 "$scriptName" 完成（${result.steps.length} 步）');
+    } else {
+      logger.w('[$taskName] 虚拟屏脚本 "$scriptName" 失败：${result.error}');
+    }
   }
 
   static Future<void> _runTool(String taskName, String name) async {

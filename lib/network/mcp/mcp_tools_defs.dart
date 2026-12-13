@@ -356,7 +356,12 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'resize {width,height,dpi} | tap {x,y} | longpress {x,y} | swipe {x1,y1,x2,y2} | '
             'key {keycode} | text {text} | screenshot | dump_ui (accessibility tree of the hidden '
             'display — much cheaper than reading a screenshot) | tap_text {text} (find a control by '
-            'its label and tap its centre — no pixel guessing) | unlock | stayon. '
+            'its label and tap its centre — no pixel guessing) | scripts (saved automation scripts) | '
+            'wait_text {text, timeout_ms} (poll the hidden screen until a label shows up — far cheaper '
+            'than the model polling dump_ui) | '
+            'run_script {script|name, timeout_ms, background} (one step per line: launch / takeover / '
+            'wait / wait_text / tap_text / tap / longpress / swipe / text / key / shot / stop) | '
+            'save_script {name, script} | unlock | stayon. '
             'Coordinates are pixels of the virtual display (see status for its size).',
         'inputSchema': {
           'type': 'object',
@@ -366,7 +371,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
               'enum': [
                 'status', 'apps', 'start', 'stop', 'launch', 'takeover', 'resize',
                 'tap', 'longpress', 'swipe', 'key', 'text', 'screenshot',
-                'dump_ui', 'tap_text', 'unlock', 'stayon'
+                'dump_ui', 'tap_text', 'wait_text', 'scripts', 'run_script', 'save_script',
+                'unlock', 'stayon'
               ],
               'description': 'What to do',
             },
@@ -402,6 +408,23 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'enabled': {
               'type': 'boolean',
               'description': 'stayon: keep the screen awake (default true)',
+            },
+            'script': {
+              'type': 'string',
+              'description': 'run_script / save_script: script body, one step per line '
+                  '(e.g. "launch com.tencent.mm\\nwait_text 微信\\ntap_text 搜索\\ntext hi\\nkey 66")',
+            },
+            'name': {
+              'type': 'string',
+              'description': 'run_script / save_script: saved script name',
+            },
+            'timeout_ms': {
+              'type': 'integer',
+              'description': 'run_script / wait_text: total timeout in ms (default 60000 / 8000)',
+            },
+            'background': {
+              'type': 'boolean',
+              'description': 'run_script: return immediately and run in the background (result goes to the log)',
             },
           },
           'required': ['action'],

@@ -3985,5 +3985,16 @@
   "virtualDisplayResize": "Áp dụng kích thước",
   "diffCopyLeft": "Sao chép bên trái",
   "diffCopyRight": "Sao chép bên phải",
-  "virtualDisplayFlows": "Đã bắt {n} yêu cầu"
+  "virtualDisplayFlows": "Đã bắt {n} yêu cầu",
+  "virtualDisplayAutomation": "Tự động hoá",
+  "virtualDisplayScriptHint": "Mỗi dòng một bước. Các bước: launch / takeover / wait / wait_text / tap_text / tap / longpress / swipe / text / key / shot / stop.",
+  "virtualDisplayScriptSample": "Ví dụ",
+  "virtualDisplayScriptRun": "Chạy",
+  "virtualDisplayScriptSavedList": "Kịch bản đã lưu",
+  "virtualDisplayScriptResult": "Kết quả",
+  "virtualDisplayScriptSaveAs": "Lưu kịch bản thành",
+  "virtualDisplayScriptSaved": "Đã lưu kịch bản",
+  "virtualDisplayScriptDone": "Kịch bản hoàn tất ({n} bước)",
+  "mcpAutoActionVdScript": "Chạy kịch bản màn hình ẩn",
+  "mcpAutoActionVdScriptHint": "Tên kịch bản đã lưu trong Màn hình ẩn → Tự động hoá"
 }

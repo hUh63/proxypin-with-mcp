@@ -3985,5 +3985,16 @@
   "virtualDisplayResize": "Terapkan ukuran",
   "diffCopyLeft": "Salin sisi kiri",
   "diffCopyRight": "Salin sisi kanan",
-  "virtualDisplayFlows": "{n} permintaan tertangkap"
+  "virtualDisplayFlows": "{n} permintaan tertangkap",
+  "virtualDisplayAutomation": "Otomatisasi",
+  "virtualDisplayScriptHint": "Satu langkah per baris. Langkah: launch / takeover / wait / wait_text / tap_text / tap / longpress / swipe / text / key / shot / stop.",
+  "virtualDisplayScriptSample": "Contoh",
+  "virtualDisplayScriptRun": "Jalankan",
+  "virtualDisplayScriptSavedList": "Skrip tersimpan",
+  "virtualDisplayScriptResult": "Hasil",
+  "virtualDisplayScriptSaveAs": "Simpan skrip sebagai",
+  "virtualDisplayScriptSaved": "Skrip disimpan",
+  "virtualDisplayScriptDone": "Skrip selesai ({n} langkah)",
+  "mcpAutoActionVdScript": "Jalankan skrip layar tersembunyi",
+  "mcpAutoActionVdScriptHint": "Nama skrip yang disimpan di Layar tersembunyi → Otomatisasi"
 }

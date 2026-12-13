@@ -3985,5 +3985,16 @@
   "virtualDisplayResize": "Aplicar tamaño",
   "diffCopyLeft": "Copiar lado izquierdo",
   "diffCopyRight": "Copiar lado derecho",
-  "virtualDisplayFlows": "{n} peticiones capturadas"
+  "virtualDisplayFlows": "{n} peticiones capturadas",
+  "virtualDisplayAutomation": "Automatización",
+  "virtualDisplayScriptHint": "Un paso por línea. Pasos: launch / takeover / wait / wait_text / tap_text / tap / longpress / swipe / text / key / shot / stop.",
+  "virtualDisplayScriptSample": "Ejemplo",
+  "virtualDisplayScriptRun": "Ejecutar",
+  "virtualDisplayScriptSavedList": "Scripts guardados",
+  "virtualDisplayScriptResult": "Resultado",
+  "virtualDisplayScriptSaveAs": "Guardar script como",
+  "virtualDisplayScriptSaved": "Script guardado",
+  "virtualDisplayScriptDone": "Script finalizado ({n} pasos)",
+  "mcpAutoActionVdScript": "Ejecutar script de pantalla oculta",
+  "mcpAutoActionVdScriptHint": "Nombre de un script guardado en Pantalla oculta → Automatización"
 }

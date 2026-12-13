@@ -3985,5 +3985,16 @@
   "virtualDisplayResize": "ใช้ขนาดนี้",
   "diffCopyLeft": "คัดลอกด้านซ้าย",
   "diffCopyRight": "คัดลอกด้านขวา",
-  "virtualDisplayFlows": "ดักจับได้ {n} คำขอ"
+  "virtualDisplayFlows": "ดักจับได้ {n} คำขอ",
+  "virtualDisplayAutomation": "ระบบอัตโนมัติ",
+  "virtualDisplayScriptHint": "หนึ่งขั้นต่อบรรทัด ขั้นที่มี: launch / takeover / wait / wait_text / tap_text / tap / longpress / swipe / text / key / shot / stop",
+  "virtualDisplayScriptSample": "ตัวอย่าง",
+  "virtualDisplayScriptRun": "เรียกใช้",
+  "virtualDisplayScriptSavedList": "สคริปต์ที่บันทึกไว้",
+  "virtualDisplayScriptResult": "ผลลัพธ์",
+  "virtualDisplayScriptSaveAs": "บันทึกสคริปต์เป็น",
+  "virtualDisplayScriptSaved": "บันทึกสคริปต์แล้ว",
+  "virtualDisplayScriptDone": "สคริปต์เสร็จสิ้น ({n} ขั้น)",
+  "mcpAutoActionVdScript": "รันสคริปต์หน้าจอซ่อน",
+  "mcpAutoActionVdScriptHint": "ชื่อสคริปต์ที่บันทึกไว้ใน หน้าจอซ่อน → ระบบอัตโนมัติ"
 }

@@ -5689,5 +5689,16 @@
   "virtualDisplayResize": "应用尺寸",
   "diffCopyLeft": "复制左侧全文",
   "diffCopyRight": "复制右侧全文",
-  "virtualDisplayFlows": "已抓 {n} 条请求"
+  "virtualDisplayFlows": "已抓 {n} 条请求",
+  "virtualDisplayAutomation": "自动化",
+  "virtualDisplayScriptHint": "一行一步。可用：launch / takeover / wait / wait_text / tap_text / tap / longpress / swipe / text / key / shot / stop。",
+  "virtualDisplayScriptSample": "示例",
+  "virtualDisplayScriptRun": "运行",
+  "virtualDisplayScriptSavedList": "已保存的脚本",
+  "virtualDisplayScriptResult": "运行结果",
+  "virtualDisplayScriptSaveAs": "保存脚本为",
+  "virtualDisplayScriptSaved": "脚本已保存",
+  "virtualDisplayScriptDone": "脚本执行完成（{n} 步）",
+  "mcpAutoActionVdScript": "运行虚拟屏脚本",
+  "mcpAutoActionVdScriptHint": "填「虚拟屏 → 自动化」里保存的脚本名"
 }

@@ -717,6 +717,8 @@ class _McpAutomationPageState extends State<McpAutomationPage>
 
     List<String> scriptNames = [];
     List<String> toolNames = [];
+    // 虚拟屏自动化脚本（「虚拟屏 → 自动化」里保存的那些）
+    List<String> vdScriptNames = [];
     List<String> workflowNames = _workflows.map((w) => w['name']?.toString() ?? '').toList();
 
     Future<void> loadOptions() async {
@@ -728,6 +730,15 @@ class _McpAutomationPageState extends State<McpAutomationPage>
       }
       try {
         toolNames = _tools.map((t) => t['name']?.toString() ?? '').where((n) => n.isNotEmpty).toList();
+      } catch (_) {}
+      try {
+        final raw = await SharedPreferencesAsync().getString('virtual_display_scripts_v1');
+        if (raw != null && raw.isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map) {
+            vdScriptNames = decoded.keys.map((k) => k.toString()).where((k) => k.isNotEmpty).toList();
+          }
+        }
       } catch (_) {}
     }
 
@@ -775,9 +786,17 @@ class _McpAutomationPageState extends State<McpAutomationPage>
                     value: 2, child: Text(loc.mcpAutoActionWorkflow, maxLines: 1, overflow: TextOverflow.ellipsis, softWrap: false)),
                 DropdownMenuItem(
                     value: 3, child: Text(loc.mcpAutoActionWebhook, maxLines: 1, overflow: TextOverflow.ellipsis, softWrap: false)),
+                DropdownMenuItem(
+                    value: 4, child: Text(loc.mcpAutoActionVdScript, maxLines: 1, overflow: TextOverflow.ellipsis, softWrap: false)),
               ],
-              selectedItemBuilder: _selectedItems<int>(const [0, 1, 2, 3],
-                  (v) => [loc.mcpAutoActionScript, loc.mcpAutoActionTool, loc.mcpAutoActionWorkflow, loc.mcpAutoActionWebhook][v]),
+              selectedItemBuilder: _selectedItems<int>(const [0, 1, 2, 3, 4],
+                  (v) => [
+                        loc.mcpAutoActionScript,
+                        loc.mcpAutoActionTool,
+                        loc.mcpAutoActionWorkflow,
+                        loc.mcpAutoActionWebhook,
+                        loc.mcpAutoActionVdScript,
+                      ][v]),
               onChanged: (v) => setDialogState(() => draft.type = v ?? 1),
             ),
             const SizedBox(height: 8),
@@ -793,6 +812,10 @@ class _McpAutomationPageState extends State<McpAutomationPage>
               _optionDropdown(workflowNames, draft.workflow, loc.mcpAutoPickWorkflow,
                   (v) => setDialogState(() => draft.workflow = v),
                   emptyHint: loc.mcpAutoNoWorkflowAddFirst),
+            if (draft.type == 4)
+              _optionDropdown(vdScriptNames, draft.vdScript, loc.mcpAutoActionVdScript,
+                  (v) => setDialogState(() => draft.vdScript = v),
+                  emptyHint: loc.mcpAutoActionVdScriptHint),
             if (draft.type == 3)
               TextFormField(
                 key: ValueKey('task-action-webhook-${draft.id}'),
@@ -1089,7 +1112,8 @@ class _McpAutomationPageState extends State<McpAutomationPage>
                       script: draft.script,
                       tool: draft.tool,
                       workflow: draft.workflow,
-                      webhookUrl: draft.webhookUrl);
+                      webhookUrl: draft.webhookUrl,
+                      vdScript: draft.vdScript);
                   if (descriptor == null) {
                     FlutterToastr.show(AppLocalizations.of(context)!.mcpAutoTaskActionIncomplete, context,
                         duration: 2, backgroundColor: Colors.red);
@@ -1149,7 +1173,7 @@ class _McpAutomationPageState extends State<McpAutomationPage>
 
   /// 根据动作类型构造可序列化动作描述（跨重启由执行器还原执行）
   Map<String, dynamic>? _buildTaskDescriptor(int type, String taskName,
-      {String? script, String? tool, String? workflow, String? webhookUrl}) {
+      {String? script, String? tool, String? workflow, String? webhookUrl, String? vdScript}) {
     switch (type) {
       case 0: // 执行脚本
         if (script == null || script.isEmpty) return null;
@@ -1168,6 +1192,9 @@ class _McpAutomationPageState extends State<McpAutomationPage>
       case 3: // 发送 Webhook
         if (webhookUrl == null || webhookUrl.isEmpty || !webhookUrl.startsWith('http')) return null;
         return {'type': 3, 'name': taskName, 'webhookUrl': webhookUrl};
+      case 4: // 运行虚拟屏脚本
+        if (vdScript == null || vdScript.isEmpty) return null;
+        return {'type': 4, 'name': taskName, 'vdScript': vdScript};
     }
     return null;
   }
@@ -1366,14 +1393,20 @@ class _McpAutomationPageState extends State<McpAutomationPage>
                           value: 3,
                           child: Text(AppLocalizations.of(context)!.mcpAutoActionWebhook,
                               maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      // 4：虚拟屏自动化脚本（后台把 App 投到隐藏屏上按脚本操作）
+                      DropdownMenuItem(
+                          value: 4,
+                          child: Text(AppLocalizations.of(context)!.mcpAutoActionVdScript,
+                              maxLines: 1, overflow: TextOverflow.ellipsis)),
                     ],
                     selectedItemBuilder: _selectedItems<int>(
-                        const [0, 1, 2, 3],
+                        const [0, 1, 2, 3, 4],
                         (v) => [
                               AppLocalizations.of(context)!.mcpAutoListenerLogOnly,
                               AppLocalizations.of(context)!.mcpAutoActionScript,
                               AppLocalizations.of(context)!.mcpAutoActionTool,
                               AppLocalizations.of(context)!.mcpAutoActionWebhook,
+                              AppLocalizations.of(context)!.mcpAutoActionVdScript,
                             ][v]),
                     onChanged: (v) => setDialogState(() => actionType = v ?? 0),
                   ),
@@ -1386,7 +1419,9 @@ class _McpAutomationPageState extends State<McpAutomationPage>
                             labelText: AppLocalizations.of(context)!.mcpAutoListenerTarget,
                             helperText: actionType == 3
                                 ? 'https://...'
-                                : AppLocalizations.of(context)!.mcpAutoListenerTargetHint,
+                                : actionType == 4
+                                    ? AppLocalizations.of(context)!.mcpAutoActionVdScriptHint
+                                    : AppLocalizations.of(context)!.mcpAutoListenerTargetHint,
                             border: const OutlineInputBorder(),
                             isDense: true),
                       ),
@@ -1434,6 +1469,7 @@ class _McpAutomationPageState extends State<McpAutomationPage>
                   action = switch (actionType) {
                     1 => {'type': 0, 'name': desc, 'script': target},
                     2 => {'type': 1, 'name': desc, 'tool': target},
+                    4 => {'type': 4, 'name': desc, 'vdScript': target},
                     _ => {'type': 3, 'name': desc, 'webhookUrl': target},
                   };
                 }
@@ -1535,7 +1571,8 @@ class _McpAutomationPageState extends State<McpAutomationPage>
       0 => '${action['script'] ?? ''}',
       1 => '${action['tool'] ?? ''}',
       2 => '${(action['workflow'] is Map) ? (action['workflow'] as Map)['name'] ?? '' : ''}',
-      _ => '${action['webhookUrl'] ?? ''}',
+      3 => '${action['webhookUrl'] ?? ''}',
+      _ => '${action['vdScript'] ?? ''}',
     };
     return target.isEmpty ? AppLocalizations.of(context)!.mcpAutoListenerLogOnly : target;
   }
@@ -2991,12 +3028,13 @@ class _TaskActionDraft {
   /// 稳定 id：动作增删后仍能让 TextField 等有状态子件正确复用。
   final int id = _seq++;
 
-  /// 0 执行脚本 / 1 调用 MCP 工具 / 2 执行工作流 / 3 发送 Webhook
+  /// 0 执行脚本 / 1 调用 MCP 工具 / 2 执行工作流 / 3 发送 Webhook / 4 运行虚拟屏脚本
   int type = 1;
   String? script;
   String? tool;
   String? workflow;
   String webhookUrl = 'https://';
+  String? vdScript;
 }
 
 class _ActionRow {
