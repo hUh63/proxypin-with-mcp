@@ -6931,5 +6931,26 @@
   "mcpAutoActionVdScript": "Run hidden-display script",
   "mcpAutoActionVdScriptHint": "Name of a script saved in Hidden display → Automation",
   "diffMoreActions": "More actions",
-  "diffMenuFile": "Files"
+  "diffMenuFile": "Files",
+  "legacyChainAuto": "Auto (learn per client)",
+  "legacyChainAutoDesc": "Use the normal CA first; only switch to a legacy chain for clients that actually rejected ours. Every conclusion comes from this device, never from guessing.",
+  "ja3Samples": "JA3 samples",
+  "ja3SamplesDesc": "Fingerprints seen in Auto mode with the result of our certificate on this device. A chain becomes a rule only after the client really accepted it.",
+  "ja3AutoLearn": "Auto-probe unknown clients",
+  "ja3AutoLearnDesc": "When a client rejects our CA, try the next legacy chain on its next connection; lock the chain in after it passes twice.",
+  "ja3NoSamples": "Nothing recorded yet. Pick Auto, then use the old app once.",
+  "ja3SetChain": "Pin chain",
+  "ja3ResetProbe": "Reset probing",
+  "ja3RemoveSample": "Remove sample",
+  "ja3RemoveRule": "Remove rule",
+  "ja3ClearSamples": "Clear",
+  "ja3Copied": "JA3 copied",
+  "ja3LearnedCount": "{n} rules",
+  "@ja3LearnedCount": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  }
 }

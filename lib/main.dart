@@ -35,6 +35,7 @@ import 'package:proxypin/network/rules/websocket_rule_manager.dart';
 import 'package:proxypin/network/mcp/mcp_scheduler.dart';
 import 'package:proxypin/network/mcp/mcp_task_executor.dart';
 import 'package:proxypin/network/util/root_proxy.dart';
+import 'package:proxypin/network/util/cert/ja3_registry.dart';
 import 'package:proxypin/storage/path.dart';
 import 'package:proxypin/utils/kv_file_store.dart';
 import 'package:proxypin/ui/component/chinese_font.dart';
@@ -119,6 +120,7 @@ void main(List<String> args) async {
   // 上游 #839 FR2：清理上次异常退出遗留的 root 抓包重定向规则。
   // 残留规则的表现是“连着 WiFi 但所有 App 上不了网”，必须在启动时兜住；
   // 没开过 root 模式的用户不会被唤起 su 授权框（内部有标记判断）。
+  unawaited(Ja3Registry.load());
   unawaited(RootProxy.cleanupIfNeeded());
 
   // 上游 #839 FR1：提前加载 WebSocket 帧级规则。

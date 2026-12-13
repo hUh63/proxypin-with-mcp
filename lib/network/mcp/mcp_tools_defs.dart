@@ -1030,6 +1030,46 @@ List<Map<String, dynamic>> _nativeToolsJson() {
         'inputSchema': {'type': 'object', 'properties': {}},
       },
       {
+        'name': 'get_ja3_samples',
+        'description':
+            'List the JA3 fingerprints observed in Auto legacy-chain mode, with the measured result of our '
+                'certificate on this device (ok = handshakes our CA/chain passed, reject = client refused it), the '
+                'User-Agent, the SNI and which chain is currently pinned for that fingerprint. Use it to find old '
+                'clients that reject interception, then call set_ja3_rule to pin a chain.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'only_rejected': {
+              'type': 'boolean',
+              'description': 'Only return fingerprints that refused our certificate at least once (default false).',
+            },
+          },
+        },
+      },
+      {
+        'name': 'set_ja3_rule',
+        'description':
+            'Pin a legacy CA chain for one JA3 fingerprint (or clear probing state). Auto mode then uses that chain '
+                'directly for this client. Call get_ja3_samples first to get the hash. action=clear removes the rule, '
+                'action=reset restarts chain probing for that fingerprint.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'ja3': {'type': 'string', 'description': 'JA3 MD5 hash from get_ja3_samples.'},
+            'chain_id': {
+              'type': 'string',
+              'description': 'Legacy chain id: ov-g3c-emsign / dv-g3b-emsign / dv-g3c-emsign / ev-g3b-emsign / ev-g3c-emsign / ov-g3b-emsign / ov-g3c-aaa / dv-g3b-aaa. Required for action=pin.',
+            },
+            'action': {
+              'type': 'string',
+              'enum': ['pin', 'clear', 'reset'],
+              'description': 'pin (default) pins the chain, clear removes the rule, reset restarts probing.',
+            },
+          },
+          'required': ['ja3'],
+        },
+      },
+      {
         'name': 'get_tool_catalog',
         'description':
             'Return this server\'s tool catalog grouped by capability (capture / rules / scripts / ssl / device / '

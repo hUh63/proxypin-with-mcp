@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/util/cert/emudhra.dart';
+import 'package:proxypin/network/util/cert/ja3_registry.dart';
 import 'package:proxypin/network/util/crts.dart';
+import 'package:proxypin/ui/component/ja3_samples_sheet.dart';
 
 /// 「旧客户端兼容签名链」设置项（上游 v1.4.2）。
 ///
@@ -21,9 +23,12 @@ class LegacyChainTile extends StatelessWidget {
     final loc = AppLocalizations.of(context)!;
     final current = configuration.emudhraChain;
     final chain = EmudhraChains.byId(current);
+    final subtitle = current == EmudhraChains.auto
+        ? '${loc.legacyChainAuto} · ${loc.ja3LearnedCount(Ja3Registry.rules.length)}'
+        : (chain?.label ?? loc.legacyChainOff);
     return ListTile(
       title: Text(loc.legacyChain),
-      subtitle: Text(chain?.label ?? loc.legacyChainOff,
+      subtitle: Text(subtitle,
           style: const TextStyle(fontSize: 12), maxLines: 2, overflow: TextOverflow.ellipsis),
       trailing: const Icon(Icons.keyboard_arrow_right),
       onTap: () => _showPicker(context, loc),
@@ -57,6 +62,24 @@ Future<void> showLegacyChainPicker(BuildContext context, Configuration configura
                     groupValue: value,
                     title: Text(loc.legacyChainOff, style: const TextStyle(fontSize: 13)),
                     onChanged: (v) => setDialogState(() => value = v ?? EmudhraChains.off),
+                  ),
+                  RadioListTile<String>(
+                    dense: true,
+                    value: EmudhraChains.auto,
+                    groupValue: value,
+                    title: Text(loc.legacyChainAuto, style: const TextStyle(fontSize: 13)),
+                    subtitle: Text(loc.legacyChainAutoDesc, style: const TextStyle(fontSize: 11)),
+                    onChanged: (v) => setDialogState(() => value = v ?? EmudhraChains.off),
+                  ),
+                  ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.only(left: 16, right: 8),
+                    title: Text(loc.ja3Samples, style: const TextStyle(fontSize: 13)),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text('${Ja3Registry.samples.length}', style: const TextStyle(fontSize: 12)),
+                      const Icon(Icons.keyboard_arrow_right, size: 18),
+                    ]),
+                    onTap: () => showJa3SamplesSheet(ctx),
                   ),
                   for (final chain in EmudhraChains.all)
                     RadioListTile<String>(

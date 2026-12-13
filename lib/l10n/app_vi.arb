@@ -4012,5 +4012,19 @@
   "mcpAutoActionVdScript": "Chạy kịch bản màn hình ẩn",
   "mcpAutoActionVdScriptHint": "Tên kịch bản đã lưu trong Màn hình ẩn → Tự động hoá",
   "diffMoreActions": "Thao tác khác",
-  "diffMenuFile": "Tệp"
+  "diffMenuFile": "Tệp",
+  "legacyChainAuto": "Tự động (học theo client)",
+  "legacyChainAutoDesc": "Dùng CA thường trước; chỉ chuyển sang chuỗi cũ khi client thật sự từ chối chứng chỉ của ta. Mọi kết luận đều đo trên máy này.",
+  "ja3Samples": "Mẫu JA3",
+  "ja3SamplesDesc": "Dấu vân tay thấy ở chế độ Tự động cùng kết quả thật của chứng chỉ ta trên máy này. Chuỗi chỉ thành quy tắc khi client thật sự chấp nhận.",
+  "ja3AutoLearn": "Tự dò client lạ",
+  "ja3AutoLearnDesc": "Khi client từ chối CA của ta, lần kết nối sau thử chuỗi cũ kế tiếp; cố định sau hai lần thành công.",
+  "ja3NoSamples": "Chưa có dữ liệu. Chọn Tự động rồi mở ứng dụng cũ một lần.",
+  "ja3SetChain": "Ghim chuỗi",
+  "ja3ResetProbe": "Đặt lại dò",
+  "ja3RemoveSample": "Xóa mẫu",
+  "ja3RemoveRule": "Xóa quy tắc",
+  "ja3ClearSamples": "Xóa hết",
+  "ja3Copied": "Đã sao chép JA3",
+  "ja3LearnedCount": "{n} quy tắc"
 }

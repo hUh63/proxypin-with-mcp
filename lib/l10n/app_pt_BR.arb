@@ -4013,5 +4013,19 @@
   "mcpAutoActionVdScript": "Executar script do ecrã oculto",
   "mcpAutoActionVdScriptHint": "Nome de um script guardado em Ecrã oculto → Automação",
   "diffMoreActions": "Mais ações",
-  "diffMenuFile": "Ficheiros"
+  "diffMenuFile": "Ficheiros",
+  "legacyChainAuto": "Auto (aprende por cliente)",
+  "legacyChainAutoDesc": "Usa primeiro a AC normal; só troca para uma cadeia antiga quando o cliente rejeitou a nossa. Tudo medido neste aparelho.",
+  "ja3Samples": "Amostras JA3",
+  "ja3SamplesDesc": "Impressões vistas no modo Auto e o resultado real do nosso certificado neste aparelho. Uma cadeia só vira regra depois que o cliente a aceita.",
+  "ja3AutoLearn": "Sondar clientes desconhecidos",
+  "ja3AutoLearnDesc": "Se um cliente rejeitar nossa AC, a próxima conexão testa a próxima cadeia antiga; fixa após duas aprovações.",
+  "ja3NoSamples": "Sem dados ainda. Escolha Auto e abra o app antigo uma vez.",
+  "ja3SetChain": "Fixar cadeia",
+  "ja3ResetProbe": "Reiniciar sondagem",
+  "ja3RemoveSample": "Remover amostra",
+  "ja3RemoveRule": "Remover regra",
+  "ja3ClearSamples": "Limpar",
+  "ja3Copied": "JA3 copiado",
+  "ja3LearnedCount": "{n} regras"
 }

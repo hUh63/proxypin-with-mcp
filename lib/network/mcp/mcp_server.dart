@@ -31,6 +31,9 @@ import 'package:proxypin/network/mcp/mcp_bridge.dart';
 import 'package:proxypin/network/mcp/mcp_runtime.dart';
 import 'package:proxypin/network/mcp/mcp_h2_server.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/network/util/cert/emudhra.dart';
+import 'package:proxypin/network/util/cert/ja3_registry.dart';
+import 'package:proxypin/network/util/crts.dart';
 import 'package:proxypin/utils/text_diff.dart';
 import 'package:proxypin/utils/share_devices.dart';
 import 'package:proxypin/native/virtual_display.dart';
@@ -2223,6 +2226,8 @@ class McpServer {
   /// 工具分组（用于 get_tool_catalog）：按能力归类，便于模型快速定位工具。
   String _toolGroup(String name) {
     if (name.startsWith('artex_')) return 'artex';
+    // JA3 指纹与兼容链是一体的：放在 ssl 组里，模型看「证书/解密」时能一起找到
+    if (name.contains('ja3')) return 'ssl';
     if (name.startsWith('tap_') ||
         name.startsWith('swipe_') ||
         name.startsWith('input_') ||
@@ -5602,6 +5607,61 @@ class McpServer {
         }
 
 
+      case 'get_ja3_samples':
+        {
+          final onlyRejected = mcpAsBool(args['only_rejected']) ?? false;
+          final samples = Ja3Registry.sortedSamples()
+              .where((sample) => !onlyRejected || sample.reject > 0)
+              .map((sample) => {
+                    'ja3': sample.ja3Hash,
+                    'ja3_text': sample.ja3Text,
+                    'user_agent': sample.userAgent,
+                    'sni': sample.sni,
+                    'ok': sample.accept,
+                    'reject': sample.reject,
+                    'chain_id': Ja3Registry.rules[sample.ja3Hash]?.chainId ?? sample.chainId,
+                    'pinned': Ja3Registry.rules[sample.ja3Hash]?.chainId,
+                    'probed_chains': sample.tried,
+                    'updated_at': sample.updatedAt,
+                  })
+              .toList(growable: false);
+          return {
+            'mode': Configuration.loaded?.emudhraChain ?? 'off',
+            'auto_learn': Ja3Registry.autoLearn,
+            'rule_count': Ja3Registry.rules.length,
+            'sample_count': samples.length,
+            'chains': EmudhraChains.all.map((chain) => {'id': chain.id, 'label': chain.label}).toList(growable: false),
+            'samples': samples,
+          };
+        }
+      case 'set_ja3_rule':
+        {
+          final ja3 = '${args['ja3'] ?? ''}'.trim().toLowerCase();
+          if (ja3.isEmpty) {
+            throw ToolException('ja3 is required; call get_ja3_samples first');
+          }
+          final action = '${args['action'] ?? 'pin'}'.toLowerCase();
+          if (action == 'clear') {
+            Ja3Registry.removeRule(ja3);
+          } else if (action == 'reset') {
+            Ja3Registry.resetTried(ja3);
+          } else {
+            final chainId = '${args['chain_id'] ?? ''}'.trim();
+            if (EmudhraChains.byId(chainId) == null) {
+              throw ToolException('unknown chain_id: $chainId');
+            }
+            Ja3Registry.setRule(ja3, chainId);
+            // 旧叶子是在上一套链下签的，必须作废，否则下一个连接还在用它
+            CertificateManager.cleanCache();
+          }
+          unawaited(Ja3Registry.flush());
+          return {
+            'ja3': ja3,
+            'action': action,
+            'chain_id': Ja3Registry.rules[ja3]?.chainId,
+            'rules': Ja3Registry.rules.length,
+          };
+        }
       case 'get_ssl_proxying_list':
         {
           // 每份名单同时给 rules（fork 侧叫法）与 domains（上游 builtin 叫法），

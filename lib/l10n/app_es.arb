@@ -4012,5 +4012,19 @@
   "mcpAutoActionVdScript": "Ejecutar script de pantalla oculta",
   "mcpAutoActionVdScriptHint": "Nombre de un script guardado en Pantalla oculta → Automatización",
   "diffMoreActions": "Más acciones",
-  "diffMenuFile": "Archivos"
+  "diffMenuFile": "Archivos",
+  "legacyChainAuto": "Auto (aprende por cliente)",
+  "legacyChainAutoDesc": "Primero usa la CA normal; solo cambia a una cadena heredada cuando el cliente rechazó la nuestra. Todo se basa en mediciones de este dispositivo.",
+  "ja3Samples": "Muestras JA3",
+  "ja3SamplesDesc": "Huellas vistas en modo Auto y el resultado real de nuestro certificado en este dispositivo. Una cadena solo pasa a ser regla cuando el cliente la acepta de verdad.",
+  "ja3AutoLearn": "Sondear clientes desconocidos",
+  "ja3AutoLearnDesc": "Si un cliente rechaza nuestra CA, la siguiente conexión prueba la cadena heredada siguiente; se fija tras dos aceptaciones.",
+  "ja3NoSamples": "Sin datos todavía. Elige Auto y abre la app antigua una vez.",
+  "ja3SetChain": "Fijar cadena",
+  "ja3ResetProbe": "Reiniciar sondeo",
+  "ja3RemoveSample": "Eliminar muestra",
+  "ja3RemoveRule": "Eliminar regla",
+  "ja3ClearSamples": "Vaciar",
+  "ja3Copied": "JA3 copiado",
+  "ja3LearnedCount": "{n} reglas"
 }

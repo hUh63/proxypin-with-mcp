@@ -29,7 +29,10 @@ import 'package:proxypin/network/handle/relay_handle.dart';
 import 'package:proxypin/network/mqtt/protocol_sniffer.dart';
 import 'package:proxypin/network/socks/socks5.dart';
 import 'package:proxypin/network/util/attribute_keys.dart';
+import 'package:proxypin/network/util/client_hello.dart';
 import 'package:proxypin/network/util/cert/emudhra.dart';
+import 'package:proxypin/network/util/cert/ja3_registry.dart';
+import 'package:proxypin/network/util/cert/legacy_chain_selector.dart';
 import 'package:proxypin/network/util/crts.dart';
 import 'package:proxypin/network/util/idn.dart';
 import 'package:proxypin/network/util/logger.dart';
@@ -236,7 +239,24 @@ class Server extends Network {
     String? serviceName = TLS.getDomain(data) ?? hostAndPort?.host;
     Channel? remoteChannel;
     // 在任何 await 之前固定这次的兼容链：配置随时可能被改，握手却只能用同一条链签完
-    final legacyChainId = EmudhraChains.byId(configuration.emudhraChain)?.id;
+    final chainMode = EmudhraChains.normalize(configuration.emudhraChain);
+    TlsClientHello? clientHello;
+    String? connectUserAgent;
+    if (chainMode == EmudhraChains.auto) {
+      // auto 模式按客户端指纹选链：先解析 ClientHello，再取 CONNECT 请求的 UA
+      clientHello = TlsClientHello.parse(data);
+      final connectRequest = channelContext.currentRequest;
+      if (connectRequest != null && connectRequest.methodLabel.toLowerCase() == 'connect') {
+        connectUserAgent = connectRequest.headers.get('User-Agent');
+      }
+    }
+    final legacyChainId = LegacyChainSelector.resolve(chainMode,
+        clientHello: clientHello, userAgent: connectUserAgent);
+    if (chainMode == EmudhraChains.auto) {
+      logger.d('[${channelContext.clientChannel?.id}] $serviceName auto chain: '
+          '${legacyChainId ?? 'normal'}, ja3: ${clientHello?.ja3Hash ?? 'unavailable'}, '
+          'ua: ${connectUserAgent == null ? 'absent' : 'present'}');
+    }
     try {
       bool isHttp = true;
 
@@ -311,6 +331,11 @@ class Server extends Network {
           bufferedData: data, supportedProtocols: supportedProtocols);
 
       channel.serverSecureSocket(secureSocket, channelContext);
+      // auto 模式：记下这个指纹的实测结果（普通 CA 通过 = 它信任我们）
+      if (clientHello != null) {
+        Ja3Registry.recordAccept(clientHello,
+            userAgent: connectUserAgent, sni: serviceName, chainId: legacyChainId);
+      }
       remoteChannel?.listen(channelContext);
 
       if (selectedProtocol != secureSocket.selectedProtocol) {
@@ -319,6 +344,14 @@ class Server extends Network {
       }
     } catch (error, trace) {
       logger.e('[${channelContext.clientChannel?.id}] $hostAndPort ssl error', error: error, stackTrace: trace);
+
+      // auto 模式：客户端拒了我们的证书 → 记样本，下次连接自动换一条链试探
+      if (clientHello != null && Ja3Registry.isCertificateRejection(error)) {
+        Ja3Registry.recordReject(clientHello,
+            userAgent: connectUserAgent, sni: serviceName, chainId: legacyChainId, reason: '$error');
+        logger.i('[${channelContext.clientChannel?.id}] $serviceName rejected our cert, ja3: '
+            '${clientHello.ja3Hash}, chain: ${legacyChainId ?? 'normal'}');
+      }
 
       //客户端ssl验证失败时, 拉取远程服务器真实证书重新生成叶子证书, 客户端重连后即可通过校验
       if (error is TlsException && serviceName != null) {

@@ -4012,5 +4012,19 @@
   "mcpAutoActionVdScript": "Jalankan skrip layar tersembunyi",
   "mcpAutoActionVdScriptHint": "Nama skrip yang disimpan di Layar tersembunyi → Otomatisasi",
   "diffMoreActions": "Tindakan lain",
-  "diffMenuFile": "Berkas"
+  "diffMenuFile": "Berkas",
+  "legacyChainAuto": "Otomatis (belajar per klien)",
+  "legacyChainAutoDesc": "Pakai CA normal dulu; hanya beralih ke rantai lama untuk klien yang benar-benar menolak sertifikat kita. Semua kesimpulan dari perangkat ini.",
+  "ja3Samples": "Sampel JA3",
+  "ja3SamplesDesc": "Sidik jari yang terlihat di mode Otomatis beserta hasil nyata sertifikat kita di perangkat ini. Rantai baru jadi aturan setelah klien benar-benar menerimanya.",
+  "ja3AutoLearn": "Prob otomatis klien tak dikenal",
+  "ja3AutoLearnDesc": "Saat klien menolak CA kita, koneksi berikutnya mencoba rantai lama berikutnya; dikunci setelah dua kali lolos.",
+  "ja3NoSamples": "Belum ada data. Pilih Otomatis lalu jalankan aplikasi lama sekali.",
+  "ja3SetChain": "Kunci rantai",
+  "ja3ResetProbe": "Atur ulang prob",
+  "ja3RemoveSample": "Hapus sampel",
+  "ja3RemoveRule": "Hapus aturan",
+  "ja3ClearSamples": "Kosongkan",
+  "ja3Copied": "JA3 disalin",
+  "ja3LearnedCount": "{n} aturan"
 }

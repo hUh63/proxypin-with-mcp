@@ -5716,5 +5716,19 @@
   "mcpAutoActionVdScript": "執行虛擬螢幕腳本",
   "mcpAutoActionVdScriptHint": "填「虛擬螢幕 → 自動化」裡儲存的腳本名",
   "diffMoreActions": "更多操作",
-  "diffMenuFile": "檔案"
+  "diffMenuFile": "檔案",
+  "legacyChainAuto": "自動（依用戶端學習）",
+  "legacyChainAutoDesc": "先用一般 CA，只有確實拒絕我們憑證的用戶端才改用相容鏈；結論全部來自本機實測，不做任何猜測。",
+  "ja3Samples": "JA3 樣本",
+  "ja3SamplesDesc": "自動模式觀察到的用戶端指紋，以及我們的憑證在它這裡的實測結果。某條鏈只有被用戶端真正接受才會變成規則。",
+  "ja3AutoLearn": "自動試探未知用戶端",
+  "ja3AutoLearnDesc": "用戶端拒絕我們的 CA 時，下一次連線自動換下一條相容鏈，連續兩次通過即固定為規則。",
+  "ja3NoSamples": "還沒有樣本。切到「自動」，用那個舊 App 跑一次就會出現在這裡。",
+  "ja3SetChain": "指定鏈",
+  "ja3ResetProbe": "重置試探",
+  "ja3RemoveSample": "刪除樣本",
+  "ja3RemoveRule": "刪除規則",
+  "ja3ClearSamples": "清空",
+  "ja3Copied": "JA3 已複製",
+  "ja3LearnedCount": "{n} 條規則"
 }

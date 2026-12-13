@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.69.113 (2026-12-14) — auto 模式（按 JA3 学习）/ 样本表 / MCP 工具
+
+上游 v1.4.2 的 `auto` 模式在它自己的仓库里是**空表**（`verifiedRules` 只有一行注释：真实样本验证后再加入）。
+照那个样子搬过来等于「选了 auto 什么都不会发生」，所以这里把它做成一台真机器：
+
+- **JA3 解析**：`lib/network/util/client_hello.dart`（TLS ClientHello → 标准 JA3 文本 + MD5），
+  GREASE 值全部剔除，格式不对返回 null 不抛异常，绝不阻断正常握手。
+- **选链优先级**：固定链 > 已固化规则（手动或实测学到）> 试探 > 普通 CA。
+  首次见到的指纹**一定先走普通 CA**，不做任何猜测。
+- **试探 → 固化**：客户端真的拒了我们的证书（TLS alert UNKNOWN_CA / BAD_CERTIFICATE 等）时记一笔，
+  下一次连接换一条没试过的链；某条链连续两次握手通过才固化成规则（TLS1.3 下服务端先完成、
+  客户端后验证书，一次通过不足以定论）。
+- **自愈**：普通 CA 通过说明客户端其实信任我们，立刻清掉之前的试探记录，不留错误结论。
+- **样本表**（`lib/network/util/cert/ja3_registry.dart`，纯内存查表 + 2 秒合并落盘）：
+  ja3 / ja3_text / UA / SNI / ok 次数 / ✕ 次数 / 已试过的链 / 已固化的链。
+  UI：`旧客户端兼容签名链 → 自动 → JA3 样本`，可一键指定链、重置试探、删除样本；
+  样本里一行就能看出「这个客户端到底吃不吃我们的证书」。
+- **MCP**：新增 `get_ja3_samples`（可按 only_rejected 只看被拒的）与 `set_ja3_rule`
+  （pin / clear / reset），归入 `ssl` 组 —— 模型可以先看样本再给某个旧客户端钉一条链。
+- 桌面端同名入口共用同一套组件，`main.dart` 启动时 `unawaited(Ja3Registry.load())`。
+
 ## v1.69.112 (2026-12-14) — 修证书缓存键 / 虚拟屏 wait_change
 
 - **真 bug（CI 抓到）**：`crts.dart` 的 `_createSecurityContext` 写缓存时还用旧键 `_certificateMap[host]`，

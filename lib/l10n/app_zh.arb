@@ -5716,5 +5716,19 @@
   "mcpAutoActionVdScript": "运行虚拟屏脚本",
   "mcpAutoActionVdScriptHint": "填「虚拟屏 → 自动化」里保存的脚本名",
   "diffMoreActions": "更多操作",
-  "diffMenuFile": "文件"
+  "diffMenuFile": "文件",
+  "legacyChainAuto": "自动（按客户端学习）",
+  "legacyChainAutoDesc": "先用普通 CA，只有确实拒了我们证书的客户端才换兼容链；结论全部来自本机实测，不做任何猜测。",
+  "ja3Samples": "JA3 样本",
+  "ja3SamplesDesc": "自动模式观察到的客户端指纹，以及我们的证书在它这里的实测结果。某条链只有被客户端真正接受才会变成规则。",
+  "ja3AutoLearn": "自动试探未知客户端",
+  "ja3AutoLearnDesc": "客户端拒了我们的 CA 时，下一次连接自动换下一条兼容链，连续两次通过即固化为规则。",
+  "ja3NoSamples": "还没有样本。切到「自动」，用那个旧 App 跑一次就会出现在这里。",
+  "ja3SetChain": "指定链",
+  "ja3ResetProbe": "重置试探",
+  "ja3RemoveSample": "删除样本",
+  "ja3RemoveRule": "删除规则",
+  "ja3ClearSamples": "清空",
+  "ja3Copied": "JA3 已复制",
+  "ja3LearnedCount": "{n} 条规则"
 }
