@@ -22,6 +22,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
+import 'package:proxypin/ui/component/legacy_chain_tile.dart';
 import 'package:proxypin/native/native_method.dart';
 import 'package:proxypin/network/bin/server.dart';
 import 'package:proxypin/network/util/cert/cert_data.dart';
@@ -143,6 +144,13 @@ class _MobileSslState extends State<MobileSslWidget> {
                 title: Text(localizations.clientCertificate),
                 trailing: const Icon(Icons.keyboard_arrow_right),
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MobileClientCertPage()))),
+            Divider(height: 0, thickness: 0.3, color: dividerColor),
+            // 旧客户端兼容链（上游 v1.4.2，默认关）
+            LegacyChainTile(
+                configuration: widget.proxyServer.configuration,
+                onChanged: () {
+                  if (mounted) setState(() {});
+                }),
           ]),
           const SizedBox(height: 12),
           // Export options

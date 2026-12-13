@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.69.110 (2026-12-14) — 整合 compact_request_tile / eMudhra 链 / 去掉搜索上限
+
+### 移动端紧凑请求列表（上游 v1.4.2 的 `compact_request_tile`）
+- 方法名与状态码改成左侧两行竖排（方法按语义着色：读=绿、写=琥珀、PUT 类=蓝、DELETE=红），
+  右侧是「路径 + query」为主行、「host · 类型 · 大小 · 耗时」为副行，`#序号` 与耗时右对齐；
+- 保留我们自己的东西：`#序号`、关键词高亮色、已读变灰、多选勾选、长按菜单、MQTT 特例；
+- 适配本仓库的 API 差异（我们的 `HttpMethod.name` 是小写、且非标准方法名只在 `methodLabel`）。
+
+### eMudhra 旧客户端兼容签名链（默认关）
+- 新增 `lib/network/util/cert/emudhra.dart`（8 条固定链）、`crts.dart` 按链分缓存与签发、
+  `network.dart` 在握手前（任何 await 之前）固定本次连接使用的链、`generateByRemoteCert` 带链重签；
+- 设置入口：移动端「HTTPS → 旧客户端兼容签名链」、桌面端 HTTPS 菜单同名项，共用
+  `showLegacyChainPicker`；切换后 `cleanCache()` 让旧叶子立即失效。
+- **默认关闭**，文案里写明：用的是已公开泄露的中间 CA 私钥，只用于分析你自己的流量。
+
+### 去掉「莫名其妙的上限」
+- 历史记录全量搜索不再限制「只扫最近 300 个会话 / 最多 300 条命中 / 每会话 body 预算 1500」，
+  改为按会话顺序全量扫描，进度条 + 取消（`_scanSeq`）随时打断；body 仍只匹配已驻留内存的预览，
+  需要全文匹配时进会话用页内搜索（那不是「上限」，而是避免为搜索去解压每一条响应）。
+
 ## v1.69.109 (2026-12-13) — 修两处编译错误
 
 `body.dart` 的图片解码缓存加在了外层 `HttpBodyState`，而图片分支在 `_BodyState`；

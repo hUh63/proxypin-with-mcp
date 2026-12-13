@@ -4621,6 +4621,14 @@
   "requestCookies": "Request Cookies",
   "responseCookies": "Response Cookies",
   "clientCertificate": "Client Certificate (mTLS)",
+  "legacyChain": "Legacy client CA chain",
+  "legacyChainOff": "Off (ProxyPin CA)",
+  "legacyChainDesc": "Sign leaves with a publicly leaked intermediate CA so old apps that only trust emSign / Sectigo roots accept interception. Only for analysing your own traffic — never use these keys to impersonate those CAs.",
+  "@legacyChain": {
+    "description": "CA chain used to sign intercepted leaf certificates"
+  },
+  "@legacyChainOff": {},
+  "@legacyChainDesc": {},
   "importClientCert": "Import Client Certificate(.p12)",
   "expires": "Expires",
   "expired": "Expired",

@@ -34,6 +34,7 @@ import 'package:proxypin/ui/component/utils.dart';
 import 'package:proxypin/ui/component/widgets.dart';
 import 'package:proxypin/ui/configuration.dart';
 import 'package:proxypin/ui/content/panel.dart';
+import 'package:proxypin/ui/mobile/request/compact_request_tile.dart';
 import 'package:proxypin/ui/desktop/request/request.dart';
 import 'package:proxypin/ui/component/ai_analysis.dart';
 import 'package:proxypin/ui/mobile/request/repeat.dart';
@@ -135,111 +136,50 @@ class RequestRowState extends State<RequestRow> {
 
   @override
   Widget build(BuildContext context) {
-    String url = widget.displayDomain ? request.requestUrl : request.path;
-    var operationName = request.graphqlOperationName;
-    var title = request.protocolVersion == 'MQTT' ? 'MQTT $url' : Strings.autoLineString('${request.methodLabel} $url');
+    final selectionMode = widget.selectionController.isSelectionMode;
+    final isRead = autoReadRequests.contains(request.requestId);
+    // 关键词高亮色（搜索命中）/ 已读灰，来自父级原有的 color() 逻辑
+    final hl = color(widget.displayDomain ? request.requestUrl : request.path);
 
-    var time = formatTimeOfDay(request.requestTime);
-    var contentType = response?.contentType.name.toUpperCase() ?? '';
-    var packagesSize = getPackagesSize(request, response);
-
-    var subTitle = request.protocolVersion == 'MQTT'
-        ? '$time - ${request.messages.length} packets'
-        : '$time - [${response?.status.code ?? ''}] $contentType $packagesSize ${response?.costTime() ?? ''}';
-
-    var highlightColor = color(url);
-
-    return GestureDetector(
-        onLongPressStart: menu,
-        child: ListTile(
-          visualDensity: const VisualDensity(vertical: -4),
-          minLeadingWidth: 5,
-          selected: selected ||
-              (widget.selectionController.isSelectionMode && widget.selectionController.contains(request.requestId)),
-          textColor: highlightColor,
-          selectedColor: highlightColor,
-          leading: rowLeading(),
-          title: Text.rich(
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              TextSpan(style: const TextStyle(fontSize: 14), children: [
-                TextSpan(text: title.fixAutoLines()),
-                if (operationName != null) graphqlOperationSpan(request, fontSize: 14, fixAutoLines: true)!,
-              ])),
-          subtitle: Text.rich(
-              maxLines: 1,
-              TextSpan(children: [
-                TextSpan(text: '#${widget.index} ', style: const TextStyle(fontSize: 11, color: Colors.teal)),
-                TextSpan(text: subTitle, style: const TextStyle(fontSize: 11, color: Colors.grey)),
-              ])),
-          trailing: request.protocolVersion == 'MQTT'
-              ? const Icon(Icons.hub_outlined, color: Colors.teal)
-              : getIcon(response, color: highlightColor),
-          contentPadding:
-              Platform.isIOS ? const EdgeInsets.symmetric(horizontal: 8) : const EdgeInsets.only(left: 3, right: 5),
-          onTap: () {
-            if (widget.selectionController.isSelectionMode) {
-              widget.selectionController.toggle(request.requestId);
-              return;
-            }
-
-            if (AppConfiguration.current?.autoReadEnabled == true) {
-              if (markAutoRead(request.requestId)) {
-                setState(() {});
-              }
-            }
-
-            Navigator.of(getContext()).push(MaterialPageRoute(builder: (context) {
-              return NetworkTabController(
-                  proxyServer: widget.proxyServer,
-                  httpRequest: request,
-                  httpResponse: response,
-                  title: Text(localizations.captureDetail, style: const TextStyle(fontSize: 16)));
-            }));
-          },
-        ));
+    return CompactRequestTile(
+      index: widget.index,
+      request: request,
+      response: response,
+      displayDomain: widget.displayDomain,
+      // MQTT 没有普通 URI，路径区没有意义，直接把「MQTT + 地址」当标题
+      titleOverride: request.protocolVersion == 'MQTT' ? 'MQTT ${request.requestUrl}' : null,
+      selected: selected,
+      isSelectionMode: selectionMode,
+      isChecked: widget.selectionController.contains(request.requestId),
+      isRead: isRead,
+      highlightColor: hl,
+      imageCache: imageCache,
+      onTap: openDetail,
+      onLongPressStart: menu,
+    );
   }
 
-  Widget? rowLeading() {
-    var icon = appIcon();
-    if (!widget.selectionController.isSelectionMode) {
-      return icon;
+  /// 点击一行：选择模式下切换勾选，否则标记已读并打开详情。
+  void openDetail() {
+    if (widget.selectionController.isSelectionMode) {
+      widget.selectionController.toggle(request.requestId);
+      if (mounted) setState(() {});
+      return;
     }
 
-    bool isSelected = widget.selectionController.contains(request.requestId);
-    var checkbox = Icon(isSelected ? Icons.check_box_outlined : Icons.check_box_outline_blank_outlined,
-        size: 20, color: isSelected ? Theme.of(context).colorScheme.primary : null);
-
-    if (icon == null) {
-      return checkbox;
+    if (AppConfiguration.current?.autoReadEnabled == true) {
+      if (markAutoRead(request.requestId)) {
+        setState(() {});
+      }
     }
 
-    return Row(mainAxisSize: MainAxisSize.min, children: [checkbox, const SizedBox(width: 6), icon]);
-  }
-
-  Widget? appIcon() {
-    if (Platform.isIOS) {
-      return null;
-    }
-    if (request.processInfo == null) {
-      return const Icon(Icons.question_mark, size: 38);
-    }
-
-    //如果有缓存图标直接返回图标
-    if (request.processInfo!.hasCacheIcon) {
-      return imageCache.putIfAbsent(request.processInfo!.id, () {
-        return Image.memory(request.processInfo!.cacheIcon!, width: 40, gaplessPlayback: true);
-      });
-    }
-
-    return FutureBuilder(
-        future: request.processInfo!.getIcon(),
-        builder: (BuildContext context, AsyncSnapshot<Uint8List> snapshot) {
-          if (snapshot.hasData) {
-            return Image.memory(snapshot.data!, width: 40);
-          }
-          return const SizedBox(width: 40);
-        });
+    Navigator.of(getContext()).push(MaterialPageRoute(builder: (context) {
+      return NetworkTabController(
+          proxyServer: widget.proxyServer,
+          httpRequest: request,
+          httpResponse: response,
+          title: Text(localizations.captureDetail, style: const TextStyle(fontSize: 16)));
+    }));
   }
 
   ///菜单

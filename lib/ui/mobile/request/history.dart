@@ -147,11 +147,12 @@ class _MobileHistoryState extends State<MobileHistory> {
     final storage = await storageInstance;
     final histories = storage.histories;
     final total = histories.length;
-    final limitSessions = total > 300 ? 300 : total;
     final hits = <_HistoryHit>[];
     var scanned = 0;
 
-    for (var i = total - 1; i >= 0 && scanned < limitSessions; i--) {
+    // 不设「只扫最近 N 个会话 / 只收 N 条命中」的上限：用户明确要搜「所有历史抓包数据」，
+    // 悄悄少扫一半会话才是最坏的结果。取消/重搜由 _scanSeq 控制，随时可打断。
+    for (var i = total - 1; i >= 0; i--) {
       if (!mounted || _scanSeq != seq) return;
       final item = histories.elementAt(i);
       scanned++;
@@ -162,44 +163,42 @@ class _MobileHistoryState extends State<MobileHistory> {
         logger.w('读取历史会话失败: ${item.name}', error: e);
         continue;
       }
-      var bodyBudget = 1500;
+      var changed = false;
       for (var j = requests.length - 1; j >= 0; j--) {
-        final req = requests[j];
-        final allowBody = bodyBudget > 0;
-        if (allowBody) bodyBudget--;
-        final matched = _matchHistoryRequest(req, kw, allowBody: allowBody);
-        if (matched) {
-          hits.add(_HistoryHit(item, req));
-          if (hits.length >= 300) break;
+        if (_scanSeq != seq) return;
+        if (_matchHistoryRequest(requests[j], kw)) {
+          hits.add(_HistoryHit(item, requests[j]));
+          changed = true;
         }
       }
-      if (hits.length >= 300) break;
       if (!mounted || _scanSeq != seq) return;
-      setState(() {
-        _hits = List<_HistoryHit>.of(hits);
-        _scanProgress = scanned;
-        _scanTotal = limitSessions;
-      });
+      if (changed || scanned % 10 == 0) {
+        setState(() {
+          _hits = List<_HistoryHit>.of(hits);
+          _scanProgress = scanned;
+          _scanTotal = total;
+        });
+      }
     }
 
     if (!mounted || _scanSeq != seq) return;
     setState(() {
       _searching = false;
       _hits = List<_HistoryHit>.of(hits);
-      _scanProgress = limitSessions;
-      _scanTotal = limitSessions;
+      _scanProgress = total;
+      _scanTotal = total;
     });
   }
 
-  bool _matchHistoryRequest(HttpRequest req, String keyword, {bool allowBody = true}) {
+  bool _matchHistoryRequest(HttpRequest req, String keyword) {
     final kw = keyword.toLowerCase();
     bool hit(String? v) => v != null && v.isNotEmpty && v.toLowerCase().contains(kw);
 
     if (hit(req.domainPath) || hit(req.pathAndQuery) || hit(req.method.name)) return true;
     final resp = req.response;
     if (resp != null && hit('${resp.status.code}')) return true;
-    if (!allowBody) return false;
-    // body 只在已经驻留内存时看（不为了搜索去解压每一条响应）
+    // body 只在已经驻留内存时看：为搜索去解压/解码每一条响应是另一种浪费，
+    // 需要完整正文匹配时打开对应会话用页内搜索。
     try {
       if (req.body != null && hit(req.bodyPreview)) return true;
       if (resp != null && resp.body != null && hit(resp.bodyPreview)) return true;

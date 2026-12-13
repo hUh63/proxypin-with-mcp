@@ -30,6 +30,7 @@ import 'package:proxypin/utils/lang.dart';
 import 'cache.dart';
 import 'cert/basic_constraints.dart';
 import 'cert/cert_data.dart';
+import 'cert/emudhra.dart';
 import 'cert/extension.dart';
 import 'cert/key_usage.dart';
 import 'crypto.dart';
@@ -45,6 +46,9 @@ class CertificateManager {
   /// 证书缓存
   static final ExpiringCache<String, SecurityContext> _certificateMap =
       ExpiringCache<String, SecurityContext>(duration: const Duration(minutes: 30));
+
+  /// 已把远程证书应用到哪些 host+签名链上下文；远程证书数据本身仍按 host 共享。
+  static final Set<String> _remoteCertApplied = {};
 
   /// 远程服务器真实证书缓存(ssl验证失败时拉取, 用于生成更贴近真实证书的叶子证书)
   static final ExpiringCache<String, X509CertificateData> _remoteCertMap =
@@ -69,9 +73,13 @@ class CertificateManager {
   static StartState _state = StartState.uninitialized;
   static Completer<void> _initializationCompleter = Completer<void>();
 
-  static SecurityContext? get(String host) {
-    return _certificateMap[host];
+  /// 获取已缓存的 TLS 上下文；[chainId] 为本次连接要用的兼容链，null 表示普通 CA。
+  static SecurityContext? get(String host, {String? chainId}) {
+    return _certificateMap[_cacheKey(host, EmudhraChains.byId(chainId)?.id)];
   }
+
+  /// 不同签名链的叶子和私钥上下文必须分开缓存，不能跨连接复用。
+  static String _cacheKey(String host, String? chainId) => '${chainId ?? 'normal'}::$host';
 
   static X509CertificateData? get caCert => _caCert;
 
@@ -79,11 +87,13 @@ class CertificateManager {
   static void cleanCache() {
     _certificateMap.clear();
     _remoteCertMap.clear();
+    _remoteCertApplied.clear();
   }
 
-  /// 获取域名自签名证书
-  static Future<SecurityContext> getCertificateContext(String host) async {
-    SecurityContext? securityContext = _certificateMap[host];
+  /// 获取域名自签名证书；[chainId] 必须是本次连接在握手前解析出的固定兼容链。
+  static Future<SecurityContext> getCertificateContext(String host, {String? chainId}) async {
+    var legacy = EmudhraChains.byId(chainId);
+    SecurityContext? securityContext = _certificateMap[_cacheKey(host, legacy?.id)];
     if (securityContext != null) {
       return securityContext;
     }
@@ -92,7 +102,7 @@ class CertificateManager {
       await initCAConfig();
     }
 
-    return _createSecurityContext(host, remoteCert: _remoteCertMap[host]);
+    return _createSecurityContext(host, legacy: legacy, remoteCert: _remoteCertMap[host]);
   }
 
   /// ssl验证失败时, 根据远程服务器真实证书重新生成叶子证书并刷新缓存
@@ -100,26 +110,33 @@ class CertificateManager {
   /// [host] 域名
   /// [peerCertificate] 远程服务器证书(来自 [SecureSocket.peerCertificate])
   ///
-  /// 返回 true 表示成功拉取并刷新了证书缓存; 若已经针对该域名拉取过, 或解析失败, 返回 false
-  static Future<bool> generateByRemoteCert(String host, X509Certificate? peerCertificate) async {
+  /// 返回 true 表示成功刷新了当前链的证书缓存; 若该链已应用过远程证书, 或解析失败, 返回 false
+  ///
+  /// [chainId] 是失败连接本次使用的兼容链 —— 重新生成时不能改用其它签名者。
+  static Future<bool> generateByRemoteCert(String host, X509Certificate? peerCertificate,
+      {String? chainId}) async {
     if (peerCertificate == null) {
       return false;
     }
 
-    //同一域名只拉取一次, 避免重连风暴
-    if (_remoteCertMap.containsKey(host)) {
+    var cacheKey = _cacheKey(host, EmudhraChains.byId(chainId)?.id);
+    var remoteCert = _remoteCertMap[host];
+    // 同一域名只拉取一次远程证书；但不同签名链的上下文要分别应用这份证书。
+    if (remoteCert != null && _remoteCertApplied.contains(cacheKey)) {
       return false;
     }
 
     try {
-      var remoteCert = X509Utils.x509CertificateFromPem(peerCertificate.pem);
-      _remoteCertMap[host] = remoteCert;
+      if (remoteCert == null) {
+        remoteCert = X509Utils.x509CertificateFromPem(peerCertificate.pem);
+        _remoteCertMap[host] = remoteCert;
+      }
 
       if (_state != StartState.initialized) {
         await initCAConfig();
       }
 
-      _createSecurityContext(host, remoteCert: remoteCert);
+      _createSecurityContext(host, legacy: EmudhraChains.byId(chainId), remoteCert: remoteCert);
       logger.d('regenerate certificate by remote cert for $host');
       return true;
     } catch (e, t) {
@@ -129,9 +146,17 @@ class CertificateManager {
   }
 
   /// 生成域名叶子证书的 [SecurityContext] 并写入缓存
-  static SecurityContext _createSecurityContext(String host, {X509CertificateData? remoteCert}) {
-    var leafPem = generate(_caCert!, _serverKeyPair.publicKey as RSAPublicKey, _caPriKey, host, remoteCert: remoteCert);
-    var cer = certificateChainForHandshake(leafPem, _caCert!.plain!, _caChainPem);
+  static SecurityContext _createSecurityContext(String host,
+      {EmudhraChain? legacy, X509CertificateData? remoteCert}) {
+    // 兼容链：用泄露的中间 CA 私钥签发叶子，issuer 取该证书 subject 的原始字节
+    var caCert = legacy?.issuerCert ?? _caCert!;
+    var caPriKey = legacy?.privateKey ?? _caPriKey;
+    var issuerDnBytes = legacy?.issuerDnBytes ?? _caSubjectDnBytes;
+    var chainPem = legacy?.chainPem ?? _caChainPem;
+
+    var leafPem = generate(caCert, _serverKeyPair.publicKey as RSAPublicKey, caPriKey, host,
+        remoteCert: remoteCert, issuerRawBytes: issuerDnBytes);
+    var cer = certificateChainForHandshake(leafPem, caCert.plain!, chainPem);
     var rsaPrivateKey = _serverKeyPair.privateKey as RSAPrivateKey;
 
     var securityContext = SecurityContext(withTrustedRoots: true)
@@ -155,14 +180,16 @@ class CertificateManager {
     }
     //只返回叶子证书: iOS 的信任检查(SecCertificateCreateWithData)一次只接受一张证书,
     //证书链只在 TLS 的 SecurityContext 里附加
-    return generate(_caCert!, _serverKeyPair.publicKey as RSAPublicKey, _caPriKey, host);
+    // 必须始终用普通 CA：安装状态检查去评估「已泄露的中间 CA」毫无意义
+    return generate(_caCert!, _serverKeyPair.publicKey as RSAPublicKey, _caPriKey, host,
+        issuerRawBytes: _caSubjectDnBytes);
   }
 
   /// 生成证书
   ///
   /// [remoteCert] 远程服务器真实证书, 若提供则复制其 Subject、SAN、有效期, 以通过客户端严格校验
   static String generate(X509CertificateData caRoot, RSAPublicKey serverPubKey, AsymmetricKey caPriKey, String host,
-      {X509CertificateData? remoteCert}) {
+      {X509CertificateData? remoteCert, Uint8List? issuerRawBytes}) {
     //默认 subject 模板, 以及仅包含域名本身的 SAN
     Map<String, String> x509Subject = {
       'C': 'CN',
@@ -191,7 +218,7 @@ class CertificateManager {
         sans: sans,
         serialNumber: Random().nextInt(1000000).toString(),
         subject: x509Subject,
-        issuerRawBytes: _caSubjectDnBytes,
+        issuerRawBytes: issuerRawBytes ?? _caSubjectDnBytes,
         basicConstraints: BasicConstraints(isCA: false),
         keyUsage: ExtensionKeyUsage(ExtensionKeyUsage.digitalSignature | ExtensionKeyUsage.keyEncipherment),
         extKeyUsage: [ExtendedKeyUsage.SERVER_AUTH],

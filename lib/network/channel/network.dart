@@ -29,6 +29,7 @@ import 'package:proxypin/network/handle/relay_handle.dart';
 import 'package:proxypin/network/mqtt/protocol_sniffer.dart';
 import 'package:proxypin/network/socks/socks5.dart';
 import 'package:proxypin/network/util/attribute_keys.dart';
+import 'package:proxypin/network/util/cert/emudhra.dart';
 import 'package:proxypin/network/util/crts.dart';
 import 'package:proxypin/network/util/idn.dart';
 import 'package:proxypin/network/util/logger.dart';
@@ -234,6 +235,8 @@ class Server extends Network {
     var hostAndPort = channelContext.host;
     String? serviceName = TLS.getDomain(data) ?? hostAndPort?.host;
     Channel? remoteChannel;
+    // 在任何 await 之前固定这次的兼容链：配置随时可能被改，握手却只能用同一条链签完
+    final legacyChainId = EmudhraChains.byId(configuration.emudhraChain)?.id;
     try {
       bool isHttp = true;
 
@@ -282,7 +285,7 @@ class Server extends Network {
       }
 
       //ssl自签证书
-      var certificate = await CertificateManager.getCertificateContext(serviceName!);
+      var certificate = await CertificateManager.getCertificateContext(serviceName!, chainId: legacyChainId);
       var selectedProtocol = remoteChannel?.selectedProtocol;
 
       final offeredProtocols = TLS.supportProtocols(data);
@@ -320,7 +323,8 @@ class Server extends Network {
       //客户端ssl验证失败时, 拉取远程服务器真实证书重新生成叶子证书, 客户端重连后即可通过校验
       if (error is TlsException && serviceName != null) {
         try {
-          var refreshed = await CertificateManager.generateByRemoteCert(serviceName, remoteChannel?.peerCertificate);
+          var refreshed = await CertificateManager.generateByRemoteCert(serviceName, remoteChannel?.peerCertificate,
+              chainId: legacyChainId);
           if (refreshed) {
             logger.i('[${channelContext.clientChannel?.id}] $serviceName regenerate certificate by remote cert');
           }

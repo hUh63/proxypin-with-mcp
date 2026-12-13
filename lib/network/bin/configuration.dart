@@ -22,6 +22,7 @@ import 'package:proxypin/network/channel/host_port.dart';
 import 'package:proxypin/network/util/file_read.dart';
 import 'package:proxypin/network/components/host_filter.dart';
 import 'package:proxypin/mcp/mcp_listen_options.dart';
+import 'package:proxypin/network/util/cert/emudhra.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/network/reverse/reverse_proxy.dart';
 import 'package:proxypin/network/util/system_proxy.dart';
@@ -72,6 +73,19 @@ class Configuration {
   String? remoteHost;
 
   bool enabledHttp2 = false; // 是否启用http2
+
+  /// 旧客户端兼容签名链（上游 v1.4.2，默认关闭）。
+  ///
+  /// 用一条**已公开泄露私钥的中间 CA** 签发叶子证书，好让只信任 emSign / Sectigo
+  /// 根证书的老客户端也能接受 MITM。仅用于分析你自己的流量；这些中间 CA 私钥
+  /// 属于公开泄露物，不要用它冒充这些 CA 对外提供服务。
+  String _emudhraChain = 'off';
+
+  String get emudhraChain => _emudhraChain;
+
+  set emudhraChain(String value) {
+    _emudhraChain = EmudhraChains.normalize(value);
+  }
 
   //历史记录缓存时间
   int historyCacheTime = 0;
@@ -288,6 +302,9 @@ class Configuration {
     vpnHttpProxyNotice = config['vpnHttpProxyNotice'] != false;
     enableSocks5 = config['enableSocks5'] ?? true;
     enabledHttp2 = config['enabledHttp2'] ?? false;
+    // 兼容旧键 enableEmudhra（布尔）
+    _emudhraChain = EmudhraChains.normalize(config['emudhraChain'] ??
+        (config['enableEmudhra'] == true ? EmudhraChains.auto : EmudhraChains.off));
 
     proxyPassDomains = config['proxyPassDomains'] ?? SystemProxy.proxyPassDomains;
     historyCacheTime = config['historyCacheTime'] ?? 0;
@@ -468,6 +485,7 @@ class Configuration {
       'antiCacheEnabled': antiCacheEnabled,
       'mcpToolsEnabled': mcpToolsEnabled,
       'enabledHttp2': enabledHttp2,
+      'emudhraChain': _emudhraChain,
       'reverseProxyEnabled': reverseProxyEnabled,
       'reverseProxyPort': reverseProxyPort,
       if (reverseProxyRules.isNotEmpty)
