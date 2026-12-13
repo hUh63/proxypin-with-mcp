@@ -378,7 +378,12 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
             if (_filtered.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 24),
-                child: Center(child: Text(localizations.virtualDisplayNoApp)),
+                child: Column(children: [
+                  Text(localizations.virtualDisplayNoApp),
+                  // 列表为空有两种原因：搜索没命中 / 首次枚举失败。没有关键词时给个重试入口。
+                  if (_query.trim().isEmpty)
+                    TextButton(onPressed: _loadApps, child: Text(localizations.refresh)),
+                ]),
               ),
             const SizedBox(height: 24),
           ],

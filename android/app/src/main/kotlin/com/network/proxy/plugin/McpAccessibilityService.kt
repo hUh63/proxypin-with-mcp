@@ -139,7 +139,11 @@ class McpAccessibilityService : AccessibilityService() {
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             val found = findFirstEditable(child)
-            if (found != null) return found
+            if (found != null) {
+                // found 可能就是 child 本身（isEditable 直接返回），那种情况不能回收
+                if (found !== child) child.recycle()
+                return found
+            }
             child.recycle()
         }
         return null
