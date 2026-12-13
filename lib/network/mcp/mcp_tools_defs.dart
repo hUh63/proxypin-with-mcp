@@ -367,10 +367,11 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'display — much cheaper than reading a screenshot) | tap_text {text} (find a control by '
             'its label and tap its centre — no pixel guessing) | scripts (saved automation scripts) | '
             'wait_text {text, timeout_ms} (poll the hidden screen until a label shows up — far cheaper '
-            'than the model polling dump_ui) | '
+            'than the model polling dump_ui) | wait_change {timeout_ms} (poll until the screen differs '
+            'from now — use it right after a tap instead of a fixed sleep) | '
             'run_script {script|name, timeout_ms, background} (one step per line: launch / takeover / '
-            'wait / wait_text / tap_text / tap / longpress / swipe / text / key / back / home / recents / '
-            'scroll / open_url / shot / stop) | '
+            'wait / wait_text / wait_change / tap_text / tap / longpress / swipe / text / key / back / '
+            'home / recents / scroll / open_url / shot / stop) | '
             'save_script {name, script} | back | home | recents (navigation inside the hidden screen) | '
             'scroll {direction} (down/up/left/right) | open_url {url} (open a link via Intent, the app '
             'never has to come to the foreground) | unlock | stayon. '
@@ -383,7 +384,7 @@ List<Map<String, dynamic>> _nativeToolsJson() {
               'enum': [
                 'status', 'apps', 'start', 'stop', 'launch', 'takeover', 'resize',
                 'tap', 'longpress', 'swipe', 'key', 'text', 'screenshot',
-                'dump_ui', 'tap_text', 'wait_text', 'scripts', 'run_script', 'save_script',
+                'dump_ui', 'tap_text', 'wait_text', 'wait_change', 'scripts', 'run_script', 'save_script',
                 'back', 'home', 'recents', 'scroll', 'open_url', 'unlock', 'stayon'
               ],
               'description': 'What to do',

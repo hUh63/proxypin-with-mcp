@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.69.112 (2026-12-14) — 修证书缓存键 / 虚拟屏 wait_change
+
+- **真 bug（CI 抓到）**：`crts.dart` 的 `_createSecurityContext` 写缓存时还用旧键 `_certificateMap[host]`，
+  读的时候已经是 `'normal::host'` —— 等于**每次 TLS 握手都重新签一次叶子证书**，同 host 不复用。
+  现在读写用同一个 `_cacheKey(host, chainId)`，并记录「哪条链已应用远程证书」。
+- 虚拟屏新增 `wait_change [timeoutMs]`：轮询无障碍树直到界面变化（点完按钮等跳转），
+  比固定 `wait 2000` 稳；脚本与 MCP `virtual_display` 都可用。
+
 ## v1.69.111 (2026-12-14) — 修 Uri→String + 虚拟屏脚本回报抓包
 
 - `compact_request_tile` 里把 `request.requestUri`（`Uri?`）传给了 `_cleanWrap(String)`，

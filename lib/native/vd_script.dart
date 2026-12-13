@@ -17,6 +17,7 @@ import 'package:proxypin/network/util/logger.dart';
 /// takeover com.tencent.mm   拉回主屏
 /// wait 1500                 等 1.5 秒
 /// wait_text 通讯录 8000     等到某个文字出现（默认 8 秒超时）
+/// wait_change 5000          等界面发生变化（点完按钮等跳转，默认 5 秒超时）
 /// tap_text 搜索             按文字点击（先 dump 无障碍树找中心点）
 /// tap 360 812               按坐标点击
 /// longpress 360 812         长按
@@ -55,6 +56,7 @@ class VdScript {
     'takeover',
     'wait',
     'wait_text',
+    'wait_change',
     'tap_text',
     'tap',
     'longpress',
@@ -214,6 +216,8 @@ class VdScriptRunner {
         return (true, null);
       case 'wait_text':
         return await _waitText(arg);
+      case 'wait_change':
+        return await _waitChange(arg);
       case 'tap_text':
         final hit = await VirtualDisplay.tapText(arg);
         return (hit != null, hit);
@@ -261,6 +265,26 @@ class VdScriptRunner {
       default:
         return (false, 'unknown step: ${step.op}');
     }
+  }
+
+  /// `wait_change [timeoutMs]`：轮询无障碍树，直到内容和刚才不一样。
+  ///
+  /// 比 `wait 2000` 靠谱得多：慢机型上 2 秒可能还没渲染完，快机型上白等。
+  static Future<(bool, String?)> _waitChange(String arg) async {
+    final timeoutMs = int.tryParse(arg.trim()) ?? 5000;
+    final before = await VirtualDisplay.dumpUi(compact: true);
+    if (before == null) return (false, 'virtual display is not running, or accessibility is off');
+    final sw = Stopwatch()..start();
+    while (sw.elapsedMilliseconds < timeoutMs) {
+      if (sw.elapsedMilliseconds > 0) {
+        await Future.delayed(const Duration(milliseconds: 400));
+      }
+      final now = await VirtualDisplay.dumpUi(compact: true);
+      if (now != null && now != before) {
+        return (true, 'changed after ${sw.elapsedMilliseconds}ms');
+      }
+    }
+    return (false, 'no change in ${timeoutMs}ms');
   }
 
   /// `wait_text <label> [timeoutMs]`：轮询无障碍树，直到某个文字出现

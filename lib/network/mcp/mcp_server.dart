@@ -4793,6 +4793,23 @@ class McpServer {
         if (action == 'text') {
           return {'success': await VirtualDisplay.text(mcpAsString(args['text']) ?? '')};
         }
+        // 等界面变化：点完按钮后判断「有没有跳转」比固定 sleep 靠谱
+        if (action == 'wait_change') {
+          final timeoutMs = mcpAsInt(args['timeout_ms']) ?? 5000;
+          final before = await VirtualDisplay.dumpUi(compact: true);
+          if (before == null) {
+            return {'error': 'virtual display is not running, or the accessibility service is off'};
+          }
+          final sw = Stopwatch()..start();
+          while (sw.elapsedMilliseconds < timeoutMs) {
+            await Future.delayed(const Duration(milliseconds: 400));
+            final now = await VirtualDisplay.dumpUi(compact: true);
+            if (now != null && now != before) {
+              return {'changed': true, 'elapsedMs': sw.elapsedMilliseconds};
+            }
+          }
+          return {'changed': false, 'timeoutMs': timeoutMs};
+        }
         // 导航类：都在隐藏屏里执行，不会把用户的 App 拉到前台
         if (action == 'back') return {'success': await VirtualDisplay.back()};
         if (action == 'home') return {'success': await VirtualDisplay.home()};

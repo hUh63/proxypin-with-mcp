@@ -164,7 +164,15 @@ class CertificateManager {
       ..allowLegacyUnsafeRenegotiation = true
       ..usePrivateKeyBytes(CryptoUtils.encodeRSAPrivateKeyToPemPkcs1(rsaPrivateKey).codeUnits);
 
-    _certificateMap[host] = securityContext;
+    // 缓存键必须和 get/getCertificateContext 的读键一致（含签名链），
+    // 否则每次握手都会重新签一次证书 —— 症状是「同 host 不复用、握手变慢」。
+    var cacheKey = _cacheKey(host, legacy?.id);
+    _certificateMap[cacheKey] = securityContext;
+    if (remoteCert == null) {
+      _remoteCertApplied.remove(cacheKey);
+    } else {
+      _remoteCertApplied.add(cacheKey);
+    }
     return securityContext;
   }
 
