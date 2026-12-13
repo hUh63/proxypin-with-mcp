@@ -32,16 +32,22 @@ class McpScreen {
   /// 导出当前 UI 层级
   /// [clickableOnly] 仅返回可点击元素
   /// [packageFilter] 按包名过滤
+  /// [compact] 丢掉无文字/不可点/不可滚的纯布局节点（默认开，树常见缩到 1/3 体积）
+  /// [withResId] 一并返回 hex 资源号（默认关，每节点要查一次 Resources，很贵）
   static Future<String> dumpUi({
     bool clickableOnly = false,
     String? packageFilter,
     int? displayId,
+    bool compact = true,
+    bool withResId = false,
   }) async {
     return await _channel.invokeMethod('dumpUi', {
       'clickableOnly': clickableOnly,
       if (packageFilter != null) 'packageFilter': packageFilter,
       // 读虚拟屏（非默认屏）的窗口树：rootInActiveWindow 只覆盖用户正在操作的那块屏
       if (displayId != null) 'displayId': displayId,
+      'compact': compact,
+      if (withResId) 'res_id': true,
     }).timeout(const Duration(seconds: 20));
   }
 

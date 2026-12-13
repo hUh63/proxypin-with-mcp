@@ -3996,5 +3996,7 @@
   "virtualDisplayScriptSaved": "Đã lưu kịch bản",
   "virtualDisplayScriptDone": "Kịch bản hoàn tất ({n} bước)",
   "mcpAutoActionVdScript": "Chạy kịch bản màn hình ẩn",
-  "mcpAutoActionVdScriptHint": "Tên kịch bản đã lưu trong Màn hình ẩn → Tự động hoá"
+  "mcpAutoActionVdScriptHint": "Tên kịch bản đã lưu trong Màn hình ẩn → Tự động hoá",
+  "diffMoreActions": "Thao tác khác",
+  "diffMenuFile": "Tệp"
 }

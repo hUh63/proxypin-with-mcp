@@ -178,14 +178,22 @@ class VirtualDisplay {
   /// 这是「虚拟屏无法自动化」的主要限制的解法：`rootInActiveWindow` 只覆盖用户当前
   /// 操作的那块屏，而 `AccessibilityService.getWindows()` 能列出所有 display 的窗口。
   /// 需要无障碍服务已开启（不需要 root/Shizuku）。
-  static Future<String?> dumpUi({bool clickableOnly = false, String? packageFilter}) async {
+  static Future<String?> dumpUi(
+      {bool clickableOnly = false,
+      String? packageFilter,
+      bool compact = true,
+      bool withResId = false}) async {
     if (!isSupported) return null;
     final state = await status();
     final displayId = state?.displayId;
     if (displayId == null) return null;
     try {
       return await McpScreen.dumpUi(
-          clickableOnly: clickableOnly, packageFilter: packageFilter, displayId: displayId);
+          clickableOnly: clickableOnly,
+          packageFilter: packageFilter,
+          displayId: displayId,
+          compact: compact,
+          withResId: withResId);
     } catch (e) {
       logger.w('virtual display dumpUi failed', error: e);
       return null;

@@ -6880,5 +6880,7 @@
     }
   },
   "mcpAutoActionVdScript": "Run hidden-display script",
-  "mcpAutoActionVdScriptHint": "Name of a script saved in Hidden display → Automation"
+  "mcpAutoActionVdScriptHint": "Name of a script saved in Hidden display → Automation",
+  "diffMoreActions": "More actions",
+  "diffMenuFile": "Files"
 }

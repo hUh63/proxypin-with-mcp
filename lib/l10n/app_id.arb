@@ -3996,5 +3996,7 @@
   "virtualDisplayScriptSaved": "Skrip disimpan",
   "virtualDisplayScriptDone": "Skrip selesai ({n} langkah)",
   "mcpAutoActionVdScript": "Jalankan skrip layar tersembunyi",
-  "mcpAutoActionVdScriptHint": "Nama skrip yang disimpan di Layar tersembunyi → Otomatisasi"
+  "mcpAutoActionVdScriptHint": "Nama skrip yang disimpan di Layar tersembunyi → Otomatisasi",
+  "diffMoreActions": "Tindakan lain",
+  "diffMenuFile": "Berkas"
 }

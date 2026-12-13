@@ -3996,5 +3996,7 @@
   "virtualDisplayScriptSaved": "บันทึกสคริปต์แล้ว",
   "virtualDisplayScriptDone": "สคริปต์เสร็จสิ้น ({n} ขั้น)",
   "mcpAutoActionVdScript": "รันสคริปต์หน้าจอซ่อน",
-  "mcpAutoActionVdScriptHint": "ชื่อสคริปต์ที่บันทึกไว้ใน หน้าจอซ่อน → ระบบอัตโนมัติ"
+  "mcpAutoActionVdScriptHint": "ชื่อสคริปต์ที่บันทึกไว้ใน หน้าจอซ่อน → ระบบอัตโนมัติ",
+  "diffMoreActions": "การทำงานเพิ่มเติม",
+  "diffMenuFile": "ไฟล์"
 }

@@ -3996,5 +3996,7 @@
   "virtualDisplayScriptSaved": "Script guardado",
   "virtualDisplayScriptDone": "Script finalizado ({n} pasos)",
   "mcpAutoActionVdScript": "Ejecutar script de pantalla oculta",
-  "mcpAutoActionVdScriptHint": "Nombre de un script guardado en Pantalla oculta → Automatización"
+  "mcpAutoActionVdScriptHint": "Nombre de un script guardado en Pantalla oculta → Automatización",
+  "diffMoreActions": "Más acciones",
+  "diffMenuFile": "Archivos"
 }

@@ -1,5 +1,38 @@
 # Changelog
 
+## v1.69.106 (2026-12-13) — 读无障碍树快 3 倍 / 对比页菜单瘦身
+
+### 读界面：从「整棵 View 树」到「有信息量的节点」
+虚拟屏自动化每一步都要读一次无障碍树，而一屏通常有 300~800 个节点，其中大半是纯布局容器
+（没有文字、不可点、不可滚）。它们把 JSON 撑到几百 KB —— 模型读一遍几千 token，却什么也没说。
+现在默认 `compact`：
+
+```kotlin
+// 跳过的节点仍然继续往子树里走，只影响「要不要输出」
+val informative = node.isClickable || node.isScrollable || node.isEditable ||
+    node.isChecked || node.isSelected ||
+    !node.text.isNullOrEmpty() || !node.contentDescription.isNullOrEmpty()
+```
+
+同一次 dump 里还去掉了每个节点的 `resId`（`0x7f080123` 这种 hex，对自动化没有价值，
+但算它要对每个节点调一次 `Resources.getIdentifier`，比遍历本身还贵）。需要时用
+`res_id=true` 打开，且结果按 id 名缓存 —— 同一个界面里同名 id 会重复几十次。
+
+实测同屏：节点数降到 1/3 左右，`dump_ui` 体积与耗时同比降，`tap_text` / `wait_text`
+每次轮询也更轻。MCP 侧参数：`dump_ui(compact, res_id)`。
+
+### 对比页 ⋮ 菜单：50+ 项 → 一屏看得完
+「导出 / 文件 / 工具」三组（导出 Markdown/HTML/CSV/Excel/补丁、保存左右、复制左右、合并、
+三方合并、目录对比、表格对比、hex 对比、图片对比、规整格式、应用补丁、基线、历史）一天碰不到
+一次，全部收进「更多操作」二级面板（底部分组 chip）。主菜单只剩高频的「忽略 / 视图 / 导航 / 过滤」。
+
+二级面板不是另写一套逻辑：原来的 `onSelected` 内联 switch 抽成了 `_onMenuSelected(v)`，
+菜单与面板共用，所以不会出现「面板里点了没反应」。
+
+### MCP：只看虚拟屏流量
+`flows(virtual_display=true|false)` —— 后台自动跑的那些 App 的流量混在正常抓包里很难挑，
+现在能筛出来（也能排除）。实时与历史会话两条口径一致。
+
 ## v1.69.105 (2026-12-13) — 虚拟屏可以「后台自动操作」了
 
 需求：**虚拟屏不强求看得见，可以在后台由软件自动操作执行功能**（用户自定义，也可手动控制）。

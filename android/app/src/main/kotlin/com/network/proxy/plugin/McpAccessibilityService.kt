@@ -69,10 +69,15 @@ class McpAccessibilityService : AccessibilityService() {
      * @param packageFilter if non-null, only include elements from this package
      * @return JSONArray of UI element JSONObjects
      */
-    fun dumpUi(clickableOnly: Boolean, packageFilter: String?): String {
+    fun dumpUi(
+        clickableOnly: Boolean,
+        packageFilter: String?,
+        compact: Boolean = true,
+        withResId: Boolean = false
+    ): String {
         val root = rootInActiveWindow ?: return JSONArray().toString()
         val jsonArray = JSONArray()
-        traverseNode(root, jsonArray, clickableOnly, packageFilter)
+        traverseNode(root, jsonArray, clickableOnly, packageFilter, compact, withResId)
         root.recycle()
         return jsonArray.toString()
     }
@@ -85,7 +90,13 @@ class McpAccessibilityService : AccessibilityService() {
      * `AccessibilityService.getWindows()` 能拿到所有 display 的窗口，
      * 按 `AccessibilityWindowInfo.displayId` 过滤即可把虚拟屏的树读出来（API 30+）。
      */
-    fun dumpUiForDisplay(displayId: Int, clickableOnly: Boolean, packageFilter: String?): String {
+    fun dumpUiForDisplay(
+        displayId: Int,
+        clickableOnly: Boolean,
+        packageFilter: String?,
+        compact: Boolean = true,
+        withResId: Boolean = false
+    ): String {
         val jsonArray = JSONArray()
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
             return jsonArray.toString()
@@ -94,7 +105,7 @@ class McpAccessibilityService : AccessibilityService() {
             for (window in windows) {
                 if (window.displayId != displayId) continue
                 val root = window.root ?: continue
-                traverseNode(root, jsonArray, clickableOnly, packageFilter)
+                traverseNode(root, jsonArray, clickableOnly, packageFilter, compact, withResId)
                 root.recycle()
             }
         } catch (e: Throwable) {
@@ -247,7 +258,7 @@ class McpAccessibilityService : AccessibilityService() {
     /**
      * Convert an AccessibilityNodeInfo to a JSONObject.
      */
-    private fun nodeToJson(node: AccessibilityNodeInfo): JSONObject? {
+    private fun nodeToJson(node: AccessibilityNodeInfo, withResId: Boolean = false): JSONObject? {
         val rect = Rect()
         node.getBoundsInScreen(rect)
         if (rect.width() <= 0 || rect.height() <= 0) return null
@@ -258,7 +269,9 @@ class McpAccessibilityService : AccessibilityService() {
         json.put("text", node.text?.toString() ?: "")
         json.put("contentDesc", node.contentDescription?.toString() ?: "")
         json.put("resourceId", viewIdResourceName)
-        json.put("resId", resolveResourceId(viewIdResourceName))
+        // resId（0x7f080123 这种 hex）对自动化没价值，而算它要对每个节点调一次
+        // Resources.getIdentifier —— 一屏几百个节点时这比遍历本身还贵。默认不算。
+        if (withResId) json.put("resId", resolveResourceIdCached(viewIdResourceName))
         json.put("className", node.className?.toString() ?: "")
         json.put("packageName", node.packageName?.toString() ?: "")
         json.put("clickable", node.isClickable)
@@ -278,7 +291,9 @@ class McpAccessibilityService : AccessibilityService() {
         node: AccessibilityNodeInfo,
         jsonArray: JSONArray,
         clickableOnly: Boolean,
-        packageFilter: String?
+        packageFilter: String?,
+        compact: Boolean = true,
+        withResId: Boolean = false
     ) {
         val shouldInclude = if (packageFilter != null) {
             node.packageName?.toString() == packageFilter
@@ -288,15 +303,37 @@ class McpAccessibilityService : AccessibilityService() {
 
         if (shouldInclude) {
             if (!clickableOnly || node.isClickable) {
-                nodeToJson(node)?.let { jsonArray.put(it) }
+                // compact：只保留「对判断界面有用」的节点。一屏通常 300~800 个节点，其中大半是
+                // 纯布局容器（无文字、不可点、不可滚），它们把 JSON 撑到几百 KB、模型读一遍几千
+                // token，却没有任何信息量。跳过节点但仍然继续往子树里走。
+                val informative = !compact || node.isClickable || node.isScrollable ||
+                    node.isEditable || node.isChecked || node.isSelected ||
+                    !node.text.isNullOrEmpty() || !node.contentDescription.isNullOrEmpty()
+                if (informative) nodeToJson(node, withResId)?.let { jsonArray.put(it) }
             }
         }
 
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            traverseNode(child, jsonArray, clickableOnly, packageFilter)
+            traverseNode(child, jsonArray, clickableOnly, packageFilter, compact, withResId)
             child.recycle()
         }
+    }
+
+    /** resolveResourceId 的结果缓存：同一个界面里同名 id 会重复出现几十次 */
+    private val resIdCache = HashMap<String, String>()
+
+    private fun resolveResourceIdCached(resourceId: String): String {
+        if (resourceId.isEmpty()) return ""
+        resIdCache[resourceId]?.let { return it }
+        val hex = try {
+            resolveResourceId(resourceId)
+        } catch (e: Throwable) {
+            ""
+        }
+        if (resIdCache.size > 800) resIdCache.clear()
+        resIdCache[resourceId] = hex
+        return hex
     }
 
     /**

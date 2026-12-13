@@ -341,6 +341,15 @@ List<Map<String, dynamic>> _nativeToolsJson() {
               'type': 'string',
               'description': 'dump_ui: only nodes from this package',
             },
+            'compact': {
+              'type': 'boolean',
+              'description': 'dump_ui: skip pure layout nodes (no text, not clickable/scrollable). '
+                  'Default true — the full tree is 3x bigger and rarely more useful',
+            },
+            'res_id': {
+              'type': 'boolean',
+              'description': 'dump_ui: also return hex resource ids (default false, costs a lookup per node)',
+            },
           },
           'required': ['action'],
         },
@@ -404,6 +413,15 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'package_filter': {
               'type': 'string',
               'description': 'dump_ui: only nodes from this package',
+            },
+            'compact': {
+              'type': 'boolean',
+              'description': 'dump_ui: skip pure layout nodes (no text, not clickable/scrollable). '
+                  'Default true — the full tree is 3x bigger and rarely more useful',
+            },
+            'res_id': {
+              'type': 'boolean',
+              'description': 'dump_ui: also return hex resource ids (default false, costs a lookup per node)',
             },
             'enabled': {
               'type': 'boolean',
@@ -507,6 +525,11 @@ List<Map<String, dynamic>> _nativeToolsJson() {
               'type': 'string',
               'description': 'Only flows from this app: package name or app name substring '
                   '(e.g. com.tencent.mm, WeChat)',
+            },
+            'virtual_display': {
+              'type': 'boolean',
+              'description': 'true: only flows from the hidden virtual screen; '
+                  'false: exclude them (omit for all)',
             },
             'source_device': {
               'type': 'string',

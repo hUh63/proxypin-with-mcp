@@ -2772,11 +2772,95 @@ class _TextDiffPageState extends State<TextDiffPage> {
             style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.primary)),
       );
 
-  Widget _moreMenu() {
-    return PopupMenuButton<String>(
-      tooltip: localizations.more,
-      icon: const Icon(Icons.more_vert, size: 20),
-      onSelected: (v) {
+  /// 「更多操作」二级面板：导出 / 文件 / 工具。
+  ///
+  /// 主菜单只留高频的「忽略 / 视图 / 导航 / 过滤」，这三组一天碰不到一次的东西
+  /// 收进来。选中后走 [_onMenuSelected]，和主菜单是同一套实现，不会出现
+  /// 「面板里点了没反应」这种两套逻辑的毛病。
+  Future<void> _showToolsSheet() async {
+    final loc = localizations;
+    final groups = <(String, List<(IconData, String, String)>)>[
+      (loc.diffMenuExport, [
+        (Icons.article_outlined, loc.diffExportMarkdown, 'exportMarkdown'),
+        (Icons.summarize_outlined, loc.diffExportReport, 'exportReport'),
+        (Icons.html_outlined, loc.diffExportHtmlReport, 'exportHtml'),
+        (Icons.difference_outlined, loc.diffExportPatch, 'exportPatch'),
+        (Icons.copy_all_outlined, loc.diffCopyPatch, 'copyPatch'),
+        (Icons.table_chart_outlined, loc.diffExportCsv, 'exportCsv'),
+        (Icons.grid_on_outlined, loc.exportExcel, 'exportXlsx'),
+        (Icons.ios_share, loc.diffShare, 'shareDiff'),
+      ]),
+      (loc.diffMenuFile, [
+        (Icons.save_alt, loc.diffSaveLeft, 'saveLeft'),
+        (Icons.save_as_outlined, loc.diffSaveRight, 'saveRight'),
+        (Icons.content_copy, loc.diffCopyLeft, 'copyLeft'),
+        (Icons.file_copy_outlined, loc.diffCopyRight, 'copyRight'),
+        (Icons.refresh, loc.diffReloadFiles, 'reloadFiles'),
+        (Icons.edit_outlined, loc.diffOpenInEditorLeft, 'editInEditorLeft'),
+        (Icons.edit_note, loc.diffOpenInEditorRight, 'editInEditorRight'),
+        (Icons.list_alt, loc.diffList, 'diffList'),
+      ]),
+      (loc.diffMenuTools, [
+        (Icons.merge_type, loc.diffMerge, 'merge'),
+        (Icons.call_split, loc.diffThreeWay, 'threeWay'),
+        (Icons.folder_copy_outlined, loc.dirDiff, 'dirDiff'),
+        (Icons.table_rows_outlined, loc.tableDiffOpen, 'tableCompare'),
+        (Icons.memory, loc.hexDiffTitle, 'hexDiff'),
+        (Icons.image_outlined, loc.imageDiffTitle, 'imageDiff'),
+        (Icons.auto_fix_high, loc.diffNormalize, 'normalize'),
+        (Icons.paste_go, loc.diffApplyPatch, 'applyPatch'),
+        (Icons.bookmark_add_outlined, loc.diffBaselineSave, 'baselineSave'),
+        (Icons.bookmark_border, loc.diffBaselineCompare, 'baselineCompare'),
+        (Icons.bookmark_remove_outlined, loc.diffBaselineClear, 'baselineClear'),
+        (Icons.history, loc.diffHistory, 'history'),
+      ]),
+    ];
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.75),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 18),
+            children: [
+              for (final g in groups) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(2, 12, 2, 8),
+                  child: Text(g.$1,
+                      style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.primary)),
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final item in g.$2)
+                      ActionChip(
+                        avatar: Icon(item.$1, size: 16),
+                        label: Text(item.$2, style: const TextStyle(fontSize: 12.5)),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => Navigator.pop(ctx, item.$3),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+    if (picked == null || !mounted) return;
+    _onMenuSelected(picked);
+  }
+
+  /// 菜单动作的唯一入口：⋮ 菜单与「更多操作」面板共用一份实现。
+  ///
+  /// 原来这段 switch 内联在 `onSelected` 里，二级面板要复用就没法调用；
+  /// 抽出来后两个入口行为完全一致，不会出现「面板里点了没反应」。
+  void _onMenuSelected(String v) {
         switch (v) {
           case 'ignoreCase':
             setState(() => _ignoreCase = !_ignoreCase);
@@ -3033,9 +3117,17 @@ class _TextDiffPageState extends State<TextDiffPage> {
             _clearIgnoredLines();
           case 'ignoreRules':
             unawaited(_showIgnoreRulesDialog());
+          case 'tools':
+            unawaited(_showToolsSheet());
         }
         _saveOptions();
-      },
+  }
+
+  Widget _moreMenu() {
+    return PopupMenuButton<String>(
+      tooltip: localizations.more,
+      icon: const Icon(Icons.more_vert, size: 20),
+      onSelected: _onMenuSelected,
       itemBuilder: (_) => [
         _menuHeader(localizations.diffMenuIgnore),
         CheckedPopupMenuItem(value: 'ignoreCase', checked: _ignoreCase, child: Text(localizations.diffIgnoreCase)),
@@ -3199,38 +3291,17 @@ class _TextDiffPageState extends State<TextDiffPage> {
             value: 'filterType',
             child: Text('${localizations.diffMenuFilter}: ${_typeFilterLabel(localizations)}')),
         PopupMenuItem(value: 'orderAgnostic', child: Text(localizations.diffOrderAgnostic)),
-        _menuHeader(localizations.diffMenuExport),
-        PopupMenuItem(value: 'exportMarkdown', child: Text(localizations.diffExportMarkdown)),
-        PopupMenuItem(value: 'exportReport', child: Text(localizations.diffExportReport)),
-        PopupMenuItem(value: 'exportHtml', child: Text(localizations.diffExportHtmlReport)),
-        PopupMenuItem(value: 'exportPatch', child: Text(localizations.diffExportPatch)),
-        PopupMenuItem(value: 'copyPatch', child: Text(localizations.diffCopyPatch)),
-        PopupMenuItem(value: 'applyPatch', child: Text(localizations.diffApplyPatch)),
-        PopupMenuItem(value: 'normalize', child: Text(localizations.diffNormalize)),
-        PopupMenuItem(value: 'editInEditorLeft', child: Text(localizations.diffOpenInEditorLeft)),
-        PopupMenuItem(value: 'editInEditorRight', child: Text(localizations.diffOpenInEditorRight)),
-        PopupMenuItem(value: 'shareDiff', child: Text(localizations.diffShare)),
-        PopupMenuItem(value: 'reloadFiles', child: Text(localizations.diffReloadFiles)),
-        PopupMenuItem(value: 'exportCsv', child: Text(localizations.diffExportCsv)),
-        PopupMenuItem(value: 'exportXlsx', child: Text(localizations.exportExcel)),
-        PopupMenuItem(value: 'diffList', child: Text(localizations.diffList)),
         const PopupMenuDivider(),
-        _menuHeader(localizations.diffMenuTools),
-        PopupMenuItem(value: 'hexDiff', child: Text(localizations.hexDiffTitle)),
-        PopupMenuItem(value: 'imageDiff', child: Text(localizations.imageDiffTitle)),
-        PopupMenuItem(value: 'tableCompare', child: Text(localizations.tableDiffOpen)),
-        const PopupMenuDivider(),
-        PopupMenuItem(value: 'baselineSave', child: Text(localizations.diffBaselineSave)),
-        PopupMenuItem(value: 'baselineCompare', child: Text(localizations.diffBaselineCompare)),
-        PopupMenuItem(value: 'baselineClear', child: Text(localizations.diffBaselineClear)),
-        PopupMenuItem(value: 'saveLeft', child: Text(localizations.diffSaveLeft)),
-        PopupMenuItem(value: 'saveRight', child: Text(localizations.diffSaveRight)),
-        PopupMenuItem(value: 'copyLeft', child: Text(localizations.diffCopyLeft)),
-        PopupMenuItem(value: 'copyRight', child: Text(localizations.diffCopyRight)),
-        PopupMenuItem(value: 'merge', child: Text(localizations.diffMerge)),
-        PopupMenuItem(value: 'dirDiff', child: Text(localizations.dirDiff)),
-        PopupMenuItem(value: 'threeWay', child: Text(localizations.diffThreeWay)),
-        PopupMenuItem(value: 'history', child: Text(localizations.diffHistory)),
+        // 导出 / 文件 / 工具三组低频动作收进二级面板：主菜单从 50+ 项降到 30 项以内，
+        // 一屏能看完，找开关不用滚。
+        PopupMenuItem(
+            value: 'tools',
+            child: Row(children: [
+              const Icon(Icons.tune, size: 17),
+              const SizedBox(width: 10),
+              Expanded(child: Text(localizations.diffMoreActions)),
+              const Icon(Icons.chevron_right, size: 17),
+            ])),
         PopupMenuItem(
             value: 'newTab',
             child: Row(children: [

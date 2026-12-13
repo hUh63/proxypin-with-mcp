@@ -5700,5 +5700,7 @@
   "virtualDisplayScriptSaved": "脚本已保存",
   "virtualDisplayScriptDone": "脚本执行完成（{n} 步）",
   "mcpAutoActionVdScript": "运行虚拟屏脚本",
-  "mcpAutoActionVdScriptHint": "填「虚拟屏 → 自动化」里保存的脚本名"
+  "mcpAutoActionVdScriptHint": "填「虚拟屏 → 自动化」里保存的脚本名",
+  "diffMoreActions": "更多操作",
+  "diffMenuFile": "文件"
 }

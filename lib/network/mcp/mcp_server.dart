@@ -3857,6 +3857,8 @@ class McpServer {
         final sourceDevice = mcpAsString(args['source_device'])?.trim();
         // 按进程过滤：包名 / 应用名子串（抓某个 App 的流量，不用再猜 URL）
         final appFilter = mcpAsString(args['app'])?.trim();
+        // 只看 / 只看非 虚拟屏流量（后台自动跑的 App 混在正常流量里很难挑）
+        final vdFilter = mcpAsBool(args['virtual_display']);
 
         bool matchSource(HttpRequest r) {
           if (sourceDevice == null || sourceDevice.isEmpty) return true;
@@ -3866,8 +3868,13 @@ class McpServer {
               key.toLowerCase().contains(sourceDevice.toLowerCase());
         }
 
+        bool matchVd(HttpRequest r) {
+          if (vdFilter == null) return true;
+          return (r.attributes['virtualDisplay'] == true) == vdFilter;
+        }
+
         Map<String, dynamic> pack(List<HttpRequest> items) {
-          final list = items.where(matchSource).toList();
+          final list = items.where(matchSource).where(matchVd).toList();
           return {
             'count': list.length,
             'requests': list
@@ -4766,9 +4773,13 @@ class McpServer {
         }
         // 读虚拟屏的控件树：比截图省得多（一张 720×1280 的 PNG base64 是几百 KB）
         if (action == 'dump_ui') {
+          // compact 默认开（丢纯布局节点）：模型要的是「有哪些能点的东西」，
+          // 不是整个 View 层级；全量只在排查「为什么找不到控件」时才需要。
           final json = await VirtualDisplay.dumpUi(
               clickableOnly: args['clickable_only'] == true,
-              packageFilter: mcpAsString(args['package_filter']));
+              packageFilter: mcpAsString(args['package_filter']),
+              compact: mcpAsBool(args['compact']) ?? true,
+              withResId: mcpAsBool(args['res_id']) ?? false);
           if (json == null) {
             return {
               'error': 'virtual display is not running, or the accessibility service is off',

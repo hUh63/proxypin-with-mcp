@@ -260,12 +260,16 @@ class McpPlugin : FlutterPlugin {
                 val packageFilter = args["packageFilter"] as? String
                 // displayId：读虚拟屏（非默认屏）的窗口树，rootInActiveWindow 读不到
                 val displayId = (args["displayId"] as? Number)?.toInt()
+                // compact（默认开）：丢掉无文字/不可点/不可滚的纯布局节点，JSON 体积常见降到 1/3
+                val compact = args["compact"] as? Boolean ?: true
+                // res_id（默认关）：hex 资源号对自动化没价值，算它很贵
+                val withResId = args["res_id"] as? Boolean ?: false
                 if (displayId != null) {
                     val service = McpAccessibilityService.instance
                         ?: throw UnsupportedOperationException("Accessibility service is not enabled")
-                    service.dumpUiForDisplay(displayId, clickableOnly, packageFilter)
+                    service.dumpUiForDisplay(displayId, clickableOnly, packageFilter, compact, withResId)
                 } else {
-                    dumpUi(clickableOnly, packageFilter)
+                    dumpUi(clickableOnly, packageFilter, compact, withResId)
                 }
             }
             "tap" -> {
@@ -436,10 +440,15 @@ class McpPlugin : FlutterPlugin {
 
     // ==================== UI Dump ====================
 
-    private fun dumpUi(clickableOnly: Boolean, packageFilter: String?): String {
+    private fun dumpUi(
+        clickableOnly: Boolean,
+        packageFilter: String?,
+        compact: Boolean = true,
+        withResId: Boolean = false
+    ): String {
         val service = McpAccessibilityService.instance
         if (service != null) {
-            return service.dumpUi(clickableOnly, packageFilter)
+            return service.dumpUi(clickableOnly, packageFilter, compact, withResId)
         }
         // 无无障碍服务：走特权 shell（root > Shizuku > Dhizuku）执行 uiautomator dump
         if (hasRoot() || hasShizuku() || hasDhizuku()) {
