@@ -186,6 +186,8 @@ class Ja3Registry {
     final sample = sampleOf(hello, userAgent: userAgent, sni: sni);
     sample.accept++;
     sample.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    // 每次握手都写盘等于给转发路径加 IO：只在第一次和每 10 次落一次计数
+    if (sample.accept == 1 || sample.accept % 10 == 0) _markDirty();
     if (chainId == null) {
       // 普通 CA 能过，之前的拒绝只是偶发（例如旧叶子缓存），不要留下错误结论
       if (sample.reject > 0 || sample.tried.isNotEmpty) {

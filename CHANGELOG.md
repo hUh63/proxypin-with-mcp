@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.69.115 (2026-12-14) — JA3 样本计数不再每次握手写盘
+
+- `Ja3Registry.recordAccept` 原来每次握手都会把样本表标脏（2 秒合并写一次 SharedPreferences）。
+  抓包本身就是每连接一次握手，等于给转发路径加了写盘放大。现在只在**第一次**和**每 10 次**
+  落一次计数 —— 界面上「ok N」的意义（这个客户端吃过几次我们的证书）不变，写盘量降到 1/10。
+
 ## v1.69.114 (2026-12-14) — 虚拟屏脚本可断言抓包（expect_request）
 
 - `vd_script` 新增 `expect_request <urlPart> [timeoutMs]`：等虚拟屏里的 App 真的发出匹配的请求，
