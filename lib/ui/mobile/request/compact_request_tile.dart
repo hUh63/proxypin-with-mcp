@@ -283,7 +283,7 @@ class CompactRequestTile extends StatelessWidget {
     if (request.protocolVersion == 'MQTT' || request.method == HttpMethod.connect) {
       return TextSpan(
         style: baseStyle.copyWith(fontWeight: FontWeight.w500),
-        text: _cleanWrap(request.requestUri),
+        text: _cleanWrap(request.requestUrl),
       );
     }
 

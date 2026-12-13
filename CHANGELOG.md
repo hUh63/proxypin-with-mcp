@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.69.111 (2026-12-14) — 修 Uri→String + 虚拟屏脚本回报抓包
+
+- `compact_request_tile` 里把 `request.requestUri`（`Uri?`）传给了 `_cleanWrap(String)`，
+  编译期才报 —— 改用 `requestUrl`，并在 `run_script` 之后回报「脚本执行期间虚拟屏里
+  新增的请求」（方法/URL/状态，最多 8 条），自动化闭环能直接验证「点了登录到底发没发请求」。
+
 ## v1.69.110 (2026-12-14) — 整合 compact_request_tile / eMudhra 链 / 去掉搜索上限
 
 ### 移动端紧凑请求列表（上游 v1.4.2 的 `compact_request_tile`）
