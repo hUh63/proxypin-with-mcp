@@ -523,10 +523,17 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
                 child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
               );
             }
+            // cacheWidth 按实际显示宽度解码：每 1.2s 换一张新 PNG，若按原尺寸解码，
+            // imageCache 会攒下几十 MB 位图；缩到屏幕宽度后单张只有几百 KB。
+            final dpr = MediaQuery.devicePixelRatioOf(context);
+            final cacheWidth = (constraints.maxWidth * dpr).round();
             return GestureDetector(
               onTapUp: (details) => _handleShotTap(details, constraints.biggest),
               onLongPressStart: (details) => _handleShotLongPress(details, constraints.biggest),
-              child: Image.memory(shot, fit: BoxFit.contain, gaplessPlayback: true),
+              child: Image.memory(shot,
+                  fit: BoxFit.contain,
+                  gaplessPlayback: true,
+                  cacheWidth: cacheWidth > 0 ? cacheWidth : null),
             );
           }),
         ),

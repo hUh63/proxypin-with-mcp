@@ -34,6 +34,7 @@ import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/utils/text_diff.dart';
 import 'package:proxypin/utils/share_devices.dart';
 import 'package:proxypin/native/virtual_display.dart';
+import 'package:proxypin/native/installed_apps.dart';
 import 'package:proxypin/utils/text_stats.dart';
 import 'package:proxypin/utils/traffic_stats.dart';
 import 'package:proxypin/network/util/calc_engine.dart';
@@ -4644,6 +4645,24 @@ class McpServer {
         if (action == 'status') {
           final state = await VirtualDisplay.status();
           return state == null ? {'running': false} : stateJson(state);
+        }
+        // 列出可投屏的应用：模型不知道用户装了什么，先给清单比自己猜包名靠谱
+        if (action == 'apps') {
+          final filter = (mcpAsString(args['filter']) ?? '').toLowerCase();
+          final installed = await InstalledApps.getInstalledApps(false);
+          final apps = <Map<String, dynamic>>[];
+          for (final app in installed) {
+            final pkg = app.packageName;
+            if (pkg == null || pkg.isEmpty) continue;
+            if (filter.isNotEmpty &&
+                !(app.name ?? '').toLowerCase().contains(filter) &&
+                !pkg.toLowerCase().contains(filter)) {
+              continue;
+            }
+            apps.add({'name': app.name ?? pkg, 'package': pkg});
+          }
+          apps.sort((a, b) => (a['name'] ?? '').toString().compareTo((b['name'] ?? '').toString()));
+          return {'count': apps.length, 'total': installed.length, 'apps': apps};
         }
         if (action == 'start') {
           final state = await VirtualDisplay.start(

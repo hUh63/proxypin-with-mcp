@@ -279,6 +279,13 @@ public final class VdHost {
             }
         } catch (Throwable t) {
             System.out.println("LAUNCH_FAIL " + t);
+            // 兜底：少数应用会拒绝带 launchDisplayId 的 ActivityOptions，退回 shell 的 am start --display
+            String comp = (activity != null && !activity.isEmpty()) ? activity : resolveLauncherActivity(pkg);
+            if (comp != null) {
+                String displayArg = targetDisplay >= 0 ? (" --display " + targetDisplay) : "";
+                shell("am start" + displayArg + " -n " + pkg + "/" + comp);
+                System.out.println("LAUNCH_AM_OK " + pkg + "/" + comp);
+            }
         }
     }
 

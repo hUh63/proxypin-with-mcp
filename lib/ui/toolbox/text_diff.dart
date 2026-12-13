@@ -3597,6 +3597,17 @@ class _TextDiffPageState extends State<TextDiffPage> {
         ),
         Text('${idx + 1}/${_blocks.length}',
             style: TextStyle(fontSize: 12, color: theme.colorScheme.primary)),
+        // 宽屏（>=420dp）才显示这一块的摘要：窄屏连按钮都快放不下了。
+        if (MediaQuery.sizeOf(context).width >= 420) ...[
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(_blockSummary(_blocks[idx], index: idx),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: theme.hintColor)),
+          ),
+          const SizedBox(width: 6),
+        ],
         IconButton(
           tooltip: localizations.diffNext,
           icon: const Icon(Icons.keyboard_arrow_down, size: 19),

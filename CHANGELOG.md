@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.69.98 (2026-12-13) — 虚拟屏 MCP 补 apps + 预览内存 + 对比页底部摘要
+
+### 虚拟屏
+- MCP `virtual_display` 新增 `apps` action：`{count,total,apps:[{name,package}]}`，支持 `filter`
+  按名称/包名子串过滤 —— 模型不知道用户装了什么，先给清单比让它猜包名靠谱；
+- 宿主 `launch` 的 ActivityOptions 被拒时退回 `am start --display`（少数 App 只接受 shell 起的
+  Activity）；
+- 预览截图按屏幕宽度 `cacheWidth` 解码：每 1.2s 换一张新 PNG，按原尺寸解码会让 imageCache
+  攒下几十 MB 位图，现在单张只有几百 KB。
+
+### 对比页
+- 底部差异条在宽屏（≥420dp）显示当前块的摘要（`修改 2 · 新增 1`），窄屏不显示以免挤掉按钮；
+  摘要复用已有的 `_blockSummary` 缓存，没有额外计算。
+
+### 正确性
+- MCP `virtual_display` 的 `apps` 结果改成显式 null 判断（`packageName` 可能为 null，
+  原写法依赖 `!` 推断，语义对但容易在重构时炸）。
 ## v1.69.97 (2026-12-13) — 补齐左右对称操作 + 状态栏跳行 + 虚拟屏细节
 
 ### 对比页：左右两侧的操作不对称
