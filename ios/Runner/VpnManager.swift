@@ -18,6 +18,8 @@ class VpnManager{
     public var proxyPort: Int = 9099
     public var ipProxy: Bool = false
     public var proxyPassDomains: [String]?
+    /// iOS 分隧道网段（#815）。空 = 抓全量（默认路由进隧道）。
+    public var splitRoutes: [String]?
 
     static let shared = VpnManager()
     var observerAdded: Bool = false
@@ -108,6 +110,9 @@ extension VpnManager{
             if let passDomains = self.proxyPassDomains {
                 conf["proxyPassDomains"] = passDomains as NSArray
             }
+            if let routes = self.splitRoutes, !routes.isEmpty {
+                conf["splitRoutes"] = routes as NSArray
+            }
 
             // protocolConfiguration 正常一定是本 App 写入的 NETunnelProviderProtocol，
             // 但已有配置缺失/类型不符时强转会直接崩溃——这里退化成重建一份配置
@@ -163,10 +168,12 @@ extension VpnManager{
 // Actions
 extension VpnManager{
     
-    func connect(host: String?, port: Int?, ipProxy: Bool? = false, proxyPassDomains: [String]? = nil) {
+    func connect(host: String?, port: Int?, ipProxy: Bool? = false, proxyPassDomains: [String]? = nil,
+                 splitRoutes: [String]? = nil) {
         self.proxyHost = host ?? self.proxyHost
         self.proxyPort = port ?? self.proxyPort
         self.ipProxy = ipProxy ?? false
+        self.splitRoutes = splitRoutes
         self.proxyPassDomains = proxyPassDomains ?? self.proxyPassDomains
 
         self.loadAndCreatePrividerManager { (manager) in
@@ -180,17 +187,21 @@ extension VpnManager{
         }
     }
     
-    func restartConnect(host: String?, port: Int?, ipProxy: Bool? = false, proxyPassDomains: [String]? = nil) {
+    func restartConnect(host: String?, port: Int?, ipProxy: Bool? = false, proxyPassDomains: [String]? = nil,
+                        splitRoutes: [String]? = nil) {
         self.proxyHost = host ?? self.proxyHost
         self.proxyPort = port ?? self.proxyPort
         self.ipProxy = ipProxy ?? false
+        self.proxyPassDomains = proxyPassDomains
+        self.splitRoutes = splitRoutes
 
         if (activeVPN != nil) {
             activeVPN?.connection.stopVPNTunnel()
             activeVPN = nil
         }
         
-        self.connect(host: host, port: port, ipProxy: ipProxy, proxyPassDomains: proxyPassDomains)
+        self.connect(host: host, port: port, ipProxy: ipProxy, proxyPassDomains: proxyPassDomains,
+                     splitRoutes: splitRoutes)
     }
 
     func disconnect() {

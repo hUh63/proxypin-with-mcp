@@ -255,7 +255,9 @@ class _SocketLaunchState extends State<SocketLaunch> with WindowListener, Widget
         logger.e("stop proxy server failed", error: e);
         if (mounted) {
           FlutterToastr.show(localizations.fail, context, duration: 3);
-          _updateStarted(false);
+          // 停止失败时保留真实状态（上游 #1039：界面显示「已停止」但仍在抓，
+          // 用户再点「开始」又提示端口被占用，两个谎言叠加更难排查）。
+          _updateStarted(widget.proxyServer.isRunning);
         }
       });
     } else {

@@ -81,6 +81,27 @@ class ProxyServer {
   //配置
   final Configuration configuration;
 
+  /// 生命周期串行链：start / stop / restart / retryBind 全部排队执行。
+  ///
+  /// 连点开关、MCP 的 start_proxy 与界面同时操作、停止时恢复系统代理，这些调用
+  /// 都会在 await 之间同时通过 `isRunning` 检查，于是出现「两次 bind 同一端口」
+  /// 或「停止没执行完就又启动」——表现就是上游 #1039 的「点了停止还在抓、
+  /// 端口 9099 没释放、再开说端口被占用」。串行化之后每个操作看到的前置状态
+  /// 一定是上一个操作完成后的真实状态。
+  Future<void> _lifecycle = Future<void>.value();
+
+  Future<T> _serialize<T>(Future<T> Function() action) {
+    final result = _lifecycle.then((_) => action());
+    _lifecycle = result.then<void>((_) {}, onError: (Object error, StackTrace stack) {
+      logger.e('proxy lifecycle step failed', error: error, stackTrace: stack);
+    });
+    return result;
+  }
+
+  /// 系统代理当前是否由本进程设置过（只有设置过才在停止时恢复，
+  /// 否则用户自己配的代理会被我们「顺手关掉」）。
+  bool _systemProxyActive = false;
+
   ProxyServer(this.configuration) {
     current = this;
   }
@@ -95,13 +116,17 @@ class ProxyServer {
 
   set enableSsl(bool enableSsl) {
     configuration.enableSsl = enableSsl;
-    if (server == null || server?.isRunning == false) {
-      return;
-    }
-
-    if (configuration.enableSystemProxy) {
-      SystemProxy.setSslProxyEnable(enableSsl, port);
-    }
+    if (!isRunning) return;
+    if (!configuration.enableSystemProxy && !_systemProxyActive) return;
+    // 系统代理的 HTTPS 开关不是同步 API，且某些平台（非 macOS）改这个会直接把
+    // 代理状态改坏；放到串行链里、失败只记日志，不影响抓包本体。
+    unawaited(_serialize(() async {
+      try {
+        SystemProxy.setSslProxyEnable(enableSsl, port);
+      } catch (e, s) {
+        logger.w('切换系统代理 HTTPS 失败（已跳过）', error: e, stackTrace: s);
+      }
+    }));
   }
 
   /// 在飞的那次启动（并发调用共享同一次）。
@@ -112,7 +137,11 @@ class ProxyServer {
   /// 连点开关、或者 MCP 的 start_proxy 和界面同时调，会 bind 两次同一个端口：
   /// 第二次必然 EADDRINUSE，用户看到的就是一句英文错误，状态还可能停在「已启动」。
   /// 这里让并发调用共享同一次启动结果。
-  Future<Server> start() {
+  Future<Server> start() => _serialize(_startOnce);
+
+  /// 实际启动（只在 _serialize 链内调用）。
+  Future<Server> _startOnce() {
+    if (isRunning) return Future.value(server!);
     final inflight = _startFuture;
     if (inflight != null) return inflight;
     final fut = _startServer();
@@ -166,7 +195,13 @@ class ProxyServer {
       // 反向代理（可选）：独立端口，按路径规则转发到配置的上游。
       await _startReverseProxy();
       if (configuration.enableSystemProxy) {
-        setSystemProxyEnable(true);
+        try {
+          // 注意：这里是 _serialize 链内，必须调私有的 `_setSystemProxyNow`，
+          // 调公共 setSystemProxyEnable 会等同一把锁 → 自锁。
+          await _setSystemProxyNow(true);
+        } catch (e, s) {
+          logger.w('启用系统代理失败（代理仍继续运行）', error: e, stackTrace: s);
+        }
       }
 
       //初始化证书
@@ -261,8 +296,10 @@ class ProxyServer {
     });
   }
 
-  /// 停止代理服务
-  Future<Server?> stop() async {
+  /// 停止代理服务（串行化；并发调用排队，不会与启动交错）
+  Future<Server?> stop() => _serialize(_stopNow);
+
+  Future<Server?> _stopNow() async {
     _stopQuicProbeListener();
     // 停止反向代理服务（独立端口）
     try {
@@ -285,13 +322,14 @@ class ProxyServer {
       return server;
     }
 
-    if (configuration.enableSystemProxy) {
+    if (configuration.enableSystemProxy || _systemProxyActive) {
       try {
-        await setSystemProxyEnable(false).timeout(const Duration(seconds: 5));
+        await _setSystemProxyNow(false).timeout(const Duration(seconds: 5));
       } catch (e) {
         logger.w('关闭系统代理超时或失败（继续停止流程）', error: e);
       }
     }
+    _systemProxyActive = false;
     // 上游 #577：还原 Windows 分层增强接管（WinHTTP + 环境变量）
     if (Platform.isWindows && configuration.winTakeoverEnabled) {
       try {
@@ -435,8 +473,10 @@ class ProxyServer {
     return false;
   }
 
-  /// 设置系统代理
-  Future<void> setSystemProxyEnable(bool enable) async {
+  /// 设置系统代理（串行化，避免与启停交错把系统代理改成半开状态）
+  Future<void> setSystemProxyEnable(bool enable) => _serialize(() => _setSystemProxyNow(enable));
+
+  Future<void> _setSystemProxyNow(bool enable) async {
     if (!Platforms.isDesktop()) {
       return;
     }
@@ -448,10 +488,13 @@ class ProxyServer {
       final ext = configuration.externalProxy!;
       await SystemProxy.setSystemProxy(ext.port!, enableSsl, configuration.proxyPassDomains,
           host: ext.host);
+      // 系统代理仍处于「已接管」状态：外部代理也是我们写进去的，关闭抓包时要恢复
+      _systemProxyActive = true;
       return;
     }
 
     await SystemProxy.setSystemProxyEnable(port, enable, enableSsl, passDomains: configuration.proxyPassDomains);
+    _systemProxyActive = enable;
   }
 
   /// 启动反向代理服务（可选）。
@@ -480,20 +523,30 @@ class ProxyServer {
     }
   }
 
-  /// 重启代理服务
-  Future<void> restart() async {
-    await stop().whenComplete(() => start());
+  /// 重启代理服务（串行化；**不能**在锁内再调 stop()/start() 公共方法，会自锁）
+  Future<void> restart() => _serialize(_rebind);
+
+  Future<void> _rebind() async {
+    try {
+      await _stopNow();
+    } catch (e, s) {
+      logger.w('重启前停止失败（继续启动）', error: e, stackTrace: s);
+    }
+    await _startOnce();
   }
 
   ///检查是否监听端口 没有监听则启动
-  Future<void> retryBind() async {
-    try {
-      await Socket.connect('127.0.0.1', port, timeout: const Duration(milliseconds: 350));
-    } catch (e) {
-      logger.d('端口未被占用，尝试重新绑定 $port');
-      await restart();
-    }
-  }
+  Future<void> retryBind({bool onlyIfRunning = false}) => _serialize(() async {
+        if (onlyIfRunning && !isRunning) return;
+        try {
+          final socket = await Socket.connect('127.0.0.1', port,
+              timeout: const Duration(milliseconds: 350));
+          socket.destroy();
+        } catch (e) {
+          logger.d('端口未被占用，尝试重新绑定 $port');
+          await _rebind();
+        }
+      });
 
   ///添加监听器
   void addListener(EventListener listener) {

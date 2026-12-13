@@ -18,6 +18,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/ui/component/search_condition.dart';
 import 'package:proxypin/ui/component/search_history.dart';
 import 'package:proxypin/ui/component/utils.dart';
+import 'package:proxypin/ui/configuration.dart';
 
 import '../../component/model/search_model.dart';
 
@@ -50,6 +51,34 @@ class MobileSearchState extends State<MobileSearch> {
       }
     });
     _loadHistory();
+    _restoreSaved();
+  }
+
+  /// 外部带关键词进来（历史搜索跳到某个会话时用）：直接按「全范围」搜一次。
+  void applyKeyword(String keyword) {
+    final kw = keyword.trim();
+    if (kw.isEmpty) return;
+    _keywordController.text = kw;
+    searchModel.keyword = kw;
+    searchModel.searchOptions = {Option.url, Option.method, Option.requestHeader, Option.requestBody, Option.responseBody};
+    _searched = true;
+    widget.onSearch?.call(searchModel);
+    if (mounted) setState(() {});
+  }
+
+  /// 恢复上次搜索条件（上游 v1.4.2）：设置里开启「记住上次搜索」才生效。
+  /// 恢复的只有关键词与匹配方式，一次性的流量过滤条件不恢复。
+  void _restoreSaved() {
+    final saved = AppConfiguration.current?.trafficSearch;
+    if (saved == null || saved.isEmpty) return;
+    searchModel = saved;
+    _keywordController.text = saved.keyword ?? '';
+    _searched = saved.isNotEmpty;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onSearch?.call(searchModel);
+      setState(() {});
+    });
   }
 
   Future<void> _loadHistory() async {
@@ -173,6 +202,10 @@ class MobileSearchState extends State<MobileSearch> {
                           if (kw.isNotEmpty) {
                             SearchHistory.record(kw).then((_) => _loadHistory());
                           }
+                          // 记住本次搜索（上游 v1.4.2，设置里可关）
+                          AppConfiguration.current?.saveTrafficSearch(searchModel).catchError((e) {
+                            debugPrint('save traffic search failed: $e');
+                          });
                         },
                       ),
                     ),

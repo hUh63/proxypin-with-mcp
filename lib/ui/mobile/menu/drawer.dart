@@ -228,6 +228,44 @@ class _SettingPageState extends State<_SettingPage> {
   late final TextEditingController textEditingController =
       TextEditingController(text: widget.proxyServer.configuration.proxyPassDomains);
 
+  /// 编辑 iOS 分隧道网段（#815）。空 = 抓全量。
+  Future<void> _editSplitRoutes() async {
+    final controller = TextEditingController(text: widget.proxyServer.configuration.vpnSplitRoutes);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(AppLocalizations.of(context)!.vpnSplitRoutes),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          TextField(
+            controller: controller,
+            maxLines: 3,
+            decoration: InputDecoration(
+              hintText: '192.168.0.0/16, 10.0.0.0/8',
+              helperText: AppLocalizations.of(context)!.vpnSplitRoutesHint,
+              helperMaxLines: 3,
+            ),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: Text(AppLocalizations.of(context)!.cancel)),
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+              child: Text(AppLocalizations.of(context)!.confirm)),
+        ],
+      ),
+    );
+    // 关闭动画期间 builder 还会重建一次，别立刻 dispose
+    Future.delayed(const Duration(milliseconds: 400), controller.dispose);
+    if (result == null || !mounted) return;
+    widget.proxyServer.configuration.vpnSplitRoutes = result;
+    await widget.proxyServer.configuration.flushConfig();
+    // 路由只在建立隧道时生效
+    if (Vpn.isVpnStarted) {
+      Vpn.restartVpn('127.0.0.1', widget.proxyServer.port, widget.proxyServer.configuration);
+    }
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     textEditingController.dispose();
@@ -313,6 +351,21 @@ class _SettingPageState extends State<_SettingPage> {
                           configuration.enableSocks5 = value;
                           widget.proxyServer.configuration.flushConfig();
                         })),
+                // iOS 分隧道（上游 #815）：只接管列出的网段，默认路由留给物理网卡，
+                // 「检测到 VPN 占用默认路由就闪退」的 App 不再误判；HTTP(S) 仍走系统代理。
+                if (Platform.isIOS)
+                  ListTile(
+                      title: Text(localizations.vpnSplitRoutes),
+                      subtitle: Text(
+                          configuration.vpnSplitRoutes.trim().isEmpty
+                              ? localizations.vpnSplitRoutesDesc
+                              : configuration.vpnSplitRoutes,
+                          style: const TextStyle(fontSize: 11),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis),
+                      trailing: const Icon(Icons.keyboard_arrow_right),
+                      onTap: () => _editSplitRoutes()),
+
                 Divider(height: 0, thickness: 0.3, color: Theme.of(context).dividerColor.withValues(alpha: 0.22)),
                 ListTile(
                     title: Text(localizations.enabledHTTP2),

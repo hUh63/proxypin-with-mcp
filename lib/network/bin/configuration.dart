@@ -165,6 +165,13 @@ class Configuration {
   //QUIC 拦截（Android VPN 层丢弃 UDP:443，强制应用回落 TCP HTTP 以便可抓包，上游 #489）
   bool blockQuic = true;
 
+  /// iOS 分隧道网段（上游 #815）：逗号/分号/空格分隔的 CIDR，如 `192.168.0.0/16,10.0.0.0/8`。
+  ///
+  /// 空 = 抓全量（默认路由进隧道）。非空 = 只有这些网段的流量进隧道，系统默认路由
+  /// 仍走物理网卡 —— 那些「检测到 VPN 占用默认路由就闪退」的 App 不再误判；
+  /// 同时 NEProxySettings 仍把 HTTP(S) 交给本机代理，HTTP(S) 抓包不受影响。
+  String vpnSplitRoutes = '';
+
   //QUIC 元数据探测：VPN 捕获 UDP:443 首包解密 Initial 提取 SNI/版本等连接元数据（上游 #489）
   bool quicProbeEnabled = true;
 
@@ -258,6 +265,7 @@ class Configuration {
     aiAgentMaxRounds = config['aiAgentMaxRounds'] ?? 3;
     aiAgentExtraPrompt = config['aiAgentExtraPrompt'] ?? "";
     blockQuic = config['blockQuic'] ?? true;
+    vpnSplitRoutes = config['vpnSplitRoutes'] ?? '';
     quicProbeEnabled = config['quicProbeEnabled'] ?? true;
     wsTrafficEnabled = config['wsTrafficEnabled'] ?? false;
     wsTrafficPort = config['wsTrafficPort'] ?? 12080;
@@ -414,6 +422,7 @@ class Configuration {
       'aiAgentMaxRounds': aiAgentMaxRounds,
       if (aiAgentExtraPrompt.isNotEmpty) 'aiAgentExtraPrompt': aiAgentExtraPrompt,
       'blockQuic': blockQuic,
+      'vpnSplitRoutes': vpnSplitRoutes,
       'quicProbeEnabled': quicProbeEnabled,
       'wsTrafficEnabled': wsTrafficEnabled,
       'wsTrafficPort': wsTrafficPort,

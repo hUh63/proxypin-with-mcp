@@ -4771,6 +4771,22 @@ class McpServer {
         if (action == 'text') {
           return {'success': await VirtualDisplay.text(mcpAsString(args['text']) ?? '')};
         }
+        // 导航类：都在隐藏屏里执行，不会把用户的 App 拉到前台
+        if (action == 'back') return {'success': await VirtualDisplay.back()};
+        if (action == 'home') return {'success': await VirtualDisplay.home()};
+        if (action == 'recents') return {'success': await VirtualDisplay.recents()};
+        if (action == 'scroll') {
+          final dir = (mcpAsString(args['direction']) ?? 'down').toLowerCase();
+          if (!const {'down', 'up', 'left', 'right'}.contains(dir)) {
+            return {'error': 'direction must be down/up/left/right'};
+          }
+          return {'success': await VirtualDisplay.scroll(dir), 'direction': dir};
+        }
+        if (action == 'open_url') {
+          final url = (mcpAsString(args['url']) ?? '').trim();
+          if (url.isEmpty) return {'error': 'url is required'};
+          return {'success': await VirtualDisplay.openUrl(url), 'url': url};
+        }
         // 读虚拟屏的控件树：比截图省得多（一张 720×1280 的 PNG base64 是几百 KB）
         if (action == 'dump_ui') {
           // compact 默认开（丢纯布局节点）：模型要的是「有哪些能点的东西」，

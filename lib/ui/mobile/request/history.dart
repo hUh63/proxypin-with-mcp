@@ -95,6 +95,118 @@ class _MobileHistoryState extends State<MobileHistory> {
   final MultiSelectController selectionController = MultiSelectController();
   bool _autoOpened = false;
 
+  // ---- 历史全量搜索（上游 #1055）----
+  final TextEditingController _searchCtrl = TextEditingController();
+  bool _searchOpen = false;
+  bool _searching = false;
+  String _query = '';
+  int _scanProgress = 0;
+  int _scanTotal = 0;
+  int _scanSeq = 0;
+  List<_HistoryHit> _hits = const [];
+
+  /// 打开搜索栏（清空时收起）。
+  void _toggleHistorySearch() {
+    setState(() {
+      _searchOpen = !_searchOpen;
+      if (!_searchOpen) {
+        _query = '';
+        _hits = const <_HistoryHit>[];
+        _searching = false;
+        _scanSeq++;
+        _searchCtrl.clear();
+      }
+    });
+  }
+
+  /// 在所有已保存会话里找关键词。
+  ///
+  /// 上限都是「体验保护」而不是「功能阉割」：最老 300 个会话、每会话 body 只扫
+  /// 1500 条、命中 300 条就停。用户要的是「刚才那条请求在哪个会话里」，
+  /// 把几百个会话全解压一遍等十分钟反而更糟。
+  Future<void> _runHistorySearch(String keyword) async {
+    final kw = keyword.trim();
+    if (kw.isEmpty) {
+      setState(() {
+        _query = '';
+        _hits = const <_HistoryHit>[];
+        _searching = false;
+      });
+      return;
+    }
+
+    final seq = ++_scanSeq;
+    setState(() {
+      _query = kw;
+      _searching = true;
+      _hits = const <_HistoryHit>[];
+      _scanProgress = 0;
+      _scanTotal = 0;
+    });
+
+    final storage = await storageInstance;
+    final histories = storage.histories;
+    final total = histories.length;
+    final limitSessions = total > 300 ? 300 : total;
+    final hits = <_HistoryHit>[];
+    var scanned = 0;
+
+    for (var i = total - 1; i >= 0 && scanned < limitSessions; i--) {
+      if (!mounted || _scanSeq != seq) return;
+      final item = histories.elementAt(i);
+      scanned++;
+      List<HttpRequest> requests;
+      try {
+        requests = await storage.readRequests(item);
+      } catch (e) {
+        logger.w('读取历史会话失败: ${item.name}', error: e);
+        continue;
+      }
+      var bodyBudget = 1500;
+      for (var j = requests.length - 1; j >= 0; j--) {
+        final req = requests[j];
+        final allowBody = bodyBudget > 0;
+        if (allowBody) bodyBudget--;
+        final matched = _matchHistoryRequest(req, kw, allowBody: allowBody);
+        if (matched) {
+          hits.add(_HistoryHit(item, req));
+          if (hits.length >= 300) break;
+        }
+      }
+      if (hits.length >= 300) break;
+      if (!mounted || _scanSeq != seq) return;
+      setState(() {
+        _hits = List<_HistoryHit>.of(hits);
+        _scanProgress = scanned;
+        _scanTotal = limitSessions;
+      });
+    }
+
+    if (!mounted || _scanSeq != seq) return;
+    setState(() {
+      _searching = false;
+      _hits = List<_HistoryHit>.of(hits);
+      _scanProgress = limitSessions;
+      _scanTotal = limitSessions;
+    });
+  }
+
+  bool _matchHistoryRequest(HttpRequest req, String keyword, {bool allowBody = true}) {
+    final kw = keyword.toLowerCase();
+    bool hit(String? v) => v != null && v.isNotEmpty && v.toLowerCase().contains(kw);
+
+    if (hit(req.domainPath) || hit(req.pathAndQuery) || hit(req.method.name)) return true;
+    final resp = req.response;
+    if (resp != null && hit('${resp.status.code}')) return true;
+    if (!allowBody) return false;
+    // body 只在已经驻留内存时看（不为了搜索去解压每一条响应）
+    try {
+      if (req.body != null && hit(req.bodyPreview)) return true;
+      if (resp != null && resp.body != null && hit(resp.bodyPreview)) return true;
+    } catch (_) {}
+    return false;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -125,6 +237,8 @@ class _MobileHistoryState extends State<MobileHistory> {
 
   @override
   void dispose() {
+    _searchSeq++;
+    _searchCtrl.dispose();
     selectionController.selectedIds.removeListener(_selectionListener);
     selectionController.clear();
     storageInstance.then((storage) => storage.removeListener(_historyListener));
@@ -202,6 +316,10 @@ class _MobileHistoryState extends State<MobileHistory> {
                     centerTitle: true,
                     actions: [
                       IconButton(
+                          onPressed: _toggleHistorySearch,
+                          icon: Icon(_searchOpen ? Icons.search_off : Icons.search, size: 18),
+                          tooltip: localizations.search),
+                      IconButton(
                           onPressed: () => import(storage),
                           icon: const Icon(Icons.input, size: 18),
                           tooltip: localizations.import),
@@ -216,7 +334,40 @@ class _MobileHistoryState extends State<MobileHistory> {
                       const SizedBox(width: 5)
                     ]),
                 body: Column(children: [
-                  if (selectionMode)
+                  if (_searchOpen)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+                      child: TextField(
+                        controller: _searchCtrl,
+                        autofocus: true,
+                        style: const TextStyle(fontSize: 13),
+                        textInputAction: TextInputAction.search,
+                        onSubmitted: _runHistorySearch,
+                        onChanged: (v) {
+                          if (v.trim().isEmpty) _runHistorySearch('');
+                        },
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: localizations.historySearchHint,
+                          hintStyle: const TextStyle(fontSize: 12),
+                          prefixIcon: const Icon(Icons.search, size: 16),
+                          suffixIcon: _searchCtrl.text.isEmpty
+                              ? null
+                              : IconButton(
+                                  icon: const Icon(Icons.close, size: 16),
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    _runHistorySearch('');
+                                  }),
+                          border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: BorderSide(color: Theme.of(context).dividerColor, width: 0.5)),
+                        ),
+                      ),
+                    ),
+                  if (_query.isNotEmpty)
+                    Expanded(child: _historySearchResults(storage))
+                  else if (selectionMode)
                     SelectionActionBar(
                         selectionController: selectionController,
                         onDelete: deleteSelectedHistories,
@@ -233,6 +384,58 @@ class _MobileHistoryState extends State<MobileHistory> {
                 ])));
       });
     });
+  }
+
+  /// 历史全量搜索结果（#1055）。
+  Widget _historySearchResults(HistoryStorage storage) {
+    final theme = Theme.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
+        child: Row(children: [
+          if (_searching) const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6)),
+          if (_searching) const SizedBox(width: 6),
+          Text(
+            _searching
+                ? localizations.historySearchScanning(_scanProgress, _scanTotal)
+                : localizations.historySearchHits(_hits.length),
+            style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ]),
+      ),
+      Expanded(
+        child: _hits.isEmpty
+            ? Center(
+                child: Text(_searching ? '' : localizations.historySearchEmpty,
+                    style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurfaceVariant)))
+            : ListView.separated(
+                itemCount: _hits.length,
+                separatorBuilder: (_, __) => const Divider(thickness: 0.3, height: 0),
+                itemBuilder: (context, index) {
+                  final hit = _hits[index];
+                  final resp = hit.request.response;
+                  final code = resp?.status.code ?? 0;
+                  return ListTile(
+                    dense: true,
+                    visualDensity: VisualDensity.compact,
+                    title: Text(hit.request.domainPath,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12)),
+                    subtitle: Text('${hit.history.name} · ${hit.request.method.name} · ${code == 0 ? '—' : code}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 10)),
+                    trailing: const Icon(Icons.chevron_right, size: 16),
+                    onTap: () {
+                      // 进会话后直接带上关键词，落到命中那条附近
+                      toRequestsView(hit.history, storage, keyword: _query);
+                    },
+                  );
+                },
+              ),
+      ),
+    ]);
   }
 
   //构建保存会话
@@ -360,10 +563,11 @@ class _MobileHistoryState extends State<MobileHistory> {
         ));
   }
 
-  void toRequestsView(HistoryItem item, HistoryStorage storage) {
+  void toRequestsView(HistoryItem item, HistoryStorage storage, {String? keyword}) {
     Navigator.of(context)
         .push(MaterialPageRoute(
-            builder: (BuildContext context) => HistoryRecord(history: item, proxyServer: widget.proxyServer)))
+            builder: (BuildContext context) =>
+                HistoryRecord(history: item, proxyServer: widget.proxyServer, initialKeyword: keyword)))
         .then((value) async {
       if (item != widget.historyTask.history && item.requests != null && item.requestLength != item.requests?.length) {
         await storage.flushRequests(item, item.requests!);
@@ -506,7 +710,10 @@ class HistoryRecord extends StatefulWidget {
   final HistoryItem history;
   final ProxyServer proxyServer;
 
-  const HistoryRecord({super.key, required this.history, required this.proxyServer});
+  /// 打开会话后自动应用的关键词（历史全量搜索点进来时带上，#1055）
+  final String? initialKeyword;
+
+  const HistoryRecord({super.key, required this.history, required this.proxyServer, this.initialKeyword});
 
   @override
   State<StatefulWidget> createState() {
@@ -541,6 +748,15 @@ class _HistoryRecordState extends State<HistoryRecord> {
   void initState() {
     super.initState();
     _requestsFuture = HistoryStorage.instance.then((storage) => storage.getRequests(widget.history));
+    final keyword = widget.initialKeyword;
+    if (keyword != null && keyword.trim().isNotEmpty) {
+      // 先展开搜索栏，等 MobileSearch 挂载后再灌关键词，否则 GlobalKey 还是空的
+      searchEnabled.value = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        searchStateKey.currentState?.applyKeyword(keyword);
+      });
+    }
   }
 
   @override
@@ -621,4 +837,12 @@ class _HistoryRecordState extends State<HistoryRecord> {
     var item = widget.history;
     requestStateKey.currentState?.export(context, item.name);
   }
+}
+
+/// 历史全量搜索的一条命中（#1055）。
+class _HistoryHit {
+  final HistoryItem history;
+  final HttpRequest request;
+
+  const _HistoryHit(this.history, this.request);
 }

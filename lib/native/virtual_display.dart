@@ -157,6 +157,26 @@ class VirtualDisplay {
 
   static Future<bool> key(int keyCode, {String? mode}) => _sendCommand('key $keyCode', mode: mode);
 
+  /// 返回上一页（隐藏屏自己的返回键，不等同于主屏的返回）。
+  static Future<bool> back({String? mode}) => _sendCommand('back', mode: mode);
+
+  /// 回到主屏。
+  static Future<bool> home({String? mode}) => _sendCommand('home', mode: mode);
+
+  /// 打开最近任务。
+  static Future<bool> recents({String? mode}) => _sendCommand('recents', mode: mode);
+
+  /// 用 Intent 打开链接/深链（在隐藏屏里，不需要把 App 装到前台）。
+  static Future<bool> openUrl(String url, {String? mode}) => _sendCommand('open_url $url', mode: mode);
+
+  /// 整屏滚动：down/up/left/right（down = 看后面的内容）。
+  static Future<bool> scroll(String direction, {String? mode}) {
+    const allowed = {'down', 'up', 'left', 'right'};
+    final dir = direction.toLowerCase();
+    if (!allowed.contains(dir)) return Future.value(false);
+    return _sendCommand('scroll $dir', mode: mode);
+  }
+
   /// 往虚拟屏的输入框写文字。
   ///
   /// 先走无障碍（`ACTION_SET_TEXT`，支持中文/emoji），失败再退回 `input text`（只支持 ASCII）。

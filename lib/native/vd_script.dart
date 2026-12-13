@@ -23,6 +23,9 @@ import 'package:proxypin/network/util/logger.dart';
 /// swipe 360 1200 360 400    滑动
 /// text 你好                 输入文字（无障碍，支持中文）
 /// key 66                    按键（66 = 回车）
+/// back / home / recents     返回 / 主屏 / 最近任务（都在隐藏屏里）
+/// scroll down               整屏滚动（down/up/left/right）
+/// open_url https://a.com    用 Intent 打开链接（不必把 App 拉到前台）
 /// shot                      截一张图（只回字节数，用于确认）
 /// stop                      关闭虚拟屏
 /// ```
@@ -60,6 +63,11 @@ class VdScript {
     'key',
     'shot',
     'stop',
+    'back',
+    'home',
+    'recents',
+    'scroll',
+    'open_url',
   };
 
   static VdParseResult parse(String body) {
@@ -95,6 +103,8 @@ class VdScript {
         'swipe',
         'text',
         'key',
+        'scroll',
+        'open_url',
       }.contains(op);
 }
 
@@ -225,6 +235,20 @@ class VdScriptRunner {
         final code = int.tryParse(arg);
         if (code == null) return (false, 'key needs a keycode');
         return (await VirtualDisplay.key(code), null);
+      case 'back':
+        return (await VirtualDisplay.back(), null);
+      case 'home':
+        return (await VirtualDisplay.home(), null);
+      case 'recents':
+        return (await VirtualDisplay.recents(), null);
+      case 'scroll':
+        final dir = arg.toLowerCase();
+        if (!const {'down', 'up', 'left', 'right'}.contains(dir)) {
+          return (false, 'scroll needs down/up/left/right');
+        }
+        return (await VirtualDisplay.scroll(dir), null);
+      case 'open_url':
+        return (await VirtualDisplay.openUrl(arg), null);
       case 'shot':
         final state = await VirtualDisplay.status();
         final displayId = state?.displayId;

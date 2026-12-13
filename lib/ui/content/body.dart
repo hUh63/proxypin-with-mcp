@@ -97,6 +97,30 @@ class HttpBodyState extends State<HttpBodyWidget> {
   bool showDecoded = false;
   CryptoDecodedResult? decoded;
 
+  // 图片预览：body 可能是 gzip/br 压缩过的（CDN 很常见），直接 Image.memory
+  // 会渲染失败（上游 v1.4.2 修复）。这里按 (body, content-encoding) 缓存解码结果，
+  // 同一份 body 只解一次——每次 build 都解压一遍几 MB 的解码开销很实在。
+  (List<int>?, String?)? _imageInput;
+  Future<List<int>?>? _imageBytes;
+
+  Future<List<int>?> _decodeImage(HttpMessage message) {
+    final input = (message.body, message.headers.contentEncoding);
+    if (input != _imageInput) {
+      _imageInput = input;
+      _imageBytes = _loadImage(message);
+    }
+    return _imageBytes!;
+  }
+
+  Future<List<int>?> _loadImage(HttpMessage message) async {
+    try {
+      return await message.decodeBodyBytes();
+    } catch (error, stackTrace) {
+      logger.d('Unable to decode captured image', error: error, stackTrace: stackTrace);
+      return null;
+    }
+  }
+
   //当前请求是否命中已启用的重写规则
   final RxBool rewriteEnabled = false.obs;
 
@@ -565,11 +589,16 @@ class HttpBodyState extends State<HttpBodyWidget> {
         icon: Icon(Icons.download),
         tooltip: localizations.saveImage,
         onPressed: () async {
-          var body = bodyKey.currentState?.message?.body;
-          if (body == null) {
+          final message = bodyKey.currentState?.message;
+          if (message?.body == null) {
             return;
           }
-          var bytes = Uint8List.fromList(body);
+          // 保存的必须是解码后的图片，否则 gzip/br 压缩的响应存出来是个打不开的文件
+          final decodedBytes = await message!.decodeBodyBytes();
+          if (decodedBytes == null || decodedBytes.isEmpty) {
+            return;
+          }
+          var bytes = decodedBytes is Uint8List ? decodedBytes : Uint8List.fromList(decodedBytes);
           var extension = _imageExtension(bytes, bodyKey.currentState?.message?.headers.contentType);
           var fileName = "image_${DateTime.now().millisecondsSinceEpoch}.$extension";
           if (Platform.isIOS) {
@@ -948,10 +977,29 @@ class _BodyState extends State<_Body> {
       // 同一份 body 每次 build 都 `Uint8List.fromList` 一遍 = 每帧拷一份整图（动辄几 MB）。
       // 复用同一个实例还有个额外好处：MemoryImage 的相等性比的是 bytes 的 **同一性**，
       // 实例稳定才能命中 Flutter 的 imageCache，不用每次重建都重新解码。
-      final raw = message.body!;
-      final data = raw is Uint8List ? raw : Uint8List.fromList(raw);
-      return Center(
-        child: Image.memory(data, fit: BoxFit.scaleDown, gaplessPlayback: true),
+      Widget render(List<int>? source) {
+        if (source == null || source.isEmpty) {
+          return Center(child: Text(localizations.mediaUnsupported));
+        }
+        final data = source is Uint8List ? source : Uint8List.fromList(source);
+        return Center(child: Image.memory(data, fit: BoxFit.scaleDown, gaplessPlayback: true));
+      }
+
+      final encoding = message.headers.contentEncoding;
+      // 没有内容编码（identity）时直接渲染，不必走一次多余的异步解码
+      if (encoding == null || encoding.isEmpty || encoding == 'identity') {
+        return render(message.body);
+      }
+      final future = _decodeImage(message);
+      return FutureBuilder<List<int>?>(
+        key: ObjectKey(future),
+        future: future,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          return render(snapshot.data);
+        },
       );
     }
     if (type == ViewType.video) {

@@ -29,7 +29,8 @@ import NetworkExtension
                 VpnManager.shared.connect(host: arguments?["proxyHost"] as? String,
                                           port: arguments?["proxyPort"] as? Int,
                                           ipProxy: arguments?["ipProxy"] as? Bool,
-                                          proxyPassDomains: arguments?["proxyPassDomains"] as? [String])
+                                          proxyPassDomains: arguments?["proxyPassDomains"] as? [String],
+                                                 splitRoutes: arguments?["splitRoutes"] as? [String])
                 result(nil)
             case "stopVpn":
                 VpnManager.shared.disconnect()
@@ -38,7 +39,8 @@ import NetworkExtension
                 VpnManager.shared.restartConnect(host: arguments?["proxyHost"] as? String,
                                                  port: arguments?["proxyPort"] as? Int,
                                                  ipProxy: arguments?["ipProxy"] as? Bool,
-                                                 proxyPassDomains: arguments?["proxyPassDomains"] as? [String])
+                                                 proxyPassDomains: arguments?["proxyPassDomains"] as? [String],
+                                                 splitRoutes: arguments?["splitRoutes"] as? [String])
                 result(nil)
             case "getQuicBlockedCount":
                 // iOS 不做 QUIC 拦截计数，明确返回 0

@@ -406,6 +406,18 @@ log "---- start (boot_completed=${c}s, api=$(getprop ro.build.version.sdk)) ----
 
 [ -d "$APEX" ] || { log "no APEX dir, nothing to do"; exit 0; }
 
+# 上游 #1051：有的机型 boot_completed=1 之后 APEX 目录还没 populate，
+# 这时合并层只有 1 张证书 —— 挂上去等于把系统信任库换成一张，全设备 HTTPS 全挂。
+# 这里等证书集齐（最多 60s），仍然不齐就让下面的健康检查跳过（宁可不挂）。
+w=0
+n=$(ls -A "$APEX" 2>/dev/null | wc -l)
+while [ "$n" -lt "$MIN_CERTS" ] && [ "$w" -lt 12 ]; do
+  sleep 5
+  w=$((w+1))
+  n=$(ls -A "$APEX" 2>/dev/null | wc -l)
+done
+log "apex certs=$n (waited ${w}x5s)"
+
 SRC=""
 [ -f "$MODDIR/system/etc/security/cacerts/$CERT" ] && SRC="$MODDIR/system/etc/security/cacerts"
 [ -z "$SRC" ] && [ -f "/data/misc/user/0/cacerts-added/$CERT" ] && SRC="/data/misc/user/0/cacerts-added"

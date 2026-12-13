@@ -63,6 +63,29 @@ class SearchModel {
 
   SearchModel([this.keyword]);
 
+  /// 只持久化「关键词 + 匹配方式」，不含一次性的流量过滤条件（状态码/耗时/设备等）。
+  /// 上游 v1.4.2：搜索条件记忆，重启后自动恢复。
+  Map<String, dynamic> toSearchPreferences() => {
+        'keyword': keyword,
+        'options': searchOptions.map((option) => option.name).toList(),
+        'caseSensitive': caseSensitive.value,
+        'isRegExp': isRegExp.value,
+      };
+
+  factory SearchModel.fromSearchPreferences(Map<String, dynamic> json) {
+    final keyword = json['keyword'];
+    final model = SearchModel(keyword is String ? keyword : null);
+    final names = json['options'];
+    if (names is List) {
+      final options = Option.values.where((option) => names.contains(option.name)).toSet();
+      // 显式空范围是合法的；未知名字时回退到只搜 URL。
+      if (names.isEmpty || options.isNotEmpty) model.searchOptions = options;
+    }
+    model.caseSensitive.value = json['caseSensitive'] == true;
+    model.isRegExp.value = json['isRegExp'] == true;
+    return model;
+  }
+
   bool get isNotEmpty {
     return keyword?.trim().isNotEmpty == true ||
         requestMethod != null ||

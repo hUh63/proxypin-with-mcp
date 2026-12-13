@@ -369,8 +369,11 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'wait_text {text, timeout_ms} (poll the hidden screen until a label shows up — far cheaper '
             'than the model polling dump_ui) | '
             'run_script {script|name, timeout_ms, background} (one step per line: launch / takeover / '
-            'wait / wait_text / tap_text / tap / longpress / swipe / text / key / shot / stop) | '
-            'save_script {name, script} | unlock | stayon. '
+            'wait / wait_text / tap_text / tap / longpress / swipe / text / key / back / home / recents / '
+            'scroll / open_url / shot / stop) | '
+            'save_script {name, script} | back | home | recents (navigation inside the hidden screen) | '
+            'scroll {direction} (down/up/left/right) | open_url {url} (open a link via Intent, the app '
+            'never has to come to the foreground) | unlock | stayon. '
             'Coordinates are pixels of the virtual display (see status for its size).',
         'inputSchema': {
           'type': 'object',
@@ -381,9 +384,18 @@ List<Map<String, dynamic>> _nativeToolsJson() {
                 'status', 'apps', 'start', 'stop', 'launch', 'takeover', 'resize',
                 'tap', 'longpress', 'swipe', 'key', 'text', 'screenshot',
                 'dump_ui', 'tap_text', 'wait_text', 'scripts', 'run_script', 'save_script',
-                'unlock', 'stayon'
+                'back', 'home', 'recents', 'scroll', 'open_url', 'unlock', 'stayon'
               ],
               'description': 'What to do',
+            },
+            'direction': {
+              'type': 'string',
+              'enum': ['down', 'up', 'left', 'right'],
+              'description': 'scroll: which way the content moves (down = show what is below)',
+            },
+            'url': {
+              'type': 'string',
+              'description': 'open_url: http(s) or deep link to open inside the hidden screen',
             },
             'width': {'type': 'integer', 'description': 'start / resize: display width (default 720)'},
             'height': {'type': 'integer', 'description': 'start / resize: display height (default 1280)'},

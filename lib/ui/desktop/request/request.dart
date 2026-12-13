@@ -206,7 +206,7 @@ class _RequestWidgetState extends State<RequestWidget> {
     var operationName = request.graphqlOperationName;
     String path = widget.displayDomain ? request.domainPath : request.path;
 
-    var time = formatDate(request.requestTime, [HH, ':', nn, ':', ss]);
+    var time = formatTimeOfDay(request.requestTime);
     String contentType = response?.contentType.name.toUpperCase() ?? '';
     var packagesSize = getPackagesSize(request, response);
 

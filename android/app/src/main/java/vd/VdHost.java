@@ -172,6 +172,26 @@ public final class VdHost {
                     shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[3] + " " + p[4]);
                 } else if ("key".equals(op) && p.length >= 2) {
                     shell("input -d " + displayId + " keyevent " + p[1]);
+                } else if ("back".equals(op)) {
+                    shell("input -d " + displayId + " keyevent 4");
+                } else if ("home".equals(op)) {
+                    shell("input -d " + displayId + " keyevent 3");
+                } else if ("recents".equals(op)) {
+                    shell("input -d " + displayId + " keyevent 187");
+                } else if ("open_url".equals(op) && line.length() > 9) {
+                    String url = line.substring(9).trim().replace("'", "'\\''");
+                    shell("am start -a android.intent.action.VIEW -d '" + url + "' --display " + displayId);
+                } else if ("scroll".equals(op) && p.length >= 2) {
+                    // 以屏幕中心为基准的整屏滑动：down = 内容上移（看后面的内容）
+                    int cx = width / 2, cy = height / 2;
+                    String dir = p[1];
+                    int fromX = cx, fromY = cy, toX = cx, toY = cy;
+                    int delta = (int) (height * 0.35);
+                    if ("down".equals(dir)) { fromY = cy + delta; toY = cy - delta; }
+                    else if ("up".equals(dir)) { fromY = cy - delta; toY = cy + delta; }
+                    else if ("right".equals(dir)) { fromX = cx + (int) (width * 0.3); toX = cx - (int) (width * 0.3); }
+                    else if ("left".equals(dir)) { fromX = cx - (int) (width * 0.3); toX = cx + (int) (width * 0.3); }
+                    shell("input -d " + displayId + " swipe " + fromX + " " + fromY + " " + toX + " " + toY + " 260");
                 } else if ("text".equals(op) && line.length() > 5) {
                     shell("input -d " + displayId + " text '" + line.substring(5).replace("'", "'\\''") + "'");
                 }

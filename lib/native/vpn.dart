@@ -25,6 +25,15 @@ class Vpn {
     return configuration.proxyPassDomains.split(';').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
   }
 
+  /// iOS 分隧道网段（上游 #815）。空列表 = 抓全量。
+  static List<String> _splitRoutes(Configuration configuration) {
+    return configuration.vpnSplitRoutes
+        .split(RegExp(r'[,;\s]+'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+  }
+
   static void startVpn(String host, int port, Configuration configuration, {bool? ipProxy = false}) {
     List<String>? appList = configuration.appWhitelistEnabled ? configuration.appWhitelist : [];
 
@@ -45,6 +54,7 @@ class Vpn {
       "ipProxy": ipProxy,
       "setSystemProxy": configuration.enableSystemProxy && configuration.vpnHttpProxyNotice,
       "proxyPassDomains": proxyPassDomains,
+      "splitRoutes": _splitRoutes(configuration),
       "blockQuic": configuration.blockQuic,
       "quicProbe": configuration.quicProbeEnabled,
     }));
@@ -73,6 +83,7 @@ class Vpn {
       "ipProxy": ipProxy,
       "setSystemProxy": configuration.enableSystemProxy && configuration.vpnHttpProxyNotice,
       "proxyPassDomains": proxyPassDomains,
+      "splitRoutes": _splitRoutes(configuration),
       "blockQuic": configuration.blockQuic,
       "quicProbe": configuration.quicProbeEnabled,
     }));

@@ -139,7 +139,7 @@ class RequestRowState extends State<RequestRow> {
     var operationName = request.graphqlOperationName;
     var title = request.protocolVersion == 'MQTT' ? 'MQTT $url' : Strings.autoLineString('${request.methodLabel} $url');
 
-    var time = formatDate(request.requestTime, [HH, ':', nn, ':', ss]);
+    var time = formatTimeOfDay(request.requestTime);
     var contentType = response?.contentType.name.toUpperCase() ?? '';
     var packagesSize = getPackagesSize(request, response);
 

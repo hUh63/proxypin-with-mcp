@@ -21,6 +21,7 @@ import 'package:flutter/material.dart';
 import 'package:proxypin/network/bin/configuration.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/ui/component/model/search_model.dart';
 import 'package:proxypin/utils/platform.dart';
 
 /// @author wanghongen
@@ -113,6 +114,38 @@ class AppConfiguration {
 
   /// 清空抓包前确认
   bool clearConfirm = true;
+
+  /// 是否记住上次搜索条件（上游 v1.4.2）。默认关闭：恢复并自动应用上次搜索
+  /// 对新用户是「怎么一直在过滤」的困惑来源。关闭时同时清掉已保存的条件。
+  bool _rememberSearch = false;
+
+  Map<String, dynamic>? _trafficSearch;
+
+  bool get rememberSearch => _rememberSearch;
+
+  set rememberSearch(bool value) {
+    _rememberSearch = value;
+    if (!value) _trafficSearch = null;
+  }
+
+  SearchModel? get trafficSearch {
+    if (!rememberSearch || _trafficSearch == null) return null;
+    try {
+      return SearchModel.fromSearchPreferences(_trafficSearch!);
+    } catch (e) {
+      logger.w('恢复搜索条件失败（已忽略）', error: e);
+      return null;
+    }
+  }
+
+  /// 请求时间是否用 12 小时制（AM/PM）显示（上游 v1.4.2）
+  bool use12HourFormat = false;
+
+  Future<void> saveTrafficSearch(SearchModel model) {
+    if (!rememberSearch) return Future.value();
+    _trafficSearch = model.toSearchPreferences();
+    return flushConfig();
+  }
 
   /// 启动页开关（移动端启动页）
   bool splashEnabled = true;
@@ -303,6 +336,10 @@ class AppConfiguration {
       upgradeNoticeV32 = config['upgradeNoticeV32'] ?? true;
       upgradeNoticeV40 = config['upgradeNoticeV40'] ?? true;
       upgradeNoticeV41 = config['upgradeNoticeV41'] ?? true;
+      _rememberSearch = config['rememberSearch'] == true;
+      use12HourFormat = config['use12HourFormat'] == true;
+      final search = config['trafficSearch'];
+      _trafficSearch = _rememberSearch && search is Map<String, dynamic> ? search : null;
       var pins = config['toolbarPins'];
       if (pins is List) {
         toolbarPins.value = pins.map((e) => e.toString()).toList();
@@ -403,6 +440,9 @@ class AppConfiguration {
       "headerViewMode": headerViewMode,
       "autoReadEnabled": autoReadEnabled,
       "clearConfirm": clearConfirm,
+      "rememberSearch": _rememberSearch,
+      "use12HourFormat": use12HourFormat,
+      if (_rememberSearch && _trafficSearch != null) "trafficSearch": _trafficSearch,
       "splashEnabled": splashEnabled,
       "splashDurationMs": splashDurationMs,
       "splashBackground": splashBackground,

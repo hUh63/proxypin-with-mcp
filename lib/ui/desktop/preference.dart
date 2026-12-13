@@ -227,6 +227,29 @@ class _PreferenceState extends State<Preference> {
                       })),
               ListTile(
                   contentPadding: EdgeInsets.zero,
+                  title: Text(localizations.rememberSearch, style: titleStyle),
+                  subtitle: Text(localizations.rememberSearchSubtitle, style: subtitleStyle),
+                  trailing: SwitchWidget(
+                      scale: 0.75,
+                      value: appConfiguration.rememberSearch,
+                      onChanged: (value) {
+                        appConfiguration.rememberSearch = value;
+                        appConfiguration.flushConfig();
+                      })),
+              ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(localizations.use12HourFormat, style: titleStyle),
+                  subtitle: Text(localizations.use12HourFormatSubtitle, style: subtitleStyle),
+                  trailing: SwitchWidget(
+                      scale: 0.75,
+                      value: appConfiguration.use12HourFormat,
+                      onChanged: (value) {
+                        appConfiguration.use12HourFormat = value;
+                        appConfiguration.flushConfig();
+                        setState(() {});
+                      })),
+              ListTile(
+                  contentPadding: EdgeInsets.zero,
                   title: Text(localizations.memoryCleanup, style: titleStyle),
                   subtitle: Text(localizations.memoryCleanupSubtitle, style: subtitleStyle),
                   trailing: memoryCleanup(context, localizations)),

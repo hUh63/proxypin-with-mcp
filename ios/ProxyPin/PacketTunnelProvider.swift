@@ -26,6 +26,26 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
+    /// 把 `192.168.0.0/16` 解析成 NEIPv4Route（#815 分隧道网段）。
+    /// 前缀 0/32 单独处理：Swift 里 `UInt32 << 32` 是未定义行为。
+    static func parseIPv4Route(_ cidr: String) -> NEIPv4Route? {
+        let parts = cidr.split(separator: "/")
+        guard parts.count == 2 else { return nil }
+        let address = String(parts[0])
+        guard isIPv4Address(address), let prefix = Int(parts[1]), prefix >= 0, prefix <= 32 else {
+            return nil
+        }
+        if prefix == 32 {
+            return NEIPv4Route(destinationAddress: address, subnetMask: "255.255.255.255")
+        }
+        if prefix == 0 {
+            return NEIPv4Route(destinationAddress: address, subnetMask: "0.0.0.0")
+        }
+        let mask: UInt32 = UInt32.max << (32 - UInt32(prefix))
+        let maskString = "\((mask >> 24) & 0xFF).\((mask >> 16) & 0xFF).\((mask >> 8) & 0xFF).\(mask & 0xFF)"
+        return NEIPv4Route(destinationAddress: address, subnetMask: maskString)
+    }
+
     private static func makeError(_ message: String) -> NSError {
         return NSError(domain: "ProxyPin.PacketTunnelProvider", code: -1, userInfo: [NSLocalizedDescriptionKey: message])
     }
@@ -63,6 +83,13 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         let ipProxy = conf["ipProxy"] as? Bool ?? false
 
+        // iOS 分隧道（上游 #815）：只接管列出的网段，默认路由留给物理网卡。
+        // 空 = 抓全量。两者不互斥：分隧道下 NEProxySettings 仍把 HTTP(S) 交给本机代理。
+        let splitRoutes: [NEIPv4Route] = {
+            guard let raw = conf["splitRoutes"] as? [String] else { return [] }
+            return raw.compactMap { Self.parseIPv4Route($0) }
+        }()
+
         // parse proxyPassDomains: accept either [String] or comma-separated String
         var proxyPassDomains: [String]? = nil
         if let arr = conf["proxyPassDomains"] as? [String] {
@@ -81,20 +108,26 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         let ipv4Settings = NEIPv4Settings(addresses: ["10.0.0.2"], subnetMasks: ["255.255.255.255"])
 
         if (ipProxy){
-            ipv4Settings.includedRoutes = [NEIPv4Route.default()]
-            var excludedRoutes = [
-                NEIPv4Route(destinationAddress: "127.0.0.0", subnetMask: "255.0.0.0"),
-                NEIPv4Route(destinationAddress: "169.254.0.0", subnetMask: "255.255.0.0"),
-                NEIPv4Route(destinationAddress: "224.0.0.0", subnetMask: "240.0.0.0"),
-                NEIPv4Route(destinationAddress: "240.0.0.0", subnetMask: "240.0.0.0"),
-            ]
-            if Self.isIPv4Address(host) {
-                excludedRoutes.append(NEIPv4Route(destinationAddress: host, subnetMask: "255.255.255.255"))
+            if !splitRoutes.isEmpty {
+                // 分隧道：只把列出的网段塞进隧道。默认路由仍是物理网卡，
+                // 于是「检测到 VPN 占用默认路由就闪退」的 App 不再误判（#815）。
+                ipv4Settings.includedRoutes = splitRoutes
+                NSLog("[ProxyPin] split tunnel active: \(splitRoutes.count) route(s), default route left to Wi-Fi/cellular")
             } else {
-                NSLog("[WARN] proxyHost is not an IPv4 address, cannot add excluded route: \(host)")
+                ipv4Settings.includedRoutes = [NEIPv4Route.default()]
+                var excludedRoutes = [
+                    NEIPv4Route(destinationAddress: "127.0.0.0", subnetMask: "255.0.0.0"),
+                    NEIPv4Route(destinationAddress: "169.254.0.0", subnetMask: "255.255.0.0"),
+                    NEIPv4Route(destinationAddress: "224.0.0.0", subnetMask: "240.0.0.0"),
+                    NEIPv4Route(destinationAddress: "240.0.0.0", subnetMask: "240.0.0.0"),
+                ]
+                if Self.isIPv4Address(host) {
+                    excludedRoutes.append(NEIPv4Route(destinationAddress: host, subnetMask: "255.255.255.255"))
+                } else {
+                    NSLog("[WARN] proxyHost is not an IPv4 address, cannot add excluded route: \(host)")
+                }
+                ipv4Settings.excludedRoutes = excludedRoutes
             }
-            ipv4Settings.excludedRoutes = excludedRoutes
-
         }
 
         //http代理

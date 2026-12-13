@@ -19,6 +19,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/http/content_type.dart';
 import 'package:proxypin/ui/component/search_condition.dart';
 import 'package:proxypin/ui/component/search_history.dart';
+import 'package:proxypin/ui/configuration.dart';
 
 import '../../component/model/search_model.dart';
 
@@ -49,6 +50,27 @@ class SearchState extends State<Search> {
   void initState() {
     super.initState();
     _loadHistory();
+    _restoreSaved();
+  }
+
+  /// 恢复上次搜索条件（上游 v1.4.2，设置里可关）。
+  void _restoreSaved() {
+    final saved = AppConfiguration.current?.trafficSearch;
+    if (saved == null || saved.isEmpty) return;
+    searchModel = saved;
+    searched = true;
+    keywordController.text = saved.keyword ?? '';
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onSearch?.call(searchModel);
+      setState(() {});
+    });
+  }
+
+  void _remember() {
+    AppConfiguration.current?.saveTrafficSearch(searchModel).catchError((Object e) {
+      debugPrint('save traffic search failed: $e');
+    });
   }
 
   @override
@@ -164,6 +186,7 @@ class SearchState extends State<Search> {
                                             searched = searchModel.isNotEmpty;
                                             keywordController.text = searchModel.keyword ?? '';
                                             widget.onSearch?.call(searchModel);
+                                            _remember();
                                           });
                                         }))))))),
           ]);

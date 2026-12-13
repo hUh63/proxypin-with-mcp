@@ -18,6 +18,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:code_forge/code_forge.dart';
+import 'package:date_format/date_format.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
@@ -29,6 +30,7 @@ import 'package:proxypin/network/util/logger.dart';
 import '../../utils/lang.dart';
 import '../../utils/platform.dart';
 import '../toolbox/encoder.dart';
+import '../configuration.dart';
 import 'multi_window.dart';
 
 const contentMap = {
@@ -46,6 +48,17 @@ const contentMap = {
 
 /// GraphQL 操作类型对应的高亮颜色
 /// mutation/subscription 会修改或订阅数据，用更醒目的橙红；query 用柔和的紫红
+/// 请求时间格式化：按「12 小时制」设置决定输出（上游 v1.4.2）。
+///
+/// AM/PM 用英文缩写而不是本地化文本：它是国际通行的时钟记法，
+/// 放中文「上午/下午」反而会和后面的秒数挤在一起。
+String formatTimeOfDay(DateTime dt) {
+  if (AppConfiguration.current?.use12HourFormat == true) {
+    return '${formatDate(dt, [hh, ':', nn, ':', ss])} ${dt.hour < 12 ? 'AM' : 'PM'}';
+  }
+  return formatDate(dt, [HH, ':', nn, ':', ss]);
+}
+
 Color graphqlOperationColor(String? operationType) {
   switch (operationType) {
     case 'mutation':
