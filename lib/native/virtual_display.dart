@@ -54,7 +54,14 @@ class VirtualDisplay {
       final stdout = (result['stdout'] ?? '').toString();
       if (result['success'] != true && stdout.isEmpty) return null;
       final state = VirtualDisplayState.parse(stdout);
-      return state.alive ? state : null;
+      if (!state.alive) {
+        // 宿主被系统杀掉时 state 文件可能残留：这里顺手清掉「当前投屏包」，
+        // 否则后续请会继续被标成虚拟屏流量（标签越攒越多，还清不掉）
+        launchedPackage = null;
+        requestCount = 0;
+        return null;
+      }
+      return state;
     } catch (e) {
       logger.w('virtual display status failed', error: e);
       return null;
@@ -149,7 +156,21 @@ class VirtualDisplay {
 
   static Future<bool> key(int keyCode, {String? mode}) => _sendCommand('key $keyCode', mode: mode);
 
-  static Future<bool> text(String value, {String? mode}) => _sendCommand('text $value', mode: mode);
+  /// 往虚拟屏的输入框写文字。
+  ///
+  /// 先走无障碍（`ACTION_SET_TEXT`，支持中文/emoji），失败再退回 `input text`（只支持 ASCII）。
+  static Future<bool> text(String value, {String? mode}) async {
+    final state = await status(mode: mode);
+    final displayId = state?.displayId;
+    if (displayId != null) {
+      try {
+        if (await McpScreen.setTextOnDisplay(displayId, value)) return true;
+      } catch (_) {
+        // 无障碍没开 / 低版本：回退 shell
+      }
+    }
+    return _sendCommand('text $value', mode: mode);
+  }
 
   /// 读虚拟屏里的控件树（无障碍）。
   ///

@@ -128,6 +128,17 @@ class McpScreen {
     }
   }
 
+  /// 往指定 display（虚拟屏）的输入框写文字。
+  ///
+  /// `input text` 只支持 ASCII；中文/emoji 必须走无障碍的 ACTION_SET_TEXT，需要无障碍服务已开启。
+  static Future<bool> setTextOnDisplay(int displayId, String text) async {
+    final result = await _channel.invokeMethod<bool>('setTextOnDisplay', {
+      'displayId': displayId,
+      'text': text,
+    }).timeout(const Duration(seconds: 10));
+    return result == true;
+  }
+
   /// 截指定 display（虚拟屏）的 PNG 原始字节；失败返回 null。
   /// 虚拟屏不是默认屏，`screencap -p` 拿不到内容，必须带 -d <displayId>。
   static Future<Uint8List?> screencapDisplay(int displayId) async {

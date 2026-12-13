@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.69.102 (2026-12-13) — 虚拟屏中文输入 + 状态清理
+
+### 攻克限制：虚拟屏能输入中文了
+`input text` 只支持 ASCII，中文/emoji 直接丢 —— 在虚拟屏里登录、搜索基本没法用。
+
+走无障碍的 `ACTION_SET_TEXT` 没有这个限制：从虚拟屏窗口里找 `FOCUS_INPUT`（找不到就找第一个
+`isEditable` 节点），直接把文本写进去。`VirtualDisplay.text()` 现在是「无障碍优先、`input text` 兜底」，
+MCP 的 `virtual_display(action=text)` 自动受益，UI 和 AI 走同一套。
+
+### 正确性
+- 宿主被系统杀掉时 `state` 文件可能残留：`status()` 判定未运行后顺手清空
+  `launchedPackage` / `requestCount`，否则后续流量会继续被标成「虚拟屏流量」，标签越攒越多还清不掉。
+
 ## v1.69.101 (2026-12-13) — 虚拟屏攻克「读不到 UI」+ 与抓包深度融合
 
 ### 攻克限制：无障碍能读到虚拟屏的控件树了

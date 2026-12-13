@@ -104,6 +104,48 @@ class McpAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * 把文字写进**指定 display** 上当前聚焦的输入框（虚拟屏也支持）。
+     *
+     * `input text` 只支持 ASCII，中文/emoji 直接丢；走无障碍的 ACTION_SET_TEXT 则没有这个限制，
+     * 这是「虚拟屏上没法输入中文」的解法。
+     */
+    fun setTextForDisplay(displayId: Int, text: String): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return false
+        try {
+            for (window in windows) {
+                if (window.displayId != displayId) continue
+                val root = window.root ?: continue
+                var target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                if (target == null) target = findFirstEditable(root)
+                if (target != null) {
+                    val args = Bundle()
+                    args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                    val ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                    if (target !== root) target.recycle()
+                    root.recycle()
+                    return ok
+                }
+                root.recycle()
+            }
+        } catch (e: Throwable) {
+            android.util.Log.w("ProxyPin", "setTextForDisplay($displayId) failed", e)
+        }
+        return false
+    }
+
+    /** 深度优先找第一个可编辑节点（有些输入框不暴露 FOCUS_INPUT） */
+    private fun findFirstEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isEditable) return node
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findFirstEditable(child)
+            if (found != null) return found
+            child.recycle()
+        }
+        return null
+    }
+
+    /**
      * Set text on the currently focused element.
      * @param text the text to set
      * @return true if successful

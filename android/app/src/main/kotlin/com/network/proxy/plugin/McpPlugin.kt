@@ -309,6 +309,16 @@ class McpPlugin : FlutterPlugin {
                 val timeoutMs = (args["timeoutMs"] as? Number)?.toLong() ?: 10000L
                 if (mode != null) shellWithMode(command, mode, timeoutMs) else shell(command, useSu, timeoutMs)
             }
+            // 往指定 display（虚拟屏）的输入框写文字：input text 只支持 ASCII，
+            // 中文/emoji 必须走无障碍的 ACTION_SET_TEXT
+            "setTextOnDisplay" -> {
+                val displayId = (args["displayId"] as? Number)?.toInt()
+                    ?: throw IllegalArgumentException("displayId is required")
+                val text = args["text"] as? String ?: ""
+                val service = McpAccessibilityService.instance
+                    ?: throw UnsupportedOperationException("Accessibility service is not enabled")
+                service.setTextForDisplay(displayId, text)
+            }
             // 虚拟屏截图：虚拟屏不是默认屏，screencap -p 拿不到，必须带 -d <displayId>。
             // 走 Shizuku UserService（shell 身份），返回 PNG 原始字节。
             "screencapDisplay" -> {
