@@ -133,15 +133,18 @@ public final class VdHost {
         while (!stopped) {
             Thread.sleep(200);
             if (!cmd.exists()) continue;
-            String line = readAndClear(cmd);
-            if (line == null) continue;
-            line = line.trim();
+            java.util.List<String> batch = readAndClear(cmd);
+            if (batch.isEmpty()) continue;
+            for (String raw : batch) {
+            String line = raw.trim();
             if (line.isEmpty()) continue;
             System.out.println("CMD " + line);
             String[] p = line.split("\\s+");
             try {
                 String op = p[0];
                 if ("stop".equals(op)) {
+                    // 置 stopped：只 break 内层 for 的话外层 while 还会继续跑
+                    stopped = true;
                     break;
                 } else if ("launch".equals(op) && p.length >= 2) {
                     launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, displayId);
@@ -163,6 +166,7 @@ public final class VdHost {
                 }
             } catch (Throwable t) {
                 System.out.println("CMD_FAIL " + t);
+            }
             }
         }
 
@@ -335,14 +339,21 @@ public final class VdHost {
         }
     }
 
-    /** 原子读一条命令并删除文件（宿主与写入方靠「读-删」交接，不需要锁）。 */
-    private static String readAndClear(File file) {
+    /**
+     * 原子读走命令文件里的全部命令并删除文件（宿主与写入方靠「读-删」交接，不需要锁）。
+     * 返回 list 而不是单条：连点时后一条用 >> 追加，一次性取走才不会互相覆盖。
+     */
+    private static java.util.List<String> readAndClear(File file) {
+        java.util.List<String> lines = new java.util.ArrayList<>();
         BufferedReader reader = null;
         try {
             reader = new BufferedReader(new FileReader(file));
-            return reader.readLine();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                lines.add(line);
+            }
         } catch (Throwable t) {
-            return null;
+            // 读失败按「没有命令」处理
         } finally {
             if (reader != null) {
                 try {
@@ -355,6 +366,7 @@ public final class VdHost {
             } catch (Throwable ignored) {
             }
         }
+        return lines;
     }
 
     private static int parseInt(String value, int fallback) {

@@ -13440,7 +13440,12 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final query = _docQuery.trim().toLowerCase();
     final docs = query.isEmpty
         ? _docs.docs
-        : _docs.docs.where((d) => d.name.toLowerCase().contains(query)).toList(growable: false);
+        // 名字之外也匹配路径：不同目录下的同名文件（index.js / config.json）靠名字分不开
+        : _docs.docs
+            .where((d) =>
+                d.name.toLowerCase().contains(query) ||
+                (d.path ?? '').toLowerCase().contains(query))
+            .toList(growable: false);
     final selecting = _docSelectMode;
     return Drawer(
       child: SafeArea(

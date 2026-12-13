@@ -384,6 +384,10 @@ List<Map<String, dynamic>> _nativeToolsJson() {
               'type': 'boolean',
               'description': 'screenshot: return base64 PNG (default false = size only)',
             },
+            'max_width': {
+              'type': 'integer',
+              'description': 'screenshot: downscale PNG to this width before base64 (smaller payload)',
+            },
           },
           'required': ['action'],
         },

@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:proxypin/native/mcp_screen.dart';
 import 'package:proxypin/network/util/logger.dart';
@@ -90,7 +91,8 @@ class VirtualDisplay {
   /// 写一条命令给宿主（宿主每 200ms 取一次）
   static Future<bool> _sendCommand(String command, {String? mode}) async {
     try {
-      final result = await _shell('echo ${_q(command)} > $_cmdFile', timeoutMs: 8000, mode: mode);
+      // 追加而不是覆盖：连点两下（tap tap）时后一条不会把前一条冲掉
+      final result = await _shell('echo ${_q(command)} >> $_cmdFile', timeoutMs: 8000, mode: mode);
       return result['success'] == true;
     } catch (e) {
       logger.w('virtual display command failed', error: e);
@@ -132,6 +134,30 @@ class VirtualDisplay {
     } catch (e) {
       logger.w('virtual display screenshot failed', error: e);
       return null;
+    }
+  }
+
+  /// 把 PNG 缩到指定宽度（返回新的 PNG 字节）。
+  ///
+  /// 抓屏给模型看时原图 720×1280 的 base64 有几百 KB —— 缩小一半能把 MCP 响应
+  /// 压到 1/4，画面内容仍然够判断界面。缩放失败时返回 null（调用方回退原图）。
+  static Future<Uint8List?> shrinkPng(Uint8List bytes, {int targetWidth = 360}) async {
+    if (targetWidth <= 0) return bytes;
+    ui.Codec? codec;
+    ui.Image? image;
+    try {
+      codec = await ui.instantiateImageCodec(bytes, targetWidth: targetWidth);
+      final frame = await codec.getNextFrame();
+      image = frame.image;
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null) return null;
+      return data.buffer.asUint8List();
+    } catch (e) {
+      logger.w('virtual display shrink failed', error: e);
+      return null;
+    } finally {
+      image?.dispose();
+      codec?.dispose();
     }
   }
 

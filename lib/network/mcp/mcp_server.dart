@@ -4730,10 +4730,18 @@ class McpServer {
           final bytes = await VirtualDisplay.screenshot(state!.displayId!);
           if (bytes == null) return {'error': 'screenshot failed'};
           final includeImage = args['include_image'] == true;
+          // max_width：抓屏原图 720×1280 的 base64 有几百 KB，给个宽度就缩一下，
+          // 画面内容够判断界面，响应体积能降到 1/4。
+          final maxWidth = mcpAsInt(args['max_width']);
+          Uint8List payload = bytes;
+          if (includeImage && maxWidth != null && maxWidth > 0) {
+            payload = await VirtualDisplay.shrinkPng(bytes, targetWidth: maxWidth) ?? bytes;
+          }
           return {
             'displayId': state.displayId,
             'size': bytes.length,
-            if (includeImage) 'pngBase64': base64Encode(bytes),
+            if (includeImage) 'pngBase64': base64Encode(payload),
+            if (includeImage && payload.length != bytes.length) 'sentSize': payload.length,
           };
         }
         return {'error': 'unknown action: $action'};
