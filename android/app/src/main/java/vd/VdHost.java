@@ -56,6 +56,11 @@ public final class VdHost {
     private static int dpi = 320;
     private static int displayId = -1;
 
+    /// 被投到虚拟屏的包；用户如果在应用里 startActivity 抢到主屏，宿主会把它拉回来。
+    /// 只在 launch 之后的 60 秒内检查（之后视为用户已接管，不再打扰）。
+    private static volatile String trackedPackage;
+    private static volatile long trackedUntil;
+
     public static void main(String[] args) {
         try {
             Looper.prepareMainLooper();
@@ -130,8 +135,14 @@ public final class VdHost {
         System.out.println("VD_READY display=" + displayId + " " + width + "x" + height + "@" + dpi);
 
         File cmd = new File(cmdFile);
+        int tick = 0;
         while (!stopped) {
             Thread.sleep(200);
+            tick++;
+            // 每 3 秒检查一次「投屏的 App 有没有自己跳回主屏」，只在 launch 后 60 秒内做
+            if (tick % 15 == 0 && trackedPackage != null) {
+                recoverIfEscaped(ctx);
+            }
             if (!cmd.exists()) continue;
             java.util.List<String> batch = readAndClear(cmd);
             if (batch.isEmpty()) continue;
@@ -276,9 +287,13 @@ public final class VdHost {
             if (targetDisplay >= 0) {
                 Bundle options = ActivityOptions.makeBasic().setLaunchDisplayId(targetDisplay).toBundle();
                 ctx.startActivity(intent, options);
+                trackedPackage = pkg;
+                trackedUntil = android.os.SystemClock.uptimeMillis() + 60_000L;
                 System.out.println("LAUNCH_OK " + pkg + " display=" + targetDisplay);
             } else {
                 ctx.startActivity(intent);
+                // 用户主动拉回主屏：不再自动抢回来
+                trackedPackage = null;
                 System.out.println("TAKEOVER_OK " + pkg);
             }
         } catch (Throwable t) {
@@ -311,6 +326,50 @@ public final class VdHost {
             int slash = last.indexOf('/');
             if (slash < 0 || slash == last.length() - 1) return null;
             return last.substring(slash + 1);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 投屏的 App 自己 startActivity 抢到主屏（没带 launchDisplayId）时，把它拉回虚拟屏。
+     * 只在 launch 后 60 秒内、每 3 秒检查一次 —— 长期轮询 dumpsys 太贵。
+     */
+    private static void recoverIfEscaped(Context ctx) {
+        final String pkg = trackedPackage;
+        if (pkg == null) return;
+        if (android.os.SystemClock.uptimeMillis() > trackedUntil) {
+            trackedPackage = null;
+            return;
+        }
+        final String top = topActivityPackage();
+        if (top == null || !top.equals(pkg)) return;
+        System.out.println("RECOVER " + pkg);
+        // 立即置空，避免这一轮里反复 launch：真正的重新投屏由 launchToDisplay 重新登记
+        trackedPackage = null;
+        launchToDisplay(ctx, pkg, null, displayId);
+    }
+
+    /** 主屏当前 resumed 的包名（取 dumpsys 里第一处 topResumedActivity） */
+    private static String topActivityPackage() {
+        try {
+            Process process = Runtime.getRuntime()
+                    .exec(new String[]{"sh", "-c", "dumpsys activity activities | grep -m1 topResumedActivity"});
+            java.io.BufferedReader reader =
+                    new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream()));
+            String line;
+            String result = null;
+            java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("u\\d+ ([^/\\s]+)/");
+            while ((line = reader.readLine()) != null) {
+                java.util.regex.Matcher m = pattern.matcher(line);
+                if (m.find()) {
+                    result = m.group(1);
+                    break;
+                }
+            }
+            reader.close();
+            process.waitFor();
+            return result;
         } catch (Throwable t) {
             return null;
         }

@@ -3018,6 +3018,10 @@ class McpServer {
     };
   }
 
+  /// 虚拟屏 `apps` action 的应用列表短缓存（枚举应用要 100~200ms）
+  static List<AppInfo>? _appListCache;
+  static DateTime? _appListCacheAt;
+
   Map<String, Map<String, dynamic>>? _schemaIndexCache;
 
   /// 工具名 → inputSchema 的索引（供统一参数校验）。
@@ -4649,7 +4653,19 @@ class McpServer {
         // 列出可投屏的应用：模型不知道用户装了什么，先给清单比自己猜包名靠谱
         if (action == 'apps') {
           final filter = (mcpAsString(args['filter']) ?? '').toLowerCase();
-          final installed = await InstalledApps.getInstalledApps(false);
+          // 枚举一次全部应用要 100~200ms，30 秒内复用（装/卸应用后最多 30s 才刷新）
+          // 注意：显式声明成非空 List 而不是 `var x = 可空字段` —— 含 await 的块里
+          // Dart 不会把可空局部变量提升为非空，用可空声明后面会编译不过。
+          final cached = _appListCache;
+          final cachedAt = _appListCacheAt;
+          final List<AppInfo> installed;
+          if (cached != null && cachedAt != null && DateTime.now().difference(cachedAt).inSeconds < 30) {
+            installed = cached;
+          } else {
+            installed = await InstalledApps.getInstalledApps(false);
+            _appListCache = installed;
+            _appListCacheAt = DateTime.now();
+          }
           final apps = <Map<String, dynamic>>[];
           for (final app in installed) {
             final pkg = app.packageName;
