@@ -4760,6 +4760,15 @@ class McpServer {
             'nodes': decoded,
           };
         }
+        // 按文本点击：先 dump 无障碍树找中心点，再 tap —— 模型不用再猜像素
+        if (action == 'tap_text') {
+          final label = mcpAsString(args['text']);
+          if (label == null || label.trim().isEmpty) return {'error': 'text is required'};
+          final hit = await VirtualDisplay.tapText(label);
+          return hit == null
+              ? {'success': false, 'error': 'no control matched "$label" (try dump_ui)'}
+              : {'success': true, 'hit': hit};
+        }
         if (action == 'unlock') {
           return {'success': await VirtualDisplay.unlock()};
         }

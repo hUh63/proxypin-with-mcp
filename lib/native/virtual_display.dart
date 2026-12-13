@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -189,6 +190,52 @@ class VirtualDisplay {
       logger.w('virtual display dumpUi failed', error: e);
       return null;
     }
+  }
+
+  /// 按文本点击虚拟屏上的控件：先 dump 无障碍树找到中心点，再转发 tap。
+  ///
+  /// 比让模型猜像素可靠得多 —— 换分辨率、换机型以后坐标都会变，文本不会。
+  /// 返回命中的标签与坐标（调试/回显用），没找到返回 null。
+  static Future<String?> tapText(String text) async {
+    final needle = text.trim().toLowerCase();
+    if (needle.isEmpty) return null;
+    final json = await dumpUi();
+    if (json == null) return null;
+    dynamic nodes;
+    try {
+      nodes = jsonDecode(json);
+    } catch (_) {
+      return null;
+    }
+    if (nodes is! List) return null;
+
+    Map? best;
+    var bestLabelLength = 1 << 30;
+    for (final raw in nodes) {
+      if (raw is! Map) continue;
+      final label = '${raw['text'] ?? ''} ${raw['contentDesc'] ?? ''}'.toLowerCase();
+      if (!label.contains(needle)) continue;
+      final clickable = raw['clickable'] == true;
+      final bestClickable = best?['clickable'] == true;
+      // 可点击的优先；同样可点击时取标签更短的（更精确的那一个）
+      if (best != null) {
+        if (bestClickable && !clickable) continue;
+        if (bestClickable == clickable && label.length >= bestLabelLength) continue;
+      }
+      best = raw;
+      bestLabelLength = label.length;
+    }
+    if (best == null) return null;
+
+    final x = (best['centerX'] as num?)?.toInt();
+    final y = (best['centerY'] as num?)?.toInt();
+    if (x == null || y == null) return null;
+    final ok = await tap(x, y);
+    if (!ok) return null;
+    final label = (best['text']?.toString().isNotEmpty ?? false)
+        ? best['text'].toString()
+        : (best['contentDesc']?.toString() ?? '');
+    return '$label @ ($x, $y)';
   }
 
   /// 解锁屏幕（`wm dismiss-keyguard` + KEYCODE_MENU）。

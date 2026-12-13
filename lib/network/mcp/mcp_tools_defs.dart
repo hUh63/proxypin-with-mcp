@@ -355,7 +355,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'stop | launch {package} | takeover {package} (move the app back to the real screen) | '
             'resize {width,height,dpi} | tap {x,y} | longpress {x,y} | swipe {x1,y1,x2,y2} | '
             'key {keycode} | text {text} | screenshot | dump_ui (accessibility tree of the hidden '
-            'display — much cheaper than reading a screenshot) | unlock | stayon. '
+            'display — much cheaper than reading a screenshot) | tap_text {text} (find a control by '
+            'its label and tap its centre — no pixel guessing) | unlock | stayon. '
             'Coordinates are pixels of the virtual display (see status for its size).',
         'inputSchema': {
           'type': 'object',
@@ -365,7 +366,7 @@ List<Map<String, dynamic>> _nativeToolsJson() {
               'enum': [
                 'status', 'apps', 'start', 'stop', 'launch', 'takeover', 'resize',
                 'tap', 'longpress', 'swipe', 'key', 'text', 'screenshot',
-                'dump_ui', 'unlock', 'stayon'
+                'dump_ui', 'tap_text', 'unlock', 'stayon'
               ],
               'description': 'What to do',
             },
@@ -381,7 +382,7 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'x2': {'type': 'number', 'description': 'swipe end x'},
             'y2': {'type': 'number', 'description': 'swipe end y'},
             'keycode': {'type': 'integer', 'description': 'key: Android key code'},
-            'text': {'type': 'string', 'description': 'text: characters to type'},
+            'text': {'type': 'string', 'description': 'text / tap_text: characters to type, or the label to find'},
             'include_image': {
               'type': 'boolean',
               'description': 'screenshot: return base64 PNG (default false = size only)',

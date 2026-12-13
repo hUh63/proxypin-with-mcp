@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.69.104 (2026-12-13) — 虚拟屏「按文本点击」
+
+自动化最麻烦的一步是坐标：换分辨率、换机型、换字号，像素坐标全变，模型只能靠猜。
+现在可以直接说「点『登录』」：
+
+```dart
+// 先 dump 无障碍树 → 按 text/contentDesc 匹配 → 取 centerX/centerY → 转发 tap
+final hit = await VirtualDisplay.tapText('登录');   // "登录 @ (360, 812)"
+```
+匹配策略：可点击节点优先，同样可点击时取标签更短的（更精确的那一个）。MCP 里是
+`virtual_display(action=tap_text, text=...)`，没匹配到时回 `error` 并提示先 `dump_ui` 看有哪些控件。
+
+配合上两版的 `dump_ui`（读树）和中文输入，虚拟屏现在是完整可自动化的：
+**读界面 → 按文本点 → 输入中文 → 截图确认**。
+
 ## v1.69.103 (2026-12-13) — 两处小修
 
 - 无障碍 `findFirstEditable` 递归里，命中的就是子节点本身时不再回收它（低版本 Android 上
