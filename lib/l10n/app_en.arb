@@ -6952,5 +6952,6 @@
         "type": "int"
       }
     }
-  }
+  },
+  "virtualDisplayShotFailed": "No frame from the virtual display yet. Launch an app on it, then refresh."
 }

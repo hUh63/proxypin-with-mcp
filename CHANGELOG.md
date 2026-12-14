@@ -1,5 +1,32 @@
 # Changelog
 
+## v1.69.116 (2026-12-15) — 修虚拟屏预览转圈 / 上游 #1058 #1056
+
+### 虚拟屏预览一直转圈（根因）
+- 预览截图走的是 `screencap -d <displayId> -p`（经 Shizuku UserService）。这条路每次要
+  多起一个 shell 进程，而且不少机型对 virtual display 直接返回空 → `screenshot()` 永远
+  null → UI 的 `shot == null` 分支就是那个转圈，永远不会结束。
+- 改成让宿主 **VdHost 直接从虚拟屏自己的 ImageReader 取帧**（新命令 `shot`）：那本来就
+  是虚拟屏的输出 surface，有画面就一定有帧。`onImageAvailable` 里把最近一帧拷成紧凑
+  RGBA（处理了 rowStride 对齐），`shot` 时手写 PNG 编码（Deflater + CRC32，不依赖
+  Bitmap/Skia）写到 `/data/local/tmp/proxypin_vd.shot.png`（chmod 644）。
+- Dart 侧一条 shell 完成「发 shot → 等新文件（≤1.5s）→ 取 base64」，只占一次 Shizuku
+  调用；宿主没有帧（应用还没渲染）或旧宿主没有 shot 命令时仍回退 screencap。
+- 失败不再永远转圈：`_shotFailed` 显示「还没有画面 + 刷新」；start/stop/resize 会复位。
+
+### 上游 #1058：重定向通道复用污染
+- `redirect()` 建的上游通道标成 `oneShotServerChannel`：`_getRemoteChannel` 与
+  `connectServerChannel` 复用时识别到它就先关闭并重建。只配 POST 重定向时，紧跟的 CORS
+  预检 OPTIONS 不会再被发到 B 服务器（之前表现为随机 405）。
+
+### 上游 #1056：请求重写/映射/HTTP 细化
+- 方法下拉放开 **OPTIONS**（`MethodPopupMenu` 之前把它和 CONNECT 一起藏了）。
+- `UrlPattern` 支持 `re:` 前缀（正则）：改写/映射/屏蔽等所有用 UrlPattern 的规则都能写
+  `re:^https://api\.x\.com/api/$` 这种精确/白名单语义，非法正则退化为永不匹配。
+- 请求映射规则支持 `method` 字段（JSON + 匹配 + 拦截器传请求方法），可以「只把 OPTIONS
+  映射成自己构造的响应，不影响 GET/POST」。
+- 单元测试 `test/url_pattern_regex_test.dart`（9 例）。
+
 ## v1.69.115 (2026-12-14) — JA3 样本计数不再每次握手写盘
 
 - `Ja3Registry.recordAccept` 原来每次握手都会把样本表标脏（2 秒合并写一次 SharedPreferences）。

@@ -47,6 +47,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   String _query = '';
   bool _loading = false;
   bool _busy = false;
+  /// 截图失败过：显示可重试的提示而不是永久转圈（原来是 null 就永远转，看不出卡在哪）
+  bool _shotFailed = false;
   bool _autoRefresh = false;
   int _sizeIndex = 0;
   /// 当前投在虚拟屏上的包：以 [VirtualDisplay.launchedPackage] 为唯一真源
@@ -139,7 +141,14 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     final future = () async {
       final bytes = await VirtualDisplay.screenshot(state!.displayId!);
       if (!mounted) return;
-      if (bytes != null) setState(() => _shot = bytes);
+      setState(() {
+        if (bytes != null) {
+          _shot = bytes;
+          _shotFailed = false;
+        } else {
+          _shotFailed = true;
+        }
+      });
     }();
     _shotInflight = future;
     try {
@@ -176,6 +185,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     setState(() {
       _busy = false;
       _state = state;
+      _shot = null;
+      _shotFailed = false;
     });
     if (state == null) {
       final log = await VirtualDisplay.logTail();
@@ -213,6 +224,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       _busy = false;
       _state = null;
       _shot = null;
+      _shotFailed = false;
     });
   }
 
@@ -223,6 +235,10 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     if (size.width == state.width && size.height == state.height) return;
     setState(() => _busy = true);
     await VirtualDisplay.resize(size.width, size.height, size.dpi);
+    setState(() {
+      _shot = null;
+      _shotFailed = false;
+    });
     await Future.delayed(const Duration(milliseconds: 600));
     await _refresh();
     if (!mounted) return;
@@ -763,6 +779,15 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
           child: LayoutBuilder(builder: (context, constraints) {
             final shot = _shot;
             if (shot == null) {
+              if (_shotFailed) {
+                return Center(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(localizations.virtualDisplayShotFailed,
+                        textAlign: TextAlign.center, style: const TextStyle(fontSize: 12)),
+                    TextButton(onPressed: () => unawaited(_capture()), child: Text(localizations.refresh)),
+                  ]),
+                );
+              }
               return const Center(
                 child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
               );

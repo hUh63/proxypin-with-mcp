@@ -294,13 +294,43 @@ class VirtualDisplay {
     }
   }
 
-  /// 截虚拟屏（PNG 字节）。虚拟屏不是默认屏，只有 Shizuku/root 通道能做。
-  static Future<Uint8List?> screenshot(int displayId) async {
+  static const String _shotFile = '/data/local/tmp/proxypin_vd.shot.png';
+
+  /// 截虚拟屏（PNG 字节）。
+  ///
+  /// 首选让宿主直接从虚拟屏自己的 ImageReader 取帧（VdHost 的 `shot` 命令）：
+  /// 那本来就是虚拟屏的输出 surface，有画面就一定有帧，也不依赖 `screencap -d`
+  /// （后者每次多起一个进程，部分机型对 virtual display 返回空 → 预览一直转圈）。
+  /// 宿主还没有帧（应用还没渲染）或旧版宿主不支持 shot 时，再退回 screencap。
+  static Future<Uint8List?> screenshot(int displayId, {String? mode}) async {
     if (!isSupported) return null;
+    final hostShot = await _shotViaHost(mode: mode);
+    if (hostShot != null) return hostShot;
     try {
       return await McpScreen.screencapDisplay(displayId);
     } catch (e) {
       logger.w('virtual display screenshot failed', error: e);
+      return null;
+    }
+  }
+
+  /// 一条 shell 干完「发 shot 命令 → 等新文件（≤1.5s）→ 取 base64」，只占一次 Shizuku 调用。
+  static Future<Uint8List?> _shotViaHost({String? mode}) async {
+    const command = 'rm -f $_shotFile; echo shot >> $_cmdFile; '
+        'i=0; while [ \$i -lt 30 ]; do [ -s $_shotFile ] && break; sleep 0.05; i=\$((i+1)); done; '
+        'base64 $_shotFile 2>/dev/null';
+    try {
+      final result = await _shell(command, timeoutMs: 8000, mode: mode);
+      final text = (result['stdout'] ?? '').toString();
+      final clean = text.replaceAll(RegExp(r'\s+'), '');
+      if (clean.isEmpty) {
+        logger.w('virtual display host shot empty: ${(result['stderr'] ?? '').toString().trim()}');
+        return null;
+      }
+      final bytes = base64Decode(clean);
+      return bytes.isEmpty ? null : bytes;
+    } catch (e) {
+      logger.w('virtual display host shot failed', error: e);
       return null;
     }
   }

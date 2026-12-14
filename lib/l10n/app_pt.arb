@@ -4027,5 +4027,6 @@
   "ja3RemoveRule": "Remover regra",
   "ja3ClearSamples": "Limpar",
   "ja3Copied": "JA3 copiado",
-  "ja3LearnedCount": "{n} regras"
+  "ja3LearnedCount": "{n} regras",
+  "virtualDisplayShotFailed": "O ecrã virtual ainda não tem imagem. Abra uma app nele e atualize."
 }

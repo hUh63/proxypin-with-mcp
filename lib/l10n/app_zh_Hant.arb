@@ -5730,5 +5730,6 @@
   "ja3RemoveRule": "刪除規則",
   "ja3ClearSamples": "清空",
   "ja3Copied": "JA3 已複製",
-  "ja3LearnedCount": "{n} 條規則"
+  "ja3LearnedCount": "{n} 條規則",
+  "virtualDisplayShotFailed": "虛擬螢幕還沒有畫面：先在上面啟動一個 App，再點重新整理。"
 }

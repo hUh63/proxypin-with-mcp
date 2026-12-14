@@ -5,6 +5,7 @@ import 'package:proxypin/storage/path.dart';
 
 import '../../util/logger.dart';
 import '../../util/random.dart';
+import '../../http/http.dart';
 import '../../util/url_pattern.dart';
 import 'package:proxypin/network/util/serial_file_writer.dart';
 
@@ -105,9 +106,9 @@ class RequestMapManager {
   }
 
   //根据url和类型查找匹配的规则
-  RequestMapRule? findMatch(String url) {
+  RequestMapRule? findMatch(String url, {HttpMethod? method}) {
     for (var rule in rules) {
-      if (rule.match(url)) {
+      if (rule.match(url, method: method)) {
         return rule;
       }
     }
@@ -227,14 +228,18 @@ class RequestMapRule {
   RegExp _urlReg;
   String? itemPath;
 
-  RequestMapRule({this.enabled = true, this.name, required this.url, required this.type, this.itemPath})
+  /// 可选的请求方法匹配：null 表示任意方法（上游 #1056：只把 OPTIONS 映射成自己构造的响应，
+  /// 不影响 GET/POST）。与改写规则里的 `method` 字段是同一套语义。
+  HttpMethod? method;
+
+  RequestMapRule(
+      {this.enabled = true, this.name, required this.url, required this.type, this.itemPath, this.method})
       : _urlReg = UrlPattern.toRegExp(url);
 
-  bool match(String url) {
-    if (enabled) {
-      return _urlReg.hasMatch(url);
-    }
-    return false;
+  bool match(String url, {HttpMethod? method}) {
+    if (!enabled) return false;
+    if (this.method != null && method != null && this.method != method) return false;
+    return _urlReg.hasMatch(url);
   }
 
   /// 从json中创建
@@ -272,7 +277,16 @@ class RequestMapRule {
         name: map['name']?.toString(),
         url: url,
         type: RequestMapType.fromName('${map['type']}'),
-        itemPath: _safeItemPath(map['itemPath']?.toString()));
+        itemPath: _safeItemPath(map['itemPath']?.toString()),
+        method: _parseMethod(map['method']));
+  }
+
+  static HttpMethod? _parseMethod(Object? raw) {
+    if (raw == null) return null;
+    final name = raw.toString().trim();
+    if (name.isEmpty) return null;
+    final parsed = HttpMethod.valueOf(name);
+    return parsed == HttpMethod.unknown ? null : parsed;
   }
 
   void updatePathReg() {
@@ -286,6 +300,7 @@ class RequestMapRule {
       'url': url,
       'type': type.name,
       'itemPath': itemPath,
+      if (method != null) 'method': method!.name,
     };
   }
 }

@@ -314,6 +314,8 @@ class HttpProxyChannelHandler extends ChannelHandler<HttpRequest> {
     // channelInactive 只会关「当前」那条，旧 socket 变成无人回收的半开连接。
     final previousChannel = channelContext.serverChannel;
     channelContext.serverChannel = redirectChannel;
+    // 标记为一次性：下一个请求会重新连真正的目标（#1058）
+    channelContext.oneShotServerChannel = redirectChannel;
     if (previousChannel != null && !identical(previousChannel, redirectChannel)) {
       previousChannel.close();
     }
@@ -326,7 +328,14 @@ class HttpProxyChannelHandler extends ChannelHandler<HttpRequest> {
     //客户端连接 作为缓存
     Channel? remoteChannel = await channelContext.readyServerChannel;
     if (remoteChannel != null) {
-      return remoteChannel;
+      if (identical(channelContext.oneShotServerChannel, remoteChannel)) {
+        // 重定向建的一次性通道，不能给后续请求复用（上游 #1058）
+        channelContext.serverChannel = null;
+        channelContext.oneShotServerChannel = null;
+        remoteChannel.close();
+      } else {
+        return remoteChannel;
+      }
     }
 
     var hostAndPort = httpRequest.hostAndPort ?? getHostAndPort(httpRequest);

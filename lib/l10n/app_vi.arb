@@ -4026,5 +4026,6 @@
   "ja3RemoveRule": "Xóa quy tắc",
   "ja3ClearSamples": "Xóa hết",
   "ja3Copied": "Đã sao chép JA3",
-  "ja3LearnedCount": "{n} quy tắc"
+  "ja3LearnedCount": "{n} quy tắc",
+  "virtualDisplayShotFailed": "Màn hình ảo chưa có khung hình. Hãy mở một ứng dụng trên đó rồi làm mới."
 }

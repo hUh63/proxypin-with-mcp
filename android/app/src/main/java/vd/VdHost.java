@@ -56,6 +56,16 @@ public final class VdHost {
     private static int dpi = 320;
     private static int displayId = -1;
 
+    /// 虚拟屏自己的输出 surface 是 ImageReader —— 这里留一份最近一帧的紧凑 RGBA，
+    /// 截图命令直接从内存编码 PNG（不再走 `screencap -d <displayId>`：那条路要额外拉
+    /// 一个 shell 进程、部分机型对 virtual display 还返回空，预览就一直转圈）。
+    private static final Object frameLock = new Object();
+    private static byte[] frameRgba;
+    private static int frameWidth = 0;
+    private static int frameHeight = 0;
+    private static long frameSeq = 0;
+    private static final String DEFAULT_SHOT = "/data/local/tmp/proxypin_vd.shot.png";
+
     /// 被投到虚拟屏的包；用户如果在应用里 startActivity 抢到主屏，宿主会把它拉回来。
     /// 只在 launch 之后的 60 秒内检查（之后视为用户已接管，不再打扰）。
     private static volatile String trackedPackage;
@@ -181,6 +191,8 @@ public final class VdHost {
                 } else if ("open_url".equals(op) && line.length() > 9) {
                     String url = line.substring(9).trim().replace("'", "'\\''");
                     shell("am start -a android.intent.action.VIEW -d '" + url + "' --display " + displayId);
+                } else if ("shot".equals(op)) {
+                    shoot(p.length >= 2 ? p[1] : DEFAULT_SHOT);
                 } else if ("scroll".equals(op) && p.length >= 2) {
                     // 以屏幕中心为基准的整屏滑动：down = 内容上移（看后面的内容）
                     int cx = width / 2, cy = height / 2;
@@ -227,12 +239,18 @@ public final class VdHost {
                 Image img = null;
                 try {
                     img = r.acquireLatestImage();
+                    if (img != null) copyLatest(img);
                 } catch (Throwable ignored) {
                 } finally {
                     if (img != null) img.close();
                 }
             }
         }, new Handler(imageThread.getLooper()));
+        synchronized (frameLock) {
+            frameRgba = null;
+            frameWidth = 0;
+            frameHeight = 0;
+        }
 
         virtualDisplay = displayManager.createVirtualDisplay(NAME, width, height, dpi,
                 imageReader.getSurface(),
@@ -244,6 +262,131 @@ public final class VdHost {
         }
         displayId = virtualDisplay.getDisplay().getDisplayId();
         return true;
+    }
+
+    /** 把 ImageReader 最新一帧拷成紧凑 RGBA（rowStride 带对齐填充，必须逐像素处理）。 */
+    private static void copyLatest(Image img) {
+        int w = img.getWidth();
+        int h = img.getHeight();
+        if (w <= 0 || h <= 0) return;
+        Image.Plane[] planes = img.getPlanes();
+        if (planes == null || planes.length == 0) return;
+        java.nio.ByteBuffer buf = planes[0].getBuffer();
+        int pixelStride = planes[0].getPixelStride();
+        int rowStride = planes[0].getRowStride();
+        byte[] dst = new byte[w * h * 4];
+        if (pixelStride == 4 && rowStride == w * 4) {
+            buf.rewind();
+            buf.get(dst, 0, dst.length);
+        } else {
+            for (int y = 0; y < h; y++) {
+                int rowStart = y * rowStride;
+                int dstOff = y * w * 4;
+                for (int x = 0; x < w; x++) {
+                    int src = rowStart + x * pixelStride;
+                    dst[dstOff] = buf.get(src);
+                    dst[dstOff + 1] = buf.get(src + 1);
+                    dst[dstOff + 2] = buf.get(src + 2);
+                    dst[dstOff + 3] = buf.get(src + 3);
+                    dstOff += 4;
+                }
+            }
+        }
+        synchronized (frameLock) {
+            frameRgba = dst;
+            frameWidth = w;
+            frameHeight = h;
+            frameSeq++;
+        }
+    }
+
+    /** 把最近一帧写成 PNG 文件（shell 身份创建，其它 uid 可读）。 */
+    private static void shoot(String path) {
+        byte[] rgba;
+        int w;
+        int h;
+        synchronized (frameLock) {
+            rgba = frameRgba;
+            w = frameWidth;
+            h = frameHeight;
+        }
+        if (rgba == null || w <= 0 || h <= 0) {
+            System.out.println("VD_SHOT_EMPTY");
+            return;
+        }
+        try {
+            byte[] png = encodePng(rgba, w, h);
+            File f = new File(path);
+            java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
+            try {
+                fo.write(png);
+                fo.flush();
+            } finally {
+                fo.close();
+            }
+            try {
+                f.setReadable(true, false);
+            } catch (Throwable ignored) {
+            }
+            System.out.println("VD_SHOT_OK " + png.length + " " + w + "x" + h + " seq=" + frameSeq);
+        } catch (Throwable t) {
+            System.out.println("VD_SHOT_FAIL " + t);
+        }
+    }
+
+    /** 极简 PNG 编码（RGBA 8888，filter=None）：不依赖 Bitmap / Skia，app_process 里一定可用。 */
+    private static byte[] encodePng(byte[] rgba, int w, int h) throws Exception {
+        int rowLen = w * 4 + 1;
+        byte[] raw = new byte[rowLen * h];
+        for (int y = 0; y < h; y++) {
+            int src = y * w * 4;
+            int dst = y * rowLen;
+            raw[dst] = 0;
+            System.arraycopy(rgba, src, raw, dst + 1, w * 4);
+        }
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.write(new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A});
+        java.io.ByteArrayOutputStream ihdr = new java.io.ByteArrayOutputStream();
+        writeInt(ihdr, w);
+        writeInt(ihdr, h);
+        ihdr.write(8);  // bit depth
+        ihdr.write(6);  // color type RGBA
+        ihdr.write(0);
+        ihdr.write(0);
+        ihdr.write(0);
+        writeChunk(out, "IHDR", ihdr.toByteArray());
+
+        java.util.zip.Deflater def = new java.util.zip.Deflater(4);
+        def.setInput(raw);
+        def.finish();
+        java.io.ByteArrayOutputStream idat = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[65536];
+        while (!def.finished()) {
+            int n = def.deflate(buf);
+            if (n > 0) idat.write(buf, 0, n);
+        }
+        def.end();
+        writeChunk(out, "IDAT", idat.toByteArray());
+        writeChunk(out, "IEND", new byte[0]);
+        return out.toByteArray();
+    }
+
+    private static void writeInt(java.io.ByteArrayOutputStream out, int v) {
+        out.write((v >>> 24) & 0xff);
+        out.write((v >>> 16) & 0xff);
+        out.write((v >>> 8) & 0xff);
+        out.write(v & 0xff);
+    }
+
+    private static void writeChunk(java.io.ByteArrayOutputStream out, String type, byte[] data) throws Exception {
+        writeInt(out, data.length);
+        byte[] t = type.getBytes("US-ASCII");
+        out.write(t);
+        out.write(data);
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        crc.update(t);
+        crc.update(data);
+        writeInt(out, (int) crc.getValue());
     }
 
     private static void releaseDisplay() {

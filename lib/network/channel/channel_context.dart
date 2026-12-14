@@ -26,6 +26,13 @@ class ChannelContext {
   //和远程服务端的连接
   Channel? serverChannel;
 
+  /// 一次性上游通道（重定向建立的）：只服务建立它的那一次请求。
+  ///
+  /// 重定向目标往往和原请求不是同一个 host，如果后续请求复用这条通道就会把请求
+  /// 发到重定向目标去（上游 #1058：只配 POST 重定向时，紧跟着的 CORS 预检 OPTIONS
+  /// 会被送到 B 服务器 → 随机 405）。复用前一律识别并关闭重建。
+  Channel? oneShotServerChannel;
+
   // 建立服务端连接 / TLS 握手耗时（毫秒），供「分阶段耗时」展示
   int? connectTimeMs;
   int? tlsTimeMs;
@@ -193,8 +200,14 @@ class ChannelContext {
     if (connecting != null) return connecting;
     final connected = serverChannel;
     if (connected != null) {
-      currentRequest?.connectionReused = true;
-      return Future.value(connected);
+      if (identical(oneShotServerChannel, connected)) {
+        serverChannel = null;
+        oneShotServerChannel = null;
+        connected.close();
+      } else {
+        currentRequest?.connectionReused = true;
+        return Future.value(connected);
+      }
     }
     return _connectingServerChannel ??= _connectServerChannel(hostAndPort, channelHandler);
   }

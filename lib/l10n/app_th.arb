@@ -4026,5 +4026,6 @@
   "ja3RemoveRule": "ลบกฎ",
   "ja3ClearSamples": "ล้าง",
   "ja3Copied": "คัดลอก JA3 แล้ว",
-  "ja3LearnedCount": "{n} กฎ"
+  "ja3LearnedCount": "{n} กฎ",
+  "virtualDisplayShotFailed": "หน้าจอเสมือนยังไม่มีภาพ เปิดแอปบนหน้าจอนั้นแล้วกดรีเฟรช"
 }
