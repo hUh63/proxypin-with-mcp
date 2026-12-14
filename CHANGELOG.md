@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.69.118 (2026-12-15) — 虚拟屏自动化闭环（脚本自带抓包探针 / app_traffic / 零拷贝）
+
+- **UI 里也能用 `expect_request` 了**（之前只在 MCP 的 run_script 里有探针，UI 自动化面板跑到
+  `expect_request` 会直接报 `no capture probe attached`）：`VdScriptRunner.run` 不传 `captured`
+  时默认用抓包桥做探针，记录脚本开始时的列表位置，只认之后新增、`attributes['virtualDisplay']`
+  标记的请求。
+- **脚本结果自带 `captured`**：`VdScriptRunResult` 新增 `captured`（方法/URL/状态），成功、步骤失败、
+  超时三条返回路径都会带上；UI 自动化面板在步骤列表下面直接列出「脚本期间 App 发出的请求（N 条）」。
+- **MCP `virtual_display action=app_traffic {limit}`**：返回隐藏屏上那个 App 抓到的请求摘要
+  （只认 virtualDisplay 标记），模型可以「dump_ui 看按钮 → 点 → app_traffic 看发了什么包」。
+- **性能：抓包列表零拷贝访问**：`McpBridge.source` 每次 `toList` 全量复制整张表，而
+  `expect_request` 每 300ms 轮询一次 → 上千条请求时等于每 300ms 拷一张表。新增
+  `sourceLength` / `sourceAt(i)`，`_captureSince` 与 `captureSince` 都改走零拷贝读。
+
 ## v1.69.117 (2026-12-15) — 上游 v1.4.2 最后两处对齐 + 虚拟屏并发安全
 
 ### 上游 v1.4.2 逐文件核对（结论）

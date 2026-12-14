@@ -375,7 +375,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             '(assert that the app really sent a request after your tap) | '
             'save_script {name, script} | back | home | recents (navigation inside the hidden screen) | '
             'scroll {direction} (down/up/left/right) | open_url {url} (open a link via Intent, the app '
-            'never has to come to the foreground) | unlock | stayon. '
+            'never has to come to the foreground) | app_traffic {limit} (requests the hidden app made, '
+            'marked virtualDisplay only) | unlock | stayon. '
             'Coordinates are pixels of the virtual display (see status for its size). '
             'run_script also returns `captured`: the requests the hidden app made while the script ran.',
         'inputSchema': {

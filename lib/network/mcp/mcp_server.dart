@@ -3030,23 +3030,8 @@ class McpServer {
   ///
   /// 只认 `attributes['virtualDisplay']`：同一个 App 用户也可能在主屏上用过，
   /// 混进来会让模型以为脚本点的按钮生效了。
-  static List<Map<String, dynamic>> _captureSince(int before, {int limit = 8}) {
-    final source = McpBridge().source;
-    final total = source.length;
-    if (total <= before) return const <Map<String, dynamic>>[];
-    final out = <Map<String, dynamic>>[];
-    for (var i = total - 1; i >= before && out.length < limit; i--) {
-      final request = source[i];
-      if (request.attributes['virtualDisplay'] != true) continue;
-      final response = request.response;
-      out.add({
-        'method': request.methodLabel,
-        'url': request.requestUrl,
-        if (response != null && response.status.code > 0) 'status': response.status.code,
-      });
-    }
-    return out;
-  }
+  static List<Map<String, dynamic>> _captureSince(int before, {int limit = 8}) =>
+      VdScriptRunner.captureSince(before, limit: limit);
 
   static Future<Map<String, String>> _loadVdScripts() async {
     try {
@@ -4708,6 +4693,17 @@ class McpServer {
           final state = await VirtualDisplay.status();
           return state == null ? {'running': false} : stateJson(state);
         }
+        // 虚拟屏上的 App 抓到了哪些请求（只认 virtualDisplay 标记，主屏上的同名 App 不算）
+        if (action == 'app_traffic') {
+          final limit = (mcpAsInt(args['limit']) ?? 20).clamp(1, 200).toInt();
+          final list = VdScriptRunner.captureSince(0, limit: limit);
+          return {
+            'package': VirtualDisplay.launchedPackage,
+            'count': VirtualDisplay.requestCount,
+            'returned': list.length,
+            'requests': list,
+          };
+        }
         // 列出可投屏的应用：模型不知道用户装了什么，先给清单比自己猜包名靠谱
         if (action == 'apps') {
           final filter = (mcpAsString(args['filter']) ?? '').toLowerCase();
@@ -4926,7 +4922,7 @@ class McpServer {
           // background：长脚本（点登录、翻列表、等弹窗）会让 MCP 调用一直挂着，
           // 模型既不知道进度也没法去做别的事。给个开关：立刻返回，结果进日志。
           if (mcpAsBool(args['background']) == true) {
-            final bgBefore = McpBridge().source.length;
+            final bgBefore = McpBridge().sourceLength;
             unawaited(VdScriptRunner.run(parsed.steps,
                     timeout: Duration(milliseconds: timeoutMs),
                     captured: () => _captureSince(bgBefore, limit: 40))
@@ -4937,15 +4933,17 @@ class McpServer {
           }
           // 脚本跑前记一下抓包列表长度：跑完把「这段时间虚拟屏里 App 发出的请求」
           // 一起带回去，自动化才算闭环（点了登录 → 有没有真的发出登录请求）。
-          final sourceBefore = McpBridge().source.length;
+          final sourceBefore = McpBridge().sourceLength;
           final result = await VdScriptRunner.run(parsed.steps,
               timeout: Duration(milliseconds: timeoutMs),
               // expect_request 步骤的探针：只认虚拟屏里新增的请求，主屏上的同名请求不算
               captured: () => _captureSince(sourceBefore, limit: 40));
           final json = result.toJson();
           try {
-            final captured = _captureSince(sourceBefore);
-            if (captured.isNotEmpty) json['captured'] = captured;
+            if (!json.containsKey('captured')) {
+              final captured = _captureSince(sourceBefore);
+              if (captured.isNotEmpty) json['captured'] = captured;
+            }
           } catch (e) {
             logger.w('vd script capture summary failed', error: e);
           }

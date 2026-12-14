@@ -4027,5 +4027,6 @@
   "ja3ClearSamples": "Kosongkan",
   "ja3Copied": "JA3 disalin",
   "ja3LearnedCount": "{n} aturan",
-  "virtualDisplayShotFailed": "Layar virtual belum menghasilkan gambar. Jalankan aplikasi di sana, lalu muat ulang."
+  "virtualDisplayShotFailed": "Layar virtual belum menghasilkan gambar. Jalankan aplikasi di sana, lalu muat ulang.",
+  "virtualDisplayScriptCaptured": "{n} permintaan yang dikirim aplikasi selama skrip"
 }

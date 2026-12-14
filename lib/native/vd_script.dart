@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:proxypin/native/virtual_display.dart';
+import 'package:proxypin/network/mcp/mcp_bridge.dart';
 import 'package:proxypin/network/util/logger.dart';
 
 /// 虚拟屏自动化脚本：**一行一个步骤**。
@@ -146,12 +147,17 @@ class VdScriptRunResult {
   final List<VdStepResult> steps;
   final String? error;
 
-  const VdScriptRunResult({required this.ok, required this.steps, this.error});
+  /// 脚本执行期间虚拟屏里新增的请求（方法/URL/状态）：自动化闭环的证据，
+  /// UI 面板与 MCP 都能直接看到「点完这一下到底发了什么包」。
+  final List<Map<String, dynamic>> captured;
+
+  const VdScriptRunResult({required this.ok, required this.steps, this.error, this.captured = const []});
 
   Map<String, dynamic> toJson() => {
         'ok': ok,
         if (error != null) 'error': error,
         'steps': steps.map((s) => s.toJson()).toList(),
+        if (captured.isNotEmpty) 'captured': captured,
       };
 }
 
@@ -160,6 +166,31 @@ class VdScriptRunResult {
 /// 每一步失败即中止 —— 后面的步骤基本都依赖前一步的界面状态，硬跑下去只会产生一串假失败。
 /// 总时长有上限（默认 120 秒）：脚本里写了死循环 / 页面一直不出现时不能把宿主和 App 拖住。
 class VdScriptRunner {
+  /// 虚拟屏里的新增请求（fromIndex 之后、`virtualDisplay` 标记的），最新在前。
+  ///
+  /// 走 `McpBridge.sourceAt` 零拷贝读：每 300ms 轮询一次不能每次把整张列表拷一份。
+  static List<Map<String, dynamic>> captureSince(int fromIndex, {int limit = 40}) {
+    try {
+      final bridge = McpBridge();
+      final total = bridge.sourceLength;
+      if (total <= fromIndex) return const <Map<String, dynamic>>[];
+      final out = <Map<String, dynamic>>[];
+      for (var i = total - 1; i >= fromIndex && out.length < limit; i--) {
+        final request = bridge.sourceAt(i);
+        if (request == null || request.attributes['virtualDisplay'] != true) continue;
+        final response = request.response;
+        out.add({
+          'method': request.methodLabel,
+          'url': request.requestUrl,
+          if (response != null && response.status.code > 0) 'status': response.status.code,
+        });
+      }
+      return out;
+    } catch (_) {
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
   static Future<VdScriptRunResult> run(
     List<VdStep> steps, {
     Duration timeout = const Duration(seconds: 120),
@@ -168,6 +199,9 @@ class VdScriptRunner {
   }) async {
     final total = Stopwatch()..start();
     final results = <VdStepResult>[];
+    // 没显式给探针时默认用抓包桥：UI 面板里写的 expect_request 一样能用
+    final before = captured == null ? McpBridge().sourceLength : 0;
+    final probe = captured ?? () => captureSince(before);
 
     for (final step in steps) {
       if (total.elapsed > timeout) {
@@ -175,14 +209,18 @@ class VdScriptRunner {
             op: step.op, arg: step.arg, ok: false, elapsedMs: 0, message: 'script timeout');
         results.add(item);
         onStep?.call(item);
-        return VdScriptRunResult(ok: false, steps: results, error: 'script timeout after ${timeout.inSeconds}s');
+        return VdScriptRunResult(
+            ok: false,
+            steps: results,
+            error: 'script timeout after ${timeout.inSeconds}s',
+            captured: probe());
       }
 
       final sw = Stopwatch()..start();
       bool ok;
       String? message;
       try {
-        final r = await _exec(step, captured);
+        final r = await _exec(step, probe);
         ok = r.$1;
         message = r.$2;
       } catch (e) {
@@ -200,10 +238,14 @@ class VdScriptRunner {
       results.add(item);
       onStep?.call(item);
       if (!ok) {
-        return VdScriptRunResult(ok: false, steps: results, error: '${step.op} failed: ${message ?? ''}');
+        return VdScriptRunResult(
+            ok: false,
+            steps: results,
+            error: '${step.op} failed: ${message ?? ''}',
+            captured: probe());
       }
     }
-    return VdScriptRunResult(ok: true, steps: results);
+    return VdScriptRunResult(ok: true, steps: results, captured: probe());
   }
 
   /// 等某个请求出现：点完按钮后断言「真的发了请求」，比截图更可靠。

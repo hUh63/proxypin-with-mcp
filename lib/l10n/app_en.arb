@@ -6953,5 +6953,13 @@
       }
     }
   },
-  "virtualDisplayShotFailed": "No frame from the virtual display yet. Launch an app on it, then refresh."
+  "virtualDisplayShotFailed": "No frame from the virtual display yet. Launch an app on it, then refresh.",
+  "virtualDisplayScriptCaptured": "{n} requests sent by the app during the script",
+  "@virtualDisplayScriptCaptured": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  }
 }

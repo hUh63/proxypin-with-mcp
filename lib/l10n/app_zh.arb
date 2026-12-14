@@ -5731,5 +5731,6 @@
   "ja3ClearSamples": "清空",
   "ja3Copied": "JA3 已复制",
   "ja3LearnedCount": "{n} 条规则",
-  "virtualDisplayShotFailed": "虚拟屏还没有画面：先在上面启动一个 App，再点刷新。"
+  "virtualDisplayShotFailed": "虚拟屏还没有画面：先在上面启动一个 App，再点刷新。",
+  "virtualDisplayScriptCaptured": "脚本期间 App 发出的请求（{n} 条）"
 }

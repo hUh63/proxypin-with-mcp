@@ -34,6 +34,16 @@ class McpBridge implements EventListener {
   /// 获取请求源列表（供 McpServer 使用，避免直接依赖 UI 层）
   List<HttpRequest> get source => _requestContainer?.source.toList() ?? [];
 
+  /// 零拷贝读：抓包列表可能有上万条，而 `source` 每次都要 toList 全量复制。
+  /// 轮询型探针（虚拟屏 expect_request 每 300ms 查一次）必须走这里。
+  int get sourceLength => _requestContainer?.source.length ?? 0;
+
+  HttpRequest? sourceAt(int index) {
+    final list = _requestContainer?.source;
+    if (list == null || index < 0 || index >= list.length) return null;
+    return list[index];
+  }
+
   /// 向容器中添加请求（用于 HAR 导入等场景）
   void addRequest(HttpRequest request) {
     _requestContainer?.add(request);

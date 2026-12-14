@@ -341,6 +341,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   Future<void> _showAutomationSheet() async {
     final textController = TextEditingController(text: await _loadLastScript());
     final results = <VdStepResult>[];
+    var captured = <Map<String, dynamic>>[];
     var running = false;
     var savedScripts = await _loadSavedScripts();
 
@@ -364,6 +365,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
             setSheet(() {
               running = true;
               results.clear();
+              captured = [];
             });
             unawaited(_saveLastScript(textController.text));
             final result = await VdScriptRunner.run(
@@ -374,7 +376,10 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
               },
             );
             if (!sheetContext.mounted) return;
-            setSheet(() => running = false);
+            setSheet(() {
+              running = false;
+              captured = result.captured;
+            });
             if (result.ok) {
               _toast(localizations.virtualDisplayScriptDone(results.length));
             } else {
@@ -490,6 +495,24 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
                           Text('${r.elapsedMs}ms',
                               style: TextStyle(fontSize: 10.5, color: Theme.of(sheetContext).hintColor)),
                         ]),
+                      ),
+                  ],
+                  // 脚本期间虚拟屏里发出来的请求：点完按钮到底发没发包，这里一眼能看到
+                  if (captured.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(localizations.virtualDisplayScriptCaptured(captured.length),
+                        style: Theme.of(sheetContext).textTheme.titleSmall),
+                    const SizedBox(height: 4),
+                    for (final item in captured.take(8))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Text(
+                          '${item['method'] ?? ''} ${item['url'] ?? ''}'
+                          '${item['status'] == null ? '' : ' · ${item['status']}'}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11),
+                        ),
                       ),
                   ],
                 ]),

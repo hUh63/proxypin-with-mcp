@@ -4027,5 +4027,6 @@
   "ja3ClearSamples": "Xóa hết",
   "ja3Copied": "Đã sao chép JA3",
   "ja3LearnedCount": "{n} quy tắc",
-  "virtualDisplayShotFailed": "Màn hình ảo chưa có khung hình. Hãy mở một ứng dụng trên đó rồi làm mới."
+  "virtualDisplayShotFailed": "Màn hình ảo chưa có khung hình. Hãy mở một ứng dụng trên đó rồi làm mới.",
+  "virtualDisplayScriptCaptured": "{n} yêu cầu ứng dụng gửi trong lúc chạy kịch bản"
 }

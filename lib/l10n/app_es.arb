@@ -4027,5 +4027,6 @@
   "ja3ClearSamples": "Vaciar",
   "ja3Copied": "JA3 copiado",
   "ja3LearnedCount": "{n} reglas",
-  "virtualDisplayShotFailed": "La pantalla virtual aún no tiene imagen. Abre una app en ella y pulsa actualizar."
+  "virtualDisplayShotFailed": "La pantalla virtual aún no tiene imagen. Abre una app en ella y pulsa actualizar.",
+  "virtualDisplayScriptCaptured": "{n} solicitudes enviadas por la app durante el script"
 }
