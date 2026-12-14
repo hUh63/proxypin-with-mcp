@@ -473,6 +473,17 @@ class ProxyServer {
     return false;
   }
 
+  /// 退出时的原生兜底清理：Dart 层恢复系统代理失败、用户仍确认退出后调用（目前仅 Windows）。
+  /// 正常停止/交接路径不走这里，避免误清外部代理交接结果。
+  Future<void> clearSystemProxyNative() async {
+    if (!Platform.isWindows) return;
+    try {
+      await SystemProxy.resetSystemProxy();
+    } catch (e, s) {
+      logger.w('native proxy cleanup failed', error: e, stackTrace: s);
+    }
+  }
+
   /// 设置系统代理（串行化，避免与启停交错把系统代理改成半开状态）
   Future<void> setSystemProxyEnable(bool enable) => _serialize(() => _setSystemProxyNow(enable));
 

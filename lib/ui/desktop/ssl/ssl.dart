@@ -74,6 +74,7 @@ class _SslState extends State<SslWidget> {
             showConfirmDialog(context, title: localizations.generateCA, content: localizations.generateCADescribe,
                 onConfirm: () async {
               await CertificateManager.generateNewRootCA();
+              await widget.proxyServer.configuration.clearLegacyChain();
               if (context.mounted) FlutterToastr.show(localizations.success, context);
             });
           }),
@@ -82,6 +83,7 @@ class _SslState extends State<SslWidget> {
                 title: localizations.resetDefaultCA,
                 content: localizations.resetDefaultCADescribe, onConfirm: () async {
               await CertificateManager.resetDefaultRootCA();
+              await widget.proxyServer.configuration.clearLegacyChain();
               if (context.mounted) FlutterToastr.show(localizations.success, context);
             });
           }),
@@ -122,6 +124,7 @@ class _SslState extends State<SslWidget> {
                             throw Exception(localizations.sslP12FileEmpty);
                           }
                           await CertificateManager.importPkcs12(bytes, password?.isNotEmpty == true ? password : null);
+                          await widget.proxyServer.configuration.clearLegacyChain();
                           if (context.mounted) {
                             FlutterToastr.show(localizations.success, context);
                             Navigator.pop(context);

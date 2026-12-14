@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.69.117 (2026-12-15) — 上游 v1.4.2 最后两处对齐 + 虚拟屏并发安全
+
+### 上游 v1.4.2 逐文件核对（结论）
+- 4 个「上游有、本仓无」的文件全部等价或更强：
+  `ui/component/legacy_ca_chain_setting.dart` ↔ 我们的 `legacy_chain_tile.dart`(+JA3 样本表)；
+  `ui/component/traffic_search.dart` 的搜索记忆已分别落在移动/桌面搜索页（`trafficSearch`/`saveTrafficSearch`）；
+  `ui/mobile/setting/mcp.dart`、`mcp_client_config.dart` ↔ `mcp_connection.dart` / `lib/mcp/mcp_client_config.dart`。
+  其余符号差异（`formatHexDump`/`isJsonText`/PiP/`onInputChangeMatch`/`multi_window_compat`/`system_proxy`
+  的实例化重构）均为等价实现或我们更强，不再重复搬。
+- **本次补齐两处真缺口**：
+  - `Configuration.clearLegacyChain()`：生成/重置/导入普通 CA 之后自动关掉兼容链
+    （否则界面显示新 CA、实际签发还在用 eMudhra 链）；移动/桌面 SSL 页 3 个入口都接上。
+  - `ProxyServer.clearSystemProxyNative()`：退出时 `stop()` 抛异常才调用的 Windows 原生兜底清理，
+    避免系统代理残留在已退出的回环端口上。
+
+### 虚拟屏截图
+- `_shotViaHost` 改用带 shell pid 的临时文件（`shot <tmp>`）：UI 每 1.2s 一帧、MCP 可能同时要图，
+  共用一个文件名会互相 `rm` 掉导致偶发拿不到帧。
+
 ## v1.69.116 (2026-12-15) — 修虚拟屏预览转圈 / 上游 #1058 #1056
 
 ### 虚拟屏预览一直转圈（根因）

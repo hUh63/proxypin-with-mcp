@@ -87,6 +87,16 @@ class Configuration {
     _emudhraChain = EmudhraChains.normalize(value);
   }
 
+  /// 生成、重置或导入普通 CA 后关闭兼容链：否则界面上当前 CA 是新的普通 CA，
+  /// 实际签发叶子用的却还是兼容链，排查时完全对不上。
+  Future<void> clearLegacyChain() async {
+    if (_emudhraChain == EmudhraChains.off) {
+      return;
+    }
+    emudhraChain = EmudhraChains.off;
+    await flushConfig();
+  }
+
   //历史记录缓存时间
   int historyCacheTime = 0;
 

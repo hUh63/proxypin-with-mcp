@@ -161,7 +161,14 @@ class _SocketLaunchState extends State<SocketLaunch> with WindowListener, Widget
 
   Future<void> appExit() async {
     logger.d("appExit");
-    await widget.proxyServer.stop();
+    try {
+      await widget.proxyServer.stop();
+    } catch (e, s) {
+      // 停止流程抛异常时也要给 Windows 一次原生清理机会，
+      // 否则系统代理会残留在已经退出的回环端口上。
+      logger.e('proxy cleanup failed during exit', error: e, stackTrace: s);
+      await widget.proxyServer.clearSystemProxyNative();
+    }
     started = false;
     if (Platforms.isDesktop()) {
       await DesktopTrayManager.instance.exitApp();

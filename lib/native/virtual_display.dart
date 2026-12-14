@@ -316,9 +316,10 @@ class VirtualDisplay {
 
   /// 一条 shell 干完「发 shot 命令 → 等新文件（≤1.5s）→ 取 base64」，只占一次 Shizuku 调用。
   static Future<Uint8List?> _shotViaHost({String? mode}) async {
-    const command = 'rm -f $_shotFile; echo shot >> $_cmdFile; '
-        'i=0; while [ \$i -lt 30 ]; do [ -s $_shotFile ] && break; sleep 0.05; i=\$((i+1)); done; '
-        'base64 $_shotFile 2>/dev/null';
+    // 用带 pid 的临时文件：UI 每 1.2s 一帧、MCP 可能同时要图，共用一个文件名会互相 rm 掉
+    const command = 'F=$_shotFile.\$\$; rm -f \$F; echo "shot \$F" >> $_cmdFile; '
+        'i=0; while [ \$i -lt 30 ]; do [ -s \$F ] && break; sleep 0.05; i=\$((i+1)); done; '
+        'base64 \$F 2>/dev/null; rm -f \$F';
     try {
       final result = await _shell(command, timeoutMs: 8000, mode: mode);
       final text = (result['stdout'] ?? '').toString();
