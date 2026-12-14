@@ -5732,5 +5732,8 @@
   "ja3Copied": "JA3 已複製",
   "ja3LearnedCount": "{n} 條規則",
   "virtualDisplayShotFailed": "虛擬螢幕還沒有畫面：先在上面啟動一個 App，再點重新整理。",
-  "virtualDisplayScriptCaptured": "腳本期間 App 發出的請求（{n} 條）"
+  "virtualDisplayScriptCaptured": "腳本期間 App 發出的請求（{n} 條）",
+  "editorSelectParagraph": "選取段落",
+  "editorParagraphUp": "段落上移",
+  "editorParagraphDown": "段落移下"
 }

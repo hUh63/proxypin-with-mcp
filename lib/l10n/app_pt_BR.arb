@@ -4029,5 +4029,8 @@
   "ja3Copied": "JA3 copiado",
   "ja3LearnedCount": "{n} regras",
   "virtualDisplayShotFailed": "A tela virtual ainda não tem imagem. Abra um app nela e atualize.",
-  "virtualDisplayScriptCaptured": "{n} solicitações enviadas pelo app durante o script"
+  "virtualDisplayScriptCaptured": "{n} solicitações enviadas pelo app durante o script",
+  "editorSelectParagraph": "Selecionar parágrafo",
+  "editorParagraphUp": "Mover parágrafo para cima",
+  "editorParagraphDown": "Mover parágrafo para baixo"
 }

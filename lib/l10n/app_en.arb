@@ -6961,5 +6961,8 @@
         "type": "int"
       }
     }
-  }
+  },
+  "editorSelectParagraph": "Select paragraph",
+  "editorParagraphUp": "Move paragraph up",
+  "editorParagraphDown": "Move paragraph down"
 }

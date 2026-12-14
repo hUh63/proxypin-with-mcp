@@ -9559,6 +9559,10 @@ class _TextEditorPageState extends State<TextEditorPage> {
         PopupMenuItem(value: 'insertAbove', child: Text(localizations.editorInsertLineAbove)),
         PopupMenuItem(value: 'insertBelow', child: Text(localizations.editorInsertLineBelow)),
         const PopupMenuDivider(),
+        PopupMenuItem(value: 'selectParagraph', child: Text(localizations.editorSelectParagraph)),
+        PopupMenuItem(value: 'paragraphUp', child: Text(localizations.editorParagraphUp)),
+        PopupMenuItem(value: 'paragraphDown', child: Text(localizations.editorParagraphDown)),
+        const PopupMenuDivider(),
         PopupMenuItem(value: 'indentToSpaces', child: Text(localizations.editorIndentToSpaces)),
         PopupMenuItem(value: 'indentToTabs', child: Text(localizations.editorIndentToTabs)),
         const PopupMenuDivider(),
@@ -9587,6 +9591,12 @@ class _TextEditorPageState extends State<TextEditorPage> {
         _insertBlankLine(above: true);
       case 'insertBelow':
         _insertBlankLine(above: false);
+      case 'selectParagraph':
+        _selectParagraph();
+      case 'paragraphUp':
+        _moveParagraph(up: true);
+      case 'paragraphDown':
+        _moveParagraph(up: false);
       case 'indentToSpaces':
         _convertIndent(toSpaces: true);
       case 'indentToTabs':
@@ -9804,6 +9814,93 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final lineCount = '\n'.allMatches(text).length + 1;
     final end = line + 1 < lineCount ? _offsetOfLine(text, line + 1) : text.length;
     controller.selection = TextSelection(baseOffset: start, extentOffset: end);
+    setState(() {});
+  }
+
+  /// 当前「段落」（由空行分隔的连续非空行）的行号区间；光标在空行上时就是那段空行。
+  (int, int) _paragraphLines(List<String> lines, int line) {
+    bool blank(int i) => lines[i].trim().isEmpty;
+    var first = line, last = line;
+    if (blank(line)) {
+      while (first > 0 && blank(first - 1)) {
+        first--;
+      }
+      while (last + 1 < lines.length && blank(last + 1)) {
+        last++;
+      }
+    } else {
+      while (first > 0 && !blank(first - 1)) {
+        first--;
+      }
+      while (last + 1 < lines.length && !blank(last + 1)) {
+        last++;
+      }
+    }
+    return (first, last);
+  }
+
+  /// 选中光标所在的整段（空行分隔）。
+  void _selectParagraph() {
+    final controller = _controller;
+    if (controller == null) return;
+    final text = controller.text;
+    final lines = text.split('\n');
+    final caret = controller.selection.extentOffset.clamp(0, text.length);
+    final line = _lineOfOffset(text, caret).clamp(0, lines.length - 1).toInt();
+    final range = _paragraphLines(lines, line);
+    final start = _offsetOfLine(text, range.$1);
+    final end = range.$2 + 1 < lines.length ? _offsetOfLine(text, range.$2 + 1) : text.length;
+    controller.selection = TextSelection(baseOffset: start, extentOffset: end);
+    setState(() {});
+  }
+
+  /// 整段上移/下移：与相邻段交换，段间空行原地不动；光标留在原段同一行同一列。
+  void _moveParagraph({required bool up}) {
+    final controller = _controller;
+    if (controller == null) return;
+    final text = controller.text;
+    final lines = text.split('\n');
+    if (lines.length < 2) return;
+    final caret = controller.selection.extentOffset.clamp(0, text.length);
+    final line = _lineOfOffset(text, caret).clamp(0, lines.length - 1).toInt();
+    final column = caret - _offsetOfLine(text, line);
+    final cur = _paragraphLines(lines, line);
+
+    bool blank(int i) => lines[i].trim().isEmpty;
+    var other = up ? cur.$1 - 1 : cur.$2 + 1;
+    while (other >= 0 && other < lines.length && blank(other)) {
+      other += up ? -1 : 1;
+    }
+    if (other < 0 || other >= lines.length) return; // 已经是第一/最后一段
+    final oth = _paragraphLines(lines, other);
+
+    final List<String> next;
+    if (up) {
+      next = [
+        ...lines.sublist(0, oth.$1),
+        ...lines.sublist(cur.$1, cur.$2 + 1),
+        ...lines.sublist(oth.$2 + 1, cur.$1),
+        ...lines.sublist(oth.$1, oth.$2 + 1),
+        ...lines.sublist(cur.$2 + 1),
+      ];
+    } else {
+      next = [
+        ...lines.sublist(0, cur.$1),
+        ...lines.sublist(oth.$1, oth.$2 + 1),
+        ...lines.sublist(cur.$2 + 1, oth.$1),
+        ...lines.sublist(cur.$1, cur.$2 + 1),
+        ...lines.sublist(oth.$2 + 1),
+      ];
+    }
+    final joined = next.join('\n');
+    if (joined == text) return;
+
+    // 原段在新文本里的起始行
+    final newFirst = up ? oth.$1 : cur.$1 + oth.$2 - cur.$2;
+    final newLine = (newFirst + (line - cur.$1)).clamp(0, next.length - 1).toInt();
+    final newOffset = (_offsetOfLine(joined, newLine) + column).clamp(0, joined.length).toInt();
+    controller.replaceRange(0, text.length, joined);
+    controller.selection = TextSelection.collapsed(offset: newOffset);
     setState(() {});
   }
 
@@ -14299,6 +14396,12 @@ class _TextEditorPageState extends State<TextEditorPage> {
           _insertBlankLine(above: true);
         case 'insertBelow':
           _insertBlankLine(above: false);
+        case 'selectParagraph':
+          _selectParagraph();
+        case 'paragraphUp':
+          _moveParagraph(up: true);
+        case 'paragraphDown':
+          _moveParagraph(up: false);
         case 'align':
           _applyLineTransform(alignByDelimiter);
         case 'sortAsc':

@@ -674,6 +674,12 @@ const List<EditorMenuItem> kEditorMenuItems = [
   EditorMenuItem('duplicate', _duplicateLineLabel, group: 'edit',
       aliases: 'fzh 复制行 duplicate line'),
   EditorMenuItem('delete', _deleteLineLabel, group: 'edit', aliases: 'sch 删除行 delete line'),
+  EditorMenuItem('selectParagraph', _selectParagraphLabel, group: 'edit',
+      aliases: 'xzdd 选中段落 select paragraph'),
+  EditorMenuItem('paragraphUp', _paragraphUpLabel, group: 'edit',
+      aliases: 'ddys 段落上移 paragraph up'),
+  EditorMenuItem('paragraphDown', _paragraphDownLabel, group: 'edit',
+      aliases: 'ddyx 段落下移 paragraph down'),
   EditorMenuItem('insertAbove', _insertAboveLabel, group: 'edit',
       aliases: 'sr 上方插入 insert line above'),
   EditorMenuItem('insertBelow', _insertBelowLabel, group: 'edit',
@@ -1018,6 +1024,9 @@ String _encodingReloadLabel(AppLocalizations l) => l.editorEncodingReload;
 String _encodingSaveLabel(AppLocalizations l) => l.editorEncodingSave;
 String _closeOthersLabel(AppLocalizations l) => l.editorCloseOthers;
 String _indentLabel(AppLocalizations l) => l.editorIndent;
+String _selectParagraphLabel(AppLocalizations l) => l.editorSelectParagraph;
+String _paragraphUpLabel(AppLocalizations l) => l.editorParagraphUp;
+String _paragraphDownLabel(AppLocalizations l) => l.editorParagraphDown;
 String _outdentLabel(AppLocalizations l) => l.editorOutdent;
 String _moveUpLabel(AppLocalizations l) => l.editorMoveLineUp;
 String _moveDownLabel(AppLocalizations l) => l.editorMoveLineDown;

@@ -5732,5 +5732,8 @@
   "ja3Copied": "JA3 已复制",
   "ja3LearnedCount": "{n} 条规则",
   "virtualDisplayShotFailed": "虚拟屏还没有画面：先在上面启动一个 App，再点刷新。",
-  "virtualDisplayScriptCaptured": "脚本期间 App 发出的请求（{n} 条）"
+  "virtualDisplayScriptCaptured": "脚本期间 App 发出的请求（{n} 条）",
+  "editorSelectParagraph": "选中段落",
+  "editorParagraphUp": "段上移",
+  "editorParagraphDown": "段下移"
 }

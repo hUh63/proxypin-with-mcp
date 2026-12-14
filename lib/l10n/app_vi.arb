@@ -4028,5 +4028,8 @@
   "ja3Copied": "Đã sao chép JA3",
   "ja3LearnedCount": "{n} quy tắc",
   "virtualDisplayShotFailed": "Màn hình ảo chưa có khung hình. Hãy mở một ứng dụng trên đó rồi làm mới.",
-  "virtualDisplayScriptCaptured": "{n} yêu cầu ứng dụng gửi trong lúc chạy kịch bản"
+  "virtualDisplayScriptCaptured": "{n} yêu cầu ứng dụng gửi trong lúc chạy kịch bản",
+  "editorSelectParagraph": "Chọn đoạn",
+  "editorParagraphUp": "Di chuyển đoạn lên",
+  "editorParagraphDown": "Di chuyển đoạn xuống"
 }

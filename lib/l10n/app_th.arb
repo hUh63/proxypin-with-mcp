@@ -4028,5 +4028,8 @@
   "ja3Copied": "คัดลอก JA3 แล้ว",
   "ja3LearnedCount": "{n} กฎ",
   "virtualDisplayShotFailed": "หน้าจอเสมือนยังไม่มีภาพ เปิดแอปบนหน้าจอนั้นแล้วกดรีเฟรช",
-  "virtualDisplayScriptCaptured": "{n} คำขอที่แอปส่งระหว่างสคริปต์"
+  "virtualDisplayScriptCaptured": "{n} คำขอที่แอปส่งระหว่างสคริปต์",
+  "editorSelectParagraph": "เลือกย่อหน้า",
+  "editorParagraphUp": "เลื่อนย่อหน้าขึ้น",
+  "editorParagraphDown": "เลื่อนย่อหน้าลง"
 }
