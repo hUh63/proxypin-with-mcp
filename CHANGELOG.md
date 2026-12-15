@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.69.123 (2026-12-16) — 修 v1.69.122 误改（sourceLength/sourceAt 被误替换）
+
+- v1.69.122 批量替换 `McpBridge().source` → `sourceView` 时把 `sourceLength`/`sourceAt`
+  也一起前缀命中了（`sourceViewLength` / `sourceViewAt`）→ 编译不过。已改正。
+
 ## v1.69.122 (2026-12-16) — MCP 工具读抓包表不再整表拷贝
 
 - `McpBridge` 新增只读视图 `sourceView`（直接返回底层列表，不 `toList()` 复制）；

@@ -3421,7 +3421,7 @@ class McpServer {
 
       case 'diagnose_capture':
         // 抓包链路只读自检：与界面「抓包自检」同一份结论，便于 AI 先诊断再建议
-        final diagnoseRequests = McpBridge().sourceViewView;
+        final diagnoseRequests = McpBridge().sourceView;
         final diagnoseResult =
             await CaptureDiagnose.run(diagnoseRequests, AppLocalizationsEn());
         return diagnoseResult.toJson(AppLocalizationsEn());
@@ -3500,7 +3500,7 @@ class McpServer {
 
       case 'get_security_audit':
         // 对已抓流量跑被动安全自检（只读：不发送请求、不投递载荷）
-        final auditRequests = McpBridge().sourceViewView;
+        final auditRequests = McpBridge().sourceView;
         final auditLimit = _clampLimit(args['limit'], 100);
         final auditSeverity = mcpAsString(args['severity']);
         final auditCategoryArg = mcpAsString(args['category']);
@@ -4966,7 +4966,7 @@ class McpServer {
           // background：长脚本（点登录、翻列表、等弹窗）会让 MCP 调用一直挂着，
           // 模型既不知道进度也没法去做别的事。给个开关：立刻返回，结果进日志。
           if (mcpAsBool(args['background']) == true) {
-            final bgBefore = McpBridge().sourceViewLength;
+            final bgBefore = McpBridge().sourceLength;
             unawaited(VdScriptRunner.run(parsed.steps,
                     timeout: Duration(milliseconds: timeoutMs),
                     captured: () => _captureSince(bgBefore, limit: 40))
@@ -4977,7 +4977,7 @@ class McpServer {
           }
           // 脚本跑前记一下抓包列表长度：跑完把「这段时间虚拟屏里 App 发出的请求」
           // 一起带回去，自动化才算闭环（点了登录 → 有没有真的发出登录请求）。
-          final sourceBefore = McpBridge().sourceViewLength;
+          final sourceBefore = McpBridge().sourceLength;
           final result = await VdScriptRunner.run(parsed.steps,
               timeout: Duration(milliseconds: timeoutMs),
               // expect_request 步骤的探针：只认虚拟屏里新增的请求，主屏上的同名请求不算
