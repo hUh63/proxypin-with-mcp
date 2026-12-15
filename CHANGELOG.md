@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.69.126 (2026-12-16) — 虚拟屏触摸直注（绕过 input 进程）+ 后台脚本进度查询
+
+- **触摸直注**（`VdHost.gestureDirect`）：反射 `InputManager.injectInputEvent` 直接把
+  MotionEvent 注入虚拟屏（`setDisplayId(displayId)`），tap / 长按 / 拖动 / 整屏滚动都不再
+  fork `input` 进程，每次省 100~300ms、连点更跟手；按 60Hz 插值发 MOVE，拖动更顺。
+  任一反射步骤失败（`setDisplayId` 不存在 / 被 hidden API 策略拦）就永久标记
+  `inputDirectBroken` 并回退 `input -d`，绝不冒险把事件落到用户主屏。
+- **MCP 后台脚本可查进度**：`virtual_display run_script background:true` 现在返回 `id`，
+  新增 `virtual_display action=run_status {id}` 查进度/结果（running / ok / doneSteps /
+  error / captured），不带 id 返回最近 10 次（最多保留 20 条）；以前后台跑完只进日志。
+- `virtual_display` 工具 schema 补齐：action 枚举补 `app_traffic` / `run_status`，
+  参数补 `duration_ms` / `id` / `limit`（严格校验的客户端不会再拒）。
+
 ## v1.69.125 (2026-12-16) — 虚拟屏无障碍轮询省掉一趟 shell
 
 - `VirtualDisplay` 缓存最近 3 秒内的 displayId（`status()` / `start()` 写入，stop / resize 清除）：

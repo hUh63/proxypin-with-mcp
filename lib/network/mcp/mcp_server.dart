@@ -3037,6 +3037,11 @@ class McpServer {
     return (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
   }
 
+  /// 后台虚拟屏脚本的运行记录（最新在前，最多 20 条）：background:true 的 run_script
+  /// 以前只打日志，调用方拿不到「跑完没有 / 第几步挂了 / 抓到哪些请求」。
+  static final List<Map<String, dynamic>> _vdBgRuns = [];
+  static int _vdRunSeq = 0;
+
   static List<Map<String, dynamic>> _captureSince(int before, {int limit = 8}) =>
       VdScriptRunner.captureSince(before, limit: limit);
 
@@ -4975,13 +4980,37 @@ class McpServer {
           // 模型既不知道进度也没法去做别的事。给个开关：立刻返回，结果进日志。
           if (mcpAsBool(args['background']) == true) {
             final bgBefore = McpBridge().sourceLength;
+            final runId = 'vd-${++_vdRunSeq}-${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}';
+            final entry = <String, dynamic>{
+              'id': runId,
+              if (name != null && name.isNotEmpty) 'name': name,
+              'steps': parsed.steps.length,
+              'startedAt': DateTime.now().millisecondsSinceEpoch,
+              'running': true,
+            };
+            _vdBgRuns.insert(0, entry);
+            if (_vdBgRuns.length > 20) _vdBgRuns.removeRange(20, _vdBgRuns.length);
             unawaited(VdScriptRunner.run(parsed.steps,
                     timeout: Duration(milliseconds: timeoutMs),
                     captured: () => _captureSince(bgBefore, limit: 40))
-                .then((r) => logger.i(
-                    'vd script(background) ${r.ok ? 'ok' : 'failed'} · ${r.steps.length} steps'
-                    '${r.error == null ? '' : ' · ${r.error}'}')));
-            return {'started': true, 'steps': parsed.steps.length};
+                .then((r) {
+              entry['running'] = false;
+              entry['ok'] = r.ok;
+              entry['doneSteps'] = r.steps.length;
+              entry['finishedAt'] = DateTime.now().millisecondsSinceEpoch;
+              if (r.error != null) entry['error'] = r.error;
+              if (r.captured.isNotEmpty) entry['captured'] = r.captured;
+              logger.i('vd script(background) ${r.ok ? 'ok' : 'failed'} · ${r.steps.length} steps'
+                  '${r.error == null ? '' : ' · ${r.error}'}');
+            }).catchError((Object e) {
+              entry['running'] = false;
+              entry['ok'] = false;
+              entry['finishedAt'] = DateTime.now().millisecondsSinceEpoch;
+              entry['error'] = '$e';
+              logger.w('vd script(background) crashed', error: e);
+            }));
+            // 带 id 返回：调用方随后可用 virtual_display action=run_status {id} 查询进度/结果
+            return {'started': true, 'id': runId, 'steps': parsed.steps.length};
           }
           // 脚本跑前记一下抓包列表长度：跑完把「这段时间虚拟屏里 App 发出的请求」
           // 一起带回去，自动化才算闭环（点了登录 → 有没有真的发出登录请求）。
@@ -5000,6 +5029,16 @@ class McpServer {
             logger.w('vd script capture summary failed', error: e);
           }
           return json;
+        }
+        if (action == 'run_status') {
+          final id = mcpAsString(args['id']);
+          if (id != null && id.isNotEmpty) {
+            for (final r in _vdBgRuns) {
+              if (r['id'] == id) return Map<String, dynamic>.from(r);
+            }
+            return {'error': 'run not found: $id'};
+          }
+          return {'runs': _vdBgRuns.take(10).map((e) => Map<String, dynamic>.from(e)).toList()};
         }
         if (action == 'unlock') {
           return {'success': await VirtualDisplay.unlock()};

@@ -369,7 +369,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'wait_text {text, timeout_ms} (poll the hidden screen until a label shows up — far cheaper '
             'than the model polling dump_ui) | wait_change {timeout_ms} (poll until the screen differs '
             'from now — use it right after a tap instead of a fixed sleep) | '
-            'run_script {script|name, timeout_ms, background} (one step per line: launch / takeover / '
+            'run_script {script|name, timeout_ms, background} (background:true returns an `id`; poll progress/result with '
+            'run_status {id}; one step per line: launch / takeover / '
             'wait / wait_text / wait_change / tap_text / tap / longpress / swipe / text / key / back / '
             'home / recents / scroll / open_url / shot / stop / expect_request {urlPart, timeout_ms} '
             '(assert that the app really sent a request after your tap) / '
@@ -379,7 +380,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'save_script {name, script} | back | home | recents (navigation inside the hidden screen) | '
             'scroll {direction} (down/up/left/right) | open_url {url} (open a link via Intent, the app '
             'never has to come to the foreground) | app_traffic {limit} (requests the hidden app made, '
-            'marked virtualDisplay only) | unlock | stayon. '
+            'marked virtualDisplay only) | run_status {id} (progress/result of a background run_script, newest first when '
+            'id omitted) | unlock | stayon. '
             'Coordinates are pixels of the virtual display (see status for its size). '
             'run_script also returns `captured`: the requests the hidden app made while the script ran, with '
             'costMs each. app_traffic adds byStatus (2xx/3xx/4xx/5xx/pending) and slowestMs.',
@@ -392,7 +394,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
                 'status', 'apps', 'start', 'stop', 'launch', 'takeover', 'resize',
                 'tap', 'longpress', 'swipe', 'key', 'text', 'screenshot',
                 'dump_ui', 'tap_text', 'wait_text', 'wait_change', 'scripts', 'run_script', 'save_script',
-                'back', 'home', 'recents', 'scroll', 'open_url', 'unlock', 'stayon'
+                'run_status', 'app_traffic', 'back', 'home', 'recents', 'scroll', 'open_url', 'unlock',
+                'stayon'
               ],
               'description': 'What to do',
             },
@@ -416,6 +419,12 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'y1': {'type': 'number', 'description': 'swipe start y'},
             'x2': {'type': 'number', 'description': 'swipe end x'},
             'y2': {'type': 'number', 'description': 'swipe end y'},
+            'duration_ms': {
+              'type': 'integer',
+              'description': 'swipe: gesture duration in ms (default 300; larger = slower drag)',
+            },
+            'id': {'type': 'string', 'description': 'run_status: id returned by background run_script'},
+            'limit': {'type': 'integer', 'description': 'app_traffic: how many requests to return (default 20)'},
             'keycode': {'type': 'integer', 'description': 'key: Android key code'},
             'text': {'type': 'string', 'description': 'text / tap_text: characters to type, or the label to find'},
             'include_image': {
@@ -462,7 +471,7 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             },
             'background': {
               'type': 'boolean',
-              'description': 'run_script: return immediately and run in the background (result goes to the log)',
+              'description': 'run_script: return immediately with an id; poll run_status {id} for progress/result',
             },
           },
           'required': ['action'],

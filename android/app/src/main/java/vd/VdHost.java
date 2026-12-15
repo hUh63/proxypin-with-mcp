@@ -176,14 +176,26 @@ public final class VdHost {
                 } else if ("resize".equals(op) && p.length >= 4) {
                     resize(ctx, parseInt(p[1], width), parseInt(p[2], height), parseInt(p[3], dpi), stateFile);
                 } else if ("tap".equals(op) && p.length >= 3) {
-                    shell("input -d " + displayId + " tap " + p[1] + " " + p[2]);
+                    // 先试直注（不 fork 进程，快 100~300ms）；反射不可用再回退 `input -d`
+                    int tx = parseInt(p[1], 0), ty = parseInt(p[2], 0);
+                    if (!gestureDirect(tx, ty, tx, ty, 60)) {
+                        shell("input -d " + displayId + " tap " + p[1] + " " + p[2]);
+                    }
                 } else if ("longpress".equals(op) && p.length >= 3) {
-                    shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[1] + " " + p[2] + " 600");
+                    int tx = parseInt(p[1], 0), ty = parseInt(p[2], 0);
+                    if (!gestureDirect(tx, ty, tx, ty, 600)) {
+                        shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[1] + " " + p[2] + " 600");
+                    }
                 } else if ("swipe".equals(op) && p.length >= 5) {
                     // 可选第 5 个参数是时长（毫秒）：用户在预览上拖动时按滑动距离给时长，
                     // 短拖是点拖、长拖是快滑，手感才对
-                    String dur = p.length >= 6 ? (" " + p[5]) : "";
-                    shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[3] + " " + p[4] + dur);
+                    String durArg = p.length >= 6 ? (" " + p[5]) : "";
+                    int sx = parseInt(p[1], 0), sy = parseInt(p[2], 0);
+                    int ex = parseInt(p[3], 0), ey = parseInt(p[4], 0);
+                    int dur = p.length >= 6 ? parseInt(p[5], 300) : 300;
+                    if (!gestureDirect(sx, sy, ex, ey, dur)) {
+                        shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[3] + " " + p[4] + durArg);
+                    }
                 } else if ("key".equals(op) && p.length >= 2) {
                     shell("input -d " + displayId + " keyevent " + p[1]);
                 } else if ("back".equals(op)) {
@@ -210,7 +222,9 @@ public final class VdHost {
                     else if ("up".equals(dir)) { fromY = cy - delta; toY = cy + delta; }
                     else if ("right".equals(dir)) { fromX = cx + (int) (width * 0.3); toX = cx - (int) (width * 0.3); }
                     else if ("left".equals(dir)) { fromX = cx - (int) (width * 0.3); toX = cx + (int) (width * 0.3); }
-                    shell("input -d " + displayId + " swipe " + fromX + " " + fromY + " " + toX + " " + toY + " 260");
+                    if (!gestureDirect(fromX, fromY, toX, toY, 260)) {
+                        shell("input -d " + displayId + " swipe " + fromX + " " + fromY + " " + toX + " " + toY + " 260");
+                    }
                 } else if ("text".equals(op) && line.length() > 5) {
                     shell("input -d " + displayId + " text '" + line.substring(5).replace("'", "'\\''") + "'");
                 }
@@ -702,6 +716,95 @@ public final class VdHost {
             }
         }
         return lines;
+    }
+
+    // ==================== 直接注入触摸事件 ====================
+
+    /// 反射 InputManager.injectInputEvent 直接把触摸事件注入虚拟屏：
+    /// 每次 tap 不用 fork 一个 `input` 进程（省 100~300ms，连点/拖动跟手得多）。
+    /// 任何一步反射失败（机型屏蔽 hidden API / 没有 setDisplayId）都把 inputDirectBroken
+    /// 置 true，后面一律回退 `input -d` —— 绝不冒「事件落到主屏点到用户界面」的风险。
+    private static boolean inputDirectBroken = false;
+    private static Object inputManagerObj;
+    private static java.lang.reflect.Method injectEventMethod;
+    private static java.lang.reflect.Method setDisplayIdMethod;
+
+    private static synchronized boolean ensureInputDirect() {
+        if (inputDirectBroken) return false;
+        if (injectEventMethod != null && setDisplayIdMethod != null && inputManagerObj != null) return true;
+        try {
+            Class<?> imClass = Class.forName("android.hardware.input.InputManager");
+            Object im = imClass.getMethod("getInstance").invoke(null);
+            if (im == null) {
+                inputDirectBroken = true;
+                return false;
+            }
+            java.lang.reflect.Method inject =
+                    imClass.getMethod("injectInputEvent", android.view.InputEvent.class, int.class);
+            java.lang.reflect.Method setDisplay = android.view.MotionEvent.class.getMethod("setDisplayId", int.class);
+            inputManagerObj = im;
+            injectEventMethod = inject;
+            setDisplayIdMethod = setDisplay;
+            return true;
+        } catch (Throwable t) {
+            inputDirectBroken = true;
+            System.out.println("INPUT_DIRECT_UNAVAILABLE " + t);
+            return false;
+        }
+    }
+
+    private static boolean sendMotion(int action, float x, float y, long downTime, long eventTime) {
+        android.view.MotionEvent ev = null;
+        try {
+            ev = android.view.MotionEvent.obtain(downTime, eventTime, action, x, y, 0);
+            ev.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            setDisplayIdMethod.invoke(ev, displayId);
+            Object ok = injectEventMethod.invoke(inputManagerObj, ev, 0);
+            return Boolean.TRUE.equals(ok);
+        } catch (Throwable t) {
+            inputDirectBroken = true;
+            System.out.println("INPUT_DIRECT_FAIL " + t);
+            return false;
+        } finally {
+            if (ev != null) ev.recycle();
+        }
+    }
+
+    /// 一次手势（tap / 长按 / 拖动共用）：p 点相同就是按住 duration 再抬起，否则按 60Hz 插值发 MOVE。
+    /// 失败返回 false，调用方回退 `input -d`。
+    private static boolean gestureDirect(float x1, float y1, float x2, float y2, int durationMs) {
+        if (!ensureInputDirect()) return false;
+        long down = android.os.SystemClock.uptimeMillis();
+        if (!sendMotion(android.view.MotionEvent.ACTION_DOWN, x1, y1, down, down)) return false;
+        int dur = Math.max(30, durationMs);
+        boolean samePoint = x1 == x2 && y1 == y2;
+        try {
+            if (samePoint) {
+                // 按住不动：不发 MOVE，直接等够时长再抬（长按识别要求按下后无移动）
+                Thread.sleep(dur);
+                long up = android.os.SystemClock.uptimeMillis();
+                if (!sendMotion(android.view.MotionEvent.ACTION_UP, x1, y1, down, up)) return true;
+                return true;
+            }
+            int steps = Math.max(2, dur / 16);
+            long stepMs = Math.max(1, dur / steps);
+            for (int i = 1; i <= steps; i++) {
+                Thread.sleep(stepMs);
+                float t = i / (float) steps;
+                float x = x1 + (x2 - x1) * t;
+                float y = y1 + (y2 - y1) * t;
+                int action = i == steps ? android.view.MotionEvent.ACTION_UP : android.view.MotionEvent.ACTION_MOVE;
+                long now = android.os.SystemClock.uptimeMillis();
+                if (!sendMotion(action, x, y, down, now)) {
+                    // 中途失败：补一个 UP 收尾，别让界面卡在「按下」状态
+                    sendMotion(android.view.MotionEvent.ACTION_UP, x, y, down, android.os.SystemClock.uptimeMillis());
+                    return true;
+                }
+            }
+        } catch (InterruptedException e) {
+            sendMotion(android.view.MotionEvent.ACTION_CANCEL, x2, y2, down, android.os.SystemClock.uptimeMillis());
+        }
+        return true;
     }
 
     private static int parseInt(String value, int fallback) {
