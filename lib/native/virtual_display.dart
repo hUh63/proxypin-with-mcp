@@ -45,6 +45,30 @@ class VirtualDisplay {
 
   static String _q(String value) => "'${value.replaceAll("'", r"'\''")}'";
 
+  /// 最近一次已知的 displayId 缓存（3 秒有效）。
+  ///
+  /// `wait_text` / `wait_change` 每 300ms 轮询一次 `dumpUi`，每次再跑一趟 shell 问
+  /// `status()` 等于每拍多花一次 IPC；start / stop / resize 会立刻写/清这个缓存。
+  static int? _displayIdCache;
+  static DateTime _displayIdAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  static Future<int?> _currentDisplayId() async {
+    final now = DateTime.now();
+    if (_displayIdCache != null && now.difference(_displayIdAt).inMilliseconds < 3000) {
+      return _displayIdCache;
+    }
+    final state = await status();
+    final id = state?.displayId;
+    _displayIdCache = id;
+    _displayIdAt = now;
+    return id;
+  }
+
+  static void _rememberDisplayId(int? id) {
+    _displayIdCache = id;
+    _displayIdAt = DateTime.now();
+  }
+
   /// 读取当前虚拟屏状态；未运行时返回 null。
   static Future<VirtualDisplayState?> status({String? mode}) async {
     if (!isSupported) return null;
@@ -63,8 +87,10 @@ class VirtualDisplay {
         // 否则后续请会继续被标成虚拟屏流量（标签越攒越多，还清不掉）
         launchedPackage = null;
         requestCount = 0;
+        _displayIdCache = null;
         return null;
       }
+      _rememberDisplayId(state.displayId);
       return state;
     } catch (e) {
       logger.w('virtual display status failed', error: e);
@@ -104,6 +130,7 @@ class VirtualDisplay {
         return null;
       }
       // 宿主刚写出 state 时还没来得及打印 alive=1，这里按「有 displayId 即视为活着」收尾
+      _rememberDisplayId(state.displayId);
       return state.copyWith(alive: true);
     } catch (e) {
       logger.w('virtual display start failed', error: e);
@@ -146,8 +173,10 @@ class VirtualDisplay {
   }
 
   /// 重建虚拟屏（屏上的任务会被销毁，需要重新 launch）
-  static Future<bool> resize(int width, int height, int dpi, {String? mode}) =>
-      _sendCommand('resize $width $height $dpi', mode: mode);
+  static Future<bool> resize(int width, int height, int dpi, {String? mode}) {
+    _displayIdCache = null;
+    return _sendCommand('resize $width $height $dpi', mode: mode);
+  }
 
   /// 长按（虚拟屏坐标）
   static Future<bool> longPress(int x, int y, {String? mode}) =>
@@ -185,8 +214,7 @@ class VirtualDisplay {
   ///
   /// 先走无障碍（`ACTION_SET_TEXT`，支持中文/emoji），失败再退回 `input text`（只支持 ASCII）。
   static Future<bool> text(String value, {String? mode}) async {
-    final state = await status(mode: mode);
-    final displayId = state?.displayId;
+    final displayId = await _currentDisplayId();
     if (displayId != null) {
       try {
         if (await McpScreen.setTextOnDisplay(displayId, value)) return true;
@@ -194,7 +222,9 @@ class VirtualDisplay {
         // 无障碍没开 / 低版本：回退 shell
       }
     }
-    return _sendCommand('text $value', mode: mode);
+    // shell 回退走「一行一条命令」的文件协议，换行会把命令写坏成两条
+    final singleLine = value.replaceAll(RegExp(r'[\r\n]+'), ' ');
+    return _sendCommand('text $singleLine', mode: mode);
   }
 
   /// 读虚拟屏里的控件树（无障碍）。
@@ -208,8 +238,7 @@ class VirtualDisplay {
       bool compact = true,
       bool withResId = false}) async {
     if (!isSupported) return null;
-    final state = await status();
-    final displayId = state?.displayId;
+    final displayId = await _currentDisplayId();
     if (displayId == null) return null;
     try {
       return await McpScreen.dumpUi(
@@ -371,6 +400,7 @@ class VirtualDisplay {
     if (!isSupported) return;
     launchedPackage = null;
     requestCount = 0;
+    _displayIdCache = null;
     // 除了 state 里的 pid，再按进程名兜底一次：resize 失败 / state 文件被清掉时
     // 宿主可能还活着，不杀干净下次 start 会占着同名进程和旧虚拟屏
     const command = 'if [ -f $_stateFile ]; then '

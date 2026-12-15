@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.69.125 (2026-12-16) — 虚拟屏无障碍轮询省掉一趟 shell
+
+- `VirtualDisplay` 缓存最近 3 秒内的 displayId（`status()` / `start()` 写入，stop / resize 清除）：
+  `wait_text` / `wait_change` 每 300ms 轮询一次 `dumpUi`，以前每次都要先跑一趟 shell 问
+  `status()`，现在直接用缓存；`text` 同理。
+- `text` 的 shell 回退把换行压成空格（命令文件是一行一条，带换行会把命令写坏成两条）。
+
 ## v1.69.124 (2026-12-16) — 虚拟屏画面链路提速 + 流量入口 + 排错
 
 - **截图体积/耗时**：`VdHost` 的 `shot <path> [maxWidth]` 支持最近邻缩图，PNG 改用 Up 滤波
