@@ -362,7 +362,7 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'background — traffic is still captured by the proxy. One entry, `action` selects: '
             'status | apps {filter} (installed packages that can be launched) | start {width,height,dpi} | '
             'stop | launch {package} | takeover {package} (move the app back to the real screen) | '
-            'resize {width,height,dpi} | tap {x,y} | longpress {x,y} | swipe {x1,y1,x2,y2} | '
+            'resize {width,height,dpi} | tap {x,y} | longpress {x,y} | swipe {x1,y1,x2,y2,duration_ms} | '
             'key {keycode} | text {text} | screenshot | dump_ui (accessibility tree of the hidden '
             'display — much cheaper than reading a screenshot) | tap_text {text} (find a control by '
             'its label and tap its centre — no pixel guessing) | scripts (saved automation scripts) | '

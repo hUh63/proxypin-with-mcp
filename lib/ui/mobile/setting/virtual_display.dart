@@ -135,7 +135,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     if (state != null) unawaited(_capture());
   }
 
-  Future<void> _capture() async {
+  Future<void> _capture({int? maxWidth}) async {
     final state = _state;
     if (state?.displayId == null) return;
     final inflight = _shotInflight;
@@ -144,7 +144,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       return;
     }
     final future = () async {
-      final bytes = await VirtualDisplay.screenshot(state!.displayId!);
+      final bytes = await VirtualDisplay.screenshot(state!.displayId!, maxWidth: maxWidth);
       if (!mounted) return;
       setState(() {
         if (bytes != null) {
@@ -172,7 +172,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       if (route != null && !route.isCurrent) return;
       // 上一帧还没回来就跳过这一拍，避免请求堆积
       if (_shotInflight != null) return;
-      unawaited(_capture());
+      // 轮询帧缩到 540 宽：base64 体积小近一半，手机预览宽度下看不出差别
+      unawaited(_capture(maxWidth: 540));
     });
   }
 
@@ -851,30 +852,116 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     );
   }
 
+  /// 虚拟屏里那个 App 抓到的请求列表（只看 virtualDisplay 标记的）：虚拟屏 × 抓包融合入口
+  Future<void> _showFlowsSheet() async {
+    var items = VdScriptRunner.captureSince(0, limit: 200);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => StatefulBuilder(builder: (sheetContext, setSheet) {
+        final theme = Theme.of(sheetContext);
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 6, 4),
+              child: Row(children: [
+                const Icon(Icons.compare_arrows, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(localizations.virtualDisplayFlows(items.length),
+                      style: theme.textTheme.titleSmall, overflow: TextOverflow.ellipsis),
+                ),
+                IconButton(
+                  tooltip: localizations.refresh,
+                  icon: const Icon(Icons.refresh, size: 20),
+                  onPressed: () => setSheet(() => items = VdScriptRunner.captureSince(0, limit: 200)),
+                ),
+              ]),
+            ),
+            if (items.isEmpty)
+              Padding(padding: const EdgeInsets.all(24), child: Text(localizations.virtualDisplayNoFlows))
+            else
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: items.length,
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    final status = item['status'];
+                    final cost = item['costMs'];
+                    final codeOk = status is int && status < 400;
+                    return ListTile(
+                      dense: true,
+                      visualDensity: VisualDensity.compact,
+                      leading: SizedBox(
+                        width: 44,
+                        child: Text('${item['method'] ?? ''}',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                      ),
+                      title: Text('${item['url'] ?? ''}',
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                      trailing: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(status == null ? '...' : '$status',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: status is! int
+                                      ? theme.colorScheme.outline
+                                      : (codeOk ? Colors.green : Colors.orange))),
+                          if (cost is int)
+                            Text(cost >= 1000 ? '${(cost / 1000).toStringAsFixed(1)}s' : '${cost}ms',
+                                style: TextStyle(fontSize: 10, color: theme.colorScheme.outline)),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ]),
+        );
+      }),
+    );
+  }
+
   Widget _runningCard(VirtualDisplayState state) {
     final theme = Theme.of(context);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
-        child: Row(children: [
-          Icon(Icons.smartphone, size: 20, color: theme.colorScheme.primary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(localizations.virtualDisplayRunning, style: theme.textTheme.titleMedium),
-              const SizedBox(height: 2),
-              Text(
-                'Display #${state.displayId ?? '?'} · ${state.width}×${state.height}@${state.dpi}'
-                '${VirtualDisplay.requestCount > 0 ? ' · ${localizations.virtualDisplayFlows(VirtualDisplay.requestCount)}' : ''}',
-                style: theme.textTheme.bodySmall,
+        child: Column(children: [
+          Row(children: [
+            Icon(Icons.smartphone, size: 20, color: theme.colorScheme.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(localizations.virtualDisplayRunning, style: theme.textTheme.titleMedium),
+                const SizedBox(height: 2),
+                Text(
+                  'Display #${state.displayId ?? '?'} · ${state.width}×${state.height}@${state.dpi}'
+                  '${VirtualDisplay.requestCount > 0 ? ' · ${localizations.virtualDisplayFlows(VirtualDisplay.requestCount)}' : ''}',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ]),
+            ),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _stop,
+              icon: const Icon(Icons.stop, size: 18),
+              label: Text(localizations.virtualDisplayStop),
+            ),
+          ]),
+          if (VirtualDisplay.requestCount > 0)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () => unawaited(_showFlowsSheet()),
+                icon: const Icon(Icons.list_alt, size: 16),
+                label: Text(localizations.virtualDisplayViewFlows),
               ),
-            ]),
-          ),
-          OutlinedButton.icon(
-            onPressed: _busy ? null : _stop,
-            icon: const Icon(Icons.stop, size: 18),
-            label: Text(localizations.virtualDisplayStop),
-          ),
+            ),
         ]),
       ),
     );

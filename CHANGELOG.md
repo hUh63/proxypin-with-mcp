@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.69.124 (2026-12-16) — 虚拟屏画面链路提速 + 流量入口 + 排错
+
+- **截图体积/耗时**：`VdHost` 的 `shot <path> [maxWidth]` 支持最近邻缩图，PNG 改用 Up 滤波
+  （连续帧压缩率明显更好）；UI 实时预览每拍用 540 宽、手动刷新保持原图；MCP `screenshot`
+  直接把 `max_width` 交给宿主缩（省一次 Flutter 解码重编码，旧宿主则读 PNG IHDR 宽度判断后
+  退回本地缩）。轮询等待 50ms→30ms、上限 40 拍。
+- **虚拟屏流量入口**：运行卡片上「已抓 N 条请求」旁新增「查看流量」，底部弹层列出虚拟屏里
+  那个 App 的请求（方法 / URL / 状态码着色 / 耗时），可刷新 —— 虚拟屏 × 抓包融合的可视化入口。
+- **MCP**：`virtual_display swipe` 支持 `duration_ms`（拖动时长）。
+- **排错**：`writeState` 改为直接 rename 原子替换（先删再改名会开一个「state 文件不存在」
+  的窗口，App 侧 `status()` 恰好读到会误判没在运行）。
+- 更新自动化脚本提示文案（补全 wait_change / back / home / recents / scroll / open_url /
+  expect_request / expect_status / text_from_request）。
+
 ## v1.69.123 (2026-12-16) — 修 v1.69.122 误改（sourceLength/sourceAt 被误替换）
 
 - v1.69.122 批量替换 `McpBridge().source` → `sourceView` 时把 `sourceLength`/`sourceAt`

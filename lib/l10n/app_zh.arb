@@ -5705,7 +5705,7 @@
   "diffCopyRight": "复制右侧全文",
   "virtualDisplayFlows": "已抓 {n} 条请求",
   "virtualDisplayAutomation": "自动化",
-  "virtualDisplayScriptHint": "一行一步。可用：launch / takeover / wait / wait_text / tap_text / tap / longpress / swipe / text / key / shot / stop。",
+  "virtualDisplayScriptHint": "一行一步。可用：launch / takeover / wait / wait_text / wait_change / tap_text / tap / longpress / swipe / text / key / back / home / recents / scroll / open_url / shot / expect_request / expect_status / text_from_request / stop。",
   "virtualDisplayScriptSample": "示例",
   "virtualDisplayScriptRun": "运行",
   "virtualDisplayScriptSavedList": "已保存的脚本",
@@ -5749,5 +5749,7 @@
   "virtualDisplayTypeText": "输入文字",
   "virtualDisplayTypeTextHint": "要发送到虚拟屏当前焦点输入框的文字",
   "virtualDisplayTypeTextSend": "发送",
-  "virtualDisplayRecents": "最近任务"
+  "virtualDisplayRecents": "最近任务",
+  "virtualDisplayViewFlows": "查看流量",
+  "virtualDisplayNoFlows": "虚拟屏里的应用还没有发出请求"
 }

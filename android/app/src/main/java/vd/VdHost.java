@@ -196,7 +196,10 @@ public final class VdHost {
                     String url = line.substring(9).trim().replace("'", "'\\''");
                     shell("am start -a android.intent.action.VIEW -d '" + url + "' --display " + displayId);
                 } else if ("shot".equals(op)) {
-                    shoot(p.length >= 2 ? p[1] : DEFAULT_SHOT);
+                    // shot <path> [maxWidth]：maxWidth>0 时先缩到该宽度再编码，
+                    // 传输体积按平方下降（预览每 1.2s 一帧，720 宽改 540 宽 base64 小近一半）
+                    int maxW = p.length >= 3 ? parseInt(p[2], 0) : 0;
+                    shoot(p.length >= 2 ? p[1] : DEFAULT_SHOT, maxW);
                 } else if ("scroll".equals(op) && p.length >= 2) {
                     // 以屏幕中心为基准的整屏滑动：down = 内容上移（看后面的内容）
                     int cx = width / 2, cy = height / 2;
@@ -314,7 +317,7 @@ public final class VdHost {
     }
 
     /** 把最近一帧写成 PNG 文件（shell 身份创建，其它 uid 可读）。 */
-    private static void shoot(String path) {
+    private static void shoot(String path, int maxWidth) {
         byte[] rgba;
         int w;
         int h;
@@ -328,6 +331,13 @@ public final class VdHost {
             return;
         }
         try {
+            if (maxWidth > 0 && w > maxWidth) {
+                int dw = maxWidth;
+                int dh = Math.max(1, (int) ((long) h * maxWidth / w));
+                rgba = downscale(rgba, w, h, dw, dh);
+                w = dw;
+                h = dh;
+            }
             byte[] png = encodePng(rgba, w, h);
             File f = new File(path);
             java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
@@ -347,15 +357,44 @@ public final class VdHost {
         }
     }
 
-    /** 极简 PNG 编码（RGBA 8888，filter=None）：不依赖 Bitmap / Skia，app_process 里一定可用。 */
+    /** 最近邻缩小（预览用）：只拷 4 字节像素，不依赖 Skia。 */
+    private static byte[] downscale(byte[] src, int w, int h, int dw, int dh) {
+        byte[] out = new byte[dw * dh * 4];
+        for (int y = 0; y < dh; y++) {
+            int sy = (int) ((long) y * h / dh);
+            int srow = sy * w * 4;
+            int drow = y * dw * 4;
+            for (int x = 0; x < dw; x++) {
+                int sx = (int) ((long) x * w / dw) * 4;
+                int s = srow + sx;
+                int d = drow + x * 4;
+                out[d] = src[s];
+                out[d + 1] = src[s + 1];
+                out[d + 2] = src[s + 2];
+                out[d + 3] = src[s + 3];
+            }
+        }
+        return out;
+    }
+
+    /** 极简 PNG 编码（RGBA 8888 + Up 滤波）：不依赖 Bitmap / Skia，app_process 里一定可用。 */
     private static byte[] encodePng(byte[] rgba, int w, int h) throws Exception {
         int rowLen = w * 4 + 1;
         byte[] raw = new byte[rowLen * h];
+        // 每行用 PNG filter 2（Up）：与上一行做差。UI 截图大片同色，差值多是 0，
+        // Deflater 压缩率明显好于 filter 0（原样存），预览每帧 base64 更小、也更快
         for (int y = 0; y < h; y++) {
             int src = y * w * 4;
             int dst = y * rowLen;
-            raw[dst] = 0;
-            System.arraycopy(rgba, src, raw, dst + 1, w * 4);
+            raw[dst] = 2;
+            if (y == 0) {
+                System.arraycopy(rgba, src, raw, dst + 1, w * 4);
+            } else {
+                int prev = src - w * 4;
+                for (int i = 0; i < w * 4; i++) {
+                    raw[dst + 1 + i] = (byte) ((rgba[src + i] & 0xff) - (rgba[prev + i] & 0xff));
+                }
+            }
         }
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         out.write(new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A});
@@ -588,8 +627,12 @@ public final class VdHost {
             fw.write("dpi=" + dpi + "\n");
             fw.close();
             File dst = new File(path);
-            if (dst.exists()) dst.delete();
+            // rename(2) 本身就是原子替换，先删再改名反而开了一个「文件不存在」的窗口，
+            // App 侧 status() 恰好落进去会误判「没在运行」
             if (!tmp.renameTo(dst)) {
+                if (dst.exists()) dst.delete();
+            }
+            if (!dst.exists()) {
                 FileWriter direct = new FileWriter(dst);
                 direct.write("display=" + displayId + "\n");
                 direct.write("pid=" + android.os.Process.myPid() + "\n");

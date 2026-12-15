@@ -4045,5 +4045,7 @@
   "virtualDisplayTypeText": "Escribir texto",
   "virtualDisplayTypeTextHint": "Texto que se escribirá en el campo enfocado de la pantalla virtual",
   "virtualDisplayTypeTextSend": "Enviar",
-  "virtualDisplayRecents": "Recientes"
+  "virtualDisplayRecents": "Recientes",
+  "virtualDisplayViewFlows": "Ver tráfico",
+  "virtualDisplayNoFlows": "La app en la pantalla virtual aún no ha hecho peticiones"
 }

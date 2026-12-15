@@ -3030,6 +3030,13 @@ class McpServer {
   ///
   /// 只认 `attributes['virtualDisplay']`：同一个 App 用户也可能在主屏上用过，
   /// 混进来会让模型以为脚本点的按钮生效了。
+  /// 读 PNG IHDR 里的宽度（大端 4 字节在偏移 16）：判断宿主缩图有没有生效
+  static int _pngWidthOf(List<int> bytes) {
+    if (bytes.length < 24) return 0;
+    if (bytes[0] != 0x89 || bytes[1] != 0x50 || bytes[2] != 0x4E || bytes[3] != 0x47) return 0;
+    return (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
+  }
+
   static List<Map<String, dynamic>> _captureSince(int before, {int limit = 8}) =>
       VdScriptRunner.captureSince(before, limit: limit);
 
@@ -4829,7 +4836,8 @@ class McpServer {
           return {
             'success': await VirtualDisplay.swipe(
                 mcpAsInt(args['x1']) ?? 0, mcpAsInt(args['y1']) ?? 0,
-                mcpAsInt(args['x2']) ?? 0, mcpAsInt(args['y2']) ?? 0)
+                mcpAsInt(args['x2']) ?? 0, mcpAsInt(args['y2']) ?? 0,
+                durationMs: mcpAsInt(args['duration_ms']) ?? 300)
           };
         }
         if (action == 'key') {
@@ -5003,15 +5011,18 @@ class McpServer {
         if (action == 'screenshot') {
           final state = await VirtualDisplay.status();
           if (state?.displayId == null) return {'error': 'virtual display is not running'};
-          final bytes = await VirtualDisplay.screenshot(state!.displayId!);
-          if (bytes == null) return {'error': 'screenshot failed'};
           final includeImage = args['include_image'] == true;
           // max_width：抓屏原图 720×1280 的 base64 有几百 KB，给个宽度就缩一下，
           // 画面内容够判断界面，响应体积能降到 1/4。
           final maxWidth = mcpAsInt(args['max_width']);
+          final wantWidth = (includeImage && maxWidth != null && maxWidth > 0) ? maxWidth : null;
+          // 直接把 max_width 交给宿主缩（宿主是最近邻缩 + Up 滤波 PNG，省一次 Flutter 解码重编码）
+          final bytes = await VirtualDisplay.screenshot(state!.displayId!, maxWidth: wantWidth);
+          if (bytes == null) return {'error': 'screenshot failed'};
           Uint8List payload = bytes;
-          if (includeImage && maxWidth != null && maxWidth > 0) {
-            payload = await VirtualDisplay.shrinkPng(bytes, targetWidth: maxWidth) ?? bytes;
+          if (wantWidth != null && _pngWidthOf(bytes) > wantWidth) {
+            // 旧宿主不认识 maxWidth 参数（图还是原宽）：退回本地缩
+            payload = await VirtualDisplay.shrinkPng(bytes, targetWidth: wantWidth) ?? bytes;
           }
           return {
             'displayId': state.displayId,

@@ -4045,5 +4045,7 @@
   "virtualDisplayTypeText": "พิมพ์ข้อความ",
   "virtualDisplayTypeTextHint": "ข้อความที่จะพิมพ์ลงช่องที่โฟกัสบนหน้าจอเสมือน",
   "virtualDisplayTypeTextSend": "ส่ง",
-  "virtualDisplayRecents": "ล่าสุด"
+  "virtualDisplayRecents": "ล่าสุด",
+  "virtualDisplayViewFlows": "ดูทราฟฟิก",
+  "virtualDisplayNoFlows": "แอปบนหน้าจอเสมือนยังไม่ได้ส่งคำขอ"
 }

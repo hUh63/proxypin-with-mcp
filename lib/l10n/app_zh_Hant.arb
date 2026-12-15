@@ -5705,7 +5705,7 @@
   "diffCopyRight": "複製右側全文",
   "virtualDisplayFlows": "已抓 {n} 條請求",
   "virtualDisplayAutomation": "自動化",
-  "virtualDisplayScriptHint": "一行一步。可用：launch / takeover / wait / wait_text / tap_text / tap / longpress / swipe / text / key / shot / stop。",
+  "virtualDisplayScriptHint": "一行一步。可用：launch / takeover / wait / wait_text / wait_change / tap_text / tap / longpress / swipe / text / key / back / home / recents / scroll / open_url / shot / expect_request / expect_status / text_from_request / stop。",
   "virtualDisplayScriptSample": "範例",
   "virtualDisplayScriptRun": "執行",
   "virtualDisplayScriptSavedList": "已儲存的腳本",
@@ -5749,5 +5749,7 @@
   "virtualDisplayTypeText": "輸入文字",
   "virtualDisplayTypeTextHint": "要送到虛擬屏目前焦點輸入框的文字",
   "virtualDisplayTypeTextSend": "送出",
-  "virtualDisplayRecents": "最近任務"
+  "virtualDisplayRecents": "最近任務",
+  "virtualDisplayViewFlows": "查看流量",
+  "virtualDisplayNoFlows": "虛擬屏裡的應用還沒有發出請求"
 }

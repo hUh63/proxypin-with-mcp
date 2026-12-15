@@ -4045,5 +4045,7 @@
   "virtualDisplayTypeText": "Nhập chữ",
   "virtualDisplayTypeTextHint": "Chữ sẽ gửi vào ô đang được chọn trên màn hình ảo",
   "virtualDisplayTypeTextSend": "Gửi",
-  "virtualDisplayRecents": "Gần đây"
+  "virtualDisplayRecents": "Gần đây",
+  "virtualDisplayViewFlows": "Xem lưu lượng",
+  "virtualDisplayNoFlows": "Ứng dụng trên màn hình ảo chưa gửi yêu cầu nào"
 }

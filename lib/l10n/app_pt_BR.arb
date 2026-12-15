@@ -4046,5 +4046,7 @@
   "virtualDisplayTypeText": "Digitar texto",
   "virtualDisplayTypeTextHint": "Texto a digitar no campo focado da tela virtual",
   "virtualDisplayTypeTextSend": "Enviar",
-  "virtualDisplayRecents": "Recentes"
+  "virtualDisplayRecents": "Recentes",
+  "virtualDisplayViewFlows": "Ver tráfego",
+  "virtualDisplayNoFlows": "O app na tela virtual ainda não fez requisições"
 }

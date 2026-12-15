@@ -6913,7 +6913,7 @@
     }
   },
   "virtualDisplayAutomation": "Automation",
-  "virtualDisplayScriptHint": "One step per line. Steps: launch / takeover / wait / wait_text / tap_text / tap / longpress / swipe / text / key / shot / stop.",
+  "virtualDisplayScriptHint": "One step per line. Steps: launch / takeover / wait / wait_text / wait_change / tap_text / tap / longpress / swipe / text / key / back / home / recents / scroll / open_url / shot / expect_request / expect_status / text_from_request / stop.",
   "virtualDisplayScriptSample": "Sample",
   "virtualDisplayScriptRun": "Run",
   "virtualDisplayScriptSavedList": "Saved scripts",
@@ -6978,5 +6978,7 @@
   "virtualDisplayTypeText": "Type text",
   "virtualDisplayTypeTextHint": "Text to type into the focused field of the virtual display",
   "virtualDisplayTypeTextSend": "Send",
-  "virtualDisplayRecents": "Recents"
+  "virtualDisplayRecents": "Recents",
+  "virtualDisplayViewFlows": "View traffic",
+  "virtualDisplayNoFlows": "The app on the virtual display has not made any requests yet"
 }

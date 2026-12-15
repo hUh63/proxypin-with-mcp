@@ -4045,5 +4045,7 @@
   "virtualDisplayTypeText": "Ketik teks",
   "virtualDisplayTypeTextHint": "Teks yang akan diketik ke kolom fokus di layar virtual",
   "virtualDisplayTypeTextSend": "Kirim",
-  "virtualDisplayRecents": "Terkini"
+  "virtualDisplayRecents": "Terkini",
+  "virtualDisplayViewFlows": "Lihat lalu lintas",
+  "virtualDisplayNoFlows": "Aplikasi di layar virtual belum membuat permintaan"
 }
