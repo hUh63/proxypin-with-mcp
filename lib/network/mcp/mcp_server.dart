@@ -3313,7 +3313,7 @@ class McpServer {
                 ? rawIds.split(',').map((e) => e.trim()).toSet()
                 : null);
 
-        var list = McpBridge().source;
+        var list = McpBridge().sourceView;
         if (requestIdSet != null) {
           list = list.where((r) => requestIdSet.contains(r.requestId)).toList();
         } else {
@@ -3349,7 +3349,7 @@ class McpServer {
         final lang = args['language'];
 
         try {
-          var req = McpBridge().source.firstWhere((r) => r.requestId == id);
+          var req = McpBridge().sourceView.firstWhere((r) => r.requestId == id);
           String code;
           if (lang == 'python') {
             code = _generatePythonCode(req);
@@ -3392,7 +3392,7 @@ class McpServer {
         final psServer = ProxyServer.current;
         final psRunning = psServer?.isRunning ?? false;
         final psPort = psServer?.port;
-        // 走 sourceLength/sourceAt 零拷贝读：以前 `McpBridge().source.length` 每次都要
+        // 走 sourceLength/sourceAt 零拷贝读：以前 `McpBridge().sourceView.length` 每次都要
         // toList() 把整张抓包表复制一份，轮询型客户端调用这里就是白白拷贝上万条。
         final psBridge = McpBridge();
         final buffered = psBridge.sourceLength;
@@ -3421,7 +3421,7 @@ class McpServer {
 
       case 'diagnose_capture':
         // 抓包链路只读自检：与界面「抓包自检」同一份结论，便于 AI 先诊断再建议
-        final diagnoseRequests = McpBridge().source.toList();
+        final diagnoseRequests = McpBridge().sourceViewView;
         final diagnoseResult =
             await CaptureDiagnose.run(diagnoseRequests, AppLocalizationsEn());
         return diagnoseResult.toJson(AppLocalizationsEn());
@@ -3500,7 +3500,7 @@ class McpServer {
 
       case 'get_security_audit':
         // 对已抓流量跑被动安全自检（只读：不发送请求、不投递载荷）
-        final auditRequests = McpBridge().source.toList();
+        final auditRequests = McpBridge().sourceViewView;
         final auditLimit = _clampLimit(args['limit'], 100);
         final auditSeverity = mcpAsString(args['severity']);
         final auditCategoryArg = mcpAsString(args['category']);
@@ -3562,7 +3562,7 @@ class McpServer {
             'peak_rss_mb': double.parse((maxRss / 1024 / 1024).toStringAsFixed(1)),
           },
           'capture': McpBridge().getStatistics(),
-          'captured_requests': McpBridge().source.length,
+          'captured_requests': McpBridge().sourceView.length,
           // MCP 服务自身的运行指标（调用量/失败率/并发水位），区别于上面的抓包统计
           'mcp': {
             'metrics': McpMetrics.instance.toJson(),
@@ -3651,7 +3651,7 @@ class McpServer {
             }
             req = fromHistory;
           } else {
-            req = McpBridge().source.firstWhere((r) => r.requestId == id);
+            req = McpBridge().sourceView.firstWhere((r) => r.requestId == id);
           }
 
           var startTime = DateTime.now();
@@ -3739,7 +3739,7 @@ class McpServer {
               // 按 id 直查（不能借 historyQuery(limit:5000)：它的 limit 会被夹到 100）
               return _getHistoryStore().historyGetById(historyId, id);
             }
-            for (final f in McpBridge().source) {
+            for (final f in McpBridge().sourceView) {
               if (f.requestId == id) return f;
             }
             return null;
@@ -4348,7 +4348,7 @@ class McpServer {
           var refPath = refUri.path;
 
           // 查找相似的请求（相同路径模式和方法）
-          var similar = McpBridge().source
+          var similar = McpBridge().sourceView
               .where((req) {
                 if (req.requestId == refId) return false; // 排除自己
                 if (req.method != refReq.method) return false; // 方法必须相同
@@ -4379,7 +4379,7 @@ class McpServer {
         final domainFilter = args['domain_filter'];
 
         try {
-          var requests = McpBridge().source;
+          var requests = McpBridge().sourceView;
           var endpoints = <String, ApiEndpoint>{};
 
           for (var req in requests) {
@@ -4426,10 +4426,10 @@ class McpServer {
           final requestId = mcpAsString(args['request_id']);
           final searchBody = mcpAsBool(args['search_body']) ?? true;
           final requests = requestId != null
-              ? McpBridge().source
+              ? McpBridge().sourceView
                     .where((r) => r.requestId == requestId)
                     .toList()
-              : McpBridge().source.take(100).toList();
+              : McpBridge().sourceView.take(100).toList();
 
           // 敏感模式列表（非 raw 字符串，正则中 \\ 表示 \）
           final patterns = <Map<String, String>>[
@@ -4538,7 +4538,7 @@ class McpServer {
           final domain = mcpAsString(args['domain']);
           final requestId = mcpAsString(args['request_id']);
 
-          var requests = McpBridge().source;
+          var requests = McpBridge().sourceView;
           if (requestId != null) {
             requests = requests.where((r) => r.requestId == requestId).toList();
           } else if (domain != null) {
@@ -4646,7 +4646,7 @@ class McpServer {
             return {'error': 'domain parameter is required'};
           }
 
-          final requests = McpBridge().source.where((r) {
+          final requests = McpBridge().sourceView.where((r) {
             try {
               return Uri.parse(r.requestUrl).host.contains(domain);
             } catch (_) {
@@ -4966,7 +4966,7 @@ class McpServer {
           // background：长脚本（点登录、翻列表、等弹窗）会让 MCP 调用一直挂着，
           // 模型既不知道进度也没法去做别的事。给个开关：立刻返回，结果进日志。
           if (mcpAsBool(args['background']) == true) {
-            final bgBefore = McpBridge().sourceLength;
+            final bgBefore = McpBridge().sourceViewLength;
             unawaited(VdScriptRunner.run(parsed.steps,
                     timeout: Duration(milliseconds: timeoutMs),
                     captured: () => _captureSince(bgBefore, limit: 40))
@@ -4977,7 +4977,7 @@ class McpServer {
           }
           // 脚本跑前记一下抓包列表长度：跑完把「这段时间虚拟屏里 App 发出的请求」
           // 一起带回去，自动化才算闭环（点了登录 → 有没有真的发出登录请求）。
-          final sourceBefore = McpBridge().sourceLength;
+          final sourceBefore = McpBridge().sourceViewLength;
           final result = await VdScriptRunner.run(parsed.steps,
               timeout: Duration(milliseconds: timeoutMs),
               // expect_request 步骤的探针：只认虚拟屏里新增的请求，主屏上的同名请求不算

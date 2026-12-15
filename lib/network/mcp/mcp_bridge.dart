@@ -38,6 +38,10 @@ class McpBridge implements EventListener {
   /// 轮询型探针（虚拟屏 expect_request 每 300ms 查一次）必须走这里。
   int get sourceLength => _requestContainer?.source.length ?? 0;
 
+  /// 只读视图：不复制整张列表（工具的只读遍历直接用它，省一次 O(n) 拷贝）。
+  /// 调用方**绝不能**修改返回的 List（增删要经 addRequest/content 容器）。
+  List<HttpRequest> get sourceView => _requestContainer?.source ?? const <HttpRequest>[];
+
   HttpRequest? sourceAt(int index) {
     final list = _requestContainer?.source;
     if (list == null || index < 0 || index >= list.length) return null;
