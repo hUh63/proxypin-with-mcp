@@ -798,6 +798,9 @@ class McpPlugin : FlutterPlugin {
      * 使用标准 binder API 后，ProxyPin 会出现在 Shizuku 的应用管理列表中。
      */
     private fun requestShizukuAuthorization(): Boolean {
+        // 用户可能刚启动 Shizuku：先清 5 秒缓存，授权后 getDeviceInfo 才能立刻看到 shizukuGranted
+        shizukuStatus = null
+        shizukuCheckTime = 0L
         return try {
             val ctx = context ?: return false
             if (!Shizuku.pingBinder()) return false
@@ -844,6 +847,7 @@ class McpPlugin : FlutterPlugin {
             if (!granted) {
                 granted = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
             }
+            shizukuStatus = null
             granted
         } catch (e: Throwable) {
             // 标准流程不可用时回退：打开 Shizuku 的授权页面
@@ -934,7 +938,13 @@ class McpPlugin : FlutterPlugin {
                 process.destroy()
                 return false
             }
-            process.exitValue() == 0
+            val ok = process.exitValue() == 0
+            // 授权刚变化：必须同步 hasRoot() 的缓存 —— 以前 rootStatus 缓存永不失效，
+            // 先探测到「没 root」再授权成功，getDeviceInfo 仍然报 hasRoot=false，
+            // 界面上的授权面板就会一直卡在「未授权」。
+            rootStatus = if (ok) true else null
+            rootCheckTime = System.currentTimeMillis()
+            return ok
         } catch (e: Exception) {
             // su 不可用或执行失败
             false
@@ -1256,12 +1266,15 @@ class McpPlugin : FlutterPlugin {
 
     // ==================== Utilities ====================
 
-    // Root 状态缓存，避免每次调用都 fork su 进程
+    // Root 状态缓存，避免每次调用都 fork su 进程（10 秒 TTL：用户中途装上 root / 授权后能尽快反映）
     @Volatile
     private var rootStatus: Boolean? = null
+    @Volatile
+    private var rootCheckTime: Long = 0L
 
     private fun hasRoot(): Boolean {
-        rootStatus?.let { return it }
+        val cached = rootStatus
+        if (cached != null && System.currentTimeMillis() - rootCheckTime < 10_000) return cached
         val result = try {
             val process = Runtime.getRuntime().exec(arrayOf("su", "-c", "id"))
             val output = BufferedReader(InputStreamReader(process.inputStream)).readText()
@@ -1271,6 +1284,7 @@ class McpPlugin : FlutterPlugin {
             false
         }
         rootStatus = result
+        rootCheckTime = System.currentTimeMillis()
         return result
     }
 

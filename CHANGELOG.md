@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.69.127 (2026-12-16) — 授权后状态缓存不刷新（真 bug）
+
+- `McpPlugin.requestRootAuthorization()` 成功后没有同步 `hasRoot()` 的缓存（`rootStatus`
+  永不失效）：先探测到「没 root」再授权成功，`getDeviceInfo` 仍然报 `hasRoot=false`，
+  虚拟屏授权面板 / MCP 设备信息都看不到变化。现在授权后写回缓存，并给 root 探测加
+  10 秒 TTL（中途装上 root 也能尽快识别）。
+- `requestShizukuAuthorization()` 进出都清 `hasShizuku()` 的 5 秒缓存：用户刚启动 Shizuku
+  后点授权，`getDeviceInfo` 能立刻返回 `shizukuGranted=true`。
+
 ## v1.69.126 (2026-12-16) — 虚拟屏触摸直注（绕过 input 进程）+ 后台脚本进度查询
 
 - **触摸直注**（`VdHost.gestureDirect`）：反射 `InputManager.injectInputEvent` 直接把
