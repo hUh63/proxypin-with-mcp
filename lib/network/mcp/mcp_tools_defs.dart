@@ -372,13 +372,17 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'run_script {script|name, timeout_ms, background} (one step per line: launch / takeover / '
             'wait / wait_text / wait_change / tap_text / tap / longpress / swipe / text / key / back / '
             'home / recents / scroll / open_url / shot / stop / expect_request {urlPart, timeout_ms} '
-            '(assert that the app really sent a request after your tap) | '
+            '(assert that the app really sent a request after your tap) / '
+            'expect_status {code|Nxx, urlPart, timeout_ms} (wait until a matching request actually gets that '
+            'status) / text_from_request {urlPart, regex} (pull a value out of the newest matching response, '
+            'e.g. a 6-digit SMS code, and type it into the focused field) | '
             'save_script {name, script} | back | home | recents (navigation inside the hidden screen) | '
             'scroll {direction} (down/up/left/right) | open_url {url} (open a link via Intent, the app '
             'never has to come to the foreground) | app_traffic {limit} (requests the hidden app made, '
             'marked virtualDisplay only) | unlock | stayon. '
             'Coordinates are pixels of the virtual display (see status for its size). '
-            'run_script also returns `captured`: the requests the hidden app made while the script ran.',
+            'run_script also returns `captured`: the requests the hidden app made while the script ran, with '
+            'costMs each. app_traffic adds byStatus (2xx/3xx/4xx/5xx/pending) and slowestMs.',
         'inputSchema': {
           'type': 'object',
           'properties': {

@@ -1,0 +1,33 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:proxypin/native/vd_script.dart';
+
+void main() {
+  test('parses capture-driven steps', () {
+    const body = 'launch com.a\n'
+        'expect_status 200 /api/login 5000\n'
+        'tap_text 登录\n';
+    final r = VdScript.parse(body);
+    expect(r.ok, true);
+    expect(r.steps.map((e) => e.op).toList(), ['launch', 'expect_status', 'tap_text']);
+    expect(r.steps[1].arg, '200 /api/login 5000');
+  });
+
+  test('keeps regex argument of text_from_request intact', () {
+    const body = r'text_from_request /sms/code (\d{6})';
+    final r = VdScript.parse(body);
+    expect(r.ok, true);
+    expect(r.steps.single.op, 'text_from_request');
+    expect(r.steps.single.arg, r'/sms/code (\d{6})');
+  });
+
+  test('requires an argument for the new steps', () {
+    expect(VdScript.parse('expect_status').ok, false);
+    expect(VdScript.parse('text_from_request').ok, false);
+  });
+
+  test('unknown step is reported with its line', () {
+    final r = VdScript.parse('tap_text 登录\nfoo bar\n');
+    expect(r.ok, false);
+    expect(r.error, contains('foo'));
+  });
+}

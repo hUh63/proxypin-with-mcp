@@ -3392,6 +3392,19 @@ class McpServer {
         final psServer = ProxyServer.current;
         final psRunning = psServer?.isRunning ?? false;
         final psPort = psServer?.port;
+        // 走 sourceLength/sourceAt 零拷贝读：以前 `McpBridge().source.length` 每次都要
+        // toList() 把整张抓包表复制一份，轮询型客户端调用这里就是白白拷贝上万条。
+        final psBridge = McpBridge();
+        final buffered = psBridge.sourceLength;
+        // 内存水位：抓包缓冲里所有 body 的字节数（含压缩态），一眼看出是不是吃内存
+        var bodyBytes = 0;
+        for (var i = 0; i < buffered; i++) {
+          final req = psBridge.sourceAt(i);
+          if (req == null) continue;
+          bodyBytes += req.body?.length ?? 0;
+          bodyBytes += req.response?.body?.length ?? 0;
+        }
+        _ensureFlowStoreAttached();
         return {
           'isRunning': psRunning,
           'port': psPort,
@@ -3400,7 +3413,10 @@ class McpServer {
           'sslInterception': psServer?.enableSsl ?? false,
           'mcpVersion': protocolVersion,
           'protocolVersion': protocolVersion,
-          'bufferedFlows': McpBridge().source.length,
+          'bufferedFlows': buffered,
+          'flowStoreCount': _officialFlowStore?.count ?? 0,
+          'bufferedBodyBytes': bodyBytes,
+          'bufferedBodyKB': (bodyBytes / 1024).round(),
         };
 
       case 'diagnose_capture':
@@ -4697,10 +4713,38 @@ class McpServer {
         if (action == 'app_traffic') {
           final limit = (mcpAsInt(args['limit']) ?? 20).clamp(1, 200).toInt();
           final list = VdScriptRunner.captureSince(0, limit: limit);
+          // 状态码分布 + 最慢一条：模型不用把整个列表读完就能判断「是不是在报错/卡在哪」
+          final byStatus = <String, int>{};
+          var slowestMs = 0;
+          String? slowestUrl;
+          for (final item in list) {
+            final status = item['status'];
+            final String key;
+            if (status is! int) {
+              key = 'pending';
+            } else if (status >= 200 && status < 300) {
+              key = '2xx';
+            } else if (status < 400) {
+              key = '3xx';
+            } else if (status < 500) {
+              key = '4xx';
+            } else {
+              key = '5xx';
+            }
+            byStatus[key] = (byStatus[key] ?? 0) + 1;
+            final cost = item['costMs'];
+            if (cost is int && cost > slowestMs) {
+              slowestMs = cost;
+              slowestUrl = '${item['method'] ?? ''} ${item['url'] ?? ''}'.trim();
+            }
+          }
           return {
             'package': VirtualDisplay.launchedPackage,
             'count': VirtualDisplay.requestCount,
             'returned': list.length,
+            'byStatus': byStatus,
+            if (slowestUrl != null) 'slowestMs': slowestMs,
+            if (slowestUrl != null) 'slowest': slowestUrl,
             'requests': list,
           };
         }

@@ -28,7 +28,9 @@ import 'package:proxypin/network/util/logger.dart';
 /// back / home / recents     返回 / 主屏 / 最近任务（都在隐藏屏里）
 /// scroll down               整屏滚动（down/up/left/right）
 /// open_url https://a.com    用 Intent 打开链接（不必把 App 拉到前台）
-/// expect_request /login 8000  等虚拟屏里出现匹配的请求（默认 8 秒；需要宿主提供抓包探针）
+/// expect_request /login 8000  等虚拟屏里出现匹配的请求（默认 8 秒；探针默认就是抓包桥）
+/// expect_status 200 /login 8000   等匹配请求拿到指定状态码（也认 2xx/4xx/5xx）
+/// text_from_request /sms/code (\d{6})  把最近一条匹配响应的内容（正则第一个分组）填进输入框
 /// shot                      截一张图（只回字节数，用于确认）
 /// stop                      关闭虚拟屏
 /// ```
@@ -73,6 +75,8 @@ class VdScript {
     'scroll',
     'open_url',
     'expect_request',
+    'expect_status',
+    'text_from_request',
   };
 
   static VdParseResult parse(String body) {
@@ -111,6 +115,8 @@ class VdScript {
         'scroll',
         'open_url',
         'expect_request',
+        'expect_status',
+        'text_from_request',
       }.contains(op);
 }
 
@@ -183,6 +189,9 @@ class VdScriptRunner {
           'method': request.methodLabel,
           'url': request.requestUrl,
           if (response != null && response.status.code > 0) 'status': response.status.code,
+          if (response != null)
+            'costMs':
+                response.responseTime.difference(request.requestTime).inMilliseconds.clamp(0, 1 << 30).toInt(),
         });
       }
       return out;
@@ -272,12 +281,128 @@ class VdScriptRunner {
     return (false, 'no request matching "$pattern" in ${clock.elapsedMilliseconds}ms ($seen seen)');
   }
 
+  /// `expect_status <code|Nxx> [urlPart] [timeoutMs]`：等到某条请求**真的拿到**指定状态码。
+  ///
+  /// `expect_request` 只保证发出去了；这一条可以用来断言「登录成功（200）」或
+  /// 「token 被拒（401）」，比截图判断可靠得多。
+  static Future<(bool, String?)> _expectStatus(
+      String arg, List<Map<String, dynamic>> Function()? captured) async {
+    if (captured == null) return (false, 'no capture probe attached');
+    final parts = arg.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    if (parts.isEmpty) return (false, 'expect_status needs a status, e.g. expect_status 200 /login 8000');
+    final spec = parts.first.toLowerCase();
+    int? exact;
+    String? cls;
+    if (RegExp(r'^\d{3}$').hasMatch(spec)) {
+      exact = int.parse(spec);
+    } else if (RegExp(r'^[1-5]xx$').hasMatch(spec)) {
+      cls = spec.substring(0, 1);
+    } else {
+      return (false, 'status must be a 3-digit code or Nxx, got "$spec"');
+    }
+    var rest = parts.sublist(1);
+    var waitMs = 8000;
+    if (rest.isNotEmpty) {
+      final tail = int.tryParse(rest.last);
+      if (tail != null && tail >= 200) {
+        waitMs = tail;
+        rest = rest.sublist(0, rest.length - 1);
+      }
+    }
+    final pattern = rest.join(' ').toLowerCase();
+    final clock = Stopwatch()..start();
+    var seen = 0;
+    var lastStatus = 0;
+    bool matches(int code) => exact != null ? code == exact : '$code'.startsWith(cls!);
+    while (clock.elapsedMilliseconds < waitMs) {
+      final list = captured();
+      seen = list.length;
+      for (final item in list) {
+        final url = '${item['url'] ?? ''}'.toLowerCase();
+        if (pattern.isNotEmpty && !url.contains(pattern)) continue;
+        final status = item['status'];
+        if (status is! int || status <= 0) continue;
+        lastStatus = status;
+        if (!matches(status)) continue;
+        final text = 'HTTP $status ${item['method'] ?? ''} ${item['url'] ?? ''}'.trim();
+        return (true, text.length > 160 ? text.substring(0, 160) : text);
+      }
+      await Future.delayed(const Duration(milliseconds: 300));
+    }
+    return (
+      false,
+      'no request matching "$pattern" got $spec in ${clock.elapsedMilliseconds}ms'
+          ' ($seen seen${lastStatus > 0 ? ', last status $lastStatus' : ''})'
+    );
+  }
+
+  /// `text_from_request <urlPart> [regex]`：把最近一条匹配请求的响应内容填进虚拟屏的输入框。
+  ///
+  /// 这是虚拟屏和抓包真正打通的地方：点「获取验证码」→ 抓短信接口 → 正则取出 6 位码
+  /// → 自动写进当前聚焦的输入框，整个过程后台完成，不需要把 App 拉到前台。
+  /// 不给正则时取整段响应（去首尾空白）；给了正则取第 1 个分组（没有分组取整条匹配）。
+  static Future<(bool, String?)> _fillFromRequest(String arg) async {
+    final space = arg.indexOf(RegExp(r'\s'));
+    final urlPart = (space < 0 ? arg : arg.substring(0, space)).trim().toLowerCase();
+    final expr = space < 0 ? '' : arg.substring(space + 1).trim();
+    if (urlPart.isEmpty) return (false, 'text_from_request needs a url part');
+    final body = await _latestResponseBody(urlPart);
+    if (body == null) return (false, 'no response yet from a request matching "$urlPart"');
+    String value;
+    if (expr.isEmpty) {
+      value = body.trim();
+    } else {
+      final RegExp re;
+      try {
+        re = RegExp(expr);
+      } catch (e) {
+        return (false, 'bad regex: $e');
+      }
+      final m = re.firstMatch(body);
+      if (m == null) return (false, 'pattern "$expr" not found in response');
+      value = (m.groupCount >= 1 ? (m.group(1) ?? m.group(0)) : m.group(0)) ?? '';
+    }
+    value = value.trim();
+    if (value.isEmpty) return (false, 'extracted value is empty');
+    final ok = await VirtualDisplay.text(value);
+    final shown = value.length > 32 ? '${value.substring(0, 32)}...' : value;
+    return (ok, ok ? 'typed "$shown"' : 'failed to type "$shown"');
+  }
+
+  /// 最近一条匹配请求的响应体（只看虚拟屏里那个 App 发的，最新在前）。
+  static Future<String?> _latestResponseBody(String urlPart) async {
+    try {
+      final bridge = McpBridge();
+      final total = bridge.sourceLength;
+      for (var i = total - 1; i >= 0; i--) {
+        final request = bridge.sourceAt(i);
+        if (request == null || request.attributes['virtualDisplay'] != true) continue;
+        if (!request.requestUrl.toLowerCase().contains(urlPart)) continue;
+        final response = request.response;
+        final body = response?.body;
+        if (response == null || body == null || body.isEmpty) continue;
+        try {
+          return await response.decodeBodyStringBounded();
+        } catch (_) {
+          return response.bodyPreview;
+        }
+      }
+    } catch (_) {
+      // 抓包桥不可用：当成没有响应
+    }
+    return null;
+  }
+
   static Future<(bool, String?)> _exec(
       VdStep step, List<Map<String, dynamic>> Function()? captured) async {
     final arg = step.arg;
     switch (step.op) {
       case 'expect_request':
         return await _expectRequest(arg, captured);
+      case 'expect_status':
+        return await _expectStatus(arg, captured);
+      case 'text_from_request':
+        return await _fillFromRequest(arg);
       case 'launch':
         return (await VirtualDisplay.launch(arg), null);
       case 'takeover':
@@ -426,5 +551,9 @@ text hello
 key 66
 # 断言：这一步之后虚拟屏里的 App 真的发出了请求（不需要就删掉）
 # expect_request example.com 8000
+# 断言状态码（200 / 4xx / 5xx 都行）：
+# expect_status 200 example.com 8000
+# 从响应里抠出验证码/令牌，直接写进当前输入框：
+# text_from_request /sms/code (\d{6})
 ''';
 }

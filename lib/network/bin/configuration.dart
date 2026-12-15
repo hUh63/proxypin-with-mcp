@@ -307,7 +307,7 @@ class Configuration {
     mtlsEnabled = config['mtlsEnabled'] ?? false;
     mtlsChainPath = config['mtlsChainPath'];
     mtlsKeyPath = config['mtlsKeyPath'];
-    enableSystemProxy = config['enableSystemProxy'] ?? (config['enableDesktop'] ?? true);
+    enableSystemProxy = config['enableSystemProxy'] ?? true;
     // 缺键按「通告」处理：旧配置升级上来行为不变
     vpnHttpProxyNotice = config['vpnHttpProxyNotice'] != false;
     enableSocks5 = config['enableSocks5'] ?? true;

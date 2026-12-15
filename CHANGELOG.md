@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.69.120 (2026-12-15) — 虚拟屏 × 抓包深度融合（状态码断言 / 响应回填输入框）+ MCP 指标
+
+- 虚拟屏脚本新增两个步骤，自动化可以真正「看结果」而不只是「点」：
+  - `expect_status 200 /api/login 8000`：等某条匹配请求**真的拿到**指定状态码
+    （接收 3 位码，也接收 `2xx`/`4xx`/`5xx`），超时提示里带「最后看到的状态码」；
+  - `text_from_request /sms/code (\d{6})`：取虚拟屏里那个 App 最新一条匹配响应的
+    响应体，用正则第 1 个分组（没有分组取整条匹配，不给正则取整段）抠出验证码/令牌，
+    **直接写进当前聚焦的输入框**（走 `VirtualDisplay.text`，支持中文）。
+- `captured`（脚本回显 / `app_traffic`）每条新增 `costMs`；MCP `app_traffic` 增加
+  `byStatus`（2xx/3xx/4xx/5xx/pending 计数）与 `slowestMs`/`slowest`，模型不用读完列表
+  就知道有没有在报错、卡在哪条请求。
+- `get_proxy_status` 改走零拷贝读（原来每次调用都 `toList()` 复制整张抓包表），
+  并新增内存水位字段 `flowStoreCount` / `bufferedBodyBytes` / `bufferedBodyKB`。
+- 精简：删掉早已不写的旧配置键 `enableDesktop` 的兼容回退（`enableSystemProxy` 缺失时
+  直接按默认开启）。
+
 ## v1.69.119 (2026-12-15) — 编辑器段落操作（选中段落 / 段上移 / 段下移）
 
 - 新增「段落」概念：由空行分隔的连续非空行（光标在空行上时就是那段空行）。
