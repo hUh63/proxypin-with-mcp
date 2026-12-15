@@ -35,9 +35,12 @@ class VirtualDisplay {
     if (packageName == launchedPackage) requestCount++;
   }
 
-  /// 执行一条特权 shell（默认走 Shizuku；调用方也可显式指定 root / dhizuku）
+  /// 执行一条特权 shell。
+  ///
+  /// 默认 `auto`（root → Shizuku → Dhizuku）：以前写死 `shizuku`，只装了 root 没装
+  /// Shizuku 的机器上直接失败；调用方也可显式指定 `root` / `shizuku` / `dhizuku`。
   static Future<Map<String, dynamic>> _shell(String command, {int timeoutMs = 10000, String? mode}) {
-    return McpScreen.shell(command, mode: mode ?? 'shizuku', timeoutMs: timeoutMs);
+    return McpScreen.shell(command, mode: mode ?? 'auto', timeoutMs: timeoutMs);
   }
 
   static String _q(String value) => "'${value.replaceAll("'", r"'\''")}'";
@@ -152,15 +155,16 @@ class VirtualDisplay {
 
   static Future<bool> tap(int x, int y, {String? mode}) => _sendCommand('tap $x $y', mode: mode);
 
-  static Future<bool> swipe(int x1, int y1, int x2, int y2, {String? mode}) =>
-      _sendCommand('swipe $x1 $y1 $x2 $y2', mode: mode);
+  /// 滑动/拖动。 [durationMs] 越大越慢（拖动时按住不放的感觉）。
+  static Future<bool> swipe(int x1, int y1, int x2, int y2, {int durationMs = 300, String? mode}) =>
+      _sendCommand('swipe $x1 $y1 $x2 $y2 ${durationMs.clamp(30, 5000)}', mode: mode);
 
   static Future<bool> key(int keyCode, {String? mode}) => _sendCommand('key $keyCode', mode: mode);
 
   /// 返回上一页（隐藏屏自己的返回键，不等同于主屏的返回）。
   static Future<bool> back({String? mode}) => _sendCommand('back', mode: mode);
 
-  /// 回到主屏。
+  /// 回到主屏（隐藏屏里的主屏，即回到桌面，不是把 App 拉回手机主屏）。
   static Future<bool> home({String? mode}) => _sendCommand('home', mode: mode);
 
   /// 打开最近任务。
@@ -365,12 +369,15 @@ class VirtualDisplay {
     if (!isSupported) return;
     launchedPackage = null;
     requestCount = 0;
+    // 除了 state 里的 pid，再按进程名兜底一次：resize 失败 / state 文件被清掉时
+    // 宿主可能还活着，不杀干净下次 start 会占着同名进程和旧虚拟屏
     const command = 'if [ -f $_stateFile ]; then '
         'PID=\$(sed -n "s/^pid=//p" $_stateFile); '
         'echo stop > $_cmdFile; sleep 0.6; '
         'if [ -n "\$PID" ] && kill -0 \$PID 2>/dev/null; then kill \$PID 2>/dev/null; fi; '
         'rm -f $_stateFile $_cmdFile; '
-        'fi';
+        'fi; '
+        'for P in \$(pidof proxypin_vd 2>/dev/null); do kill \$P 2>/dev/null; done; true';
     try {
       await _shell(command, timeoutMs: 12000, mode: mode);
     } catch (e) {

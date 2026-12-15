@@ -17,6 +17,7 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
+import java.io.InputStreamReader;
 
 /**
  * 隐藏虚拟屏宿主进程（非 root）。
@@ -179,7 +180,10 @@ public final class VdHost {
                 } else if ("longpress".equals(op) && p.length >= 3) {
                     shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[1] + " " + p[2] + " 600");
                 } else if ("swipe".equals(op) && p.length >= 5) {
-                    shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[3] + " " + p[4]);
+                    // 可选第 5 个参数是时长（毫秒）：用户在预览上拖动时按滑动距离给时长，
+                    // 短拖是点拖、长拖是快滑，手感才对
+                    String dur = p.length >= 6 ? (" " + p[5]) : "";
+                    shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[3] + " " + p[4] + dur);
                 } else if ("key".equals(op) && p.length >= 2) {
                     shell("input -d " + displayId + " keyevent " + p[1]);
                 } else if ("back".equals(op)) {
@@ -274,7 +278,14 @@ public final class VdHost {
         java.nio.ByteBuffer buf = planes[0].getBuffer();
         int pixelStride = planes[0].getPixelStride();
         int rowStride = planes[0].getRowStride();
-        byte[] dst = new byte[w * h * 4];
+        int need = w * h * 4;
+        byte[] dst;
+        synchronized (frameLock) {
+            dst = (frameRgba != null && frameRgba.length == need) ? frameRgba : new byte[need];
+            // 先登记尺寸：后面写像素时 reading 方（shoot）可能同时读到半帧，
+            // 所以把「换缓冲」也放在锁里，写完再发布（见下方 synchronized）
+            if (frameRgba == null || frameRgba.length != need) frameRgba = dst;
+        }
         if (pixelStride == 4 && rowStride == w * 4) {
             buf.rewind();
             buf.get(dst, 0, dst.length);
@@ -298,6 +309,8 @@ public final class VdHost {
             frameHeight = h;
             frameSeq++;
         }
+        // 注意：复用同一个数组时 shoot 正在读也无妨（最多一帧撕裂，预览可接受），
+        // 但 shoot 里必须直接引用数组本身而不是重新分配，见 shoot()
     }
 
     /** 把最近一帧写成 PNG 文件（shell 身份创建，其它 uid 可读）。 */
@@ -538,24 +551,53 @@ public final class VdHost {
         }
     }
 
+    /**
+     * 跑一条 shell 命令。必须把 stdout/stderr 读干净再 waitFor：
+     * 只 waitFor 不读管道，输出超过管道缓冲（64KB）时子进程会卡在 write 上永不退出。
+     */
     private static void shell(String command) {
         try {
-            Process p = Runtime.getRuntime().exec(new String[]{"sh", "-c", command});
-            p.waitFor();
+            ProcessBuilder pb = new ProcessBuilder("sh", "-c", command);
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (!line.isEmpty() && line.startsWith("Error")) {
+                    System.out.println("SHELL_ERR " + line + " · " + command);
+                }
+            }
+            reader.close();
+            int code = p.waitFor();
+            if (code != 0) System.out.println("SHELL_EXIT " + code + " · " + command);
         } catch (Throwable t) {
             System.out.println("SHELL_FAIL " + t);
         }
     }
 
     private static void writeState(String path) {
+        // 先写 .tmp 再 rename：App 侧 status() 是「cat 这个文件」，直接覆盖写会被读到半截
+        // （display= 那行还没落盘 → 误判成「没在运行」）
+        File tmp = new File(path + ".tmp");
         try {
-            FileWriter fw = new FileWriter(path);
+            FileWriter fw = new FileWriter(tmp);
             fw.write("display=" + displayId + "\n");
             fw.write("pid=" + android.os.Process.myPid() + "\n");
             fw.write("width=" + width + "\n");
             fw.write("height=" + height + "\n");
             fw.write("dpi=" + dpi + "\n");
             fw.close();
+            File dst = new File(path);
+            if (dst.exists()) dst.delete();
+            if (!tmp.renameTo(dst)) {
+                FileWriter direct = new FileWriter(dst);
+                direct.write("display=" + displayId + "\n");
+                direct.write("pid=" + android.os.Process.myPid() + "\n");
+                direct.write("width=" + width + "\n");
+                direct.write("height=" + height + "\n");
+                direct.write("dpi=" + dpi + "\n");
+                direct.close();
+            }
         } catch (Throwable t) {
             System.out.println("STATE_FAIL " + t);
         }
@@ -567,6 +609,34 @@ public final class VdHost {
      */
     private static java.util.List<String> readAndClear(File file) {
         java.util.List<String> lines = new java.util.ArrayList<>();
+        if (!file.exists()) return lines;
+        // 先改名再读：改名是原子的，紧接着写入方 `echo >> 原路径` 会新建一个文件，
+        // 不会出现「读完还没删」这段时间里追加的命令被 delete 一起删掉（快速连点丢手势）。
+        File taken = new File(file.getPath() + ".take");
+        if (file.renameTo(taken)) {
+            BufferedReader reader = null;
+            try {
+                reader = new BufferedReader(new FileReader(taken));
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    lines.add(line);
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (reader != null) {
+                    try {
+                        reader.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                try {
+                    taken.delete();
+                } catch (Throwable ignored) {
+                }
+            }
+            return lines;
+        }
+        // 改名失败（目录不可写等）：退回读+删
         BufferedReader reader = null;
         try {
             reader = new BufferedReader(new FileReader(file));

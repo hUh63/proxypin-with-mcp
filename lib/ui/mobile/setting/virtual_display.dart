@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/native/installed_apps.dart';
+import 'package:proxypin/native/mcp_screen.dart';
 import 'package:proxypin/native/vd_script.dart';
 import 'package:proxypin/native/virtual_display.dart';
 import 'package:proxypin/network/util/logger.dart';
@@ -57,6 +59,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   static String? _lastPackage;
   Future<void>? _shotInflight;
   Timer? _autoTimer;
+  /// 在预览画面上拖动时的起点/当前点（预览本地坐标）：松手换算成虚拟屏坐标发 swipe
+  Offset? _dragStart;
+  Offset? _dragCurrent;
 
   @override
   void initState() {
@@ -179,6 +184,13 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   Future<void> _start() async {
     if (_busy) return;
     setState(() => _busy = true);
+    // 没授权时先弹授权面板（Shizuku / Root / Dhizuku 任选），以前直接失败只弹一个「失败」
+    final allowed = await _ensurePrivilege();
+    if (!mounted) return;
+    if (!allowed) {
+      setState(() => _busy = false);
+      return;
+    }
     final size = _kSizes[_sizeIndex];
     final state = await VirtualDisplay.start(width: size.width, height: size.height, dpi: size.dpi);
     if (!mounted) return;
@@ -297,16 +309,126 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     final point = _toDisplayPoint(details.localPosition, boxSize);
     if (point == null) return;
     unawaited(VirtualDisplay.tap(point.$1, point.$2));
+    _scheduleCapture(220);
   }
 
   void _handleShotLongPress(LongPressStartDetails details, Size boxSize) {
     final point = _toDisplayPoint(details.localPosition, boxSize);
     if (point == null) return;
     unawaited(VirtualDisplay.longPress(point.$1, point.$2));
+    _scheduleCapture(350);
+  }
+
+  void _handleShotDragStart(DragStartDetails details) {
+    setState(() {
+      _dragStart = details.localPosition;
+      _dragCurrent = details.localPosition;
+    });
+  }
+
+  void _handleShotDragUpdate(DragUpdateDetails details) {
+    if (_dragStart == null) return;
+    setState(() => _dragCurrent = details.localPosition);
+  }
+
+  /// 拖动结束：把起点/终点换算成虚拟屏坐标，按滑动距离给时长（短拖≈轻推，长拖≈快滑）
+  void _handleShotDragEnd(Size boxSize) {
+    final start = _dragStart;
+    final end = _dragCurrent;
+    setState(() {
+      _dragStart = null;
+      _dragCurrent = null;
+    });
+    if (start == null || end == null) return;
+    final a = _toDisplayPoint(start, boxSize, clamp: true);
+    final b = _toDisplayPoint(end, boxSize, clamp: true);
+    if (a == null || b == null) return;
+    if (a.$1 == b.$1 && a.$2 == b.$2) return;
+    final state = _state;
+    final span = math.max(state?.width ?? 720, state?.height ?? 1280);
+    final dx = (b.$1 - a.$1).toDouble();
+    final dy = (b.$2 - a.$2).toDouble();
+    final dist = math.sqrt(dx * dx + dy * dy);
+    var duration = (80 + dist / span * 600).round();
+    if (duration < 80) duration = 80;
+    if (duration > 800) duration = 800;
+    unawaited(VirtualDisplay.swipe(a.$1, a.$2, b.$1, b.$2, durationMs: duration));
+    _scheduleCapture(duration + 180);
+  }
+
+  void _handleShotDragCancel() {
+    if (_dragStart == null && _dragCurrent == null) return;
+    setState(() {
+      _dragStart = null;
+      _dragCurrent = null;
+    });
+  }
+
+  /// 交互后延迟抓一帧：实时预览开着就让定时器来，关着也要让用户马上看到结果
+  void _scheduleCapture([int delayMs = 300]) {
+    unawaited(Future<void>.delayed(Duration(milliseconds: delayMs), () {
+      if (!mounted || _state?.displayId == null) return;
+      unawaited(_capture());
+    }));
+  }
+
+  /// 输入文字对话框：发给虚拟屏当前聚焦的输入框（无障碍 ACTION_SET_TEXT，支持中文）
+  Future<void> _typeText() async {
+    final controller = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(localizations.virtualDisplayTypeText),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: localizations.virtualDisplayTypeTextHint,
+            border: const OutlineInputBorder(),
+            isDense: true,
+          ),
+          onSubmitted: (value) => Navigator.pop(ctx, value),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(localizations.cancel)),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, controller.text),
+              child: Text(localizations.virtualDisplayTypeTextSend)),
+        ],
+      ),
+    );
+    Future.delayed(const Duration(milliseconds: 400), controller.dispose);
+    if (text == null || text.isEmpty || !mounted) return;
+    final ok = await VirtualDisplay.text(text);
+    if (!mounted) return;
+    if (!ok) _toast(localizations.fail);
+    _scheduleCapture(220);
+  }
+
+  static bool _hasPrivilege(Map<String, dynamic> info) =>
+      info['hasRoot'] == true || info['shizukuGranted'] == true || info['hasDhizuku'] == true;
+
+  /// 启动前权限自检：已具备直接返回 true；否则弹授权面板，用户授权成功后返回 true。
+  Future<bool> _ensurePrivilege() async {
+    if (!McpScreen.isSupported) return false;
+    Map<String, dynamic> info = const {};
+    try {
+      info = await McpScreen.getDeviceInfo();
+    } catch (e) {
+      logger.w('virtual display privilege check failed', error: e);
+    }
+    if (_hasPrivilege(info)) return true;
+    if (!mounted) return false;
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _VdAuthDialog(initial: info),
+    );
+    return ok == true;
   }
 
   /// 预览是 BoxFit.contain，需要把点按位置换算回虚拟屏像素
-  (int, int)? _toDisplayPoint(Offset local, Size boxSize) {
+  (int, int)? _toDisplayPoint(Offset local, Size boxSize, {bool clamp = false}) {
     final state = _state;
     if (state == null || state.width <= 0 || state.height <= 0) return null;
     final imageAspect = state.width / state.height;
@@ -324,6 +446,12 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     final offsetY = (boxSize.height - renderHeight) / 2;
     final x = ((local.dx - offsetX) / renderWidth * state.width).round();
     final y = ((local.dy - offsetY) / renderHeight * state.height).round();
+    if (clamp) {
+      // 拖动时手指可能滑出画面：掐到屏内，而不是整段手势丢弃
+      final cx = x < 0 ? 0 : (x >= state.width ? state.width - 1 : x);
+      final cy = y < 0 ? 0 : (y >= state.height ? state.height - 1 : y);
+      return (cx, cy);
+    }
     if (x < 0 || y < 0 || x >= state.width || y >= state.height) return null;
     return (x, y);
   }
@@ -752,35 +880,58 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     );
   }
 
+  Widget _previewAction(IconData icon, String tooltip, VoidCallback onTap) {
+    return IconButton(
+      tooltip: tooltip,
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 40, minHeight: 38),
+      onPressed: onTap,
+      icon: Icon(icon, size: 19),
+    );
+  }
+
+  Future<void> _sendAndCapture(Future<bool> Function() action) async {
+    await action();
+    _scheduleCapture(260);
+  }
+
   Widget _previewCard(VirtualDisplayState state) {
+    final theme = Theme.of(context);
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Column(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 4, 0),
+          padding: const EdgeInsets.fromLTRB(12, 6, 10, 0),
           child: Row(children: [
             Expanded(
                 child: Text(localizations.virtualDisplayTapHint,
                     style: const TextStyle(fontSize: 11), overflow: TextOverflow.ellipsis)),
-            // 快捷按键：返回 / 主页 / 长按 / 拉回主屏
-            IconButton(
-              tooltip: localizations.virtualDisplayBack,
-              onPressed: () => unawaited(VirtualDisplay.key(4)),
-              icon: const Icon(Icons.arrow_back, size: 18),
-            ),
-            IconButton(
-              tooltip: localizations.virtualDisplayHome,
-              onPressed: () => unawaited(VirtualDisplay.key(3)),
-              icon: const Icon(Icons.home_outlined, size: 18),
-            ),
-            IconButton(
-              tooltip: localizations.virtualDisplayTakeover,
-              onPressed: _busy ? null : _takeover,
-              icon: const Icon(Icons.open_in_full, size: 18),
-            ),
-            IconButton(
-              tooltip: _autoRefresh ? localizations.virtualDisplayAutoOn : localizations.virtualDisplayAutoOff,
-              onPressed: () {
+            if (_autoRefresh)
+              Text('LIVE',
+                  style: TextStyle(
+                      fontSize: 10, color: theme.colorScheme.primary, fontWeight: FontWeight.bold)),
+          ]),
+        ),
+        // 快捷操作：横向可滚，窄屏不挤（以前一行 5 个图标 + 提示文字，再加按钮就溢出）
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(children: [
+            _previewAction(Icons.arrow_back, localizations.virtualDisplayBack,
+                () => unawaited(_sendAndCapture(VirtualDisplay.back))),
+            _previewAction(Icons.home_outlined, localizations.virtualDisplayHome,
+                () => unawaited(_sendAndCapture(VirtualDisplay.home))),
+            _previewAction(Icons.apps_outlined, localizations.virtualDisplayRecents,
+                () => unawaited(_sendAndCapture(VirtualDisplay.recents))),
+            _previewAction(Icons.keyboard_alt_outlined, localizations.virtualDisplayTypeText,
+                () => unawaited(_typeText())),
+            _previewAction(Icons.open_in_full, localizations.virtualDisplayTakeover,
+                _busy ? () {} : () => unawaited(_takeover())),
+            _previewAction(
+              _autoRefresh ? Icons.pause_circle_outline : Icons.play_circle_outline,
+              _autoRefresh ? localizations.virtualDisplayAutoOn : localizations.virtualDisplayAutoOff,
+              () {
                 setState(() => _autoRefresh = !_autoRefresh);
                 if (_autoRefresh) {
                   _startAutoRefresh();
@@ -788,13 +939,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
                   _stopAutoRefresh();
                 }
               },
-              icon: Icon(_autoRefresh ? Icons.pause_circle_outline : Icons.play_circle_outline, size: 18),
             ),
-            IconButton(
-              tooltip: localizations.virtualDisplayRefreshShot,
-              onPressed: () => unawaited(_capture()),
-              icon: const Icon(Icons.photo_camera_outlined, size: 18),
-            ),
+            _previewAction(Icons.photo_camera_outlined, localizations.virtualDisplayRefreshShot,
+                () => unawaited(_capture())),
           ]),
         ),
         AspectRatio(
@@ -819,13 +966,32 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
             // imageCache 会攒下几十 MB 位图；缩到屏幕宽度后单张只有几百 KB。
             final dpr = MediaQuery.devicePixelRatioOf(context);
             final cacheWidth = (constraints.maxWidth * dpr).round();
+            final box = constraints.biggest;
+            final dragStart = _dragStart;
+            final dragCurrent = _dragCurrent;
             return GestureDetector(
-              onTapUp: (details) => _handleShotTap(details, constraints.biggest),
-              onLongPressStart: (details) => _handleShotLongPress(details, constraints.biggest),
-              child: Image.memory(shot,
-                  fit: BoxFit.contain,
-                  gaplessPlayback: true,
-                  cacheWidth: cacheWidth > 0 ? cacheWidth : null),
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (details) => _handleShotTap(details, box),
+              onLongPressStart: (details) => _handleShotLongPress(details, box),
+              onPanStart: _handleShotDragStart,
+              onPanUpdate: _handleShotDragUpdate,
+              onPanEnd: (_) => _handleShotDragEnd(box),
+              onPanCancel: _handleShotDragCancel,
+              child: Stack(fit: StackFit.expand, children: [
+                Image.memory(shot,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                    cacheWidth: cacheWidth > 0 ? cacheWidth : null),
+                // 拖动反馈：手指按住的位置画个圈 + 起点到当前点的连线，松手才真正发 swipe
+                if (dragStart != null && dragCurrent != null)
+                  CustomPaint(
+                    painter: _DragFeedbackPainter(
+                      start: dragStart,
+                      current: dragCurrent,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+              ]),
             );
           }),
         ),
@@ -833,8 +999,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 4, 6),
           child: Row(children: [
-            Text(localizations.virtualDisplayResolution,
-                style: Theme.of(context).textTheme.bodySmall),
+            Text(localizations.virtualDisplayResolution, style: theme.textTheme.bodySmall),
             const SizedBox(width: 8),
             DropdownButton<int>(
               value: _sizeIndex,
@@ -856,6 +1021,199 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
           ]),
         ),
       ]),
+    );
+  }
+}
+
+/// 拖动时的触点反馈（起点虚线圈 + 当前点实心圈 + 连线）
+class _DragFeedbackPainter extends CustomPainter {
+  final Offset start;
+  final Offset current;
+  final Color color;
+
+  const _DragFeedbackPainter({required this.start, required this.current, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final line = Paint()
+      ..color = color.withValues(alpha: 0.55)
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(start, current, line);
+    final ring = Paint()
+      ..color = color.withValues(alpha: 0.7)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    canvas.drawCircle(start, 12, ring);
+    final dot = Paint()..color = color.withValues(alpha: 0.8);
+    canvas.drawCircle(current, 9, dot);
+    canvas.drawCircle(current, 15, ring);
+  }
+
+  @override
+  bool shouldRepaint(_DragFeedbackPainter old) =>
+      old.start != start || old.current != current || old.color != color;
+}
+
+/// 虚拟屏授权面板：Shizuku / Root / Dhizuku 任选其一授权，授权成功即 pop(true) 继续启动。
+/// 无障碍服务是可选增强（按文字点按、输入中文），单独列一行。
+class _VdAuthDialog extends StatefulWidget {
+  final Map<String, dynamic> initial;
+
+  const _VdAuthDialog({required this.initial});
+
+  @override
+  State<_VdAuthDialog> createState() => _VdAuthDialogState();
+}
+
+class _VdAuthDialogState extends State<_VdAuthDialog> {
+  late Map<String, dynamic> _info = widget.initial;
+  bool _busy = false;
+
+  bool get _root => _info['hasRoot'] == true;
+  bool get _shizukuInstalled => _info['shizukuInstalled'] == true;
+  bool get _shizukuRunning => _info['hasShizuku'] == true;
+  bool get _shizukuGranted => _info['shizukuGranted'] == true;
+  bool get _dhizukuInstalled => _info['dhizukuInstalled'] == true;
+  bool get _dhizukuRunning => _info['hasDhizuku'] == true;
+  bool get _accessibility => _info['accessibilityEnabled'] == true;
+  bool get _ready => _root || _shizukuGranted || _dhizukuRunning;
+
+  Future<void> _refresh() async {
+    try {
+      final info = await McpScreen.getDeviceInfo();
+      if (mounted) setState(() => _info = info);
+    } catch (_) {}
+  }
+
+  Future<void> _grant(Future<bool> Function() action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    var ok = false;
+    try {
+      ok = await action();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _busy = false);
+    await _refresh();
+    if (!mounted) return;
+    if (ok || _ready) Navigator.pop(context, true);
+  }
+
+  Future<void> _run(Future<bool> Function() action) async {
+    try {
+      await action();
+    } catch (_) {}
+    await _refresh();
+  }
+
+  Widget _row({
+    required IconData icon,
+    required String title,
+    required String status,
+    required bool ok,
+    Widget? action,
+  }) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(children: [
+        Icon(icon, size: 20, color: ok ? Colors.green : theme.colorScheme.outline),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: theme.textTheme.bodyMedium),
+            Text(status,
+                style: theme.textTheme.bodySmall?.copyWith(color: ok ? Colors.green : Colors.orange)),
+          ]),
+        ),
+        if (action != null) action,
+      ]),
+    );
+  }
+
+  Widget _button(String label, VoidCallback? onTap) =>
+      TextButton(onPressed: _busy ? null : onTap, child: Text(label));
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = AppLocalizations.of(context)!;
+    final okText = loc.virtualDisplayAuthStatusOk;
+    final grant = loc.virtualDisplayAuthGrant;
+    return AlertDialog(
+      title: Text(loc.virtualDisplayAuthTitle),
+      content: SizedBox(
+        width: 340,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(loc.virtualDisplayAuthDesc, style: const TextStyle(fontSize: 12.5)),
+            const SizedBox(height: 10),
+            // Shizuku
+            _row(
+              icon: Icons.verified_user_outlined,
+              title: 'Shizuku',
+              status: _shizukuGranted
+                  ? okText
+                  : (!_shizukuInstalled
+                      ? loc.virtualDisplayAuthNotInstalled
+                      : (!_shizukuRunning ? loc.virtualDisplayAuthShizukuNotRunning : loc.virtualDisplayAuthNotGranted)),
+              ok: _shizukuGranted,
+              action: _shizukuGranted
+                  ? null
+                  : (_shizukuInstalled
+                      ? _button(_shizukuRunning ? grant : loc.virtualDisplayAuthOpenApp,
+                          () => unawaited(_grant(McpScreen.requestShizukuAuthorization)))
+                      : null),
+            ),
+            if (_shizukuInstalled && _shizukuRunning && !_shizukuGranted)
+              Align(
+                alignment: Alignment.centerRight,
+                child: _button(loc.virtualDisplayAuthOpenApp,
+                    () => unawaited(_run(McpScreen.openShizukuSettings))),
+              ),
+            // Root
+            _row(
+              icon: Icons.admin_panel_settings_outlined,
+              title: 'Root',
+              status: _root ? okText : loc.virtualDisplayAuthNotGranted,
+              ok: _root,
+              action: _root ? null : _button(grant, () => unawaited(_grant(McpScreen.requestRootAuthorization))),
+            ),
+            // Dhizuku
+            if (_dhizukuInstalled)
+              _row(
+                icon: Icons.manage_accounts_outlined,
+                title: 'Dhizuku',
+                status: _dhizukuRunning ? okText : loc.virtualDisplayAuthNotGranted,
+                ok: _dhizukuRunning,
+                action: _dhizukuRunning
+                    ? null
+                    : _button(grant, () => unawaited(_grant(McpScreen.requestDhizukuAuthorization))),
+              ),
+            const Divider(),
+            // 无障碍（可选）
+            _row(
+              icon: Icons.accessibility_new,
+              title: loc.virtualDisplayAuthAccessibility,
+              status: _accessibility ? okText : loc.virtualDisplayAuthNotGranted,
+              ok: _accessibility,
+              action: _accessibility
+                  ? null
+                  : _button(loc.virtualDisplayAuthOpenApp, () => unawaited(_run(McpScreen.openAccessibilitySettings))),
+            ),
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => unawaited(_refresh()),
+          child: Text(loc.virtualDisplayAuthRecheck),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, _ready),
+          child: Text(_ready ? loc.confirm : loc.close),
+        ),
+      ],
     );
   }
 }
