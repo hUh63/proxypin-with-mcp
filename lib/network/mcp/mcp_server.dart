@@ -4871,7 +4871,7 @@ class McpServer {
           }
           final sw = Stopwatch()..start();
           while (sw.elapsedMilliseconds < timeoutMs) {
-            await Future.delayed(const Duration(milliseconds: 400));
+            await Future.delayed(const Duration(milliseconds: 250));
             final now = await VirtualDisplay.dumpUi(compact: true);
             if (now != null && now != before) {
               return {'changed': true, 'elapsedMs': sw.elapsedMilliseconds};
@@ -4947,7 +4947,7 @@ class McpServer {
                 }
               } catch (_) {}
             }
-            await Future.delayed(const Duration(milliseconds: 400));
+            await Future.delayed(const Duration(milliseconds: 250));
           }
           return {'found': false, 'timeoutMs': timeoutMs};
         }

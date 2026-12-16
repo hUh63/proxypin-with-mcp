@@ -475,7 +475,7 @@ class VdScriptRunner {
     final sw = Stopwatch()..start();
     while (sw.elapsedMilliseconds < timeoutMs) {
       if (sw.elapsedMilliseconds > 0) {
-        await Future.delayed(const Duration(milliseconds: 400));
+        await Future.delayed(const Duration(milliseconds: 250));
       }
       final now = await VirtualDisplay.dumpUi(compact: true);
       if (now != null && now != before) {
@@ -516,7 +516,7 @@ class VdScriptRunner {
           }
         } catch (_) {}
       }
-      await Future.delayed(const Duration(milliseconds: 400));
+      await Future.delayed(const Duration(milliseconds: 250));
     }
     return (false, 'timeout waiting for "$label" (${timeoutMs}ms)');
   }

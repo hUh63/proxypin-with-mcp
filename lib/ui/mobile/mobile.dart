@@ -112,17 +112,22 @@ class MobileHomeState extends State<MobileHomePage> implements EventListener, Li
     // 详情页 / MCP 的 flow 结果都会显示。
     final virtualPkg = VirtualDisplay.launchedPackage;
     final requestPkg = request.processInfo?.id;
-    if (virtualPkg != null && requestPkg != null && requestPkg == virtualPkg) {
+    // 多进程 App 的流量来自 `pkg:remote` 之类的子进程，也算同一个虚拟屏应用
+    if (virtualPkg != null &&
+        requestPkg != null &&
+        (requestPkg == virtualPkg || requestPkg.startsWith('$virtualPkg:'))) {
       request.attributes['virtualDisplay'] = true;
       VirtualDisplay.requestCount++;
     }
     MobileApp.requestStateKey.currentState!.add(channel, request);
     PictureInPicture.addData(request.requestUrl);
 
-    //监控内存 到达阈值清理
-    MemoryCleanupMonitor.onMonitor(onCleanup: () {
-      MobileApp.requestStateKey.currentState?.cleanupEarlyData(32);
-    });
+    //监控内存 到达阈值清理（用静态方法引用，避免每请求都分配一个闭包）
+    MemoryCleanupMonitor.onMonitor(onCleanup: _cleanupEarlyData);
+  }
+
+  static void _cleanupEarlyData() {
+    MobileApp.requestStateKey.currentState?.cleanupEarlyData(32);
   }
 
   @override
