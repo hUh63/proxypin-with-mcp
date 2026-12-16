@@ -5751,5 +5751,11 @@
   "virtualDisplayTypeTextSend": "送出",
   "virtualDisplayRecents": "最近任務",
   "virtualDisplayViewFlows": "查看流量",
-  "virtualDisplayNoFlows": "虛擬屏裡的應用還沒有發出請求"
+  "virtualDisplayNoFlows": "虛擬屏裡的應用還沒有發出請求",
+  "virtualDisplayLocked": "系統鎖屏中，虛擬屏可能黑屏或無回應，請先解鎖",
+  "virtualDisplayUnlock": "解鎖",
+  "virtualDisplayRecord": "錄製腳本",
+  "virtualDisplayRecording": "錄製中 · {n} 步 · 點此結束",
+  "virtualDisplayRecordHint": "錄製中：在預覽上點擊/長按/滑動/輸入文字，都會被記成腳本步驟",
+  "virtualDisplayRecordEmpty": "還沒有錄到任何操作"
 }

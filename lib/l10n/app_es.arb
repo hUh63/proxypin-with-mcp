@@ -4047,5 +4047,11 @@
   "virtualDisplayTypeTextSend": "Enviar",
   "virtualDisplayRecents": "Recientes",
   "virtualDisplayViewFlows": "Ver tráfico",
-  "virtualDisplayNoFlows": "La app en la pantalla virtual aún no ha hecho peticiones"
+  "virtualDisplayNoFlows": "La app en la pantalla virtual aún no ha hecho peticiones",
+  "virtualDisplayLocked": "La pantalla está bloqueada: la pantalla oculta puede quedar en blanco o ignorar toques",
+  "virtualDisplayUnlock": "Desbloquear",
+  "virtualDisplayRecord": "Grabar script",
+  "virtualDisplayRecording": "Grabando · {n} pasos · toca para terminar",
+  "virtualDisplayRecordHint": "Grabando: toques, pulsaciones largas, deslizamientos y texto en la vista previa se convierten en pasos del script",
+  "virtualDisplayRecordEmpty": "Aún no se ha grabado nada"
 }

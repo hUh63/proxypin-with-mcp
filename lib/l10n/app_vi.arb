@@ -4047,5 +4047,11 @@
   "virtualDisplayTypeTextSend": "Gửi",
   "virtualDisplayRecents": "Gần đây",
   "virtualDisplayViewFlows": "Xem lưu lượng",
-  "virtualDisplayNoFlows": "Ứng dụng trên màn hình ảo chưa gửi yêu cầu nào"
+  "virtualDisplayNoFlows": "Ứng dụng trên màn hình ảo chưa gửi yêu cầu nào",
+  "virtualDisplayLocked": "Màn hình đang khóa — màn hình ẩn có thể trống hoặc bỏ qua thao tác chạm",
+  "virtualDisplayUnlock": "Mở khóa",
+  "virtualDisplayRecord": "Ghi kịch bản",
+  "virtualDisplayRecording": "Đang ghi · {n} bước · chạm để kết thúc",
+  "virtualDisplayRecordHint": "Đang ghi: chạm, nhấn giữ, vuốt và nhập chữ trên bản xem trước sẽ thành các bước kịch bản",
+  "virtualDisplayRecordEmpty": "Chưa ghi được thao tác nào"
 }

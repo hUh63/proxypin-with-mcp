@@ -4048,5 +4048,11 @@
   "virtualDisplayTypeTextSend": "Enviar",
   "virtualDisplayRecents": "Recentes",
   "virtualDisplayViewFlows": "Ver tráfego",
-  "virtualDisplayNoFlows": "O app na tela virtual ainda não fez requisições"
+  "virtualDisplayNoFlows": "O app na tela virtual ainda não fez requisições",
+  "virtualDisplayLocked": "A tela está bloqueada — a tela oculta pode ficar em branco ou ignorar toques",
+  "virtualDisplayUnlock": "Desbloquear",
+  "virtualDisplayRecord": "Gravar script",
+  "virtualDisplayRecording": "Gravando · {n} passos · toque para terminar",
+  "virtualDisplayRecordHint": "Gravando: toques, toques longos, deslizes e texto na prévia viram passos do script",
+  "virtualDisplayRecordEmpty": "Nada gravado ainda"
 }

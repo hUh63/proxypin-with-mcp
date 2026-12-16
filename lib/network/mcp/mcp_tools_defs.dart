@@ -381,7 +381,9 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'scroll {direction} (down/up/left/right) | open_url {url} (open a link via Intent, the app '
             'never has to come to the foreground) | app_traffic {limit} (requests the hidden app made, '
             'marked virtualDisplay only) | run_status {id} (progress/result of a background run_script, newest first when '
-            'id omitted) | unlock | stayon. '
+            'id omitted) | unlock (dismiss keyguard when status reports locked:true) | stayon. '
+            'status/start/unlock return locked:true when the phone screen is locked — call unlock '
+            'first, or the hidden display may be blank. '
             'Coordinates are pixels of the virtual display (see status for its size). '
             'run_script also returns `captured`: the requests the hidden app made while the script ran, with '
             'costMs each. app_traffic adds byStatus (2xx/3xx/4xx/5xx/pending) and slowestMs.',

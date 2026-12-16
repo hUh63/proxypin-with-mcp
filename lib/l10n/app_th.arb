@@ -4047,5 +4047,11 @@
   "virtualDisplayTypeTextSend": "ส่ง",
   "virtualDisplayRecents": "ล่าสุด",
   "virtualDisplayViewFlows": "ดูทราฟฟิก",
-  "virtualDisplayNoFlows": "แอปบนหน้าจอเสมือนยังไม่ได้ส่งคำขอ"
+  "virtualDisplayNoFlows": "แอปบนหน้าจอเสมือนยังไม่ได้ส่งคำขอ",
+  "virtualDisplayLocked": "หน้าจอล็อกอยู่ — หน้าจอซ่อนอาจว่างเปล่าหรือไม่ตอบสนองการแตะ",
+  "virtualDisplayUnlock": "ปลดล็อก",
+  "virtualDisplayRecord": "บันทึกสคริปต์",
+  "virtualDisplayRecording": "กำลังบันทึก · {n} ขั้นตอน · แตะเพื่อจบ",
+  "virtualDisplayRecordHint": "กำลังบันทึก: การแตะ กดค้าง ปัด และข้อความบนตัวอย่างจะกลายเป็นขั้นตอนสคริปต์",
+  "virtualDisplayRecordEmpty": "ยังไม่มีการบันทึก"
 }

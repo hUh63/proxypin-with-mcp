@@ -4715,11 +4715,22 @@ class McpServer {
               'height': state.height,
               'dpi': state.dpi,
               'pid': state.pid,
+              'locked': state.locked,
             };
 
         if (action == 'status') {
           final state = await VirtualDisplay.status();
           return state == null ? {'running': false} : stateJson(state);
+        }
+        // 主屏锁屏时虚拟屏会黑屏/收不到触摸：先解锁（无密码锁屏直接生效，有密码需用户手动）
+        if (action == 'unlock') {
+          final ok = await VirtualDisplay.unlock();
+          await Future.delayed(const Duration(milliseconds: 300));
+          final state = await VirtualDisplay.status();
+          return {
+            'success': ok,
+            if (state != null) ...stateJson(state) else 'running': false,
+          };
         }
         // 虚拟屏上的 App 抓到了哪些请求（只认 virtualDisplay 标记，主屏上的同名 App 不算）
         if (action == 'app_traffic') {
@@ -5039,9 +5050,6 @@ class McpServer {
             return {'error': 'run not found: $id'};
           }
           return {'runs': _vdBgRuns.take(10).map((e) => Map<String, dynamic>.from(e)).toList()};
-        }
-        if (action == 'unlock') {
-          return {'success': await VirtualDisplay.unlock()};
         }
         if (action == 'stayon') {
           final enabled = args['enabled'] != false;

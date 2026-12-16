@@ -63,6 +63,47 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   Offset? _dragStart;
   Offset? _dragCurrent;
 
+  /// 录制模式：把用户在预览上的手动操作记成一行一步的脚本（点「结束」直接进自动化面板修改/保存/运行）。
+  bool _recording = false;
+  final List<String> _recorded = <String>[];
+
+  /// 把一步操作追加进录制缓冲（换行会破坏「一行一步」的文本格式，压成空格）
+  void _record(String line) {
+    if (!_recording) return;
+    final single = line.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+    if (single.isEmpty) return;
+    setState(() => _recorded.add(single));
+  }
+
+  void _toggleRecording() {
+    if (_recording) {
+      final body = _recorded.join('\n');
+      setState(() => _recording = false);
+      if (body.trim().isEmpty) {
+        _toast(localizations.virtualDisplayRecordEmpty);
+        return;
+      }
+      // 顺手存成「上次脚本」：录制完没点运行就关了面板，回来还能接着用
+      unawaited(_saveLastScript(body));
+      unawaited(_showAutomationSheet(initialScript: body));
+      return;
+    }
+    setState(() {
+      _recording = true;
+      _recorded.clear();
+      final pkg = _launchedPackage;
+      if (pkg != null && pkg.isNotEmpty) _recorded.add('launch $pkg');
+    });
+    _toast(localizations.virtualDisplayRecordHint);
+  }
+
+  Future<void> _unlockScreen() async {
+    final ok = await VirtualDisplay.unlock();
+    if (!mounted) return;
+    if (!ok) _toast(localizations.fail);
+    await _refresh();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -125,6 +166,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       if (state == null) {
         _shot = null;
         _autoRefresh = false;
+        _recording = false;
         _stopAutoRefresh();
       } else if (state.width > 0 && state.height > 0) {
         // 让尺寸下拉跟随实际运行尺寸，避免显示与实际不一致
@@ -309,6 +351,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   void _handleShotTap(TapUpDetails details, Size boxSize) {
     final point = _toDisplayPoint(details.localPosition, boxSize);
     if (point == null) return;
+    _record('tap ${point.$1} ${point.$2}');
     unawaited(VirtualDisplay.tap(point.$1, point.$2));
     _scheduleCapture(220);
   }
@@ -316,6 +359,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   void _handleShotLongPress(LongPressStartDetails details, Size boxSize) {
     final point = _toDisplayPoint(details.localPosition, boxSize);
     if (point == null) return;
+    _record('longpress ${point.$1} ${point.$2}');
     unawaited(VirtualDisplay.longPress(point.$1, point.$2));
     _scheduleCapture(350);
   }
@@ -353,6 +397,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     var duration = (80 + dist / span * 600).round();
     if (duration < 80) duration = 80;
     if (duration > 800) duration = 800;
+    _record('swipe ${a.$1} ${a.$2} ${b.$1} ${b.$2} $duration');
     unawaited(VirtualDisplay.swipe(a.$1, a.$2, b.$1, b.$2, durationMs: duration));
     _scheduleCapture(duration + 180);
   }
@@ -402,7 +447,11 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     if (text == null || text.isEmpty || !mounted) return;
     final ok = await VirtualDisplay.text(text);
     if (!mounted) return;
-    if (!ok) _toast(localizations.fail);
+    if (!ok) {
+      _toast(localizations.fail);
+    } else {
+      _record('text $text');
+    }
     _scheduleCapture(220);
   }
 
@@ -467,8 +516,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   /// 自动化面板：写一行一步的脚本、保存、运行，逐步看结果。
   ///
   /// 虚拟屏不需要用户一直盯着看 —— 脚本跑在后台，手机前台照常用。
-  Future<void> _showAutomationSheet() async {
-    final textController = TextEditingController(text: await _loadLastScript());
+  Future<void> _showAutomationSheet({String? initialScript}) async {
+    final textController = TextEditingController(text: initialScript ?? await _loadLastScript());
     final results = <VdStepResult>[];
     var captured = <Map<String, dynamic>>[];
     var running = false;
@@ -953,6 +1002,28 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
               label: Text(localizations.virtualDisplayStop),
             ),
           ]),
+          if (state.locked)
+            Container(
+              margin: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.errorContainer.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(children: [
+                Icon(Icons.lock_outline, size: 16, color: theme.colorScheme.error),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(localizations.virtualDisplayLocked,
+                      style: TextStyle(fontSize: 12, color: theme.colorScheme.onErrorContainer)),
+                ),
+                TextButton(
+                  onPressed: _busy ? null : () => unawaited(_unlockScreen()),
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                  child: Text(localizations.virtualDisplayUnlock),
+                ),
+              ]),
+            ),
           if (VirtualDisplay.requestCount > 0)
             Align(
               alignment: Alignment.centerRight,
@@ -967,14 +1038,14 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     );
   }
 
-  Widget _previewAction(IconData icon, String tooltip, VoidCallback onTap) {
+  Widget _previewAction(IconData icon, String tooltip, VoidCallback onTap, {Color? color}) {
     return IconButton(
       tooltip: tooltip,
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 40, minHeight: 38),
       onPressed: onTap,
-      icon: Icon(icon, size: 19),
+      icon: Icon(icon, size: 19, color: color),
     );
   }
 
@@ -994,6 +1065,17 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
             Expanded(
                 child: Text(localizations.virtualDisplayTapHint,
                     style: const TextStyle(fontSize: 11), overflow: TextOverflow.ellipsis)),
+            if (_recording)
+              GestureDetector(
+                onTap: _toggleRecording,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.fiber_manual_record, size: 10, color: Colors.red),
+                  const SizedBox(width: 4),
+                  Text(localizations.virtualDisplayRecording(_recorded.length),
+                      style: const TextStyle(
+                          fontSize: 11, color: Colors.red, fontWeight: FontWeight.bold)),
+                ]),
+              ),
             if (_autoRefresh)
               Text('LIVE',
                   style: TextStyle(
@@ -1006,11 +1088,20 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Row(children: [
             _previewAction(Icons.arrow_back, localizations.virtualDisplayBack,
-                () => unawaited(_sendAndCapture(VirtualDisplay.back))),
+                () => unawaited(_sendAndCapture(() {
+                      _record('back');
+                      return VirtualDisplay.back();
+                    }))),
             _previewAction(Icons.home_outlined, localizations.virtualDisplayHome,
-                () => unawaited(_sendAndCapture(VirtualDisplay.home))),
+                () => unawaited(_sendAndCapture(() {
+                      _record('home');
+                      return VirtualDisplay.home();
+                    }))),
             _previewAction(Icons.apps_outlined, localizations.virtualDisplayRecents,
-                () => unawaited(_sendAndCapture(VirtualDisplay.recents))),
+                () => unawaited(_sendAndCapture(() {
+                      _record('recents');
+                      return VirtualDisplay.recents();
+                    }))),
             _previewAction(Icons.keyboard_alt_outlined, localizations.virtualDisplayTypeText,
                 () => unawaited(_typeText())),
             _previewAction(Icons.open_in_full, localizations.virtualDisplayTakeover,
@@ -1029,6 +1120,14 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
             ),
             _previewAction(Icons.photo_camera_outlined, localizations.virtualDisplayRefreshShot,
                 () => unawaited(_capture())),
+            _previewAction(
+              Icons.fiber_manual_record,
+              _recording
+                  ? localizations.virtualDisplayRecording(_recorded.length)
+                  : localizations.virtualDisplayRecord,
+              _toggleRecording,
+              color: _recording ? Colors.red : null,
+            ),
           ]),
         ),
         AspectRatio(

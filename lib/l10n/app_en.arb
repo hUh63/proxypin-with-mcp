@@ -6980,5 +6980,18 @@
   "virtualDisplayTypeTextSend": "Send",
   "virtualDisplayRecents": "Recents",
   "virtualDisplayViewFlows": "View traffic",
-  "virtualDisplayNoFlows": "The app on the virtual display has not made any requests yet"
+  "virtualDisplayNoFlows": "The app on the virtual display has not made any requests yet",
+  "virtualDisplayLocked": "Screen is locked — the hidden display may be blank or ignore touches",
+  "virtualDisplayUnlock": "Unlock",
+  "virtualDisplayRecord": "Record script",
+  "virtualDisplayRecording": "Recording · {n} steps · tap to finish",
+  "@virtualDisplayRecording": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "virtualDisplayRecordHint": "Recording: taps, long-presses, swipes and text on the preview become script steps",
+  "virtualDisplayRecordEmpty": "Nothing recorded yet"
 }

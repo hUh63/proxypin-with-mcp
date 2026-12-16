@@ -4047,5 +4047,11 @@
   "virtualDisplayTypeTextSend": "Kirim",
   "virtualDisplayRecents": "Terkini",
   "virtualDisplayViewFlows": "Lihat lalu lintas",
-  "virtualDisplayNoFlows": "Aplikasi di layar virtual belum membuat permintaan"
+  "virtualDisplayNoFlows": "Aplikasi di layar virtual belum membuat permintaan",
+  "virtualDisplayLocked": "Layar terkunci — layar tersembunyi bisa kosong atau mengabaikan sentuhan",
+  "virtualDisplayUnlock": "Buka kunci",
+  "virtualDisplayRecord": "Rekam skrip",
+  "virtualDisplayRecording": "Merekam · {n} langkah · ketuk untuk selesai",
+  "virtualDisplayRecordHint": "Merekam: ketuk, tekan lama, geser, dan teks pada pratinjau menjadi langkah skrip",
+  "virtualDisplayRecordEmpty": "Belum ada yang direkam"
 }

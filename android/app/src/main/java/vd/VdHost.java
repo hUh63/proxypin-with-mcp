@@ -56,6 +56,7 @@ public final class VdHost {
     private static int height = 1280;
     private static int dpi = 320;
     private static int displayId = -1;
+    private static Context hostCtx;
 
     /// 虚拟屏自己的输出 surface 是 ImageReader —— 这里留一份最近一帧的紧凑 RGBA，
     /// 截图命令直接从内存编码 PNG（不再走 `screencap -d <displayId>`：那条路要额外拉
@@ -120,6 +121,7 @@ public final class VdHost {
     }
 
     private static void serve(Context ctx, String[] args) throws Exception {
+        hostCtx = ctx;
         String cmdFile = "/data/local/tmp/proxypin_vd.cmd";
         String stateFile = "/data/local/tmp/proxypin_vd.state";
         // --start W H DPI CMD STATE
@@ -145,95 +147,56 @@ public final class VdHost {
         writeState(stateFile);
         System.out.println("VD_READY display=" + displayId + " " + width + "x" + height + "@" + dpi);
 
+        // 命令在单线程 worker 上按到达顺序串行执行：轮询循环只负责「读文件 + 入队」，
+        // 不会被一次 swipe 的按住时长 / shot 的 PNG 编码 / shell fork 卡住
+        // （之前都是同步执行：轮询间隔 200ms + 前一条命令的耗时会被叠成「点一下等半秒」）。
+        final java.util.concurrent.ExecutorService worker =
+                java.util.concurrent.Executors.newSingleThreadExecutor();
+        final String stateFileFinal = stateFile;
         File cmd = new File(cmdFile);
         int tick = 0;
         while (!stopped) {
-            Thread.sleep(200);
+            Thread.sleep(60);
             tick++;
             // 每 3 秒检查一次「投屏的 App 有没有自己跳回主屏」，只在 launch 后 60 秒内做
-            if (tick % 15 == 0 && trackedPackage != null) {
-                recoverIfEscaped(ctx);
+            if (tick % 50 == 0 && trackedPackage != null) {
+                worker.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            recoverIfEscaped(ctx);
+                        } catch (Throwable t) {
+                            System.out.println("RECOVER_FAIL " + t);
+                        }
+                    }
+                });
             }
             if (!cmd.exists()) continue;
             java.util.List<String> batch = readAndClear(cmd);
             if (batch.isEmpty()) continue;
             for (String raw : batch) {
-            String line = raw.trim();
-            if (line.isEmpty()) continue;
-            System.out.println("CMD " + line);
-            String[] p = line.split("\\s+");
-            try {
-                String op = p[0];
-                if ("stop".equals(op)) {
+                final String line = raw.trim();
+                if (line.isEmpty()) continue;
+                if ("stop".equals(line)) {
                     // 置 stopped：只 break 内层 for 的话外层 while 还会继续跑
                     stopped = true;
                     break;
-                } else if ("launch".equals(op) && p.length >= 2) {
-                    launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, displayId);
-                } else if ("takeover".equals(op) && p.length >= 2) {
-                    // 拉回主屏：不指定 display，用户就能直接接管这个 App
-                    launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, -1);
-                } else if ("resize".equals(op) && p.length >= 4) {
-                    resize(ctx, parseInt(p[1], width), parseInt(p[2], height), parseInt(p[3], dpi), stateFile);
-                } else if ("tap".equals(op) && p.length >= 3) {
-                    // 先试直注（不 fork 进程，快 100~300ms）；反射不可用再回退 `input -d`
-                    int tx = parseInt(p[1], 0), ty = parseInt(p[2], 0);
-                    if (!gestureDirect(tx, ty, tx, ty, 60)) {
-                        shell("input -d " + displayId + " tap " + p[1] + " " + p[2]);
-                    }
-                } else if ("longpress".equals(op) && p.length >= 3) {
-                    int tx = parseInt(p[1], 0), ty = parseInt(p[2], 0);
-                    if (!gestureDirect(tx, ty, tx, ty, 600)) {
-                        shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[1] + " " + p[2] + " 600");
-                    }
-                } else if ("swipe".equals(op) && p.length >= 5) {
-                    // 可选第 5 个参数是时长（毫秒）：用户在预览上拖动时按滑动距离给时长，
-                    // 短拖是点拖、长拖是快滑，手感才对
-                    String durArg = p.length >= 6 ? (" " + p[5]) : "";
-                    int sx = parseInt(p[1], 0), sy = parseInt(p[2], 0);
-                    int ex = parseInt(p[3], 0), ey = parseInt(p[4], 0);
-                    int dur = p.length >= 6 ? parseInt(p[5], 300) : 300;
-                    if (!gestureDirect(sx, sy, ex, ey, dur)) {
-                        shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[3] + " " + p[4] + durArg);
-                    }
-                } else if ("key".equals(op) && p.length >= 2) {
-                    shell("input -d " + displayId + " keyevent " + p[1]);
-                } else if ("back".equals(op)) {
-                    shell("input -d " + displayId + " keyevent 4");
-                } else if ("home".equals(op)) {
-                    shell("input -d " + displayId + " keyevent 3");
-                } else if ("recents".equals(op)) {
-                    shell("input -d " + displayId + " keyevent 187");
-                } else if ("open_url".equals(op) && line.length() > 9) {
-                    String url = line.substring(9).trim().replace("'", "'\\''");
-                    shell("am start -a android.intent.action.VIEW -d '" + url + "' --display " + displayId);
-                } else if ("shot".equals(op)) {
-                    // shot <path> [maxWidth]：maxWidth>0 时先缩到该宽度再编码，
-                    // 传输体积按平方下降（预览每 1.2s 一帧，720 宽改 540 宽 base64 小近一半）
-                    int maxW = p.length >= 3 ? parseInt(p[2], 0) : 0;
-                    shoot(p.length >= 2 ? p[1] : DEFAULT_SHOT, maxW);
-                } else if ("scroll".equals(op) && p.length >= 2) {
-                    // 以屏幕中心为基准的整屏滑动：down = 内容上移（看后面的内容）
-                    int cx = width / 2, cy = height / 2;
-                    String dir = p[1];
-                    int fromX = cx, fromY = cy, toX = cx, toY = cy;
-                    int delta = (int) (height * 0.35);
-                    if ("down".equals(dir)) { fromY = cy + delta; toY = cy - delta; }
-                    else if ("up".equals(dir)) { fromY = cy - delta; toY = cy + delta; }
-                    else if ("right".equals(dir)) { fromX = cx + (int) (width * 0.3); toX = cx - (int) (width * 0.3); }
-                    else if ("left".equals(dir)) { fromX = cx - (int) (width * 0.3); toX = cx + (int) (width * 0.3); }
-                    if (!gestureDirect(fromX, fromY, toX, toY, 260)) {
-                        shell("input -d " + displayId + " swipe " + fromX + " " + fromY + " " + toX + " " + toY + " 260");
-                    }
-                } else if ("text".equals(op) && line.length() > 5) {
-                    shell("input -d " + displayId + " text '" + line.substring(5).replace("'", "'\\''") + "'");
                 }
-            } catch (Throwable t) {
-                System.out.println("CMD_FAIL " + t);
-            }
+                worker.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        handleCommand(ctx, line, stateFileFinal);
+                    }
+                });
             }
         }
 
+        // 立刻打断正在 sleep 的手势（shutdownNow 会 interrupt 工作线程）
+        worker.shutdownNow();
+        try {
+            worker.awaitTermination(600, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (Throwable ignored) {
+        }
         releaseDisplay();
         try {
             new File(stateFile).delete();
@@ -246,6 +209,85 @@ public final class VdHost {
         System.out.println("VD_STOPPED");
         // 主线程还在 Looper.loop()，直接退出进程
         System.exit(0);
+    }
+
+    /** 执行一条命令（在单线程 worker 上按到达顺序串行执行）。 */
+    private static void handleCommand(Context ctx, String line, String stateFile) {
+        if (stopped || line.isEmpty()) return;
+        System.out.println("CMD " + line);
+        String[] p = line.split("\\s+");
+        try {
+            String op = p[0];
+            if ("stop".equals(op)) {
+                stopped = true;
+            } else if ("launch".equals(op) && p.length >= 2) {
+                launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, displayId);
+            } else if ("takeover".equals(op) && p.length >= 2) {
+                // 拉回主屏：不指定 display，用户就能直接接管这个 App
+                launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, -1);
+            } else if ("resize".equals(op) && p.length >= 4) {
+                resize(ctx, parseInt(p[1], width), parseInt(p[2], height), parseInt(p[3], dpi), stateFile);
+            } else if ("state".equals(op)) {
+                // 重新写 state（锁屏状态会变；Dart 解锁后发一条让它刷新）
+                writeState(stateFile);
+            } else if ("tap".equals(op) && p.length >= 3) {
+                // 先试直注（不 fork 进程，快 100~300ms）；反射不可用再回退 `input -d`
+                int tx = parseInt(p[1], 0), ty = parseInt(p[2], 0);
+                if (!gestureDirect(tx, ty, tx, ty, 60)) {
+                    shell("input -d " + displayId + " tap " + p[1] + " " + p[2]);
+                }
+            } else if ("longpress".equals(op) && p.length >= 3) {
+                int tx = parseInt(p[1], 0), ty = parseInt(p[2], 0);
+                if (!gestureDirect(tx, ty, tx, ty, 600)) {
+                    shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[1] + " " + p[2] + " 600");
+                }
+            } else if ("swipe".equals(op) && p.length >= 5) {
+                // 可选第 5 个参数是时长（毫秒）：用户在预览上拖动时按滑动距离给时长，
+                // 短拖是点拖、长拖是快滑，手感才对
+                String durArg = p.length >= 6 ? (" " + p[5]) : "";
+                int sx = parseInt(p[1], 0), sy = parseInt(p[2], 0);
+                int ex = parseInt(p[3], 0), ey = parseInt(p[4], 0);
+                int dur = p.length >= 6 ? parseInt(p[5], 300) : 300;
+                if (!gestureDirect(sx, sy, ex, ey, dur)) {
+                    shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[3] + " " + p[4] + durArg);
+                }
+            } else if ("key".equals(op) && p.length >= 2) {
+                if (!keyDirect(parseInt(p[1], 0))) {
+                    shell("input -d " + displayId + " keyevent " + p[1]);
+                }
+            } else if ("back".equals(op)) {
+                if (!keyDirect(4)) shell("input -d " + displayId + " keyevent 4");
+            } else if ("home".equals(op)) {
+                if (!keyDirect(3)) shell("input -d " + displayId + " keyevent 3");
+            } else if ("recents".equals(op)) {
+                if (!keyDirect(187)) shell("input -d " + displayId + " keyevent 187");
+            } else if ("open_url".equals(op) && line.length() > 9) {
+                String url = line.substring(9).trim().replace("'", "'\\''");
+                shell("am start -a android.intent.action.VIEW -d '" + url + "' --display " + displayId);
+            } else if ("shot".equals(op)) {
+                // shot <path> [maxWidth]：maxWidth>0 时先缩到该宽度再编码，
+                // 传输体积按平方下降（预览每 1.2s 一帧，720 宽改 540 宽 base64 小近一半）
+                int maxW = p.length >= 3 ? parseInt(p[2], 0) : 0;
+                shoot(p.length >= 2 ? p[1] : DEFAULT_SHOT, maxW);
+            } else if ("scroll".equals(op) && p.length >= 2) {
+                // 以屏幕中心为基准的整屏滑动：down = 内容上移（看后面的内容）
+                int cx = width / 2, cy = height / 2;
+                String dir = p[1];
+                int fromX = cx, fromY = cy, toX = cx, toY = cy;
+                int delta = (int) (height * 0.35);
+                if ("down".equals(dir)) { fromY = cy + delta; toY = cy - delta; }
+                else if ("up".equals(dir)) { fromY = cy - delta; toY = cy + delta; }
+                else if ("right".equals(dir)) { fromX = cx + (int) (width * 0.3); toX = cx - (int) (width * 0.3); }
+                else if ("left".equals(dir)) { fromX = cx - (int) (width * 0.3); toX = cx + (int) (width * 0.3); }
+                if (!gestureDirect(fromX, fromY, toX, toY, 260)) {
+                    shell("input -d " + displayId + " swipe " + fromX + " " + fromY + " " + toX + " " + toY + " 260");
+                }
+            } else if ("text".equals(op) && line.length() > 5) {
+                shell("input -d " + displayId + " text '" + line.substring(5).replace("'", "'\\''") + "'");
+            }
+        } catch (Throwable t) {
+            System.out.println("CMD_FAIL " + t);
+        }
     }
 
     /** 创建虚拟屏（resize 时先 release 再由本方法重建） */
@@ -563,6 +605,10 @@ public final class VdHost {
     /**
      * 投屏的 App 自己 startActivity 抢到主屏（没带 launchDisplayId）时，把它拉回虚拟屏。
      * 只在 launch 后 60 秒内、每 3 秒检查一次 —— 长期轮询 dumpsys 太贵。
+     *
+     * <p>必须只看「主屏（display 0）上 resumed 的包」：旧实现 `grep -m1 topResumedActivity`
+     * 拿的是整份 dumpsys 里第一条匹配，多屏时可能正好是虚拟屏自己的那一节 ——
+     * 于是 App 明明好好地待在虚拟屏上，每 3 秒却被当成「逃逸」重新 launch 一次（界面被重置）。
      */
     private static void recoverIfEscaped(Context ctx) {
         final String pkg = trackedPackage;
@@ -571,7 +617,7 @@ public final class VdHost {
             trackedPackage = null;
             return;
         }
-        final String top = topActivityPackage();
+        final String top = topActivityPackageOnDisplay(0);
         if (top == null || !top.equals(pkg)) return;
         System.out.println("RECOVER " + pkg);
         // 立即置空，避免这一轮里反复 launch：真正的重新投屏由 launchToDisplay 重新登记
@@ -579,28 +625,62 @@ public final class VdHost {
         launchToDisplay(ctx, pkg, null, displayId);
     }
 
-    /** 主屏当前 resumed 的包名（取 dumpsys 里第一处 topResumedActivity） */
-    private static String topActivityPackage() {
+    /**
+     * 指定屏幕上 resumed 的包名。
+     * 解析 `dumpsys activity activities`：按 `Display #N` / `mDisplayId=N` 分段，
+     * 每段里找 `mResumedActivity` / `topResumedActivity` / `ResumedActivity` 行取
+     * `u0 com.pkg/.Main` 里的包名；老系统输出没有 Display 头时退回「第一条」。
+     */
+    private static String topActivityPackageOnDisplay(int targetDisplay) {
+        Process process = null;
+        BufferedReader reader = null;
         try {
-            Process process = Runtime.getRuntime()
-                    .exec(new String[]{"sh", "-c", "dumpsys activity activities | grep -m1 topResumedActivity"});
-            java.io.BufferedReader reader =
-                    new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream()));
+            ProcessBuilder pb = new ProcessBuilder("sh", "-c", "dumpsys activity activities");
+            pb.redirectErrorStream(true);
+            process = pb.start();
+            reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+            java.util.regex.Pattern displayNum =
+                    java.util.regex.Pattern.compile("Display #(\\d+)|mDisplayId=(\\d+)");
+            java.util.regex.Pattern pkgPattern = java.util.regex.Pattern.compile("u\\d+\\s+([^/\\s]+)/");
             String line;
+            int curDisplay = -1;
+            boolean sawDisplayHeader = false;
             String result = null;
-            java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("u\\d+ ([^/\\s]+)/");
             while ((line = reader.readLine()) != null) {
-                java.util.regex.Matcher m = pattern.matcher(line);
-                if (m.find()) {
-                    result = m.group(1);
+                java.util.regex.Matcher dm = displayNum.matcher(line);
+                if (dm.find()) {
+                    sawDisplayHeader = true;
+                    String g = dm.group(1) != null ? dm.group(1) : dm.group(2);
+                    try {
+                        curDisplay = Integer.parseInt(g);
+                    } catch (Throwable ignored) {
+                    }
+                    continue;
+                }
+                if (!line.contains("ResumedActivity")) continue;
+                java.util.regex.Matcher pm = pkgPattern.matcher(line);
+                if (!pm.find()) continue;
+                if (curDisplay == targetDisplay) {
+                    result = pm.group(1);
                     break;
                 }
+                // 老系统没有 Display 分段：把第一条当成主屏的
+                if (!sawDisplayHeader && targetDisplay == 0 && result == null) {
+                    result = pm.group(1);
+                }
             }
-            reader.close();
-            process.waitFor();
             return result;
         } catch (Throwable t) {
             return null;
+        } finally {
+            try {
+                if (reader != null) reader.close();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (process != null) process.destroy();
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -628,31 +708,37 @@ public final class VdHost {
         }
     }
 
+    private static boolean isKeyguardLocked() {
+        try {
+            Context c = hostCtx;
+            if (c == null) return false;
+            android.app.KeyguardManager km =
+                    (android.app.KeyguardManager) c.getSystemService(Context.KEYGUARD_SERVICE);
+            return km != null && km.isKeyguardLocked();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static void writeState(String path) {
         // 先写 .tmp 再 rename：App 侧 status() 是「cat 这个文件」，直接覆盖写会被读到半截
         // （display= 那行还没落盘 → 误判成「没在运行」）
+        String content = "display=" + displayId + "\n"
+                + "pid=" + android.os.Process.myPid() + "\n"
+                + "width=" + width + "\n"
+                + "height=" + height + "\n"
+                + "dpi=" + dpi + "\n"
+                + "locked=" + (isKeyguardLocked() ? 1 : 0) + "\n";
         File tmp = new File(path + ".tmp");
         try {
             FileWriter fw = new FileWriter(tmp);
-            fw.write("display=" + displayId + "\n");
-            fw.write("pid=" + android.os.Process.myPid() + "\n");
-            fw.write("width=" + width + "\n");
-            fw.write("height=" + height + "\n");
-            fw.write("dpi=" + dpi + "\n");
+            fw.write(content);
             fw.close();
             File dst = new File(path);
-            // rename(2) 本身就是原子替换，先删再改名反而开了一个「文件不存在」的窗口，
-            // App 侧 status() 恰好落进去会误判「没在运行」
+            // rename(2) 本身就是原子替换；失败就直接覆盖写（FileWriter 默认截断）
             if (!tmp.renameTo(dst)) {
-                if (dst.exists()) dst.delete();
-            }
-            if (!dst.exists()) {
                 FileWriter direct = new FileWriter(dst);
-                direct.write("display=" + displayId + "\n");
-                direct.write("pid=" + android.os.Process.myPid() + "\n");
-                direct.write("width=" + width + "\n");
-                direct.write("height=" + height + "\n");
-                direct.write("dpi=" + dpi + "\n");
+                direct.write(content);
                 direct.close();
             }
         } catch (Throwable t) {
@@ -718,37 +804,68 @@ public final class VdHost {
         return lines;
     }
 
-    // ==================== 直接注入触摸事件 ====================
+    // ==================== 直接注入触摸 / 按键事件 ====================
 
-    /// 反射 InputManager.injectInputEvent 直接把触摸事件注入虚拟屏：
-    /// 每次 tap 不用 fork 一个 `input` 进程（省 100~300ms，连点/拖动跟手得多）。
-    /// 任何一步反射失败（机型屏蔽 hidden API / 没有 setDisplayId）都把 inputDirectBroken
-    /// 置 true，后面一律回退 `input -d` —— 绝不冒「事件落到主屏点到用户界面」的风险。
+    /// 反射 InputManager.injectInputEvent 直接把触摸 / 按键事件注入虚拟屏：
+    /// 每次 tap / back 不用 fork 一个 `input` 进程（省 100~300ms，连点/拖动跟手得多）。
+    /// 任何一步反射失败（机型屏蔽 hidden API / 没有 setDisplayId）都把对应开关置 true，
+    /// 后面一律回退 `input -d` —— 绝不冒「事件落到主屏点到用户界面」的风险。
     private static boolean inputDirectBroken = false;
+    private static boolean keyDirectBroken = false;
+    private static boolean inputManagerFailed = false;
     private static Object inputManagerObj;
     private static java.lang.reflect.Method injectEventMethod;
-    private static java.lang.reflect.Method setDisplayIdMethod;
+    private static java.lang.reflect.Method motionSetDisplayMethod;
+    private static java.lang.reflect.Method keySetDisplayMethod;
 
-    private static synchronized boolean ensureInputDirect() {
-        if (inputDirectBroken) return false;
-        if (injectEventMethod != null && setDisplayIdMethod != null && inputManagerObj != null) return true;
+    private static synchronized boolean ensureInputManager() {
+        if (inputManagerFailed) return false;
+        if (injectEventMethod != null && inputManagerObj != null) return true;
         try {
             Class<?> imClass = Class.forName("android.hardware.input.InputManager");
             Object im = imClass.getMethod("getInstance").invoke(null);
             if (im == null) {
+                inputManagerFailed = true;
                 inputDirectBroken = true;
+                keyDirectBroken = true;
                 return false;
             }
-            java.lang.reflect.Method inject =
-                    imClass.getMethod("injectInputEvent", android.view.InputEvent.class, int.class);
-            java.lang.reflect.Method setDisplay = android.view.MotionEvent.class.getMethod("setDisplayId", int.class);
+            injectEventMethod = imClass.getMethod("injectInputEvent", android.view.InputEvent.class, int.class);
             inputManagerObj = im;
-            injectEventMethod = inject;
-            setDisplayIdMethod = setDisplay;
+            return true;
+        } catch (Throwable t) {
+            inputManagerFailed = true;
+            inputDirectBroken = true;
+            keyDirectBroken = true;
+            System.out.println("INPUT_DIRECT_UNAVAILABLE " + t);
+            return false;
+        }
+    }
+
+    private static synchronized boolean ensureMotionSetDisplay() {
+        if (motionSetDisplayMethod != null) return true;
+        try {
+            motionSetDisplayMethod = android.view.MotionEvent.class.getMethod("setDisplayId", int.class);
             return true;
         } catch (Throwable t) {
             inputDirectBroken = true;
             System.out.println("INPUT_DIRECT_UNAVAILABLE " + t);
+            return false;
+        }
+    }
+
+    private static synchronized boolean ensureKeySetDisplay() {
+        if (keySetDisplayMethod != null) return true;
+        try {
+            try {
+                keySetDisplayMethod = android.view.KeyEvent.class.getMethod("setDisplayId", int.class);
+            } catch (NoSuchMethodException e) {
+                keySetDisplayMethod = Class.forName("android.view.InputEvent").getMethod("setDisplayId", int.class);
+            }
+            return true;
+        } catch (Throwable t) {
+            keyDirectBroken = true;
+            System.out.println("KEY_DIRECT_UNAVAILABLE " + t);
             return false;
         }
     }
@@ -758,7 +875,7 @@ public final class VdHost {
         try {
             ev = android.view.MotionEvent.obtain(downTime, eventTime, action, x, y, 0);
             ev.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
-            setDisplayIdMethod.invoke(ev, displayId);
+            motionSetDisplayMethod.invoke(ev, displayId);
             Object ok = injectEventMethod.invoke(inputManagerObj, ev, 0);
             return Boolean.TRUE.equals(ok);
         } catch (Throwable t) {
@@ -770,10 +887,38 @@ public final class VdHost {
         }
     }
 
+    private static boolean sendKey(int action, int code, long downTime, long eventTime) {
+        android.view.KeyEvent ev = null;
+        try {
+            ev = new android.view.KeyEvent(downTime, eventTime, action, code, 0);
+            ev.setSource(android.view.InputDevice.SOURCE_KEYBOARD);
+            keySetDisplayMethod.invoke(ev, displayId);
+            Object ok = injectEventMethod.invoke(inputManagerObj, ev, 0);
+            return Boolean.TRUE.equals(ok);
+        } catch (Throwable t) {
+            keyDirectBroken = true;
+            System.out.println("KEY_DIRECT_FAIL " + t);
+            return false;
+        }
+    }
+
+    /// 直接注入按键（back / home / recents / 任意 keycode）。失败返回 false，调用方回退 `input -d`。
+    private static boolean keyDirect(int code) {
+        if (keyDirectBroken) return false;
+        if (!ensureInputManager()) return false;
+        if (!ensureKeySetDisplay()) return false;
+        long now = android.os.SystemClock.uptimeMillis();
+        boolean down = sendKey(android.view.KeyEvent.ACTION_DOWN, code, now, now);
+        boolean up = sendKey(android.view.KeyEvent.ACTION_UP, code, now, now + 40);
+        return down && up;
+    }
+
     /// 一次手势（tap / 长按 / 拖动共用）：p 点相同就是按住 duration 再抬起，否则按 60Hz 插值发 MOVE。
     /// 失败返回 false，调用方回退 `input -d`。
     private static boolean gestureDirect(float x1, float y1, float x2, float y2, int durationMs) {
-        if (!ensureInputDirect()) return false;
+        if (inputDirectBroken) return false;
+        if (!ensureInputManager()) return false;
+        if (!ensureMotionSetDisplay()) return false;
         long down = android.os.SystemClock.uptimeMillis();
         if (!sendMotion(android.view.MotionEvent.ACTION_DOWN, x1, y1, down, down)) return false;
         int dur = Math.max(30, durationMs);

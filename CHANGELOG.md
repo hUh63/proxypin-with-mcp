@@ -1,3 +1,16 @@
+## v1.69.128 (1.4.2+649)
+
+### 版本
+- 应用版本号对齐上游 1.4.2（构建号沿用本仓累计 649）
+
+### 虚拟屏（安卓）
+- VdHost 命令改为「轮询只读入队 + 单线程 worker 按序执行」，轮询间隔 200ms→60ms；手势按住时长 / PNG 编码 / shell fork 不再阻塞后续命令，连续操作延迟明显下降
+- 虚拟屏按键直注：back / home / recents / key 走反射 InputManager.injectInputEvent（不再每次 fork `input` 进程），失败自动回退 `input -d`
+- 修复逃逸检测误判：只检查主屏（display 0）上 resumed 的包（旧实现取整份 dumpsys 第一条，可能命中虚拟屏自身 → 每 3 秒把 App 重新 launch 一次、界面反复重置）
+- 宿主 state 新增 `locked=`（KeyguardManager），status/start/unlock 返回 locked；页面锁屏时显示提示条 + 一键解锁（解锁后让宿主重写 state 刷新）
+- 新增「录制脚本」：预览上点击/长按/滑动/输入文字/返回/主页/最近任务会被记成一行一步的脚本，结束后直接进自动化面板修改/保存/运行（并存入上次脚本）
+- MCP virtual_display 新增 unlock 返回锁定状态；`unlock` 命令先 WAKEUP 再 dismiss-keyguard
+
 # Changelog
 
 ## v1.69.127 (2026-12-16) — 授权后状态缓存不刷新（真 bug）

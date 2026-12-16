@@ -306,7 +306,12 @@ class VirtualDisplay {
   static Future<bool> unlock({String? mode}) async {
     if (!isSupported) return false;
     try {
-      final result = await _shell('wm dismiss-keyguard; input keyevent 82', timeoutMs: 10000, mode: mode);
+      // 先亮屏（224=WAKEUP）再 dismiss-keyguard，最后再让宿主重写一份 state（含 locked=）
+      final result = await _shell(
+          'input keyevent 224; wm dismiss-keyguard; input keyevent 82; '
+          'echo state >> $_cmdFile',
+          timeoutMs: 10000,
+          mode: mode);
       return result['success'] == true;
     } catch (e) {
       logger.w('virtual display unlock failed', error: e);
@@ -438,6 +443,10 @@ class VirtualDisplayState {
   final int dpi;
   final bool alive;
 
+  /// 主屏是否处于锁屏状态（宿主用 KeyguardManager.isKeyguardLocked 读出）。
+  /// 锁屏时虚拟屏可能黑屏/无法交互 —— UI 会提示用户先解锁，而不是让预览一直黑着。
+  final bool locked;
+
   const VirtualDisplayState({
     required this.displayId,
     required this.pid,
@@ -445,9 +454,11 @@ class VirtualDisplayState {
     required this.height,
     required this.dpi,
     required this.alive,
+    this.locked = false,
   });
 
-  VirtualDisplayState copyWith({int? displayId, int? pid, int? width, int? height, int? dpi, bool? alive}) {
+  VirtualDisplayState copyWith(
+      {int? displayId, int? pid, int? width, int? height, int? dpi, bool? alive, bool? locked}) {
     return VirtualDisplayState(
       displayId: displayId ?? this.displayId,
       pid: pid ?? this.pid,
@@ -455,6 +466,7 @@ class VirtualDisplayState {
       height: height ?? this.height,
       dpi: dpi ?? this.dpi,
       alive: alive ?? this.alive,
+      locked: locked ?? this.locked,
     );
   }
 
@@ -465,6 +477,7 @@ class VirtualDisplayState {
     int height = 0;
     int dpi = 0;
     var alive = false;
+    var locked = false;
     for (final line in output.split('\n')) {
       final text = line.trim();
       if (text.startsWith('display=')) {
@@ -479,6 +492,8 @@ class VirtualDisplayState {
         dpi = int.tryParse(text.substring(4)) ?? 0;
       } else if (text == 'alive=1') {
         alive = true;
+      } else if (text.startsWith('locked=')) {
+        locked = text == 'locked=1';
       }
     }
     return VirtualDisplayState(
@@ -488,6 +503,7 @@ class VirtualDisplayState {
       height: height,
       dpi: dpi,
       alive: alive,
+      locked: locked,
     );
   }
 }
