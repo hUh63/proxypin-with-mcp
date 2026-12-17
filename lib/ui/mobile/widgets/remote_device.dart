@@ -519,7 +519,7 @@ class _RemoteDevicePageState extends State<RemoteDevicePage> {
 
         var list = remoteDeviceList.take(5);
         setRemoteDeviceList(prefs, list).whenComplete(() {
-          setState(() {});
+          if (mounted) setState(() {});
         });
 
         if (mounted) {

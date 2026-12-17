@@ -291,6 +291,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     if (size.width == state.width && size.height == state.height) return;
     setState(() => _busy = true);
     await VirtualDisplay.resize(size.width, size.height, size.dpi);
+    if (!mounted) return;
     setState(() {
       _shot = null;
       _shotFailed = false;

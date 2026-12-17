@@ -616,6 +616,7 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
       initialPort: Configuration.loaded?.mcpPort ?? McpServer.defaultPort,
       defaultPort: McpServer.defaultPort,
     );
+    if (!mounted) return;
     final conf = Configuration.loaded;
     if (newPort == null || newPort == (conf?.mcpPort ?? McpServer.defaultPort)) return;
 

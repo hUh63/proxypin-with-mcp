@@ -84,6 +84,7 @@ class _DesktopMcpConnectionState extends State<DesktopMcpConnection> {
     } catch (e) {
       // ignore
     }
+    if (!mounted) return;
     setState(() => _loading = false);
   }
 

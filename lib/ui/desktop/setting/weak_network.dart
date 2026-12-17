@@ -511,6 +511,7 @@ class _RuleEditDialogState extends State<_RuleEditDialog> {
                     if (v == null) return;
                     if (v == _kNewProfileValue) {
                       final created = await widget.onCreateProfile();
+                      if (!mounted) return;
                       if (created != null) setState(() => _profileId = created.id);
                       return;
                     }
