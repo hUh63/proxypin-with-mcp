@@ -110,6 +110,16 @@
                 android:value="MCP floating ball for connection status and keep-alive" />
         </service>
 
+        <!-- 虚拟屏跨应用悬浮窗（原生 SYSTEM_ALERT_WINDOW 小窗；前台服务保活） -->
+        <service
+            android:name=".plugin.VdOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual display floating overlay window" />
+        </service>
+
         <activity
             android:name=".VpnAlertDialog"
             android:exported="false">

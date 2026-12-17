@@ -13,6 +13,7 @@ import 'package:proxypin/native/vd_stream.dart';
 import 'package:proxypin/native/virtual_display.dart';
 import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/ui/component/vd_frame_view.dart';
 import 'package:proxypin/ui/mobile/setting/vd_float_window.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -61,7 +62,12 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   /// 实时画面流（宿主推帧）；连接失败时自动回退到定时截图
   bool _streaming = false;
   bool _streamRetryScheduled = false;
-  int _streamFps = 30;
+  /// 0 = 自动（跟随屏幕刷新率，90/120/144Hz 跑满），否则用指定帧率
+  int _streamFps = 0;
+  double _refreshRate = 60;
+
+  /// 跨应用原生悬浮窗是否正在显示
+  bool _overlayRunning = false;
 
   /// 预览视图大小：默认自适应宽度，可自定义精确宽高（dp，不只是比例）
   bool _customPreview = false;
@@ -75,6 +81,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
 
   static const String _kViewPrefsKey = 'vd_preview_view_v1';
   static const String _kCustomSizeKey = 'vd_custom_size_v1';
+  static const String _kFpsKey = 'vd_stream_fps_v1';
   /// 当前投在虚拟屏上的包：以 [VirtualDisplay.launchedPackage] 为唯一真源
   /// （MCP 那边发起的 launch 也会更新它，页面重进不会显示成「没投屏」）
   String? get _launchedPackage => VirtualDisplay.launchedPackage;
@@ -263,6 +270,19 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final rr = View.maybeOf(context)?.display.refreshRate ?? 0;
+    if (rr > 0) _refreshRate = rr;
+  }
+
+  int _effectiveFps() {
+    if (_streamFps > 0) return VirtualDisplayStream.clampFps(_streamFps);
+    final auto = _refreshRate.round();
+    return VirtualDisplayStream.clampFps(auto > 0 ? auto : 60);
+  }
+
+  @override
   void initState() {
     super.initState();
     _refresh();
@@ -299,6 +319,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
           }
         }
       }
+      final fp = await prefs.getInt(_kFpsKey);
+      if (fp != null) _streamFps = fp;
       final size = await prefs.getString(_kCustomSizeKey);
       if (size != null && size.isNotEmpty) {
         final m = jsonDecode(size);
@@ -356,7 +378,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       return;
     }
     final ok = await VirtualDisplayStream.instance
-        .connect(state.port, maxWidth: _streamTargetWidth(), fps: _streamFps);
+        .connect(state.port, maxWidth: _streamTargetWidth(), fps: _effectiveFps());
     if (!mounted) return;
     if (ok) {
       _autoTimer?.cancel();
@@ -408,9 +430,14 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     if (_loading) return;
     setState(() => _loading = true);
     final state = await VirtualDisplay.status();
+    var overlay = _overlayRunning;
+    try {
+      overlay = await McpScreen.isVdOverlayRunning();
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
       _state = state;
+      _overlayRunning = overlay;
       _loading = false;
       if (state == null) {
         _shot = null;
@@ -1365,6 +1392,81 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     _scheduleCapture(260);
   }
 
+  Future<void> _pickFps() async {
+    const options = <int>[0, 30, 60, 90, 120, 144];
+    final chosen = await showModalBottomSheet<int>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            dense: true,
+            title: Text(localizations.virtualDisplayFps,
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+          ),
+          for (final f in options)
+            ListTile(
+              dense: true,
+              title: Text(f == 0
+                  ? '${localizations.virtualDisplayFpsAuto} (${_refreshRate.round()} fps)'
+                  : '$f fps'),
+              trailing: f == _streamFps ? const Icon(Icons.check, size: 18) : null,
+              onTap: () => Navigator.pop(ctx, f),
+            ),
+        ]),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    setState(() => _streamFps = chosen);
+    unawaited(SharedPreferencesAsync().setInt(_kFpsKey, chosen).catchError((Object _) {}));
+    if (_streaming || _autoRefresh) {
+      VirtualDisplayStream.instance.requestFrames(fps: _effectiveFps());
+    }
+  }
+
+  /// 跨应用悬浮窗（原生 TYPE_APPLICATION_OVERLAY 窗口）：离开 App 也能看/操作虚拟屏。
+  Future<void> _toggleSystemOverlay(VirtualDisplayState state) async {
+    if (!McpScreen.isSupported) return;
+    try {
+      if (await McpScreen.isVdOverlayRunning()) {
+        await McpScreen.stopVdOverlay();
+        if (mounted) setState(() => _overlayRunning = false);
+        return;
+      }
+      if (!await McpScreen.canDrawOverlays()) {
+        await McpScreen.openOverlaySettings();
+        if (mounted) _toast(localizations.virtualDisplayOverlayHint);
+        return;
+      }
+      if (state.port <= 0) {
+        if (mounted) _toast(localizations.fail);
+        return;
+      }
+      final aspect = state.width > 0 && state.height > 0 ? state.width / state.height : 0.5625;
+      final wDp = _customPreview ? _previewW : 180.0;
+      final hDp = _customPreview ? _previewH : (wDp / aspect).clamp(160.0, 520.0);
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      final r = await McpScreen.startVdOverlay(
+        port: state.port,
+        fps: _effectiveFps(),
+        widthDp: wDp.round().clamp(120, 400),
+        heightDp: hDp.round().clamp(140, 700),
+        maxWidth: (wDp * dpr).round().clamp(160, 1080),
+      );
+      if (!mounted) return;
+      if (r['success'] == true) {
+        setState(() => _overlayRunning = true);
+      } else if (r['needOverlayPermission'] == true) {
+        await McpScreen.openOverlaySettings();
+        if (mounted) _toast(localizations.virtualDisplayOverlayHint);
+      } else {
+        _toast('${localizations.fail}: ${r['error'] ?? ''}');
+      }
+    } catch (e) {
+      logger.w('vd overlay toggle failed', error: e);
+      if (mounted) _toast(localizations.fail);
+    }
+  }
+
   Widget _previewCard(VirtualDisplayState state) {
     final theme = Theme.of(context);
     return Card(
@@ -1388,9 +1490,15 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
                 ]),
               ),
             if (_autoRefresh)
-              Text('LIVE',
-                  style: TextStyle(
-                      fontSize: 10, color: theme.colorScheme.primary, fontWeight: FontWeight.bold)),
+              ValueListenableBuilder<int>(
+                valueListenable: VirtualDisplayStream.instance.fps,
+                builder: (_, liveFps, __) => Text(
+                    _streaming && liveFps > 0 ? 'LIVE $liveFps' : 'LIVE',
+                    style: TextStyle(
+                        fontSize: 10,
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.bold)),
+              ),
           ]),
         ),
         // 快捷操作：横向可滚，窄屏不挤（以前一行 5 个图标 + 提示文字，再加按钮就溢出）
@@ -1431,10 +1539,18 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
                 }
               },
             ),
+            _previewAction(Icons.speed, localizations.virtualDisplayFps,
+                () => unawaited(_pickFps())),
             _previewAction(Icons.aspect_ratio, localizations.virtualDisplayViewSize,
                 () => unawaited(_showViewSettings())),
             _previewAction(Icons.picture_in_picture_alt, localizations.virtualDisplayFloatWindow,
                 () => unawaited(VdFloatWindow.show(context, state: state))),
+            _previewAction(
+              _overlayRunning ? Icons.stop_screen_share_outlined : Icons.open_in_browser,
+              localizations.virtualDisplayOverlay,
+              () => unawaited(_toggleSystemOverlay(state)),
+              color: _overlayRunning ? theme.colorScheme.error : null,
+            ),
             _previewAction(Icons.photo_camera_outlined, localizations.virtualDisplayRefreshShot,
                 () => unawaited(_capture())),
             _previewAction(
@@ -1500,10 +1616,11 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
                         );
                       }
                       return Stack(fit: StackFit.expand, children: [
-                        Image.memory(displayed,
-                            fit: BoxFit.contain,
-                            gaplessPlayback: true,
-                            cacheWidth: cacheWidth > 0 ? cacheWidth : null),
+                        VdFrameView(
+                          bytes: displayed,
+                          decodeWidth: cacheWidth > 0 ? cacheWidth : null,
+                          fit: BoxFit.contain,
+                        ),
                         // 拖动反馈：手指按住的位置画个圈 + 起点到当前点的连线，松手才真正发 swipe
                         if (dragStart != null && dragCurrent != null)
                           CustomPaint(

@@ -99,9 +99,15 @@ Widget getIcon(HttpResponse? response, {Color? color}) {
 
   var contentType = response.contentType;
   if (contentType.isImage && response.body != null) {
+    // 列表行会反复重建：把 body 直接当字节（是 Uint8List 就不复制），并按图标尺寸缩解码——
+    // 之前每次重建都 Uint8List.fromList 整份图片 + cacheWidth 为空，滚动列表时又拷又全尺寸解码
+    final raw = response.body!;
+    final bytes = raw is Uint8List ? raw : Uint8List.fromList(raw);
     return Image.memory(
-      Uint8List.fromList(response.body!),
+      bytes,
       width: Platforms.isDesktop() ? 19 : 26,
+      cacheWidth: 64,
+      gaplessPlayback: true,
       errorBuilder: (context, error, stackTrace) => Icon(Icons.image, size: 16, color: color ?? Colors.green),
     );
   }

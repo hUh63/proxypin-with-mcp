@@ -373,7 +373,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'run_status {id}; one step per line: launch / takeover / '
             'wait / wait_text / wait_change / wait_gone_text (wait until a label disappears, e.g. a loading '
             'toast) / tap_text / tap / longpress / swipe / text / key / back / '
-            'home / recents / scroll / open_url / shot / stop / expect_request {urlPart, timeout_ms} '
+            'home / recents / scroll / open_url / shot / stop / overlay {on|off} (cross-app floating window) '
+            '/ expect_request {urlPart, timeout_ms} '
             '(assert that the app really sent a request after your tap) / '
             'expect_status {code|Nxx, urlPart, timeout_ms} (wait until a matching request actually gets that '
             'status) / text_from_request {urlPart, regex} (pull a value out of the newest matching response, '
@@ -398,7 +399,7 @@ List<Map<String, dynamic>> _nativeToolsJson() {
                 'tap', 'longpress', 'swipe', 'key', 'text', 'screenshot',
                 'dump_ui', 'tap_text', 'wait_text', 'wait_change', 'scripts', 'run_script', 'save_script',
                 'run_status', 'app_traffic', 'back', 'home', 'recents', 'scroll', 'open_url', 'unlock',
-                'stayon'
+                'stayon', 'overlay', 'overlay_status'
               ],
               'description': 'What to do',
             },
@@ -475,6 +476,14 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'background': {
               'type': 'boolean',
               'description': 'run_script: return immediately with an id; poll run_status {id} for progress/result',
+            },
+            'on': {
+              'type': 'boolean',
+              'description': 'overlay: true (default) shows the cross-app floating window, false closes it',
+            },
+            'fps': {
+              'type': 'integer',
+              'description': 'overlay: stream frame rate (1-240, default 60)',
             },
           },
           'required': ['action'],

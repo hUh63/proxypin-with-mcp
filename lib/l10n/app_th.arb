@@ -4064,5 +4064,9 @@
   "virtualDisplayViewCustom": "ขนาดกำหนดเองแบบเจาะจง",
   "virtualDisplayCustomSize": "ความละเอียดกำหนดเอง",
   "virtualDisplayWidth": "ความกว้าง",
-  "virtualDisplayHeight": "ความสูง"
+  "virtualDisplayHeight": "ความสูง",
+  "virtualDisplayFps": "เฟรมเรต",
+  "virtualDisplayFpsAuto": "อัตโนมัติ",
+  "virtualDisplayOverlay": "หน้าต่างลอย",
+  "virtualDisplayOverlayHint": "อนุญาตสิทธิ์แสดงซ้อนเพื่อแสดงหน้าจอเสมือนเหนือแอปอื่น"
 }

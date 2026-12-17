@@ -69,20 +69,25 @@ public final class VdHost {
     /// 为什么用 loopback TCP 而不是 unix socket：/data/local/tmp 是 0771 shell:shell，
     /// 普通 uid 的 App 根本进不去，只有 127.0.0.1 上的端口是 App 能直接连的。
     /// 协议：客户端→宿主 一行一条命令（与命令文件同协议，直接进 worker 按序执行，
-    /// 省掉每次交互一条 Shizuku shell）；发 `stream start <maxWidth> <fps>` 后宿主按帧推送
-    /// 二进制帧：0xFF + width(4B) + height(4B) + len(4B) + PNG。
+    /// 省掉每次交互一条 Shizuku shell）；发 `stream start <maxWidth> <fps> [fmt] [quality]` 后宿主按帧推送
+    /// 二进制帧（v2）：0xFF + fmt(1:PNG 2:JPEG) + width(4B) + height(4B) + len(4B) + payload。
+    /// 支持多个客户端同时看（页面预览 / 悬浮窗），各自独立分辨率与帧率。
     private static ServerSocket streamServer;
     private static volatile int streamPort = 0;
-    private static volatile Socket streamClient;
-    private static volatile OutputStream streamOut;
-    private static final Object streamOutLock = new Object();
-    private static volatile boolean streamEnabled = false;
-    private static volatile int streamMaxWidth = 360;
-    private static volatile int streamFps = 30;
-    private static volatile long streamLastSeq = -1;
+    private static final Object clientsLock = new Object();
+    private static final java.util.ArrayList<StreamClient> streamClients = new java.util.ArrayList<>();
+    private static final int MAX_STREAM_CLIENTS = 4;
     private static byte[] streamScaleBuf;
     private static byte[] streamRawBuf;
     private static java.util.zip.Deflater streamDeflater;
+    private static android.graphics.Bitmap streamBitmap;
+    private static int streamBitmapW = 0;
+    private static int streamBitmapH = 0;
+    private static boolean jpegBroken = false;
+    private static int lastFrameHash = 0;
+    private static int lastFrameW = 0;
+    private static int lastFrameH = 0;
+    private static boolean forceFramePublish = true;
     private static volatile String activeStateFile;
     private static volatile java.util.concurrent.ExecutorService commandWorker;
 
@@ -238,7 +243,7 @@ public final class VdHost {
         }
 
         // 立刻打断正在 sleep 的手势（shutdownNow 会 interrupt 工作线程）
-        closeStreamClient();
+        closeAllStreamClients();
         closeStreamServer();
         worker.shutdownNow();
         try {
@@ -361,6 +366,8 @@ public final class VdHost {
             frameRgba = null;
             frameWidth = 0;
             frameHeight = 0;
+            forceFramePublish = true;
+            frameLock.notifyAll();
         }
 
         virtualDisplay = displayManager.createVirtualDisplay(NAME, width, height, dpi,
@@ -410,11 +417,25 @@ public final class VdHost {
                 }
             }
         }
+        // 采样哈希（每 4 个像素取一个 + 最后一个字节）：内容没变就不涨 frameSeq，
+        // 推送线程不会重复编码/发送同一帧 —— 静态界面下 CPU/带宽/电量几乎归零
+        int hash = 1;
+        for (int i = 0; i < need; i += 16) {
+            hash = 31 * hash + ((dst[i] & 0xff) << 16 | (dst[i + 1] & 0xff) << 8 | (dst[i + 2] & 0xff));
+        }
+        hash = 31 * hash + (dst[need - 1] & 0xff);
         synchronized (frameLock) {
             frameRgba = dst;
             frameWidth = w;
             frameHeight = h;
-            frameSeq++;
+            if (forceFramePublish || hash != lastFrameHash || w != lastFrameW || h != lastFrameH) {
+                forceFramePublish = false;
+                lastFrameHash = hash;
+                lastFrameW = w;
+                lastFrameH = h;
+                frameSeq++;
+                frameLock.notifyAll();
+            }
         }
         // 注意：复用同一个数组时 shoot 正在读也无妨（最多一帧撕裂，预览可接受），
         // 但 shoot 里必须直接引用数组本身而不是重新分配，见 shoot()
@@ -1005,9 +1026,43 @@ public final class VdHost {
 
     // ==================== 实时画面流 ====================
 
+    /** 单个画面流客户端（最多 4 个：页面预览、悬浮小窗/原生悬浮窗互不踢线）。 */
+    private static final class StreamClient {
+        final Socket socket;
+        final OutputStream out;
+        volatile boolean enabled = false;
+        volatile int maxWidth = 360;
+        volatile int fps = 30;
+        /** 0=auto（能用 JPEG 就用），1=强制 PNG，2=强制 JPEG */
+        volatile int format = 0;
+        volatile int quality = 80;
+        volatile long lastSeq = -1;
+        long nextAtNanos = 0;
+
+        StreamClient(Socket socket) throws Exception {
+            this.socket = socket;
+            this.out = new BufferedOutputStream(socket.getOutputStream(), 512 * 1024);
+        }
+
+        void closeQuietly() {
+            try {
+                out.close();
+            } catch (Throwable ignored) {
+            }
+            try {
+                socket.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static int clampInt(int v, int lo, int hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
+    }
+
     private static void startStreamServer() {
         try {
-            streamServer = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
+            streamServer = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
             streamPort = streamServer.getLocalPort();
             System.out.println("VD_STREAM_PORT " + streamPort);
             Thread accept = new Thread(new Runnable() {
@@ -1017,13 +1072,17 @@ public final class VdHost {
                         try {
                             final Socket client = streamServer.accept();
                             client.setTcpNoDelay(true);
+                            final StreamClient sc = new StreamClient(client);
+                            synchronized (clientsLock) {
+                                if (streamClients.size() >= MAX_STREAM_CLIENTS) {
+                                    // 超过上限：踢掉最早的一路，保证新来的（通常是当前界面）能连上
+                                    StreamClient old = streamClients.remove(0);
+                                    old.closeQuietly();
+                                }
+                                streamClients.add(sc);
+                            }
                             System.out.println("VD_STREAM_CLIENT");
-                            // 新连接顶掉旧连接（App 重连 / 页面切换）
-                            closeStreamClient();
-                            streamClient = client;
-                            streamOut = new BufferedOutputStream(client.getOutputStream(), 256 * 1024);
-                            streamLastSeq = -1;
-                            startStreamReader(client);
+                            startStreamReader(sc);
                         } catch (Throwable t) {
                             if (!stopped) System.out.println("VD_STREAM_ACCEPT_FAIL " + t);
                         }
@@ -1037,12 +1096,30 @@ public final class VdHost {
         }
     }
 
-    private static void startStreamReader(final Socket client) {
+    private static void removeStreamClient(StreamClient sc) {
+        synchronized (clientsLock) {
+            streamClients.remove(sc);
+        }
+        sc.closeQuietly();
+    }
+
+    private static void closeAllStreamClients() {
+        StreamClient[] snapshot;
+        synchronized (clientsLock) {
+            snapshot = streamClients.toArray(new StreamClient[0]);
+            streamClients.clear();
+        }
+        for (StreamClient sc : snapshot) {
+            sc.closeQuietly();
+        }
+    }
+
+    private static void startStreamReader(final StreamClient sc) {
         Thread reader = new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
-                    BufferedReader br = new BufferedReader(new InputStreamReader(client.getInputStream(), "UTF-8"));
+                    BufferedReader br = new BufferedReader(new InputStreamReader(sc.socket.getInputStream(), "UTF-8"));
                     String line;
                     while ((line = br.readLine()) != null) {
                         final String cmd = line.trim();
@@ -1051,15 +1128,15 @@ public final class VdHost {
                             System.out.println("CMD " + cmd);
                             String[] p = cmd.split("\\s+");
                             if (p.length >= 2 && "stop".equals(p[1])) {
-                                streamEnabled = false;
+                                sc.enabled = false;
                             } else if (p.length >= 2 && "start".equals(p[1])) {
-                                streamMaxWidth = p.length >= 3 ? parseInt(p[2], 360) : 360;
-                                int fps = p.length >= 4 ? parseInt(p[3], 30) : 30;
-                                if (fps < 1) fps = 1;
-                                if (fps > 60) fps = 60;
-                                streamFps = fps;
-                                streamEnabled = true;
-                                streamLastSeq = -1; // 立刻推一帧
+                                sc.maxWidth = clampInt(p.length >= 3 ? parseInt(p[2], 360) : 360, 60, 2160);
+                                sc.fps = clampInt(p.length >= 4 ? parseInt(p[3], 30) : 30, 1, 240);
+                                if (p.length >= 5) sc.format = clampInt(parseInt(p[4], 0), 0, 2);
+                                if (p.length >= 6) sc.quality = clampInt(parseInt(p[5], 80), 30, 95);
+                                sc.lastSeq = -1; // 立刻推一帧
+                                sc.nextAtNanos = 0;
+                                sc.enabled = true;
                             }
                             continue;
                         }
@@ -1074,10 +1151,7 @@ public final class VdHost {
                     }
                 } catch (Throwable ignored) {
                 } finally {
-                    if (streamClient == client) {
-                        streamEnabled = false;
-                        closeStreamClient();
-                    }
+                    removeStreamClient(sc);
                 }
             }
         }, "vd-stream-read");
@@ -1085,36 +1159,55 @@ public final class VdHost {
         reader.start();
     }
 
-    /** 帧推送线程：只在有新帧且客户端要求推流时编码发送，按 fps 节流。 */
+    /**
+     * 帧推送线程：等新帧（copyLatest 里 notifyAll）而不是死循环空转；
+     * 每个客户端按自己的 fps 节流、按自己的 maxWidth 缩放。
+     */
     private static void startFrameSender() {
         Thread sender = new Thread(new Runnable() {
             @Override
             public void run() {
                 while (!stopped) {
                     try {
-                        long start = android.os.SystemClock.uptimeMillis();
-                        boolean sent = false;
-                        if (streamEnabled && streamOut != null) {
-                            long seq;
-                            synchronized (frameLock) {
-                                seq = frameSeq;
+                        long seq;
+                        synchronized (frameLock) {
+                            seq = frameSeq;
+                        }
+                        long now = System.nanoTime();
+                        long nextDeadline = Long.MAX_VALUE;
+                        StreamClient[] snapshot;
+                        synchronized (clientsLock) {
+                            snapshot = streamClients.toArray(new StreamClient[0]);
+                        }
+                        for (StreamClient c : snapshot) {
+                            if (!c.enabled) continue;
+                            if (seq <= 0 || seq == c.lastSeq) continue;
+                            long nextAt = c.nextAtNanos;
+                            if (now < nextAt) {
+                                if (nextAt < nextDeadline) nextDeadline = nextAt;
+                                continue;
                             }
-                            if (seq > 0 && seq != streamLastSeq) {
-                                if (sendStreamFrame()) {
-                                    streamLastSeq = seq;
-                                    sent = true;
-                                }
+                            if (sendStreamFrame(c, seq)) {
+                                c.lastSeq = seq;
+                                c.nextAtNanos = now + 1000000000L / Math.max(1, c.fps);
                             }
                         }
-                        long interval = 1000L / Math.max(1, streamFps);
-                        long cost = android.os.SystemClock.uptimeMillis() - start;
-                        long sleep = sent ? Math.max(2L, interval - cost) : 8L;
-                        Thread.sleep(sleep);
+                        synchronized (frameLock) {
+                            if (frameSeq == seq && !stopped) {
+                                long waitMs = 15;
+                                if (nextDeadline != Long.MAX_VALUE) {
+                                    long ms = (nextDeadline - System.nanoTime()) / 1000000L;
+                                    if (ms < 1) ms = 1;
+                                    if (ms < waitMs) waitMs = ms;
+                                }
+                                frameLock.wait(waitMs);
+                            }
+                        }
                     } catch (InterruptedException e) {
                         if (stopped) break;
                     } catch (Throwable t) {
                         try {
-                            Thread.sleep(60);
+                            Thread.sleep(20);
                         } catch (Throwable ignored) {
                         }
                     }
@@ -1125,7 +1218,7 @@ public final class VdHost {
         sender.start();
     }
 
-    private static boolean sendStreamFrame() {
+    private static boolean sendStreamFrame(StreamClient c, long seq) {
         try {
             byte[] rgba;
             int w;
@@ -1136,34 +1229,58 @@ public final class VdHost {
                 h = frameHeight;
             }
             if (rgba == null || w <= 0 || h <= 0) return false;
-            int maxW = streamMaxWidth;
+            int maxW = c.maxWidth;
             if (maxW > 0 && w > maxW) {
                 int dw = maxW;
                 int dh = Math.max(1, (int) ((long) h * maxW / w));
                 int need = dw * dh * 4;
-                if (streamScaleBuf == null || streamScaleBuf.length != need) streamScaleBuf = new byte[need];
-                downscaleInto(rgba, w, h, dw, dh, streamScaleBuf);
-                rgba = streamScaleBuf;
+                byte[] scaled;
+                synchronized (frameLock) {
+                    if (streamScaleBuf == null || streamScaleBuf.length != need) streamScaleBuf = new byte[need];
+                    scaled = streamScaleBuf;
+                }
+                downscaleInto(rgba, w, h, dw, dh, scaled);
+                rgba = scaled;
                 w = dw;
                 h = dh;
             }
-            byte[] png = encodePngFast(rgba, w, h);
-            byte[] header = new byte[13];
+            byte[] payload;
+            int wireFmt;
+            if (c.format != 1 && !jpegBroken) {
+                byte[] jpg = null;
+                try {
+                    jpg = encodeJpegFast(rgba, w, h, c.quality);
+                } catch (Throwable t) {
+                    jpegBroken = true;
+                    System.out.println("VD_JPEG_FAIL " + t);
+                }
+                if (jpg != null) {
+                    payload = jpg;
+                    wireFmt = 2;
+                } else {
+                    payload = encodePngFast(rgba, w, h);
+                    wireFmt = 1;
+                }
+            } else {
+                payload = encodePngFast(rgba, w, h);
+                wireFmt = 1;
+            }
+            // v2 帧头：0xFF + fmt(1: PNG / 2: JPEG) + w(4B) + h(4B) + len(4B) = 14 字节
+            byte[] header = new byte[14];
             header[0] = (byte) 0xFF;
-            putInt(header, 1, w);
-            putInt(header, 5, h);
-            putInt(header, 9, png.length);
-            synchronized (streamOutLock) {
-                OutputStream o = streamOut;
-                if (o == null) return false;
-                o.write(header);
-                o.write(png);
-                o.flush();
+            header[1] = (byte) wireFmt;
+            putInt(header, 2, w);
+            putInt(header, 6, h);
+            putInt(header, 10, payload.length);
+            synchronized (c) {
+                c.out.write(header);
+                c.out.write(payload);
+                c.out.flush();
             }
             return true;
         } catch (Throwable t) {
             System.out.println("VD_STREAM_SEND_FAIL " + t);
-            closeStreamClient();
+            removeStreamClient(c);
             return false;
         }
     }
@@ -1194,8 +1311,27 @@ public final class VdHost {
     }
 
     /**
+     * JPEG 编码（复用 Bitmap，走系统原生 libjpeg/skia）：比纯 Java Deflater PNG 快数倍、
+     * 体积小 3~10 倍，高帧率（60~120fps）才推得动。
+     * 首次失败（极少数机型 app_process 下 Bitmap 不可用）会置 jpegBroken 自动退回 PNG。
+     */
+    private static byte[] encodeJpegFast(byte[] rgba, int w, int h, int quality) throws Exception {
+        if (streamBitmap == null || streamBitmapW != w || streamBitmapH != h || streamBitmap.isRecycled()) {
+            streamBitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            streamBitmapW = w;
+            streamBitmapH = h;
+        }
+        // ImageReader(RGBA_8888) 的字节序与 Bitmap(ARGB_8888) 的内存布局一致（R,G,B,A），可直接拷
+        streamBitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(rgba));
+        int q = clampInt(quality, 30, 95);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(Math.max(2048, w * h / 6));
+        if (!streamBitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, out)) return null;
+        return out.toByteArray();
+    }
+
+    /**
      * 流式专用的快速 PNG 编码：复用 raw 缓冲 / Deflater 实例（BEST_SPEED），
-     * 30fps 下避免每帧分配几 MB 临时数组与重复初始化压缩器。
+     * 避免每帧分配几 MB 临时数组与重复初始化压缩器。
      */
     private static byte[] encodePngFast(byte[] rgba, int w, int h) throws Exception {
         int rowLen = w * 4 + 1;
@@ -1242,24 +1378,6 @@ public final class VdHost {
         writeChunk(out, "IDAT", idat.toByteArray());
         writeChunk(out, "IEND", new byte[0]);
         return out.toByteArray();
-    }
-
-    private static void closeStreamClient() {
-        streamEnabled = false;
-        streamLastSeq = -1;
-        Socket c = streamClient;
-        streamClient = null;
-        synchronized (streamOutLock) {
-            try {
-                if (streamOut != null) streamOut.close();
-            } catch (Throwable ignored) {
-            }
-            streamOut = null;
-        }
-        try {
-            if (c != null) c.close();
-        } catch (Throwable ignored) {
-        }
     }
 
     private static void closeStreamServer() {

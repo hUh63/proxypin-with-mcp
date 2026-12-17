@@ -7004,5 +7004,9 @@
   "virtualDisplayViewCustom": "Custom exact size",
   "virtualDisplayCustomSize": "Custom resolution",
   "virtualDisplayWidth": "Width",
-  "virtualDisplayHeight": "Height"
+  "virtualDisplayHeight": "Height",
+  "virtualDisplayFps": "Frame rate",
+  "virtualDisplayFpsAuto": "Auto",
+  "virtualDisplayOverlay": "Floating window",
+  "virtualDisplayOverlayHint": "Grant the overlay permission to show the virtual screen above other apps"
 }

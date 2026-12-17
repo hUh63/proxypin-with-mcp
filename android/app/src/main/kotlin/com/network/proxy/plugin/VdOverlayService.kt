@@ -1,0 +1,543 @@
+package com.network.proxy.plugin
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.util.Log
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import kotlin.concurrent.thread
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/**
+ * 虚拟屏「跨应用悬浮窗」（原生小窗模式，类似系统小窗/画中画）。
+ *
+ * - 用 TYPE_APPLICATION_OVERLAY 窗口浮在所有 App 之上（离开 ProxyPin 也能看虚拟屏）；
+ * - 自带一条到 VdHost 画面流（127.0.0.1:port）的 TCP 连接：读帧（PNG/JPEG）→ Bitmap；
+ *   控制命令（tap/longpress/swipe/stream start）同一条 socket 写回，延迟最低；
+ * - 标题栏可拖动移动（松手贴边），右下角把手可缩放（缩放后按新像素宽重新请求画面），
+ *   点=点击、长按=长按、拖动=滑动，坐标按 FIT_CENTER 映射到虚拟屏像素；
+ * - 关闭（✕ / stopVdOverlay / 虚拟屏 stop）即停止服务并断开连接。
+ */
+class VdOverlayService : Service() {
+
+    companion object {
+        private const val TAG = "VdOverlay"
+        private const val CHANNEL_ID = "vd_overlay"
+        private const val NOTIFICATION_ID = 0x5612
+
+        @Volatile
+        var isRunning = false
+
+        fun stop(ctx: Context) {
+            try {
+                ctx.stopService(Intent(ctx, VdOverlayService::class.java))
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var wm: WindowManager? = null
+    private var root: FrameLayout? = null
+    private var imageView: ImageView? = null
+    private var lp: WindowManager.LayoutParams? = null
+
+    @Volatile
+    private var running = false
+    private var port = 0
+    private var fps = 60
+    private var maxWidth = 360
+
+    private val sockLock = Any()
+    private var sock: Socket? = null
+    private var out: OutputStream? = null
+
+    /** 画面（虚拟屏）分辨率：触摸坐标映射用，收到帧后更新 */
+    @Volatile
+    private var displayW = 720
+
+    @Volatile
+    private var displayH = 1280
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "STOP") {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        try {
+            startForegroundCompat()
+        } catch (t: Throwable) {
+            Log.w(TAG, "startForeground failed", t)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val i = intent
+        if (i == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val newPort = i.getIntExtra("port", 0)
+        if (newPort <= 0) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val newFps = i.getIntExtra("fps", 60).coerceIn(1, 240)
+        val newMaxWidth = i.getIntExtra("maxWidth", 360).coerceIn(60, 2160)
+        if (running && newPort == port) {
+            // 已在运行：只更新参数
+            fps = newFps
+            if (newMaxWidth != maxWidth) {
+                maxWidth = newMaxWidth
+                sendCmd("stream start $maxWidth $fps")
+            }
+            return START_NOT_STICKY
+        }
+        // 换端口 / 重启：先断旧连接和旧窗口
+        stopNetwork()
+        removeWindow()
+        port = newPort
+        fps = newFps
+        maxWidth = newMaxWidth
+        showWindow(
+            i.getIntExtra("widthDp", 180),
+            i.getIntExtra("heightDp", 320)
+        )
+        running = true
+        isRunning = true
+        startNetwork()
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        try {
+            sendCmd("stream stop")
+        } catch (_: Throwable) {
+        }
+        running = false
+        isRunning = false
+        stopNetwork()
+        handler.removeCallbacksAndMessages(null)
+        removeWindow()
+        super.onDestroy()
+    }
+
+    private fun startForegroundCompat() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(CHANNEL_ID, "虚拟屏悬浮窗", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION") Notification.Builder(this)
+        }
+        val notification = builder
+            .setContentTitle("ProxyPin 虚拟屏悬浮窗")
+            .setContentText("离开应用也能查看/操作虚拟屏")
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).roundToInt()
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showWindow(widthDp: Int, heightDp: Int) {
+        val w = wm ?: return
+        val density = resources.displayMetrics.density
+        val wPx = (widthDp.coerceIn(120, 480) * density).roundToInt()
+        val hPx = (heightDp.coerceIn(140, 900) * density).roundToInt()
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+
+        val frame = FrameLayout(this)
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        // 标题栏：按住拖动移动窗口，松手贴边；右侧 ✕ 关闭
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(0xE62B2B2B.toInt())
+            setPadding(dp(8), dp(2), dp(2), dp(2))
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(this).apply {
+            text = "虚拟屏"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val close = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setPadding(dp(10), dp(2), dp(10), dp(2))
+            setOnClickListener { stopSelf() }
+        }
+        bar.addView(title)
+        bar.addView(close)
+
+        var moveRawX = 0f
+        var moveRawY = 0f
+        var moveBaseX = 0
+        var moveBaseY = 0
+        bar.setOnTouchListener { _, ev ->
+            val params = lp ?: return@setOnTouchListener false
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    moveRawX = ev.rawX
+                    moveRawY = ev.rawY
+                    moveBaseX = params.x
+                    moveBaseY = params.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    params.x = (moveBaseX + (ev.rawX - moveRawX).toInt())
+                        .coerceIn(0, max(0, screenW - params.width))
+                    params.y = (moveBaseY + (ev.rawY - moveRawY).toInt())
+                        .coerceIn(0, max(0, screenH - params.height))
+                    wm?.updateViewLayout(frame, params)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    // 松手贴边（手感像系统小窗）
+                    params.x = if (params.x < screenW / 2) 0 else max(0, screenW - params.width)
+                    wm?.updateViewLayout(frame, params)
+                    true
+                }
+                else -> false
+            }
+        }
+
+        val iv = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+            setOnTouchListener(makeTouchListener())
+        }
+        column.addView(bar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(28)
+        ))
+        column.addView(iv)
+        frame.addView(column, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+
+        // 右下角缩放把手
+        val handleSize = dp(22)
+        val handle = View(this).apply {
+            setBackgroundColor(0x99FFFFFF.toInt())
+            setOnTouchListener(makeResizeListener())
+        }
+        frame.addView(handle, FrameLayout.LayoutParams(
+            handleSize, handleSize, Gravity.END or Gravity.BOTTOM
+        ))
+
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+        }
+        val params = WindowManager.LayoutParams(
+            wPx,
+            hPx,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        )
+        params.gravity = Gravity.TOP or Gravity.START
+        params.x = max(0, screenW - wPx - dp(10))
+        params.y = dp(90)
+        try {
+            w.addView(frame, params)
+        } catch (t: Throwable) {
+            Log.w(TAG, "addView failed", t)
+            return
+        }
+        root = frame
+        imageView = iv
+        lp = params
+    }
+
+    private fun removeWindow() {
+        val r = root ?: return
+        try {
+            wm?.removeView(r)
+        } catch (_: Throwable) {
+        }
+        root = null
+        imageView = null
+        lp = null
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun makeResizeListener(): View.OnTouchListener {
+        var baseW = 0
+        var baseH = 0
+        var downX = 0f
+        var downY = 0f
+        return View.OnTouchListener { _, ev ->
+            val params = lp ?: return@OnTouchListener false
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    baseW = params.width
+                    baseH = params.height
+                    downX = ev.rawX
+                    downY = ev.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    params.width = max(dp(120), baseW + (ev.rawX - downX).toInt())
+                    params.height = max(dp(140), baseH + (ev.rawY - downY).toInt())
+                    root?.let { wm?.updateViewLayout(it, params) }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    // 窗口变宽/变窄后按新像素宽度重新请求画面，不糊
+                    val widthPx = params.width.coerceIn(120, 1080)
+                    if (widthPx != maxWidth) {
+                        maxWidth = widthPx
+                        sendCmd("stream start $maxWidth $fps")
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun makeTouchListener(): View.OnTouchListener {
+        val slop = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 8f, resources.displayMetrics)
+        var downX = 0f
+        var downY = 0f
+        var lastX = 0f
+        var lastY = 0f
+        var moved = false
+        var longFired = false
+        val longTask = Runnable {
+            longFired = true
+            val p = mapPoint(downX, downY)
+            if (p != null) sendCmd("longpress ${p.first} ${p.second}")
+        }
+        return View.OnTouchListener { _, ev ->
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x
+                    downY = ev.y
+                    lastX = ev.x
+                    lastY = ev.y
+                    moved = false
+                    longFired = false
+                    handler.removeCallbacks(longTask)
+                    handler.postDelayed(longTask, 450)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    lastX = ev.x
+                    lastY = ev.y
+                    if (!moved && (abs(ev.x - downX) > slop || abs(ev.y - downY) > slop)) {
+                        moved = true
+                        handler.removeCallbacks(longTask)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    handler.removeCallbacks(longTask)
+                    if (!longFired) {
+                        val a = mapPoint(downX, downY)
+                        val b = mapPoint(lastX, lastY)
+                        if (a != null && b != null) {
+                            if (!moved || (a.first == b.first && a.second == b.second)) {
+                                sendCmd("tap ${a.first} ${a.second}")
+                            } else {
+                                val span = max(displayW, displayH).coerceAtLeast(1)
+                                val dx = (b.first - a.first).toDouble()
+                                val dy = (b.second - a.second).toDouble()
+                                val dist = sqrt(dx * dx + dy * dy)
+                                val dur = (80 + dist / span * 600).roundToInt().coerceIn(80, 800)
+                                sendCmd("swipe ${a.first} ${a.second} ${b.first} ${b.second} $dur")
+                            }
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(longTask)
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    /** 视图坐标 → 虚拟屏像素（ImageView FIT_CENTER 映射，超出部分夹到屏内） */
+    private fun mapPoint(x: Float, y: Float): Pair<Int, Int>? {
+        val v = imageView ?: return null
+        val vw = v.width.toFloat()
+        val vh = v.height.toFloat()
+        if (vw <= 1f || vh <= 1f || displayW <= 0 || displayH <= 0) return null
+        val aspect = displayW.toFloat() / displayH.toFloat()
+        val cw: Float
+        val ch: Float
+        if (vw / vh > aspect) {
+            ch = vh
+            cw = vh * aspect
+        } else {
+            cw = vw
+            ch = vw / aspect
+        }
+        val ox = (vw - cw) / 2f
+        val oy = (vh - ch) / 2f
+        val px = ((x - ox) / cw * displayW).roundToInt().coerceIn(0, displayW - 1)
+        val py = ((y - oy) / ch * displayH).roundToInt().coerceIn(0, displayH - 1)
+        return Pair(px, py)
+    }
+
+    private fun sendCmd(line: String) {
+        synchronized(sockLock) {
+            try {
+                val o = out
+                if (o != null) {
+                    o.write((line + "\n").toByteArray(Charsets.UTF_8))
+                    o.flush()
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "send failed: $t")
+            }
+        }
+    }
+
+    private fun stopNetwork() {
+        running = false
+        val s: Socket?
+        synchronized(sockLock) {
+            s = sock
+            sock = null
+            out = null
+        }
+        try {
+            s?.close()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun startNetwork() {
+        thread(name = "vd-overlay-net", isDaemon = true) {
+            var delay = 400L
+            while (running) {
+                var s: Socket? = null
+                try {
+                    s = Socket()
+                    s.connect(InetSocketAddress("127.0.0.1", port), 1500)
+                    s.tcpNoDelay = true
+                    val o = BufferedOutputStream(s.getOutputStream(), 64 * 1024)
+                    synchronized(sockLock) {
+                        if (running) {
+                            sock = s
+                            out = o
+                        }
+                    }
+                    if (!running) {
+                        try {
+                            s.close()
+                        } catch (_: Throwable) {
+                        }
+                        break
+                    }
+                    sendCmd("stream start $maxWidth $fps")
+                    delay = 400L
+                    val din = DataInputStream(s.getInputStream())
+                    while (running) {
+                        val magic = din.readUnsignedByte()
+                        if (magic != 0xFF) continue
+                        val fmt = din.readUnsignedByte()
+                        if (fmt != 1 && fmt != 2) continue
+                        val w = din.readInt()
+                        val h = din.readInt()
+                        val len = din.readInt()
+                        if (w <= 0 || h <= 0 || len <= 0 || len > 32 * 1024 * 1024) {
+                            break
+                        }
+                        val data = ByteArray(len)
+                        din.readFully(data)
+                        val bmp = try {
+                            BitmapFactory.decodeByteArray(data, 0, len)
+                        } catch (t: Throwable) {
+                            null
+                        }
+                        if (bmp != null) {
+                            displayW = w
+                            displayH = h
+                            handler.post {
+                                if (running) imageView?.setImageBitmap(bmp)
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    if (running) Log.w(TAG, "stream error: $t")
+                } finally {
+                    synchronized(sockLock) {
+                        if (sock === s) {
+                            sock = null
+                            out = null
+                        }
+                    }
+                    try {
+                        s?.close()
+                    } catch (_: Throwable) {
+                    }
+                }
+                if (!running) break
+                try {
+                    Thread.sleep(delay)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                delay = min(3000L, delay + 400L)
+            }
+        }
+    }
+}

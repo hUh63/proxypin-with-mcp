@@ -4727,6 +4727,7 @@ class McpServer {
               'dpi': state.dpi,
               'pid': state.pid,
               'locked': state.locked,
+              'port': state.port,
             };
 
         if (action == 'status') {
@@ -4742,6 +4743,22 @@ class McpServer {
             'success': ok,
             if (state != null) ...stateJson(state) else 'running': false,
           };
+        }
+        // 跨应用悬浮窗（原生 TYPE_APPLICATION_OVERLAY 小窗）：离开 App 也能看/操作虚拟屏
+        if (action == 'overlay') {
+          final on = mcpAsBool(args['on']) ?? true;
+          if (!on) {
+            final ok = await VirtualDisplay.stopSystemOverlay();
+            return {'success': ok, 'running': false};
+          }
+          final r = await VirtualDisplay.startSystemOverlay(
+            fps: (mcpAsInt(args['fps']) ?? 60).clamp(1, 240).toInt(),
+          );
+          final running = await VirtualDisplay.isSystemOverlayRunning();
+          return {...r, 'running': running};
+        }
+        if (action == 'overlay_status') {
+          return {'running': await VirtualDisplay.isSystemOverlayRunning()};
         }
         // 虚拟屏上的 App 抓到了哪些请求（只认 virtualDisplay 标记，主屏上的同名 App 不算）
         if (action == 'app_traffic') {

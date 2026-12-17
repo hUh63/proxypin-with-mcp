@@ -133,7 +133,7 @@ class _Ja3SamplesSheetState extends State<_Ja3SamplesSheet> {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(loc.ja3Copied)));
       case 'pin':
         final chainId = await _pickChain();
-        if (chainId == null) return;
+        if (chainId == null || !mounted) return;
         Ja3Registry.setRule(sample.ja3Hash, chainId);
         CertificateManager.cleanCache();
         setState(() {});

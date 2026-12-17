@@ -4,52 +4,76 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:proxypin/native/vd_frame_protocol.dart';
 import 'package:proxypin/network/util/logger.dart';
 
 /// 虚拟屏实时画面流：直连 VdHost 在 127.0.0.1 上开的 TCP 端口（端口来自 state 的 `port=`）。
 ///
-///  - 画面帧由宿主主动推送（0xFF + w(4B) + h(4B) + len(4B) + PNG），只在有新帧时推，
-///    按请求的 fps 节流；帧缓存在 [frame] 里，页面只重建图片组件，不整页 setState。
+///  - 画面帧由宿主主动推送（v2：0xFF + fmt + w(4B) + h(4B) + len(4B) + PNG/JPEG；兼容 v1），
+///    只在有新帧时推，按请求的 fps 节流（宿主上限 240fps）；帧缓存在 [frame] 里，
+///    页面只重建图片组件，不整页 setState。
 ///  - 连接存续期间，控制命令（tap/swipe/launch…）直接走这条 socket：省掉每次交互
 ///    一趟 Shizuku shell（echo 到命令文件）的 100ms+ 延迟。
 ///  - 旧宿主 / 连接断开时 [sendCommand] 返回 false，调用方自动回退原来的 shell 通道。
+///  - 宿主支持多客户端（页面预览、小窗、原生悬浮窗可同时看画面）。
 class VirtualDisplayStream {
   VirtualDisplayStream._();
 
   static final VirtualDisplayStream instance = VirtualDisplayStream._();
+
+  /// 帧率上限与宿主一致（支持到 240fps：高刷屏 90/120/144 都能跑满甚至更高）
+  static const int maxFps = 240;
 
   Socket? _socket;
   StreamSubscription<Uint8List>? _sub;
   Uint8List _pending = Uint8List(0);
   int _port = 0;
   int _maxWidth = 360;
-  int _fps = 30;
+  int _fps = 60;
+
+  /// 0 = 自动（宿主用 JPEG，失败退回 PNG），1 = 强制 PNG，2 = 强制 JPEG
+  int _format = 0;
 
   /// 用户主动关闭时置 false，停止自动重连
   bool _wantConnected = false;
   bool _reconnecting = false;
   int _connSeq = 0;
 
-  /// 最新一帧 PNG 字节
+  /// 最新一帧字节（PNG 或 JPEG，Flutter 解码器都能直接解）
   final ValueNotifier<Uint8List?> frame = ValueNotifier<Uint8List?>(null);
 
   /// 已收到的帧数（可用来算 fps / 判断是否在推送）
   final ValueNotifier<int> frameCount = ValueNotifier<int>(0);
 
+  /// 实际收到的帧率（每 0.5 秒窗口统计一次），断开时归零
+  final ValueNotifier<int> fps = ValueNotifier<int>(0);
+
   /// 当前是否已连上宿主
   final ValueNotifier<bool> connected = ValueNotifier<bool>(false);
 
-  /// 宿主推送的帧尺寸
+  /// 宿主推送的帧尺寸与格式（1=PNG，2=JPEG）
   int frameWidth = 0;
   int frameHeight = 0;
+  int frameFormat = 0;
+
+  int _fpsWinStart = 0;
+  int _fpsWinCount = 0;
 
   bool get isConnected => _socket != null && connected.value;
 
+  /// 当前请求的目标帧率 / 宽度 / 格式
+  int get targetFps => _fps;
+  int get targetWidth => _maxWidth;
+  int get targetFormat => _format;
+
+  static int clampFps(int fps) => fps < 1 ? 1 : (fps > maxFps ? maxFps : fps);
+
   /// 连上宿主并请求推流。已连同一端口时只更新推流参数。
-  Future<bool> connect(int port, {int maxWidth = 360, int fps = 30}) async {
+  Future<bool> connect(int port, {int maxWidth = 360, int fps = 60, int format = 0}) async {
     if (port <= 0) return false;
-    _maxWidth = maxWidth.clamp(120, 1080).toInt();
-    _fps = fps.clamp(1, 60).toInt();
+    _maxWidth = maxWidth.clamp(60, 2160).toInt();
+    _fps = clampFps(fps);
+    _format = format.clamp(0, 2).toInt();
     if (_socket != null && _port == port && connected.value) {
       requestFrames();
       return true;
@@ -72,6 +96,7 @@ class VirtualDisplayStream {
       } catch (_) {}
       _socket = socket;
       _pending = Uint8List(0);
+      _resetFpsWindow();
       connected.value = true;
       requestFrames();
       _sub = socket.listen(
@@ -100,10 +125,11 @@ class VirtualDisplayStream {
   }
 
   /// 请求宿主按当前参数推流（START 后宿主会立刻推一帧）
-  void requestFrames({int? maxWidth, int? fps}) {
-    if (maxWidth != null) _maxWidth = maxWidth.clamp(120, 1080).toInt();
-    if (fps != null) _fps = fps.clamp(1, 60).toInt();
-    sendCommand('stream start $_maxWidth $_fps');
+  void requestFrames({int? maxWidth, int? fps, int? format}) {
+    if (maxWidth != null) _maxWidth = maxWidth.clamp(60, 2160).toInt();
+    if (fps != null) _fps = clampFps(fps);
+    if (format != null) _format = format.clamp(0, 2).toInt();
+    sendCommand('stream start $_maxWidth $_fps $_format');
   }
 
   /// 暂停推流（连接保留，命令仍可走 socket）
@@ -130,6 +156,7 @@ class VirtualDisplayStream {
 
   Future<void> _closeSocket() async {
     connected.value = false;
+    fps.value = 0;
     final sub = _sub;
     _sub = null;
     try {
@@ -146,6 +173,7 @@ class VirtualDisplayStream {
   void _onClosed() {
     if (connected.value == false && _socket == null) return;
     connected.value = false;
+    fps.value = 0;
     _socket = null;
     final sub = _sub;
     _sub = null;
@@ -165,7 +193,7 @@ class VirtualDisplayStream {
       while (_wantConnected) {
         await Future.delayed(Duration(milliseconds: delay));
         if (!_wantConnected) return;
-        if (await connect(_port, maxWidth: _maxWidth, fps: _fps)) return;
+        if (await connect(_port, maxWidth: _maxWidth, fps: _fps, format: _format)) return;
         delay = delay >= 3000 ? 3000 : delay + 600;
       }
     } finally {
@@ -173,9 +201,14 @@ class VirtualDisplayStream {
     }
   }
 
+  void _resetFpsWindow() {
+    _fpsWinStart = DateTime.now().millisecondsSinceEpoch;
+    _fpsWinCount = 0;
+  }
+
   void _onData(Uint8List chunk) {
     if (chunk.isEmpty) return;
-    Uint8List buf;
+    final Uint8List buf;
     if (_pending.isEmpty) {
       buf = chunk;
     } else {
@@ -188,40 +221,49 @@ class VirtualDisplayStream {
     final n = buf.length;
     while (offset < n) {
       if (buf[offset] == 0xFF) {
-        // 二进制帧头：0xFF + w(4) + h(4) + len(4)
-        if (n - offset < 13) break;
-        final w = _readInt(buf, offset + 1);
-        final h = _readInt(buf, offset + 5);
-        final len = _readInt(buf, offset + 9);
-        if (len <= 0 || len > 32 * 1024 * 1024) {
-          // 数据错位：整段丢弃，等下一帧
-          offset = n;
-          break;
+        final result = parseVdFrameHeader(buf, offset);
+        if (result is VdHeaderNeedMore) break;
+        if (result is VdHeaderInvalid) {
+          // 错位：跳过这个 0xFF 继续找下一个帧头
+          offset += 1;
+          continue;
         }
-        if (n - offset < 13 + len) break;
-        final png = Uint8List.fromList(buf.sublist(offset + 13, offset + 13 + len));
-        offset += 13 + len;
-        frameWidth = w;
-        frameHeight = h;
-        frame.value = png;
+        final h = (result as VdHeaderOk).header;
+        final frameEnd = offset + h.headerLength + h.length;
+        if (frameEnd > n) break;
+        // 零拷贝视图：帧载荷直接从接收缓冲切出来，不再复制两次
+        final payload = Uint8List.sublistView(buf, offset + h.headerLength, frameEnd);
+        offset = frameEnd;
+        frameWidth = h.width;
+        frameHeight = h.height;
+        frameFormat = h.format;
+        frame.value = payload;
         frameCount.value = frameCount.value + 1;
+        _fpsWinCount++;
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final elapsed = now - _fpsWinStart;
+        if (elapsed >= 500) {
+          fps.value = (_fpsWinCount * 1000 / elapsed).round();
+          _fpsWinStart = now;
+          _fpsWinCount = 0;
+        }
       } else {
-        // 文本行（调试日志等）：读到换行为止
+        // 文本行（调试日志等）：读到换行为止（按 UTF-8 解码，非 ASCII 不乱码）
         final nl = buf.indexOf(10, offset);
         if (nl < 0) break;
-        final line = String.fromCharCodes(buf.sublist(offset, nl)).trim();
+        final line = utf8
+            .decode(Uint8List.sublistView(buf, offset, nl), allowMalformed: true)
+            .trim();
         offset = nl + 1;
         if (line.isNotEmpty) logger.d('vd stream: $line');
       }
     }
     if (offset >= n) {
       _pending = Uint8List(0);
-    } else if (offset > 0) {
-      _pending = Uint8List.fromList(buf.sublist(offset));
     } else {
-      _pending = buf;
+      _pending = Uint8List.fromList(Uint8List.sublistView(buf, offset));
+      // 异常保护：挂着的半帧不可能超过单帧上限
+      if (_pending.length > kVdMaxFrameBytes + 32) _pending = Uint8List(0);
     }
   }
-
-  static int _readInt(Uint8List b, int o) => (b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3];
 }

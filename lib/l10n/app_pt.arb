@@ -4065,5 +4065,9 @@
   "virtualDisplayViewCustom": "Tamanho exato personalizado",
   "virtualDisplayCustomSize": "Resolução personalizada",
   "virtualDisplayWidth": "Largura",
-  "virtualDisplayHeight": "Altura"
+  "virtualDisplayHeight": "Altura",
+  "virtualDisplayFps": "Taxa de quadros",
+  "virtualDisplayFpsAuto": "Automático",
+  "virtualDisplayOverlay": "Janela flutuante",
+  "virtualDisplayOverlayHint": "Conceda a permissão de sobreposição para mostrar a tela virtual sobre outros apps"
 }

@@ -332,6 +332,38 @@ class McpPlugin : FlutterPlugin {
                     ?: throw UnsupportedOperationException(shizukuShellError ?: "Shizuku unavailable")
                 svc.screencapDisplay(displayId)
             }
+            // 虚拟屏跨应用悬浮窗（原生 TYPE_APPLICATION_OVERLAY 窗口）
+            "startVdOverlay" -> {
+                val ctx = context ?: return mapOf("success" to false, "error" to "no context")
+                if (!Settings.canDrawOverlays(ctx)) {
+                    return mapOf("success" to false, "needOverlayPermission" to true)
+                }
+                val port = (args["port"] as? Number)?.toInt() ?: 0
+                if (port <= 0) {
+                    return mapOf("success" to false, "error" to "stream port unavailable")
+                }
+                val intent = Intent(ctx, VdOverlayService::class.java)
+                intent.putExtra("port", port)
+                intent.putExtra("fps", ((args["fps"] as? Number)?.toInt() ?: 60).coerceIn(1, 240))
+                intent.putExtra("widthDp", (args["widthDp"] as? Number)?.toInt() ?: 180)
+                intent.putExtra("heightDp", (args["heightDp"] as? Number)?.toInt() ?: 320)
+                intent.putExtra("maxWidth", ((args["maxWidth"] as? Number)?.toInt() ?: 360).coerceIn(60, 2160))
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        ctx.startForegroundService(intent)
+                    } else {
+                        ctx.startService(intent)
+                    }
+                } catch (e: Exception) {
+                    return mapOf("success" to false, "error" to (e.message ?: "start overlay failed"))
+                }
+                mapOf("success" to true)
+            }
+            "stopVdOverlay" -> {
+                context?.let { VdOverlayService.stop(it) }
+                mapOf("success" to true)
+            }
+            "vdOverlayStatus" -> mapOf("running" to VdOverlayService.isRunning)
             else -> throw UnsupportedOperationException("Unknown method: $method")
         }
     }

@@ -4064,5 +4064,9 @@
   "virtualDisplayViewCustom": "Ukuran persis khusus",
   "virtualDisplayCustomSize": "Resolusi khusus",
   "virtualDisplayWidth": "Lebar",
-  "virtualDisplayHeight": "Tinggi"
+  "virtualDisplayHeight": "Tinggi",
+  "virtualDisplayFps": "Tingkat bingkai",
+  "virtualDisplayFpsAuto": "Otomatis",
+  "virtualDisplayOverlay": "Jendela melayang",
+  "virtualDisplayOverlayHint": "Beri izin overlay untuk menampilkan layar virtual di atas aplikasi lain"
 }

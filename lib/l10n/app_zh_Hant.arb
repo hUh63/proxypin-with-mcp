@@ -5768,5 +5768,9 @@
   "virtualDisplayViewCustom": "自訂精確大小",
   "virtualDisplayCustomSize": "自訂解析度",
   "virtualDisplayWidth": "寬度",
-  "virtualDisplayHeight": "高度"
+  "virtualDisplayHeight": "高度",
+  "virtualDisplayFps": "影格速率",
+  "virtualDisplayFpsAuto": "自動",
+  "virtualDisplayOverlay": "跨應用懸浮窗",
+  "virtualDisplayOverlayHint": "需要授予「顯示在其他應用上層」權限，才能在別的 App 上顯示懸浮窗"
 }

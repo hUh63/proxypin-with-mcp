@@ -33,6 +33,13 @@ void main() {
     expect(r.steps.single.arg, '加载中 5000');
   });
 
+  test('parses overlay on/off', () {
+    final r = VdScript.parse('overlay on\noverlay off');
+    expect(r.ok, true);
+    expect(r.steps.map((e) => e.op).toList(), ['overlay', 'overlay']);
+    expect(VdScript.parse('overlay').ok, false);
+  });
+
   test('unknown step is reported with its line', () {
     final r = VdScript.parse('tap_text 登录\nfoo bar\n');
     expect(r.ok, false);

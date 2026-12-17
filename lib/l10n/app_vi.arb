@@ -4064,5 +4064,9 @@
   "virtualDisplayViewCustom": "Kích thước chính xác tùy chỉnh",
   "virtualDisplayCustomSize": "Độ phân giải tùy chỉnh",
   "virtualDisplayWidth": "Chiều rộng",
-  "virtualDisplayHeight": "Chiều cao"
+  "virtualDisplayHeight": "Chiều cao",
+  "virtualDisplayFps": "Tốc độ khung hình",
+  "virtualDisplayFpsAuto": "Tự động",
+  "virtualDisplayOverlay": "Cửa sổ nổi",
+  "virtualDisplayOverlayHint": "Cấp quyền hiển thị trên ứng dụng khác để hiện màn hình ảo"
 }

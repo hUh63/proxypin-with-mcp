@@ -945,8 +945,13 @@ class _ResponsePreviewCardState extends State<ResponsePreviewCard> {
   Widget bodyView() {
     var view = views[viewIndex];
     if (view == 'Preview' && _isImage()) {
+      final raw = widget.response.body;
+      final bytes = raw == null
+          ? Uint8List(0)
+          : (raw is Uint8List ? raw : Uint8List.fromList(raw));
       return Center(
-          child: Image.memory(Uint8List.fromList(widget.response.body ?? []), fit: BoxFit.scaleDown));
+          child: Image.memory(bytes,
+              fit: BoxFit.scaleDown, gaplessPlayback: true, cacheWidth: 1600));
     }
     return futureWidget(widget.response.decodeBodyString(), (body) {
       if (view == 'JSON') {

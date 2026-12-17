@@ -33,6 +33,7 @@ import 'package:proxypin/network/util/logger.dart';
 /// expect_status 200 /login 8000   等匹配请求拿到指定状态码（也认 2xx/4xx/5xx）
 /// text_from_request /sms/code (\d{6})  把最近一条匹配响应的内容（正则第一个分组）填进输入框
 /// shot                      截一张图（只回字节数，用于确认）
+/// overlay on|off            打开/关闭跨应用悬浮窗（离开 App 也能看/操作虚拟屏）
 /// stop                      关闭虚拟屏
 /// ```
 class VdStep {
@@ -79,6 +80,7 @@ class VdScript {
     'expect_request',
     'expect_status',
     'text_from_request',
+    'overlay',
   };
 
   static VdParseResult parse(String body) {
@@ -120,6 +122,7 @@ class VdScript {
         'expect_request',
         'expect_status',
         'text_from_request',
+        'overlay',
       }.contains(op);
 }
 
@@ -477,6 +480,16 @@ class VdScriptRunner {
         if (displayId == null) return (false, 'virtual display is not running');
         final bytes = await VirtualDisplay.screenshot(displayId);
         return (bytes != null, bytes == null ? null : '${bytes.length} bytes');
+      case 'overlay':
+        // 跨应用悬浮窗：overlay on（默认）/ overlay off
+        final v = arg.toLowerCase();
+        if (v == 'off' || v == 'stop' || v == 'close') {
+          return (await VirtualDisplay.stopSystemOverlay(), null);
+        }
+        final r = await VirtualDisplay.startSystemOverlay(fps: 60);
+        if (r['success'] == true) return (true, null);
+        if (r['needOverlayPermission'] == true) return (false, 'overlay permission not granted');
+        return (false, '${r['error'] ?? 'overlay start failed'}');
       case 'stop':
         await VirtualDisplay.stop();
         return (true, null);

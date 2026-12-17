@@ -173,4 +173,53 @@ class McpScreen {
     }).timeout(Duration(milliseconds: timeoutMs + 5000));
     return Map<String, dynamic>.from(result);
   }
+
+  // ==================== 虚拟屏跨应用悬浮窗 ====================
+
+  static const MethodChannel _fbChannel = MethodChannel('com.proxy/floatingBall');
+
+  /// 是否已授予「显示在其他应用上层」权限（与悬浮球共用同一权限）
+  static Future<bool> canDrawOverlays() async {
+    final r = await _fbChannel.invokeMethod('checkOverlay').timeout(const Duration(seconds: 5));
+    if (r is Map) return r['granted'] == true;
+    if (r is bool) return r;
+    return false;
+  }
+
+  /// 跳转系统悬浮窗权限设置页
+  static Future<void> openOverlaySettings() async {
+    await _fbChannel.invokeMethod('openOverlaySettings').timeout(const Duration(seconds: 5));
+  }
+
+  /// 启动跨应用悬浮窗（原生 TYPE_APPLICATION_OVERLAY 窗口，直连宿主画面流）
+  static Future<Map<String, dynamic>> startVdOverlay({
+    required int port,
+    int fps = 60,
+    int widthDp = 180,
+    int heightDp = 320,
+    int maxWidth = 360,
+  }) async {
+    final r = await _channel.invokeMethod('startVdOverlay', {
+      'port': port,
+      'fps': fps,
+      'widthDp': widthDp,
+      'heightDp': heightDp,
+      'maxWidth': maxWidth,
+    }).timeout(const Duration(seconds: 10));
+    if (r is Map) return Map<String, dynamic>.from(r);
+    return {'success': r == true};
+  }
+
+  /// 关闭跨应用悬浮窗
+  static Future<bool> stopVdOverlay() async {
+    final r = await _channel.invokeMethod('stopVdOverlay').timeout(const Duration(seconds: 5));
+    return r == true || (r is Map && r['success'] == true);
+  }
+
+  /// 跨应用悬浮窗是否正在显示
+  static Future<bool> isVdOverlayRunning() async {
+    final r = await _channel.invokeMethod('vdOverlayStatus').timeout(const Duration(seconds: 5));
+    if (r is Map) return r['running'] == true;
+    return r == true;
+  }
 }

@@ -431,6 +431,9 @@ class VirtualDisplay {
     _displayIdCache = null;
     // 除了 state 里的 pid，再按进程名兜底一次：resize 失败 / state 文件被清掉时
     // 宿主可能还活着，不杀干净下次 start 会占着同名进程和旧虚拟屏
+    try {
+      await McpScreen.stopVdOverlay();
+    } catch (_) {}
     const command = 'if [ -f $_stateFile ]; then '
         'PID=\$(sed -n "s/^pid=//p" $_stateFile); '
         'echo stop > $_cmdFile; sleep 0.6; '
@@ -453,6 +456,60 @@ class VirtualDisplay {
       return (result['stdout'] ?? '').toString();
     } catch (e) {
       return '';
+    }
+  }
+
+  // ==================== 跨应用悬浮窗（原生 SYSTEM_ALERT_WINDOW 小窗） ====================
+
+  /// 启动跨应用悬浮窗：离开 App 也能看/操作虚拟屏。
+  /// 返回结果 map：`{success: true}` / `{success:false, needOverlayPermission:true}` / `{success:false, error:...}`
+  static Future<Map<String, dynamic>> startSystemOverlay({
+    int fps = 60,
+    int widthDp = 180,
+    int heightDp = 320,
+    int maxWidth = 360,
+    String? mode,
+  }) async {
+    if (!isSupported) return {'success': false, 'error': 'only available on Android'};
+    if (!isEnabled) return {'success': false, 'error': 'virtual display is disabled in settings'};
+    final state = await status(mode: mode);
+    if (state == null) return {'success': false, 'error': 'virtual display is not running'};
+    if (state.port <= 0) return {'success': false, 'error': 'host does not expose a stream port'};
+    try {
+      if (!await McpScreen.canDrawOverlays()) {
+        await McpScreen.openOverlaySettings();
+        return {'success': false, 'needOverlayPermission': true};
+      }
+      return await McpScreen.startVdOverlay(
+        port: state.port,
+        fps: fps,
+        widthDp: widthDp,
+        heightDp: heightDp,
+        maxWidth: maxWidth,
+      );
+    } catch (e) {
+      logger.w('start system overlay failed', error: e);
+      return {'success': false, 'error': '$e'};
+    }
+  }
+
+  /// 关闭跨应用悬浮窗
+  static Future<bool> stopSystemOverlay() async {
+    if (!isSupported) return false;
+    try {
+      return await McpScreen.stopVdOverlay();
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /// 跨应用悬浮窗是否正在显示
+  static Future<bool> isSystemOverlayRunning() async {
+    if (!isSupported) return false;
+    try {
+      return await McpScreen.isVdOverlayRunning();
+    } catch (_) {
+      return false;
     }
   }
 }

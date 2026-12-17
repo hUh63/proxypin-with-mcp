@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/native/virtual_display.dart';
 import 'package:proxypin/native/vd_stream.dart';
+import 'package:proxypin/ui/component/vd_frame_view.dart';
 
 /// 虚拟屏悬浮小窗（App 内全局浮层）：
 ///  - 浮在所有页面之上，可拖动（松手自动贴边）、右下角可拖拽调大小、可关闭；
@@ -64,7 +65,8 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
   Offset? _touchStart;
   Offset? _touchCurrent;
 
-  final int _fps = 30;
+  /// 帧率跟随屏幕刷新率（高刷屏 90/120/144 都能跑满）
+  int _fps = 60;
 
   VirtualDisplayState get _state => widget.state;
 
@@ -79,6 +81,8 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
     _h = (_w / aspect).clamp(200.0, screen.height * 0.55);
     _x = 12;
     _y = math.max(60.0, screen.height * 0.12);
+    final rr = View.maybeOf(context)?.display.refreshRate ?? 60;
+    _fps = rr > 0 ? rr.round().clamp(30, VirtualDisplayStream.maxFps) : 60;
     WidgetsBinding.instance.addPostFrameCallback((_) => _ensureStream());
   }
 
@@ -281,10 +285,11 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
                       }
                       final dpr = MediaQuery.devicePixelRatioOf(context);
                       final cacheW = (box.width * dpr).round();
-                      return Image.memory(bytes,
-                          fit: BoxFit.contain,
-                          gaplessPlayback: true,
-                          cacheWidth: cacheW > 0 ? cacheW : null);
+                      return VdFrameView(
+                        bytes: bytes,
+                        decodeWidth: cacheW > 0 ? cacheW : null,
+                        fit: BoxFit.contain,
+                      );
                     },
                   ),
                   if (_touchStart != null && _touchCurrent != null)
