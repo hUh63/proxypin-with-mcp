@@ -423,19 +423,44 @@ class McpPlugin : FlutterPlugin {
         )
     }
 
+    private val resumedLinePattern = Regex("""u\d+\s+([^/\s]+)/([^\s}]+)""")
+
     private fun getCurrentActivity(): String {
         if (McpAccessibilityService.isRunning() && McpAccessibilityService.currentPackage.isNotEmpty()) {
             return "${McpAccessibilityService.currentPackage}/${McpAccessibilityService.currentClassName}"
         }
         // 无无障碍服务：走特权 shell（root > Shizuku > Dhizuku）读 dumpsys
         if (hasRoot() || hasShizuku() || hasDhizuku()) {
-            val out = shellWithMode(
-                "dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'",
-                "auto", 5000L
-            )["stdout"].toString()
-            if (out.isNotBlank()) return out
+            val out = shellWithMode("dumpsys activity activities", "auto", 5000L)["stdout"].toString()
+            parseTopResumedActivity(out)?.let { return it }
         }
         return "unknown (no accessibility / Shizuku / Dhizuku / root)"
+    }
+
+    /**
+     * 从 `dumpsys activity activities` 里取主屏（display 0）resumed 的 `pkg/activity`。
+     * 按 `Display #N` / `mDisplayId=N` 分段解析 —— 旧实现直接 grep 出所有 ResumedActivity
+     * 行（多屏时把虚拟屏里的页面也一起返回，而且是一堆原始 dumpsys 文本）。
+     */
+    private fun parseTopResumedActivity(out: String): String? {
+        val displayNum = Regex("""Display #(\d+)|mDisplayId=(\d+)""")
+        var curDisplay = -1
+        var sawHeader = false
+        var fallback: String? = null
+        for (line in out.lineSequence()) {
+            val dm = displayNum.find(line)
+            if (dm != null) {
+                sawHeader = true
+                curDisplay = dm.groupValues[1].ifEmpty { dm.groupValues[2] }.toIntOrNull() ?: curDisplay
+                continue
+            }
+            if (!line.contains("ResumedActivity")) continue
+            val m = resumedLinePattern.find(line) ?: continue
+            val value = "${m.groupValues[1]}/${m.groupValues[2]}"
+            if (curDisplay == 0) return value
+            if (!sawHeader && fallback == null) fallback = value
+        }
+        return fallback
     }
 
     // ==================== UI Dump ====================
@@ -891,6 +916,7 @@ class McpPlugin : FlutterPlugin {
             // 授权结果可能刚刚变化：清掉 hasDhizuku() 的缓存，
             // 让 shellWithMode("auto") 立刻改走 Dhizuku 通道。
             dhizukuStatus = null
+            dhizukuCheckTime = 0L
             granted.get() || Dhizuku.isPermissionGranted()
         } catch (e: Throwable) {
             // API 不可用（未装 Dhizuku / 版本过旧），回退：打开 Dhizuku 应用让用户手动处理
@@ -1007,9 +1033,14 @@ class McpPlugin : FlutterPlugin {
      */
     @Volatile
     private var dhizukuStatus: Boolean? = null
+    @Volatile
+    private var dhizukuCheckTime: Long = 0L
 
     private fun hasDhizuku(): Boolean {
-        dhizukuStatus?.let { return it }
+        // 10 秒 TTL：以前是一旦缓存就永不失效 —— 用户在 Dhizuku 里手动授权后
+        // getDeviceInfo 仍报 hasDhizuku=false（与之前 rootStatus 同一类问题）
+        val now = System.currentTimeMillis()
+        dhizukuStatus?.let { if (now - dhizukuCheckTime < 10_000) return it }
         val result = try {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 false
@@ -1021,6 +1052,7 @@ class McpPlugin : FlutterPlugin {
             false
         }
         dhizukuStatus = result
+        dhizukuCheckTime = now
         return result
     }
 

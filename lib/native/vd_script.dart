@@ -19,6 +19,7 @@ import 'package:proxypin/network/util/logger.dart';
 /// wait 1500                 等 1.5 秒
 /// wait_text 通讯录 8000     等到某个文字出现（默认 8 秒超时）
 /// wait_change 5000          等界面发生变化（点完按钮等跳转，默认 5 秒超时）
+/// wait_gone_text 加载中 5000   等某个文字消失（等弹窗/加载提示消失再继续，默认 5 秒超时）
 /// tap_text 搜索             按文字点击（先 dump 无障碍树找中心点）
 /// tap 360 812               按坐标点击
 /// longpress 360 812         长按
@@ -61,6 +62,7 @@ class VdScript {
     'wait',
     'wait_text',
     'wait_change',
+    'wait_gone_text',
     'tap_text',
     'tap',
     'longpress',
@@ -106,6 +108,7 @@ class VdScript {
         'takeover',
         'wait',
         'wait_text',
+        'wait_gone_text',
         'tap_text',
         'tap',
         'longpress',
@@ -206,6 +209,10 @@ class VdScriptRunner {
     void Function(VdStepResult step)? onStep,
     List<Map<String, dynamic>> Function()? captured,
   }) async {
+    if (!VirtualDisplay.isEnabled) {
+      return const VdScriptRunResult(
+          ok: false, steps: [], error: 'virtual display is disabled in settings');
+    }
     final total = Stopwatch()..start();
     final results = <VdStepResult>[];
     // 没显式给探针时默认用抓包桥：UI 面板里写的 expect_request 一样能用
@@ -416,6 +423,8 @@ class VdScriptRunner {
         return await _waitText(arg);
       case 'wait_change':
         return await _waitChange(arg);
+      case 'wait_gone_text':
+        return await _waitText(arg, gone: true);
       case 'tap_text':
         final hit = await VirtualDisplay.tapText(arg);
         return (hit != null, hit);
@@ -485,8 +494,9 @@ class VdScriptRunner {
     return (false, 'no change in ${timeoutMs}ms');
   }
 
-  /// `wait_text <label> [timeoutMs]`：轮询无障碍树，直到某个文字出现
-  static Future<(bool, String?)> _waitText(String arg) async {
+  /// `wait_text <label> [timeoutMs]`：轮询无障碍树，直到某个文字出现；
+  /// [gone]=true 时反过来 —— 直到该文字消失（等弹窗 / 加载提示关掉再继续）。
+  static Future<(bool, String?)> _waitText(String arg, {bool gone = false}) async {
     // 「文字可以带空格，最后一段纯数字才当超时」——英文界面上的 "Sign in" 这类文案才写得出来
     final parts = arg.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
     var label = arg;
@@ -502,6 +512,7 @@ class VdScriptRunner {
     final sw = Stopwatch()..start();
     while (sw.elapsedMilliseconds < timeoutMs) {
       final json = await VirtualDisplay.dumpUi();
+      var present = false;
       if (json != null) {
         try {
           final nodes = jsonDecode(json);
@@ -510,15 +521,23 @@ class VdScriptRunner {
               if (raw is! Map) continue;
               final text = '${raw['text'] ?? ''} ${raw['contentDesc'] ?? ''}'.toLowerCase();
               if (text.contains(needle)) {
-                return (true, '$label after ${sw.elapsedMilliseconds}ms');
+                present = true;
+                break;
               }
             }
           }
         } catch (_) {}
       }
+      if (present != gone) {
+        return (true, gone
+            ? '$label gone after ${sw.elapsedMilliseconds}ms'
+            : '$label after ${sw.elapsedMilliseconds}ms');
+      }
       await Future.delayed(const Duration(milliseconds: 250));
     }
-    return (false, 'timeout waiting for "$label" (${timeoutMs}ms)');
+    return (false, gone
+        ? 'timeout waiting for "$label" to disappear (${timeoutMs}ms)'
+        : 'timeout waiting for "$label" (${timeoutMs}ms)');
   }
 
   static List<int>? _ints(String arg, int count) {

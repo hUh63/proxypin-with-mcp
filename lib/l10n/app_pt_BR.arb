@@ -4054,5 +4054,9 @@
   "virtualDisplayRecord": "Gravar script",
   "virtualDisplayRecording": "Gravando · {n} passos · toque para terminar",
   "virtualDisplayRecordHint": "Gravando: toques, toques longos, deslizes e texto na prévia viram passos do script",
-  "virtualDisplayRecordEmpty": "Nada gravado ainda"
+  "virtualDisplayRecordEmpty": "Nada gravado ainda",
+  "virtualDisplayEnable": "Ativar",
+  "virtualDisplayDisabled": "A tela virtual está desligada",
+  "virtualDisplayEnabledToast": "Tela virtual ativada",
+  "virtualDisplayDisabledHint": "Ative o interruptor da tela virtual nas Configurações para iniciar. Funciona sozinha ou combinada com MCP, tarefas agendadas e listeners de eventos para automação em segundo plano."
 }

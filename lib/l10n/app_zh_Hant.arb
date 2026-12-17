@@ -5757,5 +5757,9 @@
   "virtualDisplayRecord": "錄製腳本",
   "virtualDisplayRecording": "錄製中 · {n} 步 · 點此結束",
   "virtualDisplayRecordHint": "錄製中：在預覽上點擊/長按/滑動/輸入文字，都會被記成腳本步驟",
-  "virtualDisplayRecordEmpty": "還沒有錄到任何操作"
+  "virtualDisplayRecordEmpty": "還沒有錄到任何操作",
+  "virtualDisplayEnable": "啟用",
+  "virtualDisplayDisabled": "虛擬屏已關閉",
+  "virtualDisplayEnabledToast": "虛擬屏已啟用",
+  "virtualDisplayDisabledHint": "在設定裡開啟虛擬屏開關後才能啟動。可單獨使用，也可配合 MCP、定時任務、事件監聽在背景自動執行。"
 }

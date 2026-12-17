@@ -23,6 +23,14 @@ void main() {
   test('requires an argument for the new steps', () {
     expect(VdScript.parse('expect_status').ok, false);
     expect(VdScript.parse('text_from_request').ok, false);
+    expect(VdScript.parse('wait_gone_text').ok, false);
+  });
+
+  test('parses wait_gone_text with label and timeout', () {
+    final r = VdScript.parse('wait_gone_text 加载中 5000');
+    expect(r.ok, true);
+    expect(r.steps.single.op, 'wait_gone_text');
+    expect(r.steps.single.arg, '加载中 5000');
   });
 
   test('unknown step is reported with its line', () {

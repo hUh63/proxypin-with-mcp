@@ -1,3 +1,15 @@
+## v1.69.130 (1.4.2+651)
+
+### 虚拟屏（安卓）
+- 虚拟屏新增独立总开关（设置 › 虚拟屏，`virtualDisplayEnabled`，默认开）：关闭后入口置灰并停止正在跑的虚拟屏，MCP / 脚本 / 定时任务 / 事件监听都不再操作虚拟屏（status 返回 enabled:false），页面内可一键重新启用
+- 虚拟屏脚本新增 `wait_gone_text <label> [timeoutMs]`：等某个文字消失（加载提示 / 弹窗关闭）再继续，MCP 工具描述同步
+
+### 同类问题排查修复（源码级）
+- `McpPlugin.hasDhizuku()` 缓存永不过期（与之前 rootStatus 同一类问题）：用户在 Dhizuku 里手动授权后 getDeviceInfo 仍报 false → 改为 10 秒 TTL 并在授权返回后清理
+- `McpPlugin.getCurrentActivity()` 同类多屏解析 bug：旧实现把 dumpsys 里所有 ResumedActivity 原始行原样返回（多屏时混入虚拟屏页面）→ 按 Display #N / mDisplayId=N 分段只取主屏 resumed，并解析为 `pkg/activity`
+- 版本号保持与上游一致（1.4.2），构建号 651
+
+
 ## v1.69.129 (1.4.2+650)
 
 ### 虚拟屏融合 / MCP

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:proxypin/native/mcp_screen.dart';
+import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/util/logger.dart';
 
 /// 隐藏虚拟屏（非 root）—— 把目标 App 投到一块用户看不见的屏上后台跑，
@@ -22,6 +23,15 @@ class VirtualDisplay {
   static const String _logFile = '/data/local/tmp/proxypin_vd.log';
 
   static bool get isSupported => Platform.isAndroid;
+
+  /// 总开关（设置页里可单独关闭）：关掉后页面/脚本/MCP 都不再启动或操作虚拟屏。
+  static bool get isEnabled {
+    try {
+      return Configuration.loaded?.virtualDisplayEnabled ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
 
   /// 当前投到虚拟屏上的包。用来把「这个 App 的流量」在列表/详情/MCP 里标出来。
   static String? launchedPackage;
@@ -107,6 +117,10 @@ class VirtualDisplay {
     bool keepExisting = true,
   }) async {
     if (!isSupported) return null;
+    if (!isEnabled) {
+      logger.w('virtual display is disabled in settings');
+      return null;
+    }
     if (keepExisting) {
       final existing = await status(mode: mode);
       if (existing != null) return existing;

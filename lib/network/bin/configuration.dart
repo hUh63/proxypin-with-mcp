@@ -199,6 +199,10 @@ class Configuration {
   //QUIC 元数据探测：VPN 捕获 UDP:443 首包解密 Initial 提取 SNI/版本等连接元数据（上游 #489）
   bool quicProbeEnabled = true;
 
+  /// 安卓虚拟屏总开关（设置 › 虚拟屏）：关掉后入口置灰、MCP / 脚本 / 自动化都不再操作虚拟屏。
+  /// 默认开启 —— 没装 Shizuku/root 的机器上也只是一个入口，点进去才会检测权限。
+  bool virtualDisplayEnabled = true;
+
   //WebSocket 实时流量推送（上游 #756）：外部工具/AI 通过 WebSocket 订阅抓包流量
   bool wsTrafficEnabled = false;
   int wsTrafficPort = 12080;
@@ -291,6 +295,7 @@ class Configuration {
     blockQuic = config['blockQuic'] ?? true;
     vpnSplitRoutes = config['vpnSplitRoutes'] ?? '';
     quicProbeEnabled = config['quicProbeEnabled'] ?? true;
+    virtualDisplayEnabled = config['virtualDisplayEnabled'] != false;
     wsTrafficEnabled = config['wsTrafficEnabled'] ?? false;
     wsTrafficPort = config['wsTrafficPort'] ?? 12080;
     wsTrafficHistoryEnabled = config['wsTrafficHistoryEnabled'] ?? true;
@@ -451,6 +456,7 @@ class Configuration {
       'blockQuic': blockQuic,
       'vpnSplitRoutes': vpnSplitRoutes,
       'quicProbeEnabled': quicProbeEnabled,
+      'virtualDisplayEnabled': virtualDisplayEnabled,
       'wsTrafficEnabled': wsTrafficEnabled,
       'wsTrafficPort': wsTrafficPort,
       'wsTrafficHistoryEnabled': wsTrafficHistoryEnabled,

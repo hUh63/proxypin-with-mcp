@@ -6993,5 +6993,9 @@
     }
   },
   "virtualDisplayRecordHint": "Recording: taps, long-presses, swipes and text on the preview become script steps",
-  "virtualDisplayRecordEmpty": "Nothing recorded yet"
+  "virtualDisplayRecordEmpty": "Nothing recorded yet",
+  "virtualDisplayEnable": "Enable",
+  "virtualDisplayDisabled": "Virtual display is off",
+  "virtualDisplayEnabledToast": "Virtual display enabled",
+  "virtualDisplayDisabledHint": "Turn on the virtual display switch in Settings to start. It works standalone, or combined with MCP, scheduled tasks and event listeners for background automation."
 }

@@ -4053,5 +4053,9 @@
   "virtualDisplayRecord": "Rekam skrip",
   "virtualDisplayRecording": "Merekam · {n} langkah · ketuk untuk selesai",
   "virtualDisplayRecordHint": "Merekam: ketuk, tekan lama, geser, dan teks pada pratinjau menjadi langkah skrip",
-  "virtualDisplayRecordEmpty": "Belum ada yang direkam"
+  "virtualDisplayRecordEmpty": "Belum ada yang direkam",
+  "virtualDisplayEnable": "Aktifkan",
+  "virtualDisplayDisabled": "Layar virtual nonaktif",
+  "virtualDisplayEnabledToast": "Layar virtual diaktifkan",
+  "virtualDisplayDisabledHint": "Aktifkan sakelar layar virtual di Pengaturan untuk memulai. Bisa berdiri sendiri atau digabung dengan MCP, tugas terjadwal, dan pemantau event untuk otomasi latar belakang."
 }

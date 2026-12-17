@@ -4708,6 +4708,17 @@ class McpServer {
           return {'error': 'Virtual display is only available on Android'};
         }
         final action = (mcpAsString(args['action']) ?? 'status').toLowerCase();
+        // 总开关关着：status 如实返回 enabled:false，其它动作一律拒绝（stop 仍允许，把残留停掉）
+        if (!VirtualDisplay.isEnabled) {
+          if (action == 'stop') await VirtualDisplay.stop();
+          return {
+            'enabled': false,
+            'running': false,
+            'disabled': true,
+            if (action != 'status' && action != 'stop')
+              'error': 'virtual display is disabled in settings (设置 › 虚拟屏)',
+          };
+        }
         Map<String, dynamic> stateJson(VirtualDisplayState state) => {
               'running': true,
               'displayId': state.displayId,
@@ -4720,7 +4731,7 @@ class McpServer {
 
         if (action == 'status') {
           final state = await VirtualDisplay.status();
-          return state == null ? {'running': false} : stateJson(state);
+          return state == null ? {'enabled': true, 'running': false} : stateJson(state);
         }
         // 主屏锁屏时虚拟屏会黑屏/收不到触摸：先解锁（无密码锁屏直接生效，有密码需用户手动）
         if (action == 'unlock') {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/native/mcp_screen.dart';
+import 'package:proxypin/native/virtual_display.dart' as vd;
 import 'package:proxypin/native/vpn.dart';
 import 'package:proxypin/network/util/mtls.dart';
 import 'package:proxypin/network/bin/configuration.dart';
@@ -940,13 +942,34 @@ class _PreferenceState extends State<Preference> {
             ),
             Divider(height: 0, thickness: 0.3, color: dividerColor),
             // 虚拟屏：把 App 投到看不见的屏上后台跑（需要 Shizuku / root）
+            // 开关独立：关掉后入口置灰、MCP / 脚本 / 定时任务 / 事件监听都不再操作虚拟屏
             if (Platform.isAndroid)
               ListTile(
-                leading: const Icon(Icons.smartphone, color: Colors.blueGrey),
+                leading: Icon(Icons.smartphone,
+                    color: configuration.virtualDisplayEnabled ? Colors.blueGrey : Colors.grey),
                 title: Text(localizations.virtualDisplay),
-                subtitle: Text(localizations.virtualDisplayDesc,
+                subtitle: Text(
+                    configuration.virtualDisplayEnabled
+                        ? localizations.virtualDisplayDesc
+                        : localizations.virtualDisplayDisabledHint,
                     maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-                trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  SwitchWidget(
+                    value: configuration.virtualDisplayEnabled,
+                    scale: 0.8,
+                    onChanged: (value) {
+                      setState(() => configuration.virtualDisplayEnabled = value);
+                      configuration.flushConfig();
+                      if (!value) {
+                        unawaited(vd.VirtualDisplay.stop());
+                        FlutterToastr.show(localizations.virtualDisplayDisabled, context);
+                      } else {
+                        FlutterToastr.show(localizations.virtualDisplayEnabledToast, context);
+                      }
+                    },
+                  ),
+                  const Icon(Icons.arrow_forward_ios, size: 16),
+                ]),
                 onTap: () => VirtualDisplayPage.show(context),
               ),
             if (Platform.isAndroid) Divider(height: 0, thickness: 0.3, color: dividerColor),

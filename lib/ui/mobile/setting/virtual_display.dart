@@ -10,6 +10,7 @@ import 'package:proxypin/native/installed_apps.dart';
 import 'package:proxypin/native/mcp_screen.dart';
 import 'package:proxypin/native/vd_script.dart';
 import 'package:proxypin/native/virtual_display.dart';
+import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -790,6 +791,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
         children: [
           if (!VirtualDisplay.isSupported)
             _hintCard(localizations.virtualDisplayNeedPrivilege)
+          else if (!VirtualDisplay.isEnabled)
+            _disabledCard()
           else ...[
             if (state == null) _startCard() else _runningCard(state),
             const SizedBox(height: 12),
@@ -854,6 +857,43 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
           const Icon(Icons.info_outline),
           const SizedBox(width: 10),
           Expanded(child: Text(text)),
+        ]),
+      ),
+    );
+  }
+
+  /// 总开关关着时的提示卡：页面里直接给个启用按钮，不用退回设置页找开关
+  Widget _disabledCard() {
+    final theme = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(Icons.power_settings_new, size: 20, color: theme.colorScheme.primary),
+            const SizedBox(width: 8),
+            Text(localizations.virtualDisplayDisabled, style: theme.textTheme.titleMedium),
+          ]),
+          const SizedBox(height: 8),
+          Text(localizations.virtualDisplayDisabledHint, style: theme.textTheme.bodySmall),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.icon(
+              onPressed: () {
+                final cfg = Configuration.loaded;
+                if (cfg != null) {
+                  cfg.virtualDisplayEnabled = true;
+                  unawaited(cfg.flushConfig());
+                }
+                setState(() {});
+                unawaited(_refresh());
+              },
+              icon: const Icon(Icons.check, size: 18),
+              label: Text(localizations.virtualDisplayEnable),
+            ),
+          ),
         ]),
       ),
     );
