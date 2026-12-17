@@ -5067,15 +5067,15 @@ class McpServer {
           return {'success': await VirtualDisplay.stayOn(enabled), 'enabled': enabled};
         }
         if (action == 'screenshot') {
-          final state = await VirtualDisplay.status();
-          if (state?.displayId == null) return {'error': 'virtual display is not running'};
+          final displayId = await VirtualDisplay.currentDisplayId();
+          if (displayId == null) return {'error': 'virtual display is not running'};
           final includeImage = args['include_image'] == true;
           // max_width：抓屏原图 720×1280 的 base64 有几百 KB，给个宽度就缩一下，
           // 画面内容够判断界面，响应体积能降到 1/4。
           final maxWidth = mcpAsInt(args['max_width']);
           final wantWidth = (includeImage && maxWidth != null && maxWidth > 0) ? maxWidth : null;
           // 直接把 max_width 交给宿主缩（宿主是最近邻缩 + Up 滤波 PNG，省一次 Flutter 解码重编码）
-          final bytes = await VirtualDisplay.screenshot(state!.displayId!, maxWidth: wantWidth);
+          final bytes = await VirtualDisplay.screenshot(displayId, maxWidth: wantWidth);
           if (bytes == null) return {'error': 'screenshot failed'};
           Uint8List payload = bytes;
           if (wantWidth != null && _pngWidthOf(bytes) > wantWidth) {
@@ -5083,7 +5083,7 @@ class McpServer {
             payload = await VirtualDisplay.shrinkPng(bytes, targetWidth: wantWidth) ?? bytes;
           }
           return {
-            'displayId': state.displayId,
+            'displayId': displayId,
             'size': bytes.length,
             if (includeImage) 'pngBase64': base64Encode(payload),
             if (includeImage && payload.length != bytes.length) 'sentSize': payload.length,

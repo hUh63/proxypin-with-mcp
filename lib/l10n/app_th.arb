@@ -4057,5 +4057,12 @@
   "virtualDisplayEnable": "เปิดใช้งาน",
   "virtualDisplayDisabled": "หน้าจอเสมือนถูกปิดอยู่",
   "virtualDisplayEnabledToast": "เปิดใช้งานหน้าจอเสมือนแล้ว",
-  "virtualDisplayDisabledHint": "เปิดสวิตช์หน้าจอเสมือนในการตั้งค่าก่อนจึงจะเริ่มได้ ใช้เดี่ยว ๆ หรือร่วมกับ MCP งานตามกำหนดเวลา และตัวรับฟังเหตุการณ์เพื่อทำงานอัตโนมัติเบื้องหลังก็ได้"
+  "virtualDisplayDisabledHint": "เปิดสวิตช์หน้าจอเสมือนในการตั้งค่าก่อนจึงจะเริ่มได้ ใช้เดี่ยว ๆ หรือร่วมกับ MCP งานตามกำหนดเวลา และตัวรับฟังเหตุการณ์เพื่อทำงานอัตโนมัติเบื้องหลังก็ได้",
+  "virtualDisplayFloatWindow": "หน้าต่างลอย",
+  "virtualDisplayViewSize": "ขนาดตัวอย่าง",
+  "virtualDisplayViewAuto": "พอดีความกว้าง (ปรับอัตโนมัติ)",
+  "virtualDisplayViewCustom": "ขนาดกำหนดเองแบบเจาะจง",
+  "virtualDisplayCustomSize": "ความละเอียดกำหนดเอง",
+  "virtualDisplayWidth": "ความกว้าง",
+  "virtualDisplayHeight": "ความสูง"
 }

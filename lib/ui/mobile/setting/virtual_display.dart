@@ -9,9 +9,11 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/native/installed_apps.dart';
 import 'package:proxypin/native/mcp_screen.dart';
 import 'package:proxypin/native/vd_script.dart';
+import 'package:proxypin/native/vd_stream.dart';
 import 'package:proxypin/native/virtual_display.dart';
 import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/ui/mobile/setting/vd_float_window.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 虚拟屏：把目标 App 投到一块用户看不见的屏上后台运行，手机前台照常使用。
@@ -53,7 +55,26 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   /// 截图失败过：显示可重试的提示而不是永久转圈（原来是 null 就永远转，看不出卡在哪）
   bool _shotFailed = false;
   bool _autoRefresh = false;
+  bool _autoStarted = false;
   int _sizeIndex = 0;
+
+  /// 实时画面流（宿主推帧）；连接失败时自动回退到定时截图
+  bool _streaming = false;
+  bool _streamRetryScheduled = false;
+  int _streamFps = 30;
+
+  /// 预览视图大小：默认自适应宽度，可自定义精确宽高（dp，不只是比例）
+  bool _customPreview = false;
+  double _previewW = 240;
+  double _previewH = 420;
+
+  /// 自定义虚拟屏分辨率（大小下拉的最后一项）
+  int _customW = 720;
+  int _customH = 1280;
+  int _customDpi = 320;
+
+  static const String _kViewPrefsKey = 'vd_preview_view_v1';
+  static const String _kCustomSizeKey = 'vd_custom_size_v1';
   /// 当前投在虚拟屏上的包：以 [VirtualDisplay.launchedPackage] 为唯一真源
   /// （MCP 那边发起的 launch 也会更新它，页面重进不会显示成「没投屏」）
   String? get _launchedPackage => VirtualDisplay.launchedPackage;
@@ -105,18 +126,245 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     await _refresh();
   }
 
+  /// 自定义虚拟屏分辨率（宽/高/DPI 输入）
+  Future<void> _editCustomSize() async {
+    final wc = TextEditingController(text: '$_customW');
+    final hc = TextEditingController(text: '$_customH');
+    final dc = TextEditingController(text: '$_customDpi');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(localizations.virtualDisplayCustomSize),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+              controller: wc,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(labelText: localizations.virtualDisplayWidth, isDense: true)),
+          const SizedBox(height: 8),
+          TextField(
+              controller: hc,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(labelText: localizations.virtualDisplayHeight, isDense: true)),
+          const SizedBox(height: 8),
+          TextField(
+              controller: dc,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'DPI', isDense: true)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(localizations.cancel)),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(localizations.confirm)),
+        ],
+      ),
+    );
+    final w = int.tryParse(wc.text.trim());
+    final h = int.tryParse(hc.text.trim());
+    final d = int.tryParse(dc.text.trim());
+    unawaited(Future<void>.delayed(const Duration(milliseconds: 400), () {
+      wc.dispose();
+      hc.dispose();
+      dc.dispose();
+    }));
+    if (ok != true || !mounted) return;
+    if (w == null || h == null || d == null || w < 240 || w > 2400 || h < 240 || h > 3000 || d < 120 || d > 640) {
+      _toast(localizations.fail);
+      return;
+    }
+    setState(() {
+      _customW = w;
+      _customH = h;
+      _customDpi = d;
+      _sizeIndex = _kSizes.length;
+    });
+    unawaited(SharedPreferencesAsync()
+        .setString(_kCustomSizeKey, jsonEncode({'w': w, 'h': h, 'dpi': d}))
+        .catchError((Object _) {}));
+  }
+
+  /// 预览大小：自适应宽度 / 自定义精确宽高（dp）
+  Future<void> _showViewSettings() async {
+    var custom = _customPreview;
+    final wc = TextEditingController(text: _previewW.round().toString());
+    final hc = TextEditingController(text: _previewH.round().toString());
+    final result = await showModalBottomSheet<({bool custom, double w, double h})>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.only(
+              left: 16, right: 16, top: 8, bottom: MediaQuery.viewInsetsOf(ctx).bottom + 14),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(localizations.virtualDisplayViewSize, style: Theme.of(ctx).textTheme.titleMedium),
+            const SizedBox(height: 6),
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(localizations.virtualDisplayViewCustom),
+              subtitle: Text(localizations.virtualDisplayViewAuto, style: const TextStyle(fontSize: 11)),
+              value: custom,
+              onChanged: (v) => setSheet(() => custom = v),
+            ),
+            if (custom)
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                      controller: wc,
+                      keyboardType: TextInputType.number,
+                      decoration:
+                          InputDecoration(labelText: localizations.virtualDisplayWidth, isDense: true)),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                      controller: hc,
+                      keyboardType: TextInputType.number,
+                      decoration:
+                          InputDecoration(labelText: localizations.virtualDisplayHeight, isDense: true)),
+                ),
+              ]),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton(
+                onPressed: () {
+                  final w = double.tryParse(wc.text.trim());
+                  final h = double.tryParse(hc.text.trim());
+                  Navigator.pop(ctx, (
+                    custom: custom,
+                    w: (w ?? _previewW).clamp(120.0, 900.0),
+                    h: (h ?? _previewH).clamp(120.0, 1200.0),
+                  ));
+                },
+                child: Text(localizations.confirm),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+    unawaited(Future<void>.delayed(const Duration(milliseconds: 400), () {
+      wc.dispose();
+      hc.dispose();
+    }));
+    if (result == null || !mounted) return;
+    setState(() {
+      _customPreview = result.custom;
+      if (result.custom) {
+        _previewW = result.w;
+        _previewH = result.h;
+      }
+    });
+    final prefs = SharedPreferencesAsync();
+    unawaited((result.custom
+            ? prefs.setString(_kViewPrefsKey, jsonEncode({'w': result.w, 'h': result.h}))
+            : prefs.remove(_kViewPrefsKey))
+        .catchError((Object _) {}));
+    if (_autoRefresh) unawaited(_startStream());
+  }
+
   @override
   void initState() {
     super.initState();
     _refresh();
     _loadApps();
     _restoreLastApp();
+    _loadViewPrefs();
+    VirtualDisplayStream.instance.connected.addListener(_onStreamState);
   }
 
   @override
   void dispose() {
     _autoTimer?.cancel();
+    VirtualDisplayStream.instance.connected.removeListener(_onStreamState);
+    // 页面关了又没开悬浮小窗：断开画面流（悬浮小窗自己会用着）
+    if (!VdFloatWindow.isShowing) {
+      unawaited(VirtualDisplayStream.instance.close());
+    }
     super.dispose();
+  }
+
+  Future<void> _loadViewPrefs() async {
+    try {
+      final prefs = SharedPreferencesAsync();
+      final view = await prefs.getString(_kViewPrefsKey);
+      if (view != null && view.isNotEmpty) {
+        final m = jsonDecode(view);
+        if (m is Map) {
+          final w = (m['w'] as num?)?.toDouble();
+          final h = (m['h'] as num?)?.toDouble();
+          if (w != null && h != null && w > 0 && h > 0) {
+            _customPreview = true;
+            _previewW = w;
+            _previewH = h;
+          }
+        }
+      }
+      final size = await prefs.getString(_kCustomSizeKey);
+      if (size != null && size.isNotEmpty) {
+        final m = jsonDecode(size);
+        if (m is Map) {
+          _customW = (m['w'] as num?)?.toInt() ?? _customW;
+          _customH = (m['h'] as num?)?.toInt() ?? _customH;
+          _customDpi = (m['dpi'] as num?)?.toInt() ?? _customDpi;
+        }
+      }
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  ({int width, int height, int dpi}) _sizeAt(int index) {
+    if (index >= 0 && index < _kSizes.length) {
+      final s = _kSizes[index];
+      return (width: s.width, height: s.height, dpi: s.dpi);
+    }
+    return (width: _customW, height: _customH, dpi: _customDpi);
+  }
+
+  void _onStreamState() {
+    if (!mounted) return;
+    final connected = VirtualDisplayStream.instance.connected.value;
+    if (connected && !_streaming) {
+      setState(() => _streaming = true);
+    } else if (!connected && _streaming) {
+      setState(() => _streaming = false);
+    }
+    // 小窗关闭 / 宿主重启后自动重连（只在用户开着实时预览时）
+    if (!connected && _autoRefresh && _state != null && !_streamRetryScheduled) {
+      _streamRetryScheduled = true;
+      unawaited(Future<void>.delayed(const Duration(milliseconds: 900), () {
+        _streamRetryScheduled = false;
+        if (!mounted || !_autoRefresh || _state == null) return;
+        if (!VirtualDisplayStream.instance.connected.value) {
+          unawaited(_startStream());
+        }
+      }));
+    }
+  }
+
+  int _streamTargetWidth() {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    var w = _customPreview ? _previewW : MediaQuery.sizeOf(context).width;
+    return (w * dpr).round().clamp(240, 720);
+  }
+
+  Future<void> _startStream() async {
+    final state = _state;
+    if (state == null) return;
+    if (state.port <= 0) {
+      // 旧宿主没有实时流：退回定时截图
+      if (_autoRefresh) _startAutoRefresh();
+      return;
+    }
+    final ok = await VirtualDisplayStream.instance
+        .connect(state.port, maxWidth: _streamTargetWidth(), fps: _streamFps);
+    if (!mounted) return;
+    if (ok) {
+      _autoTimer?.cancel();
+      _autoTimer = null;
+      if (!_streaming) setState(() => _streaming = true);
+    } else if (_autoRefresh) {
+      _startAutoRefresh();
+    }
   }
 
   Future<void> _restoreLastApp() async {
@@ -167,15 +415,34 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       if (state == null) {
         _shot = null;
         _autoRefresh = false;
+        _autoStarted = false;
+        _streaming = false;
         _recording = false;
         _stopAutoRefresh();
       } else if (state.width > 0 && state.height > 0) {
         // 让尺寸下拉跟随实际运行尺寸，避免显示与实际不一致
         final index = _kSizes.indexWhere((s) => s.width == state.width && s.height == state.height);
-        if (index >= 0) _sizeIndex = index;
+        if (index >= 0) {
+          _sizeIndex = index;
+        } else if (state.width != _customW || state.height != _customH || state.dpi != _customDpi) {
+          _customW = state.width;
+          _customH = state.height;
+          _customDpi = state.dpi;
+          _sizeIndex = _kSizes.length;
+        }
       }
     });
-    if (state != null) unawaited(_capture());
+    if (state == null) {
+      unawaited(VirtualDisplayStream.instance.close());
+    } else {
+      unawaited(_capture());
+      // 第一次看到运行状态：默认打开实时预览（宿主支持推流就直连推流，否则回退定时截图）
+      if (!_autoStarted) {
+        _autoStarted = true;
+        _autoRefresh = true;
+      }
+      if (_autoRefresh) unawaited(_startStream());
+    }
   }
 
   Future<void> _capture({int? maxWidth}) async {
@@ -187,7 +454,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       return;
     }
     final future = () async {
-      final bytes = await VirtualDisplay.screenshot(state!.displayId!, maxWidth: maxWidth);
+      // 预览默认缩到 540 宽再编码：宿主最近邻缩放几乎零成本，base64 返回体积按平方下降，
+      // 手机预览宽度下画质看不出差别，截图/预览都更快
+      final bytes = await VirtualDisplay.screenshot(state!.displayId!, maxWidth: maxWidth ?? 540);
       if (!mounted) return;
       setState(() {
         if (bytes != null) {
@@ -274,6 +543,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     if (_busy) return;
     setState(() => _busy = true);
     _stopAutoRefresh();
+    await VirtualDisplayStream.instance.close();
     await VirtualDisplay.stop();
     if (!mounted) return;
     setState(() {
@@ -287,8 +557,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   Future<void> _resize() async {
     final state = _state;
     if (state == null || _busy) return;
-    final size = _kSizes[_sizeIndex];
-    if (size.width == state.width && size.height == state.height) return;
+    final size = _sizeAt(_sizeIndex);
+    if (size.width == state.width && size.height == state.height && size.dpi == state.dpi) return;
     setState(() => _busy = true);
     await VirtualDisplay.resize(size.width, size.height, size.dpi);
     if (!mounted) return;
@@ -1153,12 +1423,18 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
               () {
                 setState(() => _autoRefresh = !_autoRefresh);
                 if (_autoRefresh) {
-                  _startAutoRefresh();
+                  unawaited(_startStream());
                 } else {
                   _stopAutoRefresh();
+                  VirtualDisplayStream.instance.pauseFrames();
+                  setState(() => _streaming = false);
                 }
               },
             ),
+            _previewAction(Icons.aspect_ratio, localizations.virtualDisplayViewSize,
+                () => unawaited(_showViewSettings())),
+            _previewAction(Icons.picture_in_picture_alt, localizations.virtualDisplayFloatWindow,
+                () => unawaited(VdFloatWindow.show(context, state: state))),
             _previewAction(Icons.photo_camera_outlined, localizations.virtualDisplayRefreshShot,
                 () => unawaited(_capture())),
             _previewAction(
@@ -1171,57 +1447,80 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
             ),
           ]),
         ),
-        AspectRatio(
-          aspectRatio: state.width > 0 && state.height > 0 ? state.width / state.height : 0.5625,
-          child: LayoutBuilder(builder: (context, constraints) {
-            final shot = _shot;
-            if (shot == null) {
-              if (_shotFailed) {
-                return Center(
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Text(localizations.virtualDisplayShotFailed,
-                        textAlign: TextAlign.center, style: const TextStyle(fontSize: 12)),
-                    TextButton(onPressed: () => unawaited(_capture()), child: Text(localizations.refresh)),
-                  ]),
-                );
-              }
-              return const Center(
-                child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
-              );
-            }
-            // cacheWidth 按实际显示宽度解码：每 1.2s 换一张新 PNG，若按原尺寸解码，
-            // imageCache 会攒下几十 MB 位图；缩到屏幕宽度后单张只有几百 KB。
-            final dpr = MediaQuery.devicePixelRatioOf(context);
-            final cacheWidth = (constraints.maxWidth * dpr).round();
-            final box = constraints.biggest;
-            final dragStart = _dragStart;
-            final dragCurrent = _dragCurrent;
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapUp: (details) => _handleShotTap(details, box),
-              onLongPressStart: (details) => _handleShotLongPress(details, box),
-              onPanStart: _handleShotDragStart,
-              onPanUpdate: _handleShotDragUpdate,
-              onPanEnd: (_) => _handleShotDragEnd(box),
-              onPanCancel: _handleShotDragCancel,
-              child: Stack(fit: StackFit.expand, children: [
-                Image.memory(shot,
-                    fit: BoxFit.contain,
-                    gaplessPlayback: true,
-                    cacheWidth: cacheWidth > 0 ? cacheWidth : null),
-                // 拖动反馈：手指按住的位置画个圈 + 起点到当前点的连线，松手才真正发 swipe
-                if (dragStart != null && dragCurrent != null)
-                  CustomPaint(
-                    painter: _DragFeedbackPainter(
-                      start: dragStart,
-                      current: dragCurrent,
-                      color: theme.colorScheme.primary,
-                    ),
+        LayoutBuilder(builder: (context, outer) {
+          // 自适应宽度 = 撑满卡片；自定义 = 精确 dp 宽高（不只按比例，可摆成任意矩形）
+          final aspect = state.width > 0 && state.height > 0 ? state.width / state.height : 0.5625;
+          var boxW = outer.maxWidth;
+          var boxH = boxW / aspect;
+          if (_customPreview) {
+            boxW = _previewW.clamp(120.0, outer.maxWidth);
+            boxH = _previewH.clamp(120.0, 1200.0);
+          }
+          return Center(
+            child: SizedBox(
+              width: boxW,
+              height: boxH,
+              child: LayoutBuilder(builder: (context, constraints) {
+                // cacheWidth 按实际显示宽度解码：实时流每帧新 PNG，若按原尺寸解码，
+                // imageCache 会攒下几十 MB 位图；缩到屏幕宽度后单张只有几百 KB。
+                final dpr = MediaQuery.devicePixelRatioOf(context);
+                final cacheWidth = (constraints.maxWidth * dpr).round();
+                final box = constraints.biggest;
+                final dragStart = _dragStart;
+                final dragCurrent = _dragCurrent;
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (details) => _handleShotTap(details, box),
+                  onLongPressStart: (details) => _handleShotLongPress(details, box),
+                  onPanStart: _handleShotDragStart,
+                  onPanUpdate: _handleShotDragUpdate,
+                  onPanEnd: (_) => _handleShotDragEnd(box),
+                  onPanCancel: _handleShotDragCancel,
+                  child: ValueListenableBuilder<Uint8List?>(
+                    valueListenable: VirtualDisplayStream.instance.frame,
+                    builder: (context, liveFrame, _) {
+                      // 正在推流且已有帧：画实时帧（只重建这块图片，不整页 setState）；
+                      // 否则用最近一次静态截图兜底。
+                      final Uint8List? displayed = (_streaming && liveFrame != null) ? liveFrame : _shot;
+                      if (displayed == null) {
+                        if (_shotFailed && !_streaming) {
+                          return Center(
+                            child: Column(mainAxisSize: MainAxisSize.min, children: [
+                              Text(localizations.virtualDisplayShotFailed,
+                                  textAlign: TextAlign.center, style: const TextStyle(fontSize: 12)),
+                              TextButton(
+                                  onPressed: () => unawaited(_capture()),
+                                  child: Text(localizations.refresh)),
+                            ]),
+                          );
+                        }
+                        return const Center(
+                          child: SizedBox(
+                              width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+                        );
+                      }
+                      return Stack(fit: StackFit.expand, children: [
+                        Image.memory(displayed,
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                            cacheWidth: cacheWidth > 0 ? cacheWidth : null),
+                        // 拖动反馈：手指按住的位置画个圈 + 起点到当前点的连线，松手才真正发 swipe
+                        if (dragStart != null && dragCurrent != null)
+                          CustomPaint(
+                            painter: _DragFeedbackPainter(
+                              start: dragStart,
+                              current: dragCurrent,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                      ]);
+                    },
                   ),
-              ]),
-            );
-          }),
-        ),
+                );
+              }),
+            ),
+          );
+        }),
         // 运行中也能切分辨率（重建屏 + 重新拉起当前应用）
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 4, 6),
@@ -1234,13 +1533,24 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
               items: [
                 for (var i = 0; i < _kSizes.length; i++)
                   DropdownMenuItem(value: i, child: Text(_kSizes[i].label)),
+                DropdownMenuItem(value: _kSizes.length, child: Text('$_customW × $_customH')),
               ],
               onChanged: (value) {
                 if (value != null) setState(() => _sizeIndex = value);
               },
             ),
+            IconButton(
+              tooltip: localizations.virtualDisplayCustomSize,
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              icon: const Icon(Icons.tune, size: 18),
+              onPressed: _editCustomSize,
+            ),
             const Spacer(),
-            if (_kSizes[_sizeIndex].width != state.width || _kSizes[_sizeIndex].height != state.height)
+            if (_sizeAt(_sizeIndex).width != state.width ||
+                _sizeAt(_sizeIndex).height != state.height ||
+                _sizeAt(_sizeIndex).dpi != state.dpi)
               TextButton(
                 onPressed: _busy ? null : _resize,
                 child: Text(localizations.virtualDisplayResize),

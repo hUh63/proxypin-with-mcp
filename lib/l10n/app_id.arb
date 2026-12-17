@@ -4057,5 +4057,12 @@
   "virtualDisplayEnable": "Aktifkan",
   "virtualDisplayDisabled": "Layar virtual nonaktif",
   "virtualDisplayEnabledToast": "Layar virtual diaktifkan",
-  "virtualDisplayDisabledHint": "Aktifkan sakelar layar virtual di Pengaturan untuk memulai. Bisa berdiri sendiri atau digabung dengan MCP, tugas terjadwal, dan pemantau event untuk otomasi latar belakang."
+  "virtualDisplayDisabledHint": "Aktifkan sakelar layar virtual di Pengaturan untuk memulai. Bisa berdiri sendiri atau digabung dengan MCP, tugas terjadwal, dan pemantau event untuk otomasi latar belakang.",
+  "virtualDisplayFloatWindow": "Jendela melayang",
+  "virtualDisplayViewSize": "Ukuran pratinjau",
+  "virtualDisplayViewAuto": "Sesuaikan lebar (adaptif)",
+  "virtualDisplayViewCustom": "Ukuran persis khusus",
+  "virtualDisplayCustomSize": "Resolusi khusus",
+  "virtualDisplayWidth": "Lebar",
+  "virtualDisplayHeight": "Tinggi"
 }

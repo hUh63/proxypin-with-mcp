@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:proxypin/native/mcp_screen.dart';
+import 'package:proxypin/native/vd_stream.dart';
 import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/util/logger.dart';
 
@@ -78,6 +79,10 @@ class VirtualDisplay {
     _displayIdCache = id;
     _displayIdAt = DateTime.now();
   }
+
+  /// 当前虚拟屏的 displayId（3 秒缓存）。截图等只要 displayId 的场景走这个，
+  /// 省掉一次完整的 shell roundtrip（status() 要 cat state + kill -0）。
+  static Future<int?> currentDisplayId() => _currentDisplayId();
 
   /// 读取当前虚拟屏状态；未运行时返回 null。
   static Future<VirtualDisplayState?> status({String? mode}) async {
@@ -154,6 +159,9 @@ class VirtualDisplay {
 
   /// 写一条命令给宿主（宿主每 200ms 取一次）
   static Future<bool> _sendCommand(String command, {String? mode}) async {
+    // 实时预览 / 悬浮窗连着宿主时，命令直接走 loopback socket：
+    // 不用每次交互都跑一趟 Shizuku shell 去 echo 命令文件（省 100ms+）
+    if (VirtualDisplayStream.instance.sendCommand(command)) return true;
     try {
       // 追加而不是覆盖：连点两下（tap tap）时后一条不会把前一条冲掉
       final result = await _shell('echo ${_q(command)} >> $_cmdFile', timeoutMs: 8000, mode: mode);
@@ -417,6 +425,7 @@ class VirtualDisplay {
   /// 停止虚拟屏：先发 stop（让宿主自己 release），再按 pid 兜底 kill。
   static Future<void> stop({String? mode}) async {
     if (!isSupported) return;
+    await VirtualDisplayStream.instance.close();
     launchedPackage = null;
     requestCount = 0;
     _displayIdCache = null;
@@ -461,6 +470,9 @@ class VirtualDisplayState {
   /// 锁屏时虚拟屏可能黑屏/无法交互 —— UI 会提示用户先解锁，而不是让预览一直黑着。
   final bool locked;
 
+  /// 实时画面流的 loopback TCP 端口（宿主写出；旧宿主 / 未启用为 0）
+  final int port;
+
   const VirtualDisplayState({
     required this.displayId,
     required this.pid,
@@ -469,10 +481,18 @@ class VirtualDisplayState {
     required this.dpi,
     required this.alive,
     this.locked = false,
+    this.port = 0,
   });
 
   VirtualDisplayState copyWith(
-      {int? displayId, int? pid, int? width, int? height, int? dpi, bool? alive, bool? locked}) {
+      {int? displayId,
+      int? pid,
+      int? width,
+      int? height,
+      int? dpi,
+      bool? alive,
+      bool? locked,
+      int? port}) {
     return VirtualDisplayState(
       displayId: displayId ?? this.displayId,
       pid: pid ?? this.pid,
@@ -481,6 +501,7 @@ class VirtualDisplayState {
       dpi: dpi ?? this.dpi,
       alive: alive ?? this.alive,
       locked: locked ?? this.locked,
+      port: port ?? this.port,
     );
   }
 
@@ -492,6 +513,7 @@ class VirtualDisplayState {
     int dpi = 0;
     var alive = false;
     var locked = false;
+    var port = 0;
     for (final line in output.split('\n')) {
       final text = line.trim();
       if (text.startsWith('display=')) {
@@ -508,6 +530,8 @@ class VirtualDisplayState {
         alive = true;
       } else if (text.startsWith('locked=')) {
         locked = text == 'locked=1';
+      } else if (text.startsWith('port=')) {
+        port = int.tryParse(text.substring(5)) ?? 0;
       }
     }
     return VirtualDisplayState(
@@ -518,6 +542,7 @@ class VirtualDisplayState {
       dpi: dpi,
       alive: alive,
       locked: locked,
+      port: port,
     );
   }
 }

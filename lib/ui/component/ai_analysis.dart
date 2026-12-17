@@ -511,14 +511,16 @@ class _AiChatPageState extends State<AiChatPage> {
         apiMessages.add({'role': 'user', 'content': '工具执行结果：\n$resultText\n请基于以上结果继续回答。'});
       }
     } catch (e) {
-      setState(() {
-        if (mounted) {
+      // 注意：setState 必须在 mounted 时才调用 —— 把 if (mounted) 写在 setState 闭包里
+      // 并不能阻止「setState() called after dispose」异常（断言在闭包执行之前）
+      if (mounted) {
+        setState(() {
           conv.messages.add(_ChatMessage(
               role: 'assistant',
               content: AppLocalizations.of(context)!.aiAnalyzeFailed('$e'),
               isError: true));
-        }
-      });
+        });
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }

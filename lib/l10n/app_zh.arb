@@ -5761,5 +5761,12 @@
   "virtualDisplayEnable": "启用",
   "virtualDisplayDisabled": "虚拟屏已关闭",
   "virtualDisplayEnabledToast": "虚拟屏已启用",
-  "virtualDisplayDisabledHint": "在设置里打开虚拟屏开关后才能启动。可单独使用，也可配合 MCP、定时任务、事件监听在后台自动运行。"
+  "virtualDisplayDisabledHint": "在设置里打开虚拟屏开关后才能启动。可单独使用，也可配合 MCP、定时任务、事件监听在后台自动运行。",
+  "virtualDisplayFloatWindow": "悬浮小窗",
+  "virtualDisplayViewSize": "预览大小",
+  "virtualDisplayViewAuto": "自适应宽度",
+  "virtualDisplayViewCustom": "自定义精确大小",
+  "virtualDisplayCustomSize": "自定义分辨率",
+  "virtualDisplayWidth": "宽度",
+  "virtualDisplayHeight": "高度"
 }

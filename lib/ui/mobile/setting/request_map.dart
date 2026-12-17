@@ -325,7 +325,7 @@ class _RequestMapListState extends State<RequestMapList> {
                 }),
           ]);
         }).then((value) {
-      if (multiple) {
+      if (multiple || !mounted) {
         return;
       }
       setState(() {

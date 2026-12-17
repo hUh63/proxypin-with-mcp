@@ -4057,5 +4057,12 @@
   "virtualDisplayEnable": "Bật",
   "virtualDisplayDisabled": "Màn hình ảo đã tắt",
   "virtualDisplayEnabledToast": "Đã bật màn hình ảo",
-  "virtualDisplayDisabledHint": "Bật công tắc màn hình ảo trong Cài đặt để bắt đầu. Có thể dùng riêng hoặc kết hợp với MCP, tác vụ định kỳ và trình nghe sự kiện để tự động hóa chạy nền."
+  "virtualDisplayDisabledHint": "Bật công tắc màn hình ảo trong Cài đặt để bắt đầu. Có thể dùng riêng hoặc kết hợp với MCP, tác vụ định kỳ và trình nghe sự kiện để tự động hóa chạy nền.",
+  "virtualDisplayFloatWindow": "Cửa sổ nổi",
+  "virtualDisplayViewSize": "Kích thước xem trước",
+  "virtualDisplayViewAuto": "Vừa chiều rộng (tự thích ứng)",
+  "virtualDisplayViewCustom": "Kích thước chính xác tùy chỉnh",
+  "virtualDisplayCustomSize": "Độ phân giải tùy chỉnh",
+  "virtualDisplayWidth": "Chiều rộng",
+  "virtualDisplayHeight": "Chiều cao"
 }

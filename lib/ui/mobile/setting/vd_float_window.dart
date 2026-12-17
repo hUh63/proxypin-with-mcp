@@ -1,0 +1,379 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:proxypin/l10n/app_localizations.dart';
+import 'package:proxypin/native/virtual_display.dart';
+import 'package:proxypin/native/vd_stream.dart';
+
+/// 虚拟屏悬浮小窗（App 内全局浮层）：
+///  - 浮在所有页面之上，可拖动（松手自动贴边）、右下角可拖拽调大小、可关闭；
+///  - 实时画面来自 [VirtualDisplayStream]（宿主推帧）。
+///  - 在小窗里点按 / 长按 / 滑动直接转发到虚拟屏，等于在小窗里操作隐藏屏里的 App。
+///
+/// 用根 Overlay 实现，所以离开虚拟屏页面（去抓包列表 / 设置 / 任意页）小窗仍然在。
+class VdFloatWindow {
+  static OverlayEntry? _entry;
+
+  static bool get isShowing => _entry != null;
+
+  static Future<void> show(BuildContext context, {required VirtualDisplayState state}) async {
+    if (_entry != null) return;
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    final entry = OverlayEntry(builder: (_) => _VdFloatWindow(state: state, onClose: close));
+    _entry = entry;
+    overlay.insert(entry);
+  }
+
+  static void close() {
+    final entry = _entry;
+    _entry = null;
+    try {
+      entry?.remove();
+    } catch (_) {}
+    // 小窗关闭后没人看画面了：断开推流（虚拟屏页若还开着，会通过 connected 监听自动重连）
+    unawaited(VirtualDisplayStream.instance.close());
+  }
+}
+
+class _VdFloatWindow extends StatefulWidget {
+  final VirtualDisplayState state;
+  final VoidCallback onClose;
+
+  const _VdFloatWindow({required this.state, required this.onClose});
+
+  @override
+  State<_VdFloatWindow> createState() => _VdFloatWindowState();
+}
+
+class _VdFloatWindowState extends State<_VdFloatWindow> {
+  double _x = 12;
+  double _y = 120;
+  double _w = 200;
+  double _h = 330;
+  bool _inited = false;
+
+  Offset? _dragStart;
+  Offset? _dragBase;
+  double _resizeBaseW = 200;
+  double _resizeBaseH = 330;
+
+  // 小窗内的手势（点 / 长按 / 拖）
+  Offset? _touchStart;
+  Offset? _touchCurrent;
+
+  final int _fps = 30;
+
+  VirtualDisplayState get _state => widget.state;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_inited) return;
+    _inited = true;
+    final screen = MediaQuery.sizeOf(context);
+    final aspect = (_state.width > 0 && _state.height > 0) ? _state.width / _state.height : 0.5625;
+    _w = (screen.width * 0.5).clamp(160.0, 300.0);
+    _h = (_w / aspect).clamp(200.0, screen.height * 0.55);
+    _x = 12;
+    _y = math.max(60.0, screen.height * 0.12);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _ensureStream());
+  }
+
+  int _targetWidth() {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    return (_w * dpr).round().clamp(200, 720);
+  }
+
+  void _ensureStream() {
+    final port = _state.port;
+    if (port <= 0) return;
+    unawaited(VirtualDisplayStream.instance.connect(port, maxWidth: _targetWidth(), fps: _fps));
+  }
+
+  void _sendFrames() {
+    final port = _state.port;
+    if (port <= 0) return;
+    final targetWidth = _targetWidth();
+    if (VirtualDisplayStream.instance.isConnected) {
+      VirtualDisplayStream.instance.requestFrames(maxWidth: targetWidth, fps: _fps);
+    } else {
+      unawaited(VirtualDisplayStream.instance.connect(port, maxWidth: targetWidth, fps: _fps));
+    }
+  }
+
+  /// 浮窗坐标 → 虚拟屏像素（BoxFit.contain 映射）
+  (int, int)? _toDisplay(Offset local, Size box, {bool clamp = false}) {
+    if (_state.width <= 0 || _state.height <= 0) return null;
+    final aspect = _state.width / _state.height;
+    double rw, rh;
+    if (box.width / box.height > aspect) {
+      rh = box.height;
+      rw = rh * aspect;
+    } else {
+      rw = box.width;
+      rh = rw / aspect;
+    }
+    final ox = (box.width - rw) / 2;
+    final oy = (box.height - rh) / 2;
+    var x = ((local.dx - ox) / rw * _state.width).round();
+    var y = ((local.dy - oy) / rh * _state.height).round();
+    if (clamp) {
+      x = x.clamp(0, _state.width - 1);
+      y = y.clamp(0, _state.height - 1);
+      return (x, y);
+    }
+    if (x < 0 || y < 0 || x >= _state.width || y >= _state.height) return null;
+    return (x, y);
+  }
+
+  void _onTap(TapUpDetails d, Size box) {
+    final p = _toDisplay(d.localPosition, box);
+    if (p == null) return;
+    unawaited(VirtualDisplay.tap(p.$1, p.$2));
+  }
+
+  void _onLongPress(LongPressStartDetails d, Size box) {
+    final p = _toDisplay(d.localPosition, box);
+    if (p == null) return;
+    unawaited(VirtualDisplay.longPress(p.$1, p.$2));
+  }
+
+  void _onDragEnd(Size box) {
+    final s = _touchStart;
+    final e = _touchCurrent;
+    setState(() {
+      _touchStart = null;
+      _touchCurrent = null;
+    });
+    if (s == null || e == null) return;
+    final a = _toDisplay(s, box, clamp: true);
+    final b = _toDisplay(e, box, clamp: true);
+    if (a == null || b == null) return;
+    if (a.$1 == b.$1 && a.$2 == b.$2) {
+      unawaited(VirtualDisplay.tap(a.$1, a.$2));
+      return;
+    }
+    final span = math.max(_state.width, _state.height);
+    final dx = (b.$1 - a.$1).toDouble();
+    final dy = (b.$2 - a.$2).toDouble();
+    final dist = math.sqrt(dx * dx + dy * dy);
+    final duration = (80 + dist / span * 600).round().clamp(80, 800);
+    unawaited(VirtualDisplay.swipe(a.$1, a.$2, b.$1, b.$2, durationMs: duration));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final screen = MediaQuery.sizeOf(context);
+    // 拖动/缩放过程中可能越界：渲染前夹到屏幕内
+    _w = _w.clamp(140.0, screen.width - 16);
+    _h = _h.clamp(160.0, screen.height - 120);
+    _x = _x.clamp(0.0, math.max(0.0, screen.width - _w));
+    _y = _y.clamp(0.0, math.max(0.0, screen.height - _h - 60));
+
+    return Positioned(
+      left: _x,
+      top: _y,
+      width: _w,
+      height: _h,
+      child: Material(
+        elevation: 10,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        color: theme.colorScheme.surface,
+        child: Column(children: [
+          // 标题栏：整条可拖动移动小窗
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanStart: (d) {
+              _dragStart = d.globalPosition;
+              _dragBase = Offset(_x, _y);
+            },
+            onPanUpdate: (d) {
+              final base = _dragBase;
+              final start = _dragStart;
+              if (base == null || start == null) return;
+              final delta = d.globalPosition - start;
+              setState(() {
+                _x = (base.dx + delta.dx).clamp(0.0, math.max(0.0, screen.width - _w));
+                _y = (base.dy + delta.dy).clamp(0.0, math.max(0.0, screen.height - _h - 60));
+              });
+            },
+            onPanEnd: (_) {
+              // 松手贴边：离左右边缘 20px 内自动吸过去，手感像小窗模式
+              setState(() {
+                if (_x < 20) {
+                  _x = 0;
+                } else if (_x > screen.width - _w - 20) {
+                  _x = math.max(0.0, screen.width - _w);
+                }
+              });
+              _dragStart = null;
+              _dragBase = null;
+            },
+            child: Container(
+              height: 30,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              color: theme.colorScheme.surfaceContainerHighest,
+              child: Row(children: [
+                Icon(Icons.drag_indicator, size: 16, color: theme.colorScheme.onSurfaceVariant),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(loc.virtualDisplay,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+                ),
+                _barButton(Icons.arrow_back, loc.virtualDisplayBack, () {
+                  unawaited(VirtualDisplay.back());
+                }),
+                _barButton(Icons.close, loc.close, () {
+                  setState(() {
+                    _touchStart = null;
+                    _touchCurrent = null;
+                  });
+                  widget.onClose();
+                }),
+              ]),
+            ),
+          ),
+          // 实时画面 + 触摸转发
+          Expanded(
+            child: LayoutBuilder(builder: (context, constraints) {
+              final box = constraints.biggest;
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: (d) => _onTap(d, box),
+                onLongPressStart: (d) => _onLongPress(d, box),
+                onPanStart: (d) => setState(() {
+                  _touchStart = d.localPosition;
+                  _touchCurrent = d.localPosition;
+                }),
+                onPanUpdate: (d) {
+                  if (_touchStart == null) return;
+                  setState(() => _touchCurrent = d.localPosition);
+                },
+                onPanEnd: (_) => _onDragEnd(box),
+                onPanCancel: () {
+                  if (_touchStart == null && _touchCurrent == null) return;
+                  setState(() {
+                    _touchStart = null;
+                    _touchCurrent = null;
+                  });
+                },
+                child: Stack(fit: StackFit.expand, children: [
+                  ColoredBox(color: theme.colorScheme.surfaceContainerLowest),
+                  ValueListenableBuilder<Uint8List?>(
+                    valueListenable: VirtualDisplayStream.instance.frame,
+                    builder: (context, bytes, _) {
+                      if (bytes == null) {
+                        return const Center(
+                          child: SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        );
+                      }
+                      final dpr = MediaQuery.devicePixelRatioOf(context);
+                      final cacheW = (box.width * dpr).round();
+                      return Image.memory(bytes,
+                          fit: BoxFit.contain,
+                          gaplessPlayback: true,
+                          cacheWidth: cacheW > 0 ? cacheW : null);
+                    },
+                  ),
+                  if (_touchStart != null && _touchCurrent != null)
+                    CustomPaint(
+                      painter: _FloatDragPainter(
+                        start: _touchStart!,
+                        current: _touchCurrent!,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                  // 右下角缩放把手
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onPanStart: (_) {
+                        _resizeBaseW = _w;
+                        _resizeBaseH = _h;
+                      },
+                      onPanUpdate: (d) {
+                        setState(() {
+                          _w = (_resizeBaseW + d.delta.dx).clamp(140.0, screen.width - 16);
+                          _h = (_resizeBaseH + d.delta.dy).clamp(160.0, screen.height - 120);
+                        });
+                      },
+                      onPanEnd: (_) => _sendFrames(),
+                      child: SizedBox(
+                        width: 26,
+                        height: 26,
+                        child: Align(
+                          alignment: Alignment.bottomRight,
+                          child: Padding(
+                            padding: const EdgeInsets.all(3),
+                            child: Icon(Icons.open_in_full,
+                                size: 15, color: theme.colorScheme.onSurfaceVariant),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ]),
+              );
+            }),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _barButton(IconData icon, String tooltip, VoidCallback onTap) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+          child: Icon(icon, size: 16),
+        ),
+      ),
+    );
+  }
+}
+
+class _FloatDragPainter extends CustomPainter {
+  final Offset start;
+  final Offset current;
+  final Color color;
+
+  const _FloatDragPainter({required this.start, required this.current, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final line = Paint()
+      ..color = color.withValues(alpha: 0.55)
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(start, current, line);
+    final ring = Paint()
+      ..color = color.withValues(alpha: 0.7)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    canvas.drawCircle(start, 8, ring);
+    final dot = Paint()..color = color.withValues(alpha: 0.8);
+    canvas.drawCircle(current, 6, dot);
+    canvas.drawCircle(current, 10, ring);
+  }
+
+  @override
+  bool shouldRepaint(_FloatDragPainter old) =>
+      old.start != start || old.current != current || old.color != color;
+}

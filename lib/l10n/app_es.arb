@@ -4057,5 +4057,12 @@
   "virtualDisplayEnable": "Activar",
   "virtualDisplayDisabled": "La pantalla virtual está desactivada",
   "virtualDisplayEnabledToast": "Pantalla virtual activada",
-  "virtualDisplayDisabledHint": "Activa el interruptor de pantalla virtual en Ajustes para iniciar. Funciona sola o combinada con MCP, tareas programadas y escuchas de eventos para automatizar en segundo plano."
+  "virtualDisplayDisabledHint": "Activa el interruptor de pantalla virtual en Ajustes para iniciar. Funciona sola o combinada con MCP, tareas programadas y escuchas de eventos para automatizar en segundo plano.",
+  "virtualDisplayFloatWindow": "Ventana flotante",
+  "virtualDisplayViewSize": "Tamaño de vista previa",
+  "virtualDisplayViewAuto": "Ajustar al ancho (adaptativo)",
+  "virtualDisplayViewCustom": "Tamaño exacto personalizado",
+  "virtualDisplayCustomSize": "Resolución personalizada",
+  "virtualDisplayWidth": "Ancho",
+  "virtualDisplayHeight": "Alto"
 }

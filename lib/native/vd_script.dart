@@ -411,6 +411,18 @@ class VdScriptRunner {
       case 'text_from_request':
         return await _fillFromRequest(arg);
       case 'launch':
+        // 后台脚本（定时任务 / 事件监听 / MCP）可能在虚拟屏没开时直接跑：先确保它开着再投屏，
+        // 「定时把 App 投到隐藏屏上做点事」才是闭环
+        var st = await VirtualDisplay.status();
+        if (st == null) {
+          if (!VirtualDisplay.isEnabled) {
+            return (false, 'virtual display is disabled in settings');
+          }
+          st = await VirtualDisplay.start();
+          if (st == null) {
+            return (false, 'virtual display is not running (start failed: needs Shizuku/root)');
+          }
+        }
         return (await VirtualDisplay.launch(arg), null);
       case 'takeover':
         return (await VirtualDisplay.takeover(arg), null);
@@ -461,8 +473,7 @@ class VdScriptRunner {
       case 'open_url':
         return (await VirtualDisplay.openUrl(arg), null);
       case 'shot':
-        final state = await VirtualDisplay.status();
-        final displayId = state?.displayId;
+        final displayId = await VirtualDisplay.currentDisplayId();
         if (displayId == null) return (false, 'virtual display is not running');
         final bytes = await VirtualDisplay.screenshot(displayId);
         return (bytes != null, bytes == null ? null : '${bytes.length} bytes');
