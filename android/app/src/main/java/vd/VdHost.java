@@ -322,7 +322,10 @@ public final class VdHost {
             cm.setPrimaryClip(ClipData.newPlainText("proxypin_vd", text));
             Thread.sleep(120);
             boolean ok = keyDirect(279);
-            if (!ok) ok = shell("input -d " + displayId + " keyevent 279");
+            if (!ok) {
+                shell("input -d " + displayId + " keyevent 279");
+                ok = true;
+            }
             Thread.sleep(160);
             return ok;
         } catch (Throwable t) {
