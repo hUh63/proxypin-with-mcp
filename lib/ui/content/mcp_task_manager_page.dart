@@ -344,7 +344,7 @@ class _MCPTaskManagerPageState extends State<MCPTaskManagerPage> {
                   : AppLocalizations.of(context)!.mcpEnableTask),
               onTap: () async {
                 await _toggleTask(task);
-                Navigator.pop(context);
+                if (context.mounted) Navigator.pop(context);
               },
             ),
             ListTile(

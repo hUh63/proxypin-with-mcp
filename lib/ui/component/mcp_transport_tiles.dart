@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -97,6 +98,8 @@ class _McpTransportTilesState extends State<McpTransportTiles> {
         ],
       ),
     );
+    // 对话框关闭动画期间 builder 还会重建一次，延迟释放 controller
+    unawaited(Future<void>.delayed(const Duration(milliseconds: 400), ctrl.dispose));
     if (result == null) return;
     await _apply(path: result);
   }

@@ -348,6 +348,8 @@ class McpPlugin : FlutterPlugin {
                 intent.putExtra("widthDp", (args["widthDp"] as? Number)?.toInt() ?: 180)
                 intent.putExtra("heightDp", (args["heightDp"] as? Number)?.toInt() ?: 320)
                 intent.putExtra("maxWidth", ((args["maxWidth"] as? Number)?.toInt() ?: 360).coerceIn(60, 2160))
+                intent.putExtra("virtualW", (args["virtualW"] as? Number)?.toInt() ?: 0)
+                intent.putExtra("virtualH", (args["virtualH"] as? Number)?.toInt() ?: 0)
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         ctx.startForegroundService(intent)

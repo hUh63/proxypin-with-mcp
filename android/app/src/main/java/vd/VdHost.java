@@ -104,10 +104,12 @@ public final class VdHost {
     /// 被投到虚拟屏的包；用户如果在应用里 startActivity 抢到主屏，宿主会把它拉回来。
     /// 只在 launch 之后的 60 秒内检查（之后视为用户已接管，不再打扰）。
     private static volatile String trackedPackage;
-    private static volatile long trackedUntil;
+    /** 交互后的一小段时间内密集检查「投屏 App 是否被系统弹到主屏」，平时低频兜底 */
+    private static volatile long checkEscapedUntil = 0L;
 
     public static void main(String[] args) {
         try {
+            enableHiddenApiExemptions();
             Looper.prepareMainLooper();
             final Context ctx = systemContext();
             if (ctx == null) {
@@ -133,6 +135,24 @@ public final class VdHost {
         } catch (Throwable t) {
             System.out.println("FATAL: " + t);
             t.printStackTrace(System.out);
+        }
+    }
+
+    /**
+     * 关掉 hidden API 限制：app_process 下要反射 InputManager.injectInputEvent /
+     * MotionEvent.setDisplayId / ActivityOptions.setLaunchDisplayId，Android 9+ 默认会对
+     * 非白名单调用方拦截，补一次 setHiddenApiExemptions 保证直注路径始终可用
+     * （否则只能退回 `input -d`，老机型不支持 -d 时输入会落空）。
+     */
+    private static void enableHiddenApiExemptions() {
+        try {
+            Class<?> vm = Class.forName("dalvik.system.VMRuntime");
+            Object rt = vm.getMethod("getRuntime").invoke(null);
+            vm.getMethod("setHiddenApiExemptions", String[].class)
+                    .invoke(rt, (Object) new String[]{"L"});
+            System.out.println("HIDDEN_API_EXEMPT_OK");
+        } catch (Throwable t) {
+            System.out.println("HIDDEN_API_EXEMPT_FAIL " + t);
         }
     }
 
@@ -196,10 +216,8 @@ public final class VdHost {
         while (!stopped) {
             Thread.sleep(60);
             tick++;
-            // 每 3 秒检查一次「投屏的 App 有没有自己跳回主屏」，只在 launch 后 60 秒内做
+            // 每 3 秒检查一次锁屏状态变化，变了才重写 state（否则 locked= 停在启动那一刻）
             if (tick % 50 == 0) {
-                // 锁屏状态变化时自动重写 state：否则 start 之后用户锁屏/解锁，
-                // state 里的 locked= 永远停在启动那一刻，界面提示条和 MCP 都拿到旧值
                 final int lockedNow = isKeyguardLocked() ? 1 : 0;
                 if (lockedNow != lastLockedWritten) {
                     worker.execute(new Runnable() {
@@ -209,7 +227,12 @@ public final class VdHost {
                         }
                     });
                 }
-                if (trackedPackage != null) {
+            }
+            // 「投屏 App 被弹到主屏」检测：交互后 6 秒内每 ~0.7s 查一次（点击触发的
+            // startActivity 抢主屏能在半秒级被拉回），平时每 6 秒兜底一次
+            if (trackedPackage != null) {
+                final boolean burst = android.os.SystemClock.uptimeMillis() < checkEscapedUntil;
+                if (tick % (burst ? 18 : 100) == 0) {
                     worker.execute(new Runnable() {
                         @Override
                         public void run() {
@@ -264,6 +287,13 @@ public final class VdHost {
         System.exit(0);
     }
 
+    /** 输入事件只允许注入到已创建好的虚拟屏（displayId>0）：绝不把点击/按键落到主屏。 */
+    private static boolean injectAllowed() {
+        if (displayId > 0) return true;
+        System.out.println("INJECT_SKIP invalid displayId=" + displayId);
+        return false;
+    }
+
     /** 执行一条命令（在单线程 worker 上按到达顺序串行执行）。 */
     private static void handleCommand(Context ctx, String line, String stateFile) {
         if (stopped || line.isEmpty()) return;
@@ -271,6 +301,12 @@ public final class VdHost {
         String[] p = line.split("\\s+");
         try {
             String op = p[0];
+            // 点击/拖动/按键等交互后可能诱发 App 内 startActivity 抢主屏：进入密集检测窗口
+            if ("tap".equals(op) || "longpress".equals(op) || "swipe".equals(op) || "key".equals(op)
+                    || "back".equals(op) || "home".equals(op) || "recents".equals(op)
+                    || "scroll".equals(op) || "text".equals(op) || "open_url".equals(op)) {
+                checkEscapedUntil = android.os.SystemClock.uptimeMillis() + 4000L;
+            }
             if ("stop".equals(op)) {
                 stopped = true;
             } else if ("launch".equals(op) && p.length >= 2) {
@@ -286,12 +322,12 @@ public final class VdHost {
             } else if ("tap".equals(op) && p.length >= 3) {
                 // 先试直注（不 fork 进程，快 100~300ms）；反射不可用再回退 `input -d`
                 int tx = parseInt(p[1], 0), ty = parseInt(p[2], 0);
-                if (!gestureDirect(tx, ty, tx, ty, 60)) {
+                if (injectAllowed() && !gestureDirect(tx, ty, tx, ty, 60)) {
                     shell("input -d " + displayId + " tap " + p[1] + " " + p[2]);
                 }
             } else if ("longpress".equals(op) && p.length >= 3) {
                 int tx = parseInt(p[1], 0), ty = parseInt(p[2], 0);
-                if (!gestureDirect(tx, ty, tx, ty, 600)) {
+                if (injectAllowed() && !gestureDirect(tx, ty, tx, ty, 600)) {
                     shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[1] + " " + p[2] + " 600");
                 }
             } else if ("swipe".equals(op) && p.length >= 5) {
@@ -301,22 +337,24 @@ public final class VdHost {
                 int sx = parseInt(p[1], 0), sy = parseInt(p[2], 0);
                 int ex = parseInt(p[3], 0), ey = parseInt(p[4], 0);
                 int dur = p.length >= 6 ? parseInt(p[5], 300) : 300;
-                if (!gestureDirect(sx, sy, ex, ey, dur)) {
+                if (injectAllowed() && !gestureDirect(sx, sy, ex, ey, dur)) {
                     shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[3] + " " + p[4] + durArg);
                 }
             } else if ("key".equals(op) && p.length >= 2) {
-                if (!keyDirect(parseInt(p[1], 0))) {
+                if (injectAllowed() && !keyDirect(parseInt(p[1], 0))) {
                     shell("input -d " + displayId + " keyevent " + p[1]);
                 }
             } else if ("back".equals(op)) {
-                if (!keyDirect(4)) shell("input -d " + displayId + " keyevent 4");
+                if (injectAllowed() && !keyDirect(4)) shell("input -d " + displayId + " keyevent 4");
             } else if ("home".equals(op)) {
-                if (!keyDirect(3)) shell("input -d " + displayId + " keyevent 3");
+                if (injectAllowed() && !keyDirect(3)) shell("input -d " + displayId + " keyevent 3");
             } else if ("recents".equals(op)) {
-                if (!keyDirect(187)) shell("input -d " + displayId + " keyevent 187");
+                if (injectAllowed() && !keyDirect(187)) shell("input -d " + displayId + " keyevent 187");
             } else if ("open_url".equals(op) && line.length() > 9) {
-                String url = line.substring(9).trim().replace("'", "'\\''");
-                shell("am start -a android.intent.action.VIEW -d '" + url + "' --display " + displayId);
+                if (injectAllowed()) {
+                    String url = line.substring(9).trim().replace("'", "'\\''");
+                    shell("am start -a android.intent.action.VIEW -d '" + url + "' --display " + displayId);
+                }
             } else if ("shot".equals(op)) {
                 // shot <path> [maxWidth]：maxWidth>0 时先缩到该宽度再编码，
                 // 传输体积按平方下降（预览每 1.2s 一帧，720 宽改 540 宽 base64 小近一半）
@@ -332,11 +370,13 @@ public final class VdHost {
                 else if ("up".equals(dir)) { fromY = cy - delta; toY = cy + delta; }
                 else if ("right".equals(dir)) { fromX = cx + (int) (width * 0.3); toX = cx - (int) (width * 0.3); }
                 else if ("left".equals(dir)) { fromX = cx - (int) (width * 0.3); toX = cx + (int) (width * 0.3); }
-                if (!gestureDirect(fromX, fromY, toX, toY, 260)) {
+                if (injectAllowed() && !gestureDirect(fromX, fromY, toX, toY, 260)) {
                     shell("input -d " + displayId + " swipe " + fromX + " " + fromY + " " + toX + " " + toY + " 260");
                 }
             } else if ("text".equals(op) && line.length() > 5) {
-                shell("input -d " + displayId + " text '" + line.substring(5).replace("'", "'\\''") + "'");
+                if (injectAllowed()) {
+                    shell("input -d " + displayId + " text '" + line.substring(5).replace("'", "'\\''") + "'");
+                }
             }
         } catch (Throwable t) {
             System.out.println("CMD_FAIL " + t);
@@ -625,10 +665,13 @@ public final class VdHost {
             }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             if (targetDisplay >= 0) {
+                // 虚拟屏上强制开新任务实例：即使主屏已经开着同一个 App，也不复用/移动主屏那个任务
+                // （复用主屏任务时系统可能把主屏任务拉到前台 → 用户点到虚拟屏里的 App 却跳回主屏）
+                intent.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
                 Bundle options = ActivityOptions.makeBasic().setLaunchDisplayId(targetDisplay).toBundle();
                 ctx.startActivity(intent, options);
                 trackedPackage = pkg;
-                trackedUntil = android.os.SystemClock.uptimeMillis() + 60_000L;
+                checkEscapedUntil = android.os.SystemClock.uptimeMillis() + 10000L;
                 System.out.println("LAUNCH_OK " + pkg + " display=" + targetDisplay);
             } else {
                 ctx.startActivity(intent);
@@ -681,16 +724,13 @@ public final class VdHost {
      */
     private static void recoverIfEscaped(Context ctx) {
         final String pkg = trackedPackage;
-        if (pkg == null) return;
-        if (android.os.SystemClock.uptimeMillis() > trackedUntil) {
-            trackedPackage = null;
-            return;
-        }
+        if (pkg == null || displayId <= 0) return;
         final String top = topActivityPackageOnDisplay(0);
         if (top == null || !top.equals(pkg)) return;
         System.out.println("RECOVER " + pkg);
-        // 立即置空，避免这一轮里反复 launch：真正的重新投屏由 launchToDisplay 重新登记
-        trackedPackage = null;
+        // 把主屏上被抢过去的 App 退回桌面（主屏不再停在那个 App 页面），再在虚拟屏上重新拉起；
+        // 不先置空 trackedPackage：拉起失败时下一拍还能再试，成功后 launchToDisplay 会刷新窗口
+        shell("input keyevent 3");
         launchToDisplay(ctx, pkg, null, displayId);
     }
 
@@ -942,11 +982,29 @@ public final class VdHost {
         }
     }
 
+    private static android.view.MotionEvent.PointerProperties[] motionProps;
+    private static android.view.MotionEvent.PointerCoords[] motionCoords;
+
     private static boolean sendMotion(int action, float x, float y, long downTime, long eventTime) {
         android.view.MotionEvent ev = null;
         try {
-            ev = android.view.MotionEvent.obtain(downTime, eventTime, action, x, y, 0);
-            ev.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            if (displayId <= 0) return false;
+            if (motionProps == null) {
+                motionProps = new android.view.MotionEvent.PointerProperties[1];
+                motionProps[0] = new android.view.MotionEvent.PointerProperties();
+                motionProps[0].id = 0;
+                motionProps[0].toolType = android.view.MotionEvent.TOOL_TYPE_FINGER;
+                motionCoords = new android.view.MotionEvent.PointerCoords[1];
+                motionCoords[0] = new android.view.MotionEvent.PointerCoords();
+            }
+            motionCoords[0].x = x;
+            motionCoords[0].y = y;
+            motionCoords[0].pressure = 1.0f;
+            motionCoords[0].size = 1.0f;
+            // 用带 PointerProperties 的 obtain：toolType=FINGER、pressure/size 正常，
+            // 某些 App（Compose / WebView / 自定义手势识别）按 toolType、压力判断真假触摸
+            ev = android.view.MotionEvent.obtain(downTime, eventTime, action, 1, motionProps, motionCoords,
+                    0, 0, 1.0f, 1.0f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
             motionSetDisplayMethod.invoke(ev, displayId);
             Object ok = injectEventMethod.invoke(inputManagerObj, ev, 0);
             return Boolean.TRUE.equals(ok);

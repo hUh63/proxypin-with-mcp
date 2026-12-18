@@ -1,3 +1,21 @@
+## v1.69.134 (1.4.2+655)
+
+### 虚拟屏：实时画面直接操控、绝不跳到主屏前台
+- **隐藏 API 豁免**：VdHost 启动时调用 `VMRuntime.setHiddenApiExemptions(["L"])`，保证 `InputManager.injectInputEvent` / `MotionEvent.setDisplayId` / `ActivityOptions.setLaunchDisplayId` 反射直注稳定可用（不再依赖老机型可能不支持的 `input -d`）
+- **输入安全阀**：所有注入（tap/longpress/swipe/key/back/home/recents/scroll/text/open_url）只在 `displayId > 0` 时执行，虚拟屏不存在时直接跳过 → 绝不会把点击/按键打到主屏
+- **触摸更「真」**：注入改为带 `PointerProperties(toolType=FINGER)` + `pressure/size=1.0` 的 `MotionEvent.obtain`，Compose / WebView / 自定义手势识别能正常响应
+- **不抢主屏的拉起**：虚拟屏 launch 增加 `FLAG_ACTIVITY_MULTIPLE_TASK`，即使主屏已开着同一个 App 也新建独立任务，不复用/不移动主屏任务
+- **逃逸秒级拉回**：点击/拖动/按键等交互后进入 4 秒密集检测窗口（约 1 秒查一次），发现投屏 App 跑到主屏立刻把主屏退回桌面（`input keyevent 3`）并在虚拟屏重新拉起；跟踪不再 60 秒过期（仅 takeover 才清）
+- **修复预览纵向拖不动**：预览在 ListView 里，pan 的 slop(36) 比父级纵向滚动(18) 大，纵向拖动会被列表抢走变成翻页；改用纵向/横向方向 drag 识别器（同 slop、子级先入 arena）→ 预览内上下滑动/滚动直接作用到虚拟屏
+- **修复原生悬浮窗点击坐标错误**：悬浮窗原来拿缩放后的帧尺寸做坐标映射（maxWidth 360 时点击只命中左上角四分之一）；改为从宿主接真实虚拟屏宽高（Intent 传 virtualW/virtualH）做 FIT_CENTER 映射
+- **原生悬浮窗增强**：位置/大小持久化（`vd_overlay` pref，跨重启恢复）+ 标题栏 ▾ 折叠成单行小条（折叠时暂停画面流，展开恢复）；`App 内悬浮小窗` 也记住位置与大小（`vd_float_geom_v1`）
+
+### 性能 / 修复
+- 虚拟屏预览在实时流已连接时不再触发 shell 截图（`_scheduleCapture` / `_refresh` 跳过），每次点按省掉一趟 shell + 8s 级别轮询
+- 同类问题修复：`keyword_highlight` 读偏好坏 JSON 未捕获（会打断启动加载）；`script_engine.jsResultResolve` 去掉重复的 promise 处理分支、非 JSON 字符串不再抛异常；`mcp_transport_tiles` 对话框 controller 延迟释放；`mcp_task_manager_page` 菜单回调 await 后补 `context.mounted`；`mcp_automation` 剪贴板读取后补 `mounted`；`export_request` 对话框粘贴回调补 `context.mounted`
+- MCP `virtual_display` 的 `launch` 动作在虚拟屏未运行时自动先启动虚拟屏（一条命令即可后台投屏），`overlay` 把虚拟屏真实宽高透传给原生悬浮窗
+
+
 ## v1.69.133 (1.4.2+654)
 
 ### 虚拟屏：帧率大改 + 跨应用悬浮窗 + 高刷屏跑满

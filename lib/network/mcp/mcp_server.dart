@@ -4852,6 +4852,24 @@ class McpServer {
         if (action == 'launch' || action == 'takeover') {
           final pkg = mcpAsString(args['package']);
           if (pkg == null || pkg.isEmpty) return {'error': 'package is required'};
+          if (action == 'launch') {
+            // 一条命令直接可用：虚拟屏没开就先拉起（尺寸没传就用默认/自定义参数）
+            var st = await VirtualDisplay.status();
+            if (st == null) {
+              st = await VirtualDisplay.start(
+                width: mcpAsInt(args['width']) ?? 720,
+                height: mcpAsInt(args['height']) ?? 1280,
+                dpi: mcpAsInt(args['dpi']) ?? 320,
+              );
+              if (st == null) {
+                return {
+                  'success': false,
+                  'package': pkg,
+                  'error': 'virtual display is not running and auto-start failed (needs Shizuku or root)',
+                };
+              }
+            }
+          }
           final ok = action == 'launch' ? await VirtualDisplay.launch(pkg) : await VirtualDisplay.takeover(pkg);
           return {'success': ok, 'package': pkg};
         }

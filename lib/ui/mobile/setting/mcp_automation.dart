@@ -143,6 +143,7 @@ class _McpAutomationPageState extends State<McpAutomationPage>
   Future<void> _importScheduledTasks() async {
     final loc = AppLocalizations.of(context)!;
     final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
     final text = data?.text ?? '';
     if (text.trim().isEmpty) {
       FlutterToastr.show(loc.editorClipboardEmpty, context);

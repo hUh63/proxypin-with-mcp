@@ -462,7 +462,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     if (state == null) {
       unawaited(VirtualDisplayStream.instance.close());
     } else {
-      unawaited(_capture());
+      // 已经连上实时流就不必再截图（一帧马上会被推过来）；没连上才抓一张兜底
+      if (!VirtualDisplayStream.instance.isConnected) unawaited(_capture());
       // 第一次看到运行状态：默认打开实时预览（宿主支持推流就直连推流，否则回退定时截图）
       if (!_autoStarted) {
         _autoStarted = true;
@@ -711,8 +712,11 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
 
   /// 交互后延迟抓一帧：实时预览开着就让定时器来，关着也要让用户马上看到结果
   void _scheduleCapture([int delayMs = 300]) {
+    // 正在推流：画面会自动更新，别再起一次 shell 截图（每次交互省一趟 8s 级别的 shell）
+    if (_streaming || VirtualDisplayStream.instance.isConnected) return;
     unawaited(Future<void>.delayed(Duration(milliseconds: delayMs), () {
       if (!mounted || _state?.displayId == null) return;
+      if (_streaming || VirtualDisplayStream.instance.isConnected) return;
       unawaited(_capture());
     }));
   }
@@ -1451,6 +1455,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
         widthDp: wDp.round().clamp(120, 400),
         heightDp: hDp.round().clamp(140, 700),
         maxWidth: (wDp * dpr).round().clamp(160, 1080),
+        virtualW: state.width,
+        virtualH: state.height,
       );
       if (!mounted) return;
       if (r['success'] == true) {
@@ -1588,10 +1594,17 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
                   behavior: HitTestBehavior.opaque,
                   onTapUp: (details) => _handleShotTap(details, box),
                   onLongPressStart: (details) => _handleShotLongPress(details, box),
-                  onPanStart: _handleShotDragStart,
-                  onPanUpdate: _handleShotDragUpdate,
-                  onPanEnd: (_) => _handleShotDragEnd(box),
-                  onPanCancel: _handleShotDragCancel,
+                  // 用纵向/横向 drag 而不是 pan：预览在 ListView 里，父级纵向滚动的 slop(18)
+                  // 比 pan 的 slop(36) 小，用 pan 时纵向拖动会被列表抢走变成翻页而不是滑虚拟屏；
+                  // 方向 drag 与父级同 slop，子级先入 arena 能赢得手势。
+                  onVerticalDragStart: _handleShotDragStart,
+                  onVerticalDragUpdate: _handleShotDragUpdate,
+                  onVerticalDragEnd: (_) => _handleShotDragEnd(box),
+                  onVerticalDragCancel: _handleShotDragCancel,
+                  onHorizontalDragStart: _handleShotDragStart,
+                  onHorizontalDragUpdate: _handleShotDragUpdate,
+                  onHorizontalDragEnd: (_) => _handleShotDragEnd(box),
+                  onHorizontalDragCancel: _handleShotDragCancel,
                   child: ValueListenableBuilder<Uint8List?>(
                     valueListenable: VirtualDisplayStream.instance.frame,
                     builder: (context, liveFrame, _) {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -7,6 +8,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/native/virtual_display.dart';
 import 'package:proxypin/native/vd_stream.dart';
 import 'package:proxypin/ui/component/vd_frame_view.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// 虚拟屏悬浮小窗（App 内全局浮层）：
 ///  - 浮在所有页面之上，可拖动（松手自动贴边）、右下角可拖拽调大小、可关闭；
@@ -55,6 +57,8 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
   double _w = 200;
   double _h = 330;
   bool _inited = false;
+  bool _geomReady = false;
+  static const String _kGeomKey = 'vd_float_geom_v1';
 
   Offset? _dragStart;
   Offset? _dragBase;
@@ -83,7 +87,49 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
     _y = math.max(60.0, screen.height * 0.12);
     final rr = View.maybeOf(context)?.display.refreshRate ?? 60;
     _fps = rr > 0 ? rr.round().clamp(30, VirtualDisplayStream.maxFps) : 60;
+    unawaited(_restoreGeom(screen));
     WidgetsBinding.instance.addPostFrameCallback((_) => _ensureStream());
+  }
+
+  Future<void> _restoreGeom(Size screen) async {
+    try {
+      final raw = await SharedPreferencesAsync().getString(_kGeomKey);
+      if (raw != null && raw.isNotEmpty) {
+        final m = jsonDecode(raw);
+        if (m is Map) {
+          final x = (m['x'] as num?)?.toDouble();
+          final y = (m['y'] as num?)?.toDouble();
+          final w = (m['w'] as num?)?.toDouble();
+          final h = (m['h'] as num?)?.toDouble();
+          if (x != null && y != null && w != null && h != null && w >= 140 && h >= 160) {
+            if (!mounted) return;
+            setState(() {
+              _x = x.clamp(0.0, math.max(0.0, screen.width - w));
+              _y = y.clamp(0.0, math.max(0.0, screen.height - h - 60));
+              _w = w.clamp(140.0, screen.width - 16);
+              _h = h.clamp(160.0, screen.height - 120);
+            });
+          }
+        }
+      }
+    } catch (_) {
+      // 坏数据按默认位置
+    } finally {
+      _geomReady = true;
+    }
+  }
+
+  void _saveGeom() {
+    if (!_geomReady) return;
+    unawaited(SharedPreferencesAsync()
+        .setString(_kGeomKey, jsonEncode({'x': _x, 'y': _y, 'w': _w, 'h': _h}))
+        .catchError((Object _) {}));
+  }
+
+  @override
+  void dispose() {
+    _saveGeom();
+    super.dispose();
   }
 
   int _targetWidth() {
@@ -218,6 +264,7 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
               });
               _dragStart = null;
               _dragBase = null;
+              _saveGeom();
             },
             child: Container(
               height: 30,
@@ -316,7 +363,10 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
                           _h = (_resizeBaseH + d.delta.dy).clamp(160.0, screen.height - 120);
                         });
                       },
-                      onPanEnd: (_) => _sendFrames(),
+                      onPanEnd: (_) {
+                        _saveGeom();
+                        _sendFrames();
+                      },
                       child: SizedBox(
                         width: 26,
                         height: 26,

@@ -69,7 +69,14 @@ class VdOverlayService : Service() {
     private var wm: WindowManager? = null
     private var root: FrameLayout? = null
     private var imageView: ImageView? = null
+    private var handleView: View? = null
+    private var collapseBtn: TextView? = null
     private var lp: WindowManager.LayoutParams? = null
+
+    /** 展开态窗口宽高（px）：折叠成单行标题栏时用它还原 */
+    private var winW = 0
+    private var winH = 0
+    private var collapsed = false
 
     @Volatile
     private var running = false
@@ -81,12 +88,15 @@ class VdOverlayService : Service() {
     private var sock: Socket? = null
     private var out: OutputStream? = null
 
-    /** 画面（虚拟屏）分辨率：触摸坐标映射用，收到帧后更新 */
+    /**
+     * 虚拟屏真实像素尺寸：触摸坐标映射必须按它换算（流里的帧是缩放后的 maxWidth，
+     * 不能拿帧尺寸当坐标范围，否则点击会落在错误位置）。
+     */
     @Volatile
-    private var displayW = 720
+    private var displayW = 0
 
     @Volatile
-    private var displayH = 1280
+    private var displayH = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -134,10 +144,20 @@ class VdOverlayService : Service() {
         port = newPort
         fps = newFps
         maxWidth = newMaxWidth
-        showWindow(
-            i.getIntExtra("widthDp", 180),
-            i.getIntExtra("heightDp", 320)
-        )
+        val vw = i.getIntExtra("virtualW", 0)
+        val vh = i.getIntExtra("virtualH", 0)
+        if (vw > 0 && vh > 0) {
+            displayW = vw
+            displayH = vh
+        }
+        if (!showWindow(
+                i.getIntExtra("widthDp", 180),
+                i.getIntExtra("heightDp", 320)
+            )
+        ) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         running = true
         isRunning = true
         startNetwork()
@@ -149,6 +169,7 @@ class VdOverlayService : Service() {
             sendCmd("stream stop")
         } catch (_: Throwable) {
         }
+        saveGeom()
         running = false
         isRunning = false
         stopNetwork()
@@ -182,13 +203,22 @@ class VdOverlayService : Service() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).roundToInt()
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun showWindow(widthDp: Int, heightDp: Int) {
-        val w = wm ?: return
+    private fun showWindow(widthDp: Int, heightDp: Int): Boolean {
+        val w = wm ?: return false
         val density = resources.displayMetrics.density
-        val wPx = (widthDp.coerceIn(120, 480) * density).roundToInt()
-        val hPx = (heightDp.coerceIn(140, 900) * density).roundToInt()
         val screenW = resources.displayMetrics.widthPixels
         val screenH = resources.displayMetrics.heightPixels
+        val prefs = getSharedPreferences("vd_overlay", MODE_PRIVATE)
+        // 记忆上次窗口大小/位置（跨重启/跨关闭），没有或越界就用默认值
+        val savedW = prefs.getInt("w", 0)
+        val savedH = prefs.getInt("h", 0)
+        val wPx = if (savedW in dp(120)..screenW) savedW
+        else (widthDp.coerceIn(120, 480) * density).roundToInt()
+        val hPx = if (savedH in dp(140)..screenH) savedH
+        else (heightDp.coerceIn(140, 900) * density).roundToInt()
+        winW = wPx
+        winH = hPx
+        collapsed = false
 
         val frame = FrameLayout(this)
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -206,6 +236,17 @@ class VdOverlayService : Service() {
             textSize = 12f
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+        val collapse = TextView(this).apply {
+            text = "▾"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setPadding(dp(10), dp(2), dp(10), dp(2))
+            setOnClickListener {
+                val next = !collapsed
+                setCollapsed(next)
+                text = if (next) "▴" else "▾"
+            }
+        }
         val close = TextView(this).apply {
             text = "✕"
             setTextColor(Color.WHITE)
@@ -213,7 +254,9 @@ class VdOverlayService : Service() {
             setPadding(dp(10), dp(2), dp(10), dp(2))
             setOnClickListener { stopSelf() }
         }
+        collapseBtn = collapse
         bar.addView(title)
+        bar.addView(collapse)
         bar.addView(close)
 
         var moveRawX = 0f
@@ -242,6 +285,7 @@ class VdOverlayService : Service() {
                     // 松手贴边（手感像系统小窗）
                     params.x = if (params.x < screenW / 2) 0 else max(0, screenW - params.width)
                     wm?.updateViewLayout(frame, params)
+                    saveGeom()
                     true
                 }
                 else -> false
@@ -270,6 +314,7 @@ class VdOverlayService : Service() {
             setBackgroundColor(0x99FFFFFF.toInt())
             setOnTouchListener(makeResizeListener())
         }
+        handleView = handle
         frame.addView(handle, FrameLayout.LayoutParams(
             handleSize, handleSize, Gravity.END or Gravity.BOTTOM
         ))
@@ -288,17 +333,55 @@ class VdOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         )
         params.gravity = Gravity.TOP or Gravity.START
-        params.x = max(0, screenW - wPx - dp(10))
-        params.y = dp(90)
+        val savedX = prefs.getInt("x", Int.MIN_VALUE)
+        val savedY = prefs.getInt("y", Int.MIN_VALUE)
+        params.x = if (savedX != Int.MIN_VALUE) savedX.coerceIn(0, max(0, screenW - wPx))
+        else max(0, screenW - wPx - dp(10))
+        params.y = if (savedY != Int.MIN_VALUE) savedY.coerceIn(0, max(0, screenH - hPx))
+        else dp(90)
         try {
             w.addView(frame, params)
         } catch (t: Throwable) {
             Log.w(TAG, "addView failed", t)
-            return
+            return false
         }
         root = frame
         imageView = iv
         lp = params
+        return true
+    }
+
+    private fun saveGeom() {
+        val params = lp ?: return
+        try {
+            getSharedPreferences("vd_overlay", MODE_PRIVATE).edit()
+                .putInt("x", params.x)
+                .putInt("y", params.y)
+                .putInt("w", winW)
+                .putInt("h", winH)
+                .apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** 折叠成单行标题栏（不挡主屏）/ 展开：折叠时暂停视频流，展开时重拉 */
+    private fun setCollapsed(collapse: Boolean) {
+        if (collapsed == collapse) return
+        collapsed = collapse
+        val params = lp ?: return
+        val barH = dp(28)
+        imageView?.visibility = if (collapse) View.GONE else View.VISIBLE
+        handleView?.visibility = if (collapse) View.GONE else View.VISIBLE
+        if (collapse) {
+            params.height = barH
+            params.width = max(dp(110), min(params.width, dp(200)))
+            sendCmd("stream stop")
+        } else {
+            params.width = winW
+            params.height = winH
+            sendCmd("stream start $maxWidth $fps")
+        }
+        root?.let { wm?.updateViewLayout(it, params) }
     }
 
     private fun removeWindow() {
@@ -335,6 +418,9 @@ class VdOverlayService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
+                    winW = params.width
+                    winH = params.height
+                    saveGeom()
                     // 窗口变宽/变窄后按新像素宽度重新请求画面，不糊
                     val widthPx = params.width.coerceIn(120, 1080)
                     if (widthPx != maxWidth) {
@@ -509,8 +595,11 @@ class VdOverlayService : Service() {
                             null
                         }
                         if (bmp != null) {
-                            displayW = w
-                            displayH = h
+                            // 没拿到虚拟屏真实尺寸时退回帧尺寸（老调用方）
+                            if (displayW <= 0 || displayH <= 0) {
+                                displayW = w
+                                displayH = h
+                            }
                             handler.post {
                                 if (running) imageView?.setImageBitmap(bmp)
                             }

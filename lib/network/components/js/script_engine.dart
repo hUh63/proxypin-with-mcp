@@ -199,10 +199,6 @@ class JavaScriptEngine {
       if (jsResult.isPromise || jsResult.rawResult is Future) {
         jsResult = await flutterJs.handlePromise(jsResult);
       }
-
-      if (jsResult.isPromise || jsResult.rawResult is Future) {
-        jsResult = await flutterJs.handlePromise(jsResult);
-      }
     } catch (e) {
       throw SignalException(jsResult.stringResult);
     }
@@ -212,7 +208,10 @@ class JavaScriptEngine {
       result = flutterJs.convertValue(jsResult);
     }
     if (result is String) {
-      result = jsonDecode(result);
+      // evaluate 返回的是 JSON 串就解出来；普通字符串（不是 JSON）保留原样
+      try {
+        result = jsonDecode(result);
+      } catch (_) {}
     }
     if (jsResult.isError) {
       logger.e('jsResultResolve error: ${jsResult.stringResult}');

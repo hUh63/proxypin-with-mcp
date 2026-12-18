@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
@@ -406,6 +405,7 @@ void showExportDialog(
                 subtitle: Text(localizations.exportImportClipboardDesc, style: const TextStyle(fontSize: 12)),
                 onTap: () async {
                   final data = await Clipboard.getData(Clipboard.kTextPlain);
+                  if (!context.mounted) return;
                   try {
                     final imported = decodeRequestPasscode(data?.text ?? '');
                     if (imported.isEmpty) throw FormatException(localizations.exportImportEmpty);

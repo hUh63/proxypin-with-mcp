@@ -486,6 +486,8 @@ class VirtualDisplay {
         widthDp: widthDp,
         heightDp: heightDp,
         maxWidth: maxWidth,
+        virtualW: state.width,
+        virtualH: state.height,
       );
     } catch (e) {
       logger.w('start system overlay failed', error: e);

@@ -47,14 +47,19 @@ class KeywordHighlights {
         if (val == null) {
           return;
         }
-        var map = jsonDecode(val);
-        var next = Map<Color, String>.from(_keywordsController.value);
-        map.forEach((key, value) {
-          var color = ColorMapping.getColor(key);
-          next[color] = value;
-        });
-        // 整体替换 value，触发 ValueNotifier 通知（原地修改 Map 不会通知监听者）
-        _keywordsController.value = next;
+        try {
+          var map = jsonDecode(val);
+          if (map is! Map) return;
+          var next = Map<Color, String>.from(_keywordsController.value);
+          map.forEach((key, value) {
+            var color = ColorMapping.getColor(key);
+            next[color] = value;
+          });
+          // 整体替换 value，触发 ValueNotifier 通知（原地修改 Map 不会通知监听者）
+          _keywordsController.value = next;
+        } catch (_) {
+          // 偏好里是坏 JSON：忽略，按默认空表继续（不能让未捕获异常打断启动加载）
+        }
       });
     }
     _keywordsController.addListener(listener);
