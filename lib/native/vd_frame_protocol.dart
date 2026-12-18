@@ -50,8 +50,12 @@ class VdHeaderInvalid extends VdHeaderResult {
 const int kVdMaxFrameBytes = 32 * 1024 * 1024;
 
 /// 从 [buf] 的 [offset] 开始解析帧头（调用方已确认 `buf[offset] == 0xFF`）。
-VdHeaderResult parseVdFrameHeader(Uint8List buf, int offset) {
-  final n = buf.length - offset;
+///
+/// [end] 是有效数据结束位置（不含）：累积缓冲的容量通常大于已写入长度，
+/// 不传的话会把缓冲区里的旧字节当成帧头/载荷长度来解析。
+VdHeaderResult parseVdFrameHeader(Uint8List buf, int offset, {int? end}) {
+  final limit = end == null || end > buf.length ? buf.length : end;
+  final n = limit - offset;
   if (n < 1 || buf[offset] != 0xFF) return const VdHeaderInvalid();
   if (n < 2) return const VdHeaderNeedMore(2);
   final b1 = buf[offset + 1];

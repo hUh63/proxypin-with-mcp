@@ -129,9 +129,16 @@ class VdOverlayService : Service() {
         }
         val newFps = i.getIntExtra("fps", 60).coerceIn(1, 240)
         val newMaxWidth = i.getIntExtra("maxWidth", 360).coerceIn(60, 2160)
+        val vwIn = i.getIntExtra("virtualW", 0)
+        val vhIn = i.getIntExtra("virtualH", 0)
         if (running && newPort == port) {
-            // 已在运行：只更新参数
+            // 已在运行：只更新参数（resize 后虚拟屏宽高会变，必须同步，
+            // 否则触摸坐标还按旧宽高映射，点到的地方全是错的）
             fps = newFps
+            if (vwIn > 0 && vhIn > 0) {
+                displayW = vwIn
+                displayH = vhIn
+            }
             if (newMaxWidth != maxWidth) {
                 maxWidth = newMaxWidth
                 sendCmd("stream start $maxWidth $fps")
@@ -172,6 +179,10 @@ class VdOverlayService : Service() {
         saveGeom()
         running = false
         isRunning = false
+        destroyed = true
+        synchronized(cmdLock) {
+            cmdLock.notifyAll()
+        }
         stopNetwork()
         handler.removeCallbacksAndMessages(null)
         removeWindow()
@@ -522,22 +533,58 @@ class VdOverlayService : Service() {
         return Pair(px, py)
     }
 
+    // 命令发送队列：触摸回调/主线程绝不能直接写 socket
+    // （Android 9+ 主线程做网络 IO 抛 NetworkOnMainThreadException，且对端不读时
+    //  synchronized(sockLock) 会卡住 UI 线程 → 点一下悬浮窗界面就卡死/崩）
+    private val cmdQueue = ArrayDeque<String>()
+    private val cmdLock = java.lang.Object()
+    @Volatile
+    private var destroyed = false
+    private var writer: Thread? = null
+
     private fun sendCmd(line: String) {
-        synchronized(sockLock) {
-            try {
-                val o = out
-                if (o != null) {
-                    o.write((line + "\n").toByteArray(Charsets.UTF_8))
-                    o.flush()
+        synchronized(cmdLock) {
+            if (cmdQueue.size >= 128) cmdQueue.removeFirst()
+            cmdQueue.addLast(line)
+            cmdLock.notifyAll()
+        }
+    }
+
+    private fun ensureWriter() {
+        if (writer?.isAlive == true) return
+        writer = thread(name = "vd-overlay-writer", isDaemon = true) {
+            while (!destroyed) {
+                var line: String? = null
+                synchronized(cmdLock) {
+                    if (cmdQueue.isEmpty()) {
+                        try {
+                            cmdLock.wait(200)
+                        } catch (_: InterruptedException) {
+                        }
+                    }
+                    if (cmdQueue.isNotEmpty()) line = cmdQueue.removeFirst()
                 }
-            } catch (t: Throwable) {
-                Log.w(TAG, "send failed: $t")
+                val l = line ?: continue
+                synchronized(sockLock) {
+                    try {
+                        val o = out
+                        if (o != null) {
+                            o.write((l + "\n").toByteArray(Charsets.UTF_8))
+                            o.flush()
+                        }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "send failed: $t")
+                    }
+                }
             }
         }
     }
 
     private fun stopNetwork() {
         running = false
+        synchronized(cmdLock) {
+            cmdQueue.clear()
+        }
         val s: Socket?
         synchronized(sockLock) {
             s = sock
@@ -551,6 +598,7 @@ class VdOverlayService : Service() {
     }
 
     private fun startNetwork() {
+        ensureWriter()
         thread(name = "vd-overlay-net", isDaemon = true) {
             var delay = 400L
             while (running) {

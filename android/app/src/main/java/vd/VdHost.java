@@ -1,6 +1,8 @@
 package vd;
 
 import android.app.ActivityOptions;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.PixelFormat;
@@ -294,6 +296,48 @@ public final class VdHost {
         return false;
     }
 
+    /** 是否全 ASCII（`input text` 只支持 ASCII；中文/emoji 会被系统直接拒绝）。 */
+    private static boolean isAscii(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) > 127) return false;
+        }
+        return true;
+    }
+
+    /**
+     * 非 ASCII 文本注入：剪贴板 + KEYCODE_PASTE(279)。
+     * `input text` 不支持中文/emoji，但虚拟屏的输入框对粘贴事件是正常响应的；
+     * 宿主以 shell uid 运行有剪贴板写权限，粘贴完成后尽量把用户原来的剪贴板内容还原。
+     */
+    private static boolean pasteText(Context ctx, String text) {
+        ClipboardManager cm = null;
+        ClipData prev = null;
+        try {
+            cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return false;
+            try {
+                if (cm.hasPrimaryClip()) prev = cm.getPrimaryClip();
+            } catch (Throwable ignored) {
+            }
+            cm.setPrimaryClip(ClipData.newPlainText("proxypin_vd", text));
+            Thread.sleep(120);
+            boolean ok = keyDirect(279);
+            if (!ok) ok = shell("input -d " + displayId + " keyevent 279");
+            Thread.sleep(160);
+            return ok;
+        } catch (Throwable t) {
+            System.out.println("PASTE_FAIL " + t);
+            return false;
+        } finally {
+            if (cm != null && prev != null) {
+                try {
+                    cm.setPrimaryClip(prev);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
     /** 执行一条命令（在单线程 worker 上按到达顺序串行执行）。 */
     private static void handleCommand(Context ctx, String line, String stateFile) {
         if (stopped || line.isEmpty()) return;
@@ -353,7 +397,7 @@ public final class VdHost {
             } else if ("open_url".equals(op) && line.length() > 9) {
                 if (injectAllowed()) {
                     String url = line.substring(9).trim().replace("'", "'\\''");
-                    shell("am start -a android.intent.action.VIEW -d '" + url + "' --display " + displayId);
+                    shell("am start -a android.intent.action.VIEW -d '" + url + "' -f 0x18000000 --display " + displayId);
                 }
             } else if ("shot".equals(op)) {
                 // shot <path> [maxWidth]：maxWidth>0 时先缩到该宽度再编码，
@@ -375,7 +419,12 @@ public final class VdHost {
                 }
             } else if ("text".equals(op) && line.length() > 5) {
                 if (injectAllowed()) {
-                    shell("input -d " + displayId + " text '" + line.substring(5).replace("'", "'\\''") + "'");
+                    String txt = line.substring(5);
+                    boolean done = false;
+                    if (!isAscii(txt)) done = pasteText(ctx, txt);
+                    if (!done) {
+                        shell("input -d " + displayId + " text '" + txt.replace("'", "'\\''") + "'");
+                    }
                 }
             }
         } catch (Throwable t) {

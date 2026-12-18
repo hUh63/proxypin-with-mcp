@@ -68,143 +68,117 @@ class McpBridge implements EventListener {
   }
 
   /// 获取最近的请求列表（增强版过滤）
+  ///
+  /// 单趟遍历 + 只对命中项排序：旧实现每个过滤条件都 `toList()` 新建一份列表，
+  /// 抓包上万条且开多个过滤条件时会做 5~6 次全量拷贝 + 多次小写化/解码；
+  /// 这里所有条件在同一个循环里判断，命中的（通常很少）才进入结果列表。
   List<HttpRequest> getRecentRequests({
-    int limit = 20, 
-    String? urlFilter, 
-    String? method, 
+    int limit = 20,
+    String? urlFilter,
+    String? method,
     String? statusCode,
     String? domain,
     int? minDuration,
     int? maxDuration,
-    String? headerSearch,      // 新增：搜索 header（key 或 value）
-    String? requestBodySearch, // 新增：搜索请求 body
-    String? responseBodySearch, // 新增：搜索响应 body
-    String? app,                // 按进程过滤：包名或应用名子串
+    String? headerSearch, // 搜索 header（key 或 value）
+    String? requestBodySearch, // 搜索请求 body
+    String? responseBodySearch, // 搜索响应 body
+    String? app, // 按进程过滤：包名或应用名子串
   }) {
-    if (_requestContainer == null) return [];
-    
-    var requests = _requestContainer!.source.toList();
-    
-    // 进程过滤（包名 / 应用名子串）：抓某个 App 的流量时不用再靠 URL 猜
-    if (app != null && app.trim().isNotEmpty) {
-      final needle = app.trim().toLowerCase();
-      requests = requests.where((req) {
-        final info = req.processInfo;
-        if (info == null) return false;
-        return info.id.toLowerCase().contains(needle) || info.name.toLowerCase().contains(needle);
-      }).toList();
-    }
+    final source = _requestContainer?.source;
+    if (source == null || source.isEmpty) return [];
+    final appNeedle = (app != null && app.trim().isNotEmpty) ? app.trim().toLowerCase() : null;
+    final urlNeedle = (urlFilter != null && urlFilter.isNotEmpty) ? urlFilter.toLowerCase() : null;
+    final methodUpper = (method != null && method.isNotEmpty) ? method.toUpperCase() : null;
+    final statusNeedle = (statusCode != null && statusCode.isNotEmpty) ? statusCode : null;
+    final statusPrefix =
+        statusNeedle != null && statusNeedle.endsWith('xx') ? int.tryParse(statusNeedle.substring(0, 1)) : null;
+    final domainNeedle = (domain != null && domain.isNotEmpty) ? domain.toLowerCase() : null;
+    final headerNeedle =
+        (headerSearch != null && headerSearch.isNotEmpty) ? headerSearch.toLowerCase() : null;
+    final reqBodyNeedle =
+        (requestBodySearch != null && requestBodySearch.isNotEmpty) ? requestBodySearch.toLowerCase() : null;
+    final respBodyNeedle =
+        (responseBodySearch != null && responseBodySearch.isNotEmpty) ? responseBodySearch.toLowerCase() : null;
+    final checkDuration = minDuration != null || maxDuration != null;
 
-    // URL 过滤（支持大小写不敏感）
-    if (urlFilter != null && urlFilter.isNotEmpty) {
-      requests = requests.where((req) => 
-        req.requestUrl.toLowerCase().contains(urlFilter.toLowerCase())
-      ).toList();
-    }
-    
-    // HTTP 方法过滤
-    if (method != null && method.isNotEmpty) {
-      requests = requests.where((req) => 
-        req.methodLabel.toUpperCase() == method.toUpperCase()
-      ).toList();
-    }
-    
-    // 状态码过滤（支持精确匹配如 "200"，也支持范围如 "2xx"）
-    if (statusCode != null && statusCode.isNotEmpty) {
-      requests = requests.where((req) {
-        if (req.response == null) return false;
-        var code = req.response!.status.code;
-        
-        // 支持范围查询：2xx, 3xx, 4xx, 5xx
-        if (statusCode.endsWith('xx')) {
-          var prefix = int.tryParse(statusCode.substring(0, 1));
-          if (prefix != null) {
-            return code >= prefix * 100 && code < (prefix + 1) * 100;
+    final matched = <HttpRequest>[];
+    for (final req in source) {
+      if (appNeedle != null) {
+        final info = req.processInfo;
+        if (info == null) continue;
+        if (!info.id.toLowerCase().contains(appNeedle) &&
+            !info.name.toLowerCase().contains(appNeedle)) {
+          continue;
+        }
+      }
+      if (urlNeedle != null && !req.requestUrl.toLowerCase().contains(urlNeedle)) continue;
+      if (methodUpper != null && req.methodLabel.toUpperCase() != methodUpper) continue;
+      if (statusNeedle != null) {
+        final resp = req.response;
+        if (resp == null) continue;
+        final code = resp.status.code;
+        if (statusPrefix != null) {
+          if (code < statusPrefix * 100 || code >= (statusPrefix + 1) * 100) continue;
+        } else if (code.toString() != statusNeedle) {
+          continue;
+        }
+      }
+      if (domainNeedle != null) {
+        try {
+          final host = Uri.parse(req.requestUrl).host.toLowerCase();
+          if (!host.contains(domainNeedle)) continue;
+        } catch (_) {
+          continue;
+        }
+      }
+      if (headerNeedle != null) {
+        var hit = req.headers
+            .toMap()
+            .entries
+            .any((e) => e.key.toLowerCase().contains(headerNeedle) || e.value.toLowerCase().contains(headerNeedle));
+        if (!hit) {
+          final rh = req.response?.headers;
+          if (rh != null) {
+            hit = rh
+                .toMap()
+                .entries
+                .any((e) => e.key.toLowerCase().contains(headerNeedle) || e.value.toLowerCase().contains(headerNeedle));
           }
         }
-        
-        // 精确匹配：200, 404, 500 等
-        return code.toString() == statusCode;
-      }).toList();
-    }
-    
-    // 域名过滤
-    if (domain != null && domain.isNotEmpty) {
-      requests = requests.where((req) {
+        if (!hit) continue;
+      }
+      if (reqBodyNeedle != null) {
+        final body = req.body;
+        if (body == null) continue;
         try {
-          var uri = Uri.parse(req.requestUrl);
-          return uri.host.toLowerCase().contains(domain.toLowerCase());
-        } catch (e) {
-          return false;
+          if (!utf8.decode(body, allowMalformed: true).toLowerCase().contains(reqBodyNeedle)) continue;
+        } catch (_) {
+          continue;
         }
-      }).toList();
-    }
-    
-    // Header 搜索（搜索请求和响应的 header）
-    if (headerSearch != null && headerSearch.isNotEmpty) {
-      var searchLower = headerSearch.toLowerCase();
-      requests = requests.where((req) {
-        // 搜索请求 headers
-        var reqMatch = req.headers.toMap().entries.any((entry) =>
-          entry.key.toLowerCase().contains(searchLower) ||
-          entry.value.toLowerCase().contains(searchLower)
-        );
-        if (reqMatch) return true;
-        
-        // 搜索响应 headers
-        if (req.response != null) {
-          return req.response!.headers.toMap().entries.any((entry) =>
-            entry.key.toLowerCase().contains(searchLower) ||
-            entry.value.toLowerCase().contains(searchLower)
-          );
-        }
-        return false;
-      }).toList();
-    }
-    
-    // 请求 Body 搜索
-    if (requestBodySearch != null && requestBodySearch.isNotEmpty) {
-      var searchLower = requestBodySearch.toLowerCase();
-      requests = requests.where((req) {
-        if (req.body == null) return false;
+      }
+      if (respBodyNeedle != null) {
+        final body = req.response?.body;
+        if (body == null) continue;
         try {
-          var bodyStr = utf8.decode(req.body!, allowMalformed: true);
-          return bodyStr.toLowerCase().contains(searchLower);
-        } catch (e) {
-          return false;
+          if (!utf8.decode(body, allowMalformed: true).toLowerCase().contains(respBodyNeedle)) continue;
+        } catch (_) {
+          continue;
         }
-      }).toList();
+      }
+      if (checkDuration) {
+        final resp = req.response;
+        if (resp == null) continue;
+        final duration = resp.responseTime.difference(req.requestTime).inMilliseconds;
+        if (minDuration != null && duration < minDuration) continue;
+        if (maxDuration != null && duration > maxDuration) continue;
+      }
+      matched.add(req);
     }
-    
-    // 响应 Body 搜索
-    if (responseBodySearch != null && responseBodySearch.isNotEmpty) {
-      var searchLower = responseBodySearch.toLowerCase();
-      requests = requests.where((req) {
-        if (req.response?.body == null) return false;
-        try {
-          var bodyStr = utf8.decode(req.response!.body!, allowMalformed: true);
-          return bodyStr.toLowerCase().contains(searchLower);
-        } catch (e) {
-          return false;
-        }
-      }).toList();
-    }
-    
-    // 耗时过滤
-    if (minDuration != null || maxDuration != null) {
-      requests = requests.where((req) {
-        if (req.response == null) return false;
-        var duration = req.response!.responseTime.difference(req.requestTime).inMilliseconds;
-        if (minDuration != null && duration < minDuration) return false;
-        if (maxDuration != null && duration > maxDuration) return false;
-        return true;
-      }).toList();
-    }
-    
     // 按时间倒序（最新的在前）
-    requests.sort((a, b) => b.requestTime.compareTo(a.requestTime));
-    
-    return requests.take(limit).toList();
+    matched.sort((a, b) => b.requestTime.compareTo(a.requestTime));
+    final n = limit <= 0 ? 0 : (limit < matched.length ? limit : matched.length);
+    return matched.sublist(0, n);
   }
   
   /// 根据 ID 获取请求详情

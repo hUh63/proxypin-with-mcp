@@ -403,6 +403,7 @@ class _AiChatPageState extends State<AiChatPage> {
         ),
       ),
     );
+    if (!mounted) return;
     if (ok == true && selected.isNotEmpty) {
       setState(() => _attachments.add(_Attachment.requests(selected.toList())));
     }
@@ -435,10 +436,13 @@ class _AiChatPageState extends State<AiChatPage> {
         ],
       ),
     );
-    controller.dispose();
+    // 对话框关闭动画期间 builder 仍可能重建，立刻 dispose 会触发
+    // "A TextEditingController was used after being disposed"
+    final loc = AppLocalizations.of(context)!;
+    Future<void>.delayed(const Duration(milliseconds: 400), controller.dispose);
+    if (!mounted) return;
     if (text != null && text.isNotEmpty) {
-      setState(() =>
-          _attachments.add(_Attachment.text(AppLocalizations.of(context)!.text, text)));
+      setState(() => _attachments.add(_Attachment.text(loc.text, text)));
     }
   }
 

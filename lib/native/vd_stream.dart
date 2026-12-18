@@ -206,22 +206,38 @@ class VirtualDisplayStream {
     _fpsWinCount = 0;
   }
 
+  /// 累积缓冲（跨 TCP 分片的半帧）：几何扩容 + 用完前移，避免每来一块就把整个半帧复制一遍
+  Uint8List _accum = Uint8List(0);
+  int _accLen = 0;
+
   void _onData(Uint8List chunk) {
     if (chunk.isEmpty) return;
     final Uint8List buf;
-    if (_pending.isEmpty) {
+    final bool owned; // true = 用的是累积缓冲，载荷必须拷出来（缓冲会被后续数据覆盖）
+    if (_accLen == 0) {
+      // 快路径：没有半帧，直接解析本次到达的数据，载荷零拷贝
       buf = chunk;
+      owned = false;
     } else {
-      final b = BytesBuilder(copy: false)
-        ..add(_pending)
-        ..add(chunk);
-      buf = b.takeBytes();
+      final need = _accLen + chunk.length;
+      if (_accum.length < need) {
+        var cap = _accum.length < 4096 ? 4096 : _accum.length;
+        while (cap < need) {
+          cap *= 2;
+        }
+        final nb = Uint8List(cap)..setRange(0, _accLen, _accum);
+        _accum = nb;
+      }
+      _accum.setRange(_accLen, need, chunk);
+      _accLen = need;
+      buf = _accum;
+      owned = true;
     }
+    final n = _accLen > 0 ? _accLen : chunk.length;
     var offset = 0;
-    final n = buf.length;
     while (offset < n) {
       if (buf[offset] == 0xFF) {
-        final result = parseVdFrameHeader(buf, offset);
+        final result = parseVdFrameHeader(buf, offset, end: n);
         if (result is VdHeaderNeedMore) break;
         if (result is VdHeaderInvalid) {
           // 错位：跳过这个 0xFF 继续找下一个帧头
@@ -231,8 +247,9 @@ class VirtualDisplayStream {
         final h = (result as VdHeaderOk).header;
         final frameEnd = offset + h.headerLength + h.length;
         if (frameEnd > n) break;
-        // 零拷贝视图：帧载荷直接从接收缓冲切出来，不再复制两次
-        final payload = Uint8List.sublistView(buf, offset + h.headerLength, frameEnd);
+        final view = Uint8List.sublistView(buf, offset + h.headerLength, frameEnd);
+        // 零拷贝视图：帧载荷直接从接收缓冲切出来；累积缓冲会被复用，必须拷一份
+        final payload = owned ? Uint8List.fromList(view) : view;
         offset = frameEnd;
         frameWidth = h.width;
         frameHeight = h.height;
@@ -249,8 +266,9 @@ class VirtualDisplayStream {
         }
       } else {
         // 文本行（调试日志等）：读到换行为止（按 UTF-8 解码，非 ASCII 不乱码）
-        final nl = buf.indexOf(10, offset);
-        if (nl < 0) break;
+        final rel = Uint8List.sublistView(buf, offset, n).indexOf(10);
+        if (rel < 0) break;
+        final nl = offset + rel;
         final line = utf8
             .decode(Uint8List.sublistView(buf, offset, nl), allowMalformed: true)
             .trim();
@@ -258,12 +276,26 @@ class VirtualDisplayStream {
         if (line.isNotEmpty) logger.d('vd stream: $line');
       }
     }
-    if (offset >= n) {
-      _pending = Uint8List(0);
+    final remain = n - offset;
+    if (remain <= 0) {
+      _accLen = 0;
+      return;
+    }
+    // 异常保护：挂着的半帧不可能超过单帧上限
+    if (remain > kVdMaxFrameBytes + 32) {
+      _accLen = 0;
+      return;
+    }
+    if (owned) {
+      _accum.setRange(0, remain, _accum, offset);
+      _accLen = remain;
     } else {
-      _pending = Uint8List.fromList(Uint8List.sublistView(buf, offset));
-      // 异常保护：挂着的半帧不可能超过单帧上限
-      if (_pending.length > kVdMaxFrameBytes + 32) _pending = Uint8List(0);
+      if (_accum.length < remain) {
+        _accum = Uint8List(remain < 4096 ? 4096 : remain);
+      }
+      _accum.setRange(0, remain, buf, offset);
+      _accLen = remain;
     }
   }
+
 }

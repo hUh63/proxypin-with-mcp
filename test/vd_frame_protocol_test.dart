@@ -87,4 +87,21 @@ void main() {
     expect(h.height, 200);
     expect(h.length, 999);
   });
+
+  test('respects end limit (accumulated buffer has stale tail)', () {
+    final raw = Uint8List(40);
+    raw[0] = 0xFF;
+    raw[1] = 2;
+    final hdr = ByteData.sublistView(raw, 0, 14);
+    hdr.setInt32(2, 360);
+    hdr.setInt32(6, 640);
+    hdr.setInt32(10, 1234);
+    // 尾部全是 0xFF 的垃圾字节：不传 end 会被当成有效数据，传了 end 必须只看到帧头
+    for (var i = 14; i < raw.length; i++) {
+      raw[i] = 0xFF;
+    }
+    expect(parseVdFrameHeader(raw, 0, end: 14), isA<VdHeaderOk>());
+    expect(parseVdFrameHeader(raw, 0, end: 10), isA<VdHeaderNeedMore>());
+    expect(parseVdFrameHeader(raw, 0, end: 8), isA<VdHeaderNeedMore>());
+  });
 }

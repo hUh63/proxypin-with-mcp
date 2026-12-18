@@ -359,7 +359,7 @@ class ProxyServer {
     // 停止抓包：按用户设置的「内容上限」统一裁剪列表里已抓消息体，及时释放驻留内存（上游 #674）。
     // 未设置上限（默认不限）时为空操作，行为与旧版一致。
     try {
-      CaptureBodyLimiter.limitAll(McpBridge().source);
+      CaptureBodyLimiter.limitAll(McpBridge().sourceView);
     } catch (e) {
       logger.w('停止后统一裁剪消息体失败（已跳过）', error: e);
     }

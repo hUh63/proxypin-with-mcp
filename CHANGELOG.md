@@ -1,3 +1,19 @@
+## v1.69.135 (1.4.2+656)
+
+### 虚拟屏修复与增强
+- **原生悬浮窗崩溃/卡死修复（关键）**：之前点/滑/折叠/缩放悬浮窗时在主线程直接写 loopback socket —— Android 9+ 会抛 `NetworkOnMainThreadException`（表现为点了没反应或闪退），且对端不读时还会卡住 UI。现在所有命令进入发送队列，由独立 writer 线程按序写出（128 条上限丢最旧，重连后自动续发）
+- **悬浮窗 resize 后坐标错位修复**：虚拟屏尺寸变化（resize）后再开悬浮窗走「同端口只更新参数」分支时，没同步 `virtualW/virtualH`，点击坐标仍按旧宽高映射；现已同步
+- **中文/emoji 输入可用**：`input text` 只支持 ASCII，中文会静默失败；`VdHost` 对非 ASCII 文本改为「剪贴板 + KEYCODE_PASTE(279)」注入（粘贴后尽量还原用户原剪贴板），ASCII 仍走 `input text`
+- **`open_url` 不抢主屏**：加 `-f 0x18000000`（NEW_TASK | MULTIPLE_TASK），用链接打开 App 时也在虚拟屏新开任务，不复用主屏任务
+- **画面流累积缓冲 O(n²) 复制修复**：旧实现每来一块 TCP 分片都把整个半帧复制一遍（大帧/高帧率下 CPU 抖动明显）；改为几何扩容缓冲 + 快路径零拷贝 + 仅半帧场景拷出载荷；帧头解析新增 `end` 参数，避免读到缓冲尾部旧字节（新增单测）
+
+### 性能 / 同类错误修复
+- MCP `getRecentRequests` 改为单趟遍历（原实现每个过滤条件一次全量 `toList()` 拷贝，上万条 + 多条件时白做 5~6 次全量复制和重复小写化/解码）
+- 停止抓包时 `CaptureBodyLimiter.limitAll` 改用 `McpBridge().sourceView`，不再整表复制一份
+- `ai_analysis` 附件选择：弹窗返回后补 `mounted` 守卫；自定义文本对话框的 `TextEditingController` 延迟 400ms 释放（关闭动画期间仍会重建，立即 dispose 会抛 used-after-dispose）
+- 删除长期无用的整文件注释死文件 `lib/ui/mobile/setting/video_player.dart`
+
+
 ## v1.69.134 (1.4.2+655)
 
 ### 虚拟屏：实时画面直接操控、绝不跳到主屏前台
