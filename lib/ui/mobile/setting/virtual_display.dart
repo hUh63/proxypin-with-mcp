@@ -50,6 +50,10 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   Uint8List? _shot;
   List<AppInfo> _apps = const [];
   List<AppInfo> _filtered = const [];
+  /// 应用列表分页显示：几百个应用全部建 Tile + Image 会明显拖慢首帧和大列表滚动，
+  /// 先渲染前 30 个，点「显示更多」继续追加（不是限制，随时可以展开全部）
+  static const int _appPageSize = 30;
+  int _appVisible = _appPageSize;
   String _query = '';
   bool _loading = false;
   bool _busy = false;
@@ -414,6 +418,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   }
 
   void _applyFilter() {
+    _appVisible = _appPageSize;
     final query = _query.trim().toLowerCase();
     if (query.isEmpty) {
       _filtered = _apps;
@@ -1117,13 +1122,16 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
               }),
             ),
             const SizedBox(height: 6),
-            for (final app in _filtered)
+            for (final app in (_filtered.length > _appVisible
+                ? _filtered.sublist(0, _appVisible)
+                : _filtered))
               ListTile(
                 dense: true,
                 enabled: state != null,
                 leading: app.icon == null
                     ? const SizedBox(width: 32, height: 32, child: Icon(Icons.android, size: 24))
-                    : Image.memory(app.icon!, width: 32, height: 32, gaplessPlayback: true),
+                    : Image.memory(app.icon!,
+                        width: 32, height: 32, gaplessPlayback: true, cacheWidth: 64),
                 title: Text(app.name ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(app.packageName ?? '',
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
@@ -1133,6 +1141,14 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
                         ? const Icon(Icons.history, size: 18)
                         : const Icon(Icons.open_in_new, size: 18)),
                 onTap: state == null ? null : () => _launch(app),
+              ),
+            if (_filtered.length > _appVisible)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: TextButton(
+                  onPressed: () => setState(() => _appVisible += _appPageSize * 2),
+                  child: Text('${localizations.more} (${_filtered.length - _appVisible})'),
+                ),
               ),
             if (_filtered.isEmpty)
               Padding(

@@ -28,7 +28,17 @@ class HighlightTextEditingController extends TextEditingController {
   HighlightTextEditingController({super.text});
 
   bool highlight(String? value, {bool caseSensitive = true}) {
-    highlightPattern = value == null ? null : RegExp(value, caseSensitive: caseSensitive);
+    if (value == null || value.isEmpty) {
+      highlightPattern = null;
+      return false;
+    }
+    try {
+      highlightPattern = RegExp(value, caseSensitive: caseSensitive);
+    } catch (_) {
+      // 用户输入到一半的非法正则（如单个 `[`）：当作没有高亮，别让 build 抛异常红屏
+      highlightPattern = null;
+      return false;
+    }
     return highlightPattern?.hasMatch(text) ?? false;
   }
 
@@ -48,7 +58,10 @@ class HighlightTextEditingController extends TextEditingController {
       var texts = text.split(splitPattern!);
       for (var i = 0; i < texts.length; i++) {
         matchHighlight(texts[i], spans, normalStyle: normalStyle, highlightStyle: highlightStyle);
-        spans.add(TextSpan(text: splitPattern, style: normalStyle));
+        // 分隔符只加在两段之间，末尾多补一个会在光标后凭空多出分隔符样式
+        if (i < texts.length - 1) {
+          spans.add(TextSpan(text: splitPattern, style: normalStyle));
+        }
       }
     } else {
       matchHighlight(text, spans, normalStyle: normalStyle, highlightStyle: highlightStyle);

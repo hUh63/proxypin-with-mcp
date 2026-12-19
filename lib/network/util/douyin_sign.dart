@@ -131,16 +131,22 @@ class DouyinSign {
     final wrapped = 'JSON.stringify($expr)';
     final s = await _evalString(wrapped);
     if (s.isEmpty || s == 'undefined' || s == 'null') return {};
-    final v = jsonDecode(s);
-    return v is Map ? Map<String, dynamic>.from(v) : {};
+    try {
+      final v = jsonDecode(s);
+      return v is Map ? Map<String, dynamic>.from(v) : {};
+    } catch (_) {
+      return {};
+    }
   }
 
   /// 执行表达式并取回字节数组（JSON 数组往返）。
   static Future<List<int>> _evalBytes(String expr) async {
     final s = await _evalString('JSON.stringify($expr)');
     if (s.isEmpty || s == 'undefined' || s == 'null') return const [];
-    final v = jsonDecode(s);
-    if (v is List) return v.whereType<num>().map((e) => e.toInt()).toList();
+    try {
+      final v = jsonDecode(s);
+      if (v is List) return v.whereType<num>().map((e) => e.toInt()).toList();
+    } catch (_) {}
     return const [];
   }
 

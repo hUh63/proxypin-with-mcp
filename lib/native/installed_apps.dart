@@ -16,13 +16,42 @@ class InstalledApps {
     String? packageNamePrefix,
     bool includeSystemApps = false,
     bool withVersion = false,
-  }) {
-    return _methodChannel.invokeListMethod<Map>('getInstalledApps', {
+  }) async {
+    // 带图标的全量列表要逐应用解码位图再压 PNG（几百个图标，冷启动数百毫秒~秒级），
+    // 而选择应用的页面会反复打开。短的 20 秒内存缓存 + 返回浅拷贝（调用方 sort 不影响缓存）。
+    final cacheable = withIcon &&
+        (packageNamePrefix == null || packageNamePrefix.isEmpty) &&
+        !includeSystemApps &&
+        !withVersion;
+    if (cacheable) {
+      final cached = _iconCache;
+      final at = _iconCacheAt;
+      if (cached != null && at != null && DateTime.now().difference(at) < _iconCacheTtl) {
+        return List<AppInfo>.of(cached);
+      }
+    }
+    final value = await _methodChannel.invokeListMethod<Map>('getInstalledApps', {
       "withIcon": withIcon,
       "packageNamePrefix": packageNamePrefix,
       "includeSystemApps": includeSystemApps,
       "withVersion": withVersion,
-    }).timeout(const Duration(seconds: 15)).then((value) => value?.map((e) => AppInfo.formJson(e)).toList() ?? []);
+    }).timeout(const Duration(seconds: 15));
+    final list = value?.map((e) => AppInfo.formJson(e)).toList() ?? <AppInfo>[];
+    if (cacheable) {
+      _iconCache = list;
+      _iconCacheAt = DateTime.now();
+    }
+    return cacheable ? List<AppInfo>.of(list) : list;
+  }
+
+  static const Duration _iconCacheTtl = Duration(seconds: 20);
+  static List<AppInfo>? _iconCache;
+  static DateTime? _iconCacheAt;
+
+  /// 主动失效（安装/卸载后需要立刻看到新列表时调用）
+  static void clearCache() {
+    _iconCache = null;
+    _iconCacheAt = null;
   }
 
   /// 单个应用信息。

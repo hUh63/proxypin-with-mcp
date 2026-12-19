@@ -134,7 +134,10 @@ class McpAccessibilityService : AccessibilityService() {
                     val ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
                     if (target !== root) target.recycle()
                     root.recycle()
-                    return ok
+                    // 该窗口里 SET_TEXT 没成功（比如命中的是不可编辑的焦点节点）：
+                    // 继续看下一个窗口，别直接返回 false 让调用方误以为整个虚拟屏不能输入
+                    if (ok) return true
+                    continue
                 }
                 root.recycle()
             }

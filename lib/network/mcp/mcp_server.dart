@@ -4955,7 +4955,13 @@ class McpServer {
               'error': 'virtual display is not running, or the accessibility service is off',
             };
           }
-          final decoded = jsonDecode(json);
+          final dynamic decoded;
+          try {
+            decoded = jsonDecode(json);
+          } catch (_) {
+            // 原生侧异常时可能返回纯文本错误信息而不是 JSON：原样回传，别让整次 RPC 报内部错误
+            return {'count': 0, 'nodes': const [], 'raw': json};
+          }
           return {
             'count': decoded is List ? decoded.length : 0,
             'nodes': decoded,

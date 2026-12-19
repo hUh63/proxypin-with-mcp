@@ -1,3 +1,16 @@
+## v1.69.137 (1.4.2+658)
+
+### 虚拟屏 / 无障碍
+- **应用选择列表不再一次性建几百个 Tile**：虚拟屏页应用列表先渲染前 30 个，点「More (N)」继续追加（可展开全部，不是限制）；图标用 `cacheWidth: 64` 解码，避免每次 setState 重建整页时卡顿
+- **已安装应用（带图标）结果加 20 秒内存缓存**：原生要逐应用解码位图再压 PNG（几百个图标冷启动数百毫秒~秒级），反复打开应用选择页、虚拟屏页不再重扫；返回浅拷贝，调用方排序不影响缓存；并新增 `InstalledApps.clearCache()`
+- **无障碍 `setTextForDisplay` 失败不再直接打断**：某个窗口的 `ACTION_SET_TEXT` 返回 false 时继续尝试下一个窗口（之前直接返回 false，让调用方误判虚拟屏不能输入而退回 shell）
+- **`HighlightTextEditingController.highlight` 非法正则防护**：用户输入到一半的 `[` 之类会让 `RegExp` 在 build 里抛异常红屏，现在按「无高亮」处理；顺带修掉分段高亮末尾多补一个分隔符 span 的问题
+
+### 稳健性 / 同类错误
+- MCP `virtual_display dump_ui`：原生异常时可能返回纯文本而不是 JSON，`jsonDecode` 加捕获并原样回传 `raw`，不再让整次 RPC 报内部错误
+- `douyin_sign` 的 `_evalJson` / `_evalBytes`：JS 返回非 JSON 时兜底返回 `{}` / `[]`，避免签名生成路径抛 `FormatException`
+
+
 ## v1.69.136 (1.4.2+657)
 
 - 修复 `VdHost.pasteText` 里把 `void` 的 `shell()` 返回值当 boolean 用的编译错误（v1.69.135 的 APK 构建因此失败；其它改动不变）
