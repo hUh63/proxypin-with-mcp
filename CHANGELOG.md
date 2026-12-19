@@ -1,3 +1,15 @@
+## v1.69.138 (1.4.2+659)
+
+### 虚拟屏安全加固（理论风险 → 已封堵）
+- **画面流 / 控制 socket 加握手令牌**：宿主在 `127.0.0.1` 上开的端口任何本机 App 都能连 —— 之前不带任何鉴权，普通应用连上来就能收虚拟屏画面、甚至下发 `tap/swipe/launch/stop` 控制隐藏屏。现在 `VdHost` 启动时用 `SecureRandom` 生成 32 位 hex 令牌写入 state 文件（`/data/local/tmp` 只有 shell 身份可读，本 App 通过 Shizuku/root 读 state），每个连接第一条命令必须是 `hello <token>`，不带/带错直接断开
+- 令牌贯通：`VirtualDisplayState.token` 解析 `token=`；`VirtualDisplayStream.connect(token:)` 连上后先握手再 `stream start`（自动重连保留令牌）；页面预览 / App 内悬浮小窗都传 `state.token`；跨应用原生悬浮窗通过 `McpScreen.startVdOverlay(token:) → McpPlugin intent → VdOverlayService` 传入，连接后直接写原始流完成握手（早于任何排队命令），宿主换实例令牌变化时悬浮窗自动重启连接
+- 新增 `test/virtual_display_state_test.dart`（含 token / 无 token 旧格式解析）
+
+### 虚拟屏其他修复
+- **`launchToDisplay` 兜底 `am start --display` 缺 MULTIPLE_TASK 且不更新跟踪状态**：`ctx.startActivity(ActivityOptions)` 抛异常走 shell 兜底时，既没加 `-f 0x18000000`（可能复用/拉起主屏任务），也没设置 `trackedPackage`（逃逸检测失效）；`takeover` 兜底也没清 `trackedPackage`（会被自动抢回主屏）。现已补齐
+- **逃逸检测频率优化**：交互后的密集检测窗口从 ~1.1s 一次调为 ~1.5s 一次，减少 `dumpsys activity` 进程 fork 开销（虚拟屏高频交互时不再每次 tap 多点好几个 fork）
+
+
 ## v1.69.137 (1.4.2+658)
 
 ### 虚拟屏 / 无障碍

@@ -350,6 +350,7 @@ class McpPlugin : FlutterPlugin {
                 intent.putExtra("maxWidth", ((args["maxWidth"] as? Number)?.toInt() ?: 360).coerceIn(60, 2160))
                 intent.putExtra("virtualW", (args["virtualW"] as? Number)?.toInt() ?: 0)
                 intent.putExtra("virtualH", (args["virtualH"] as? Number)?.toInt() ?: 0)
+                intent.putExtra("token", args["token"] as? String ?: "")
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         ctx.startForegroundService(intent)

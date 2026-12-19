@@ -488,6 +488,7 @@ class VirtualDisplay {
         maxWidth: maxWidth,
         virtualW: state.width,
         virtualH: state.height,
+        token: state.token,
       );
     } catch (e) {
       logger.w('start system overlay failed', error: e);
@@ -532,6 +533,10 @@ class VirtualDisplayState {
   /// 实时画面流的 loopback TCP 端口（宿主写出；旧宿主 / 未启用为 0）
   final int port;
 
+  /// 宿主画面流/控制 socket 的握手令牌（state 里的 `token=`）。
+  /// 任何本机 App 都能连 127.0.0.1，必须带这串令牌才能收画面/下命令。
+  final String token;
+
   const VirtualDisplayState({
     required this.displayId,
     required this.pid,
@@ -541,6 +546,7 @@ class VirtualDisplayState {
     required this.alive,
     this.locked = false,
     this.port = 0,
+    this.token = '',
   });
 
   VirtualDisplayState copyWith(
@@ -551,7 +557,8 @@ class VirtualDisplayState {
       int? dpi,
       bool? alive,
       bool? locked,
-      int? port}) {
+      int? port,
+      String? token}) {
     return VirtualDisplayState(
       displayId: displayId ?? this.displayId,
       pid: pid ?? this.pid,
@@ -561,6 +568,7 @@ class VirtualDisplayState {
       alive: alive ?? this.alive,
       locked: locked ?? this.locked,
       port: port ?? this.port,
+      token: token ?? this.token,
     );
   }
 
@@ -573,6 +581,7 @@ class VirtualDisplayState {
     var alive = false;
     var locked = false;
     var port = 0;
+    var token = '';
     for (final line in output.split('\n')) {
       final text = line.trim();
       if (text.startsWith('display=')) {
@@ -591,6 +600,8 @@ class VirtualDisplayState {
         locked = text == 'locked=1';
       } else if (text.startsWith('port=')) {
         port = int.tryParse(text.substring(5)) ?? 0;
+      } else if (text.startsWith('token=')) {
+        token = text.substring(6).trim();
       }
     }
     return VirtualDisplayState(
@@ -602,6 +613,7 @@ class VirtualDisplayState {
       alive: alive,
       locked: locked,
       port: port,
+      token: token,
     );
   }
 }

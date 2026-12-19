@@ -234,7 +234,7 @@ public final class VdHost {
             // startActivity 抢主屏能在半秒级被拉回），平时每 6 秒兜底一次
             if (trackedPackage != null) {
                 final boolean burst = android.os.SystemClock.uptimeMillis() < checkEscapedUntil;
-                if (tick % (burst ? 18 : 100) == 0) {
+                if (tick % (burst ? 25 : 100) == 0) {
                     worker.execute(new Runnable() {
                         @Override
                         public void run() {
@@ -736,8 +736,17 @@ public final class VdHost {
             // 兜底：少数应用会拒绝带 launchDisplayId 的 ActivityOptions，退回 shell 的 am start --display
             String comp = (activity != null && !activity.isEmpty()) ? activity : resolveLauncherActivity(pkg);
             if (comp != null) {
-                String displayArg = targetDisplay >= 0 ? (" --display " + targetDisplay) : "";
+                String displayArg = targetDisplay >= 0
+                        ? (" --display " + targetDisplay + " -f 0x18000000")
+                        : "";
                 shell("am start" + displayArg + " -n " + pkg + "/" + comp);
+                if (targetDisplay >= 0) {
+                    trackedPackage = pkg;
+                    checkEscapedUntil = android.os.SystemClock.uptimeMillis() + 10000L;
+                } else {
+                    // 用户主动拉回主屏：不跟踪、不抢回
+                    trackedPackage = null;
+                }
                 System.out.println("LAUNCH_AM_OK " + pkg + "/" + comp);
             }
         }
@@ -892,7 +901,8 @@ public final class VdHost {
                 + "height=" + height + "\n"
                 + "dpi=" + dpi + "\n"
                 + "locked=" + (lockedNow ? 1 : 0) + "\n"
-                + "port=" + (streamPort > 0 ? streamPort : 0) + "\n";
+                + "port=" + (streamPort > 0 ? streamPort : 0) + "\n"
+                + "token=" + (streamToken == null ? "" : streamToken) + "\n";
         File tmp = new File(path + ".tmp");
         try {
             FileWriter fw = new FileWriter(tmp);
@@ -1166,12 +1176,32 @@ public final class VdHost {
         }
     }
 
+    /** 画面流/控制 socket 的访问令牌：任何本机 App 都能连 127.0.0.1，必须握手认证，
+     *  否则普通应用就能偷看虚拟屏画面或注入点击（令牌写进 /data/local/tmp 的 state，
+     *  只有 shell 身份能读 → 只有本 App 通过 Shizuku/root 拿到）。 */
+    private static volatile String streamToken = "";
+
+    private static void ensureStreamToken() {
+        if (streamToken != null && !streamToken.isEmpty()) return;
+        try {
+            java.security.SecureRandom r = new java.security.SecureRandom();
+            byte[] b = new byte[16];
+            r.nextBytes(b);
+            StringBuilder sb = new StringBuilder(32);
+            for (byte x : b) sb.append(String.format("%02x", x & 0xff));
+            streamToken = sb.toString();
+        } catch (Throwable t) {
+            streamToken = Long.toHexString(System.nanoTime()) + Long.toHexString(Double.doubleToLongBits(Math.random()));
+        }
+    }
+
     private static int clampInt(int v, int lo, int hi) {
         return v < lo ? lo : (v > hi ? hi : v);
     }
 
     private static void startStreamServer() {
         try {
+            ensureStreamToken();
             streamServer = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
             streamPort = streamServer.getLocalPort();
             System.out.println("VD_STREAM_PORT " + streamPort);
@@ -1231,9 +1261,20 @@ public final class VdHost {
                 try {
                     BufferedReader br = new BufferedReader(new InputStreamReader(sc.socket.getInputStream(), "UTF-8"));
                     String line;
+                    boolean authed = false;
                     while ((line = br.readLine()) != null) {
                         final String cmd = line.trim();
                         if (cmd.isEmpty()) continue;
+                        if (!authed) {
+                            // 第一条必须是 `hello <token>`；不带/带错直接断开（防本机其它 App 连上来偷画面/注入点击）
+                            if (cmd.equals("hello " + streamToken)) {
+                                authed = true;
+                            } else {
+                                System.out.println("VD_STREAM_UNAUTH");
+                                break;
+                            }
+                            continue;
+                        }
                         if (cmd.startsWith("stream ")) {
                             System.out.println("CMD " + cmd);
                             String[] p = cmd.split("\\s+");

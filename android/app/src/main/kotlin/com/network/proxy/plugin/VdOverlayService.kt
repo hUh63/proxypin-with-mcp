@@ -81,6 +81,9 @@ class VdOverlayService : Service() {
     @Volatile
     private var running = false
     private var port = 0
+    /** 宿主握手令牌（state 里的 token=）：连接后第一条必须是 hello <token> */
+    @Volatile
+    private var token = ""
     private var fps = 60
     private var maxWidth = 360
 
@@ -131,7 +134,9 @@ class VdOverlayService : Service() {
         val newMaxWidth = i.getIntExtra("maxWidth", 360).coerceIn(60, 2160)
         val vwIn = i.getIntExtra("virtualW", 0)
         val vhIn = i.getIntExtra("virtualH", 0)
-        if (running && newPort == port) {
+        val newToken = i.getStringExtra("token") ?: ""
+        // 令牌变了说明宿主换了实例，必须断开重新握手
+        if (running && newPort == port && (newToken.isEmpty() || newToken == token)) {
             // 已在运行：只更新参数（resize 后虚拟屏宽高会变，必须同步，
             // 否则触摸坐标还按旧宽高映射，点到的地方全是错的）
             fps = newFps
@@ -151,6 +156,7 @@ class VdOverlayService : Service() {
         port = newPort
         fps = newFps
         maxWidth = newMaxWidth
+        token = newToken
         val vw = i.getIntExtra("virtualW", 0)
         val vh = i.getIntExtra("virtualH", 0)
         if (vw > 0 && vh > 0) {
@@ -608,6 +614,11 @@ class VdOverlayService : Service() {
                     s.connect(InetSocketAddress("127.0.0.1", port), 1500)
                     s.tcpNoDelay = true
                     val o = BufferedOutputStream(s.getOutputStream(), 64 * 1024)
+                    // 握手直接写原始流、必须早于任何排队命令（顺序反了宿主会直接断开）
+                    if (token.isNotEmpty()) {
+                        o.write(("hello $token\n").toByteArray(Charsets.UTF_8))
+                        o.flush()
+                    }
                     synchronized(sockLock) {
                         if (running) {
                             sock = s

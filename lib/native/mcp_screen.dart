@@ -200,6 +200,7 @@ class McpScreen {
     int maxWidth = 360,
     int virtualW = 0,
     int virtualH = 0,
+    String token = '',
   }) async {
     final r = await _channel.invokeMethod('startVdOverlay', {
       'port': port,
@@ -209,6 +210,7 @@ class McpScreen {
       'maxWidth': maxWidth,
       'virtualW': virtualW,
       'virtualH': virtualH,
+      if (token.isNotEmpty) 'token': token,
     }).timeout(const Duration(seconds: 10));
     if (r is Map) return Map<String, dynamic>.from(r);
     return {'success': r == true};

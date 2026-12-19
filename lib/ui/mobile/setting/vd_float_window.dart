@@ -140,7 +140,8 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
   void _ensureStream() {
     final port = _state.port;
     if (port <= 0) return;
-    unawaited(VirtualDisplayStream.instance.connect(port, maxWidth: _targetWidth(), fps: _fps));
+    unawaited(VirtualDisplayStream.instance
+        .connect(port, maxWidth: _targetWidth(), fps: _fps, token: _state.token));
   }
 
   void _sendFrames() {
@@ -150,7 +151,8 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
     if (VirtualDisplayStream.instance.isConnected) {
       VirtualDisplayStream.instance.requestFrames(maxWidth: targetWidth, fps: _fps);
     } else {
-      unawaited(VirtualDisplayStream.instance.connect(port, maxWidth: targetWidth, fps: _fps));
+      unawaited(VirtualDisplayStream.instance
+          .connect(port, maxWidth: targetWidth, fps: _fps, token: _state.token));
     }
   }
 

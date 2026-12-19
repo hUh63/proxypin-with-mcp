@@ -31,6 +31,10 @@ class VirtualDisplayStream {
   int _maxWidth = 360;
   int _fps = 60;
 
+  /// 宿主握手令牌（state 的 token=）：连上后第一条命令必须是 `hello <token>`，
+  /// 否则宿主会断开。存下来给自动重连用。
+  String _token = '';
+
   /// 0 = 自动（宿主用 JPEG，失败退回 PNG），1 = 强制 PNG，2 = 强制 JPEG
   int _format = 0;
 
@@ -69,11 +73,13 @@ class VirtualDisplayStream {
   static int clampFps(int fps) => fps < 1 ? 1 : (fps > maxFps ? maxFps : fps);
 
   /// 连上宿主并请求推流。已连同一端口时只更新推流参数。
-  Future<bool> connect(int port, {int maxWidth = 360, int fps = 60, int format = 0}) async {
+  Future<bool> connect(int port,
+      {int maxWidth = 360, int fps = 60, int format = 0, String? token}) async {
     if (port <= 0) return false;
     _maxWidth = maxWidth.clamp(60, 2160).toInt();
     _fps = clampFps(fps);
     _format = format.clamp(0, 2).toInt();
+    if (token != null && token.isNotEmpty) _token = token;
     if (_socket != null && _port == port && connected.value) {
       requestFrames();
       return true;
@@ -98,6 +104,8 @@ class VirtualDisplayStream {
       _pending = Uint8List(0);
       _resetFpsWindow();
       connected.value = true;
+      // 先握手，再发 stream start（顺序不能反：未认证的连接宿主会直接断开）
+      if (_token.isNotEmpty) sendCommand('hello $_token');
       requestFrames();
       _sub = socket.listen(
         (chunk) => _onData(chunk),

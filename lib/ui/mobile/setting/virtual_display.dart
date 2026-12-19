@@ -382,7 +382,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       return;
     }
     final ok = await VirtualDisplayStream.instance
-        .connect(state.port, maxWidth: _streamTargetWidth(), fps: _effectiveFps());
+        .connect(state.port,
+            maxWidth: _streamTargetWidth(), fps: _effectiveFps(), token: state.token);
     if (!mounted) return;
     if (ok) {
       _autoTimer?.cancel();
