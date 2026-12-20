@@ -1,3 +1,12 @@
+## v1.69.148 (1.4.2+669)
+
+### MCP / 性能
+- `McpBridge.getRequestById`：改为从尾部倒序线性查找（最近的请求通常在末尾），不再整表 `firstWhere` + 靠抛异常收尾；每次按 ID 查请求都少一次异常构造/栈回溯
+- 请求选择器（RequestPickSheet）：改用零拷贝的 `McpBridge().sourceView` 直接倒序取尾部 N 条，抓包上万条时不再整表复制两次
+
+### 工具 / 正确性
+- **补丁应用容错**：`applyUnifiedPatch` 的块头解析遇到超大行号等非法数字时以前会抛 `FormatException` 一路冒到对比页/MCP 工具；现在统一收口为 `PatchApplyResult(ok:false, error:'invalid patch: ...')`，原文本保持不变（新增单测）
+
 ## v1.69.147 (1.4.2+668)
 
 ### 修复

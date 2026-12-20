@@ -152,4 +152,13 @@ void main() {
       expect(buildUnifiedPatch(left, right), contains('-ts=10:00 hello'));
     });
   });
+
+  group('applyUnifiedPatch 容错', () {
+    test('块头数字溢出时返回失败而不是抛异常', () {
+      final r = applyUnifiedPatch('a\n', '@@ -999999999999999999999999,1 +1,1 @@\n-a\n+b');
+      expect(r.ok, isFalse);
+      expect(r.error, isNotNull);
+      expect(r.text, 'a\n');
+    });
+  });
 }

@@ -182,12 +182,14 @@ class McpBridge implements EventListener {
   
   /// 根据 ID 获取请求详情
   HttpRequest? getRequestById(String id) {
-    if (_requestContainer == null) return null;
-    try {
-      return _requestContainer!.source.firstWhere((req) => req.requestId == id);
-    } catch (e) {
-      return null;
+    final list = _requestContainer?.source;
+    if (list == null) return null;
+    // 最近的请求在尾部，倒序找更快命中；不整表复制、也不靠 firstWhere 抛异常收尾
+    for (var i = list.length - 1; i >= 0; i--) {
+      final req = list[i];
+      if (req.requestId == id) return req;
     }
+    return null;
   }
 
   /// 获取当前存储的请求总数

@@ -62,10 +62,10 @@ class _RequestPickSheetState extends State<RequestPickSheet> {
   void initState() {
     super.initState();
     // 新的在前：用户大多想用刚抓到的那条
-    final src = McpBridge().source;
-    // 只取尾部 limit 条再倒序：抓包上千条时不要整表复制两遍
-    final tail = src.length > widget.limit ? src.sublist(src.length - widget.limit) : src;
-    _all = tail.reversed.toList(growable: false);
+    final src = McpBridge().sourceView;
+    // 零拷贝读尾部 limit 条再倒序：避免上千条时整表复制两遍
+    final start = src.length > widget.limit ? src.length - widget.limit : 0;
+    _all = [for (var i = src.length - 1; i >= start; i--) src[i]];
     _search.addListener(() => setState(() {}));
   }
 

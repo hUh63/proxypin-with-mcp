@@ -399,6 +399,14 @@ class _ParsedPatch {
 /// 解析 unified diff。只认 `@@ -a,b +c,d @@` 开头的块，
 /// 文件头（`---` / `+++` / `diff --git` / `index`）一律跳过。
 _ParsedPatch _parsePatch(String patch) {
+  try {
+    return _parsePatchInner(patch);
+  } catch (e) {
+    return _ParsedPatch(const <_RawHunk>[], 'invalid patch: $e');
+  }
+}
+
+_ParsedPatch _parsePatchInner(String patch) {
   final hunks = <_RawHunk>[];
   final all = patch.replaceAll('\r\n', '\n').split('\n');
   final headerRe = RegExp(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@');
