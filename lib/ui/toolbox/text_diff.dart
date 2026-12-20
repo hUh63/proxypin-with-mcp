@@ -340,7 +340,13 @@ class _TextDiffPageState extends State<TextDiffPage> {
   }
 
   /// 把某个会话的内容载入左右两栏并重算。
+  void _resetSelectionToolbar() {
+    _selSide = null;
+    if (_selSideNotifier.value != null) _selSideNotifier.value = null;
+  }
+
   void _applyTab(_DiffTab t) {
+    _resetSelectionToolbar();
     _applyStack.clear();
     _leftUndo.clear();
     _rightUndo.clear();
@@ -1931,6 +1937,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
   }
 
   void _clearAll() {
+    _resetSelectionToolbar();
     _applyStack.clear();
     // 两侧本来就是空文本时也要把文件名/路径/忽略项清掉（比如打开两个空文件后点清空）
     _leftSnapshot = '';
@@ -2601,6 +2608,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   /// 交换左右（工具栏的 ↔）。文本、快照、标注一起换。
   void _swapSides() {
+    _resetSelectionToolbar();
     _applyStack.clear();
     final l = _left.text;
     final r = _right.text;
