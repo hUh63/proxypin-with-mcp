@@ -93,8 +93,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   Future<void>? _shotInflight;
   Timer? _autoTimer;
   /// 在预览画面上拖动时的起点/当前点（预览本地坐标）：松手换算成虚拟屏坐标发 swipe
-  Offset? _dragStart;
-  Offset? _dragCurrent;
+  /// 拖动反馈状态（起点, 当前点）。用 ValueNotifier 而不是 setState：拖动时每个 pointer move
+  /// 都调 setState 会把整页（含 30+ 个应用行）重建一遍，高刷屏上明显掉帧。
+  final ValueNotifier<(Offset, Offset)?> _dragState = ValueNotifier<(Offset, Offset)?>(null);
 
   /// 录制模式：把用户在预览上的手动操作记成一行一步的脚本（点「结束」直接进自动化面板修改/保存/运行）。
   bool _recording = false;
@@ -298,6 +299,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
 
   @override
   void dispose() {
+    _dragState.dispose();
     _autoTimer?.cancel();
     VirtualDisplayStream.instance.connected.removeListener(_onStreamState);
     // 页面关了又没开悬浮小窗：断开画面流（悬浮小窗自己会用着）
@@ -354,16 +356,40 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     } else if (!connected && _streaming) {
       setState(() => _streaming = false);
     }
-    // 小窗关闭 / 宿主重启后自动重连（只在用户开着实时预览时）
+    // 小窗关闭 / 宿主重启后自动重连（只在用户开着实时预览时）。
+    // 宿主重启后 port/token/displayId 都会变：先重新取一次状态再连，不能拿着旧参数重试
     if (!connected && _autoRefresh && _state != null && !_streamRetryScheduled) {
       _streamRetryScheduled = true;
       unawaited(Future<void>.delayed(const Duration(milliseconds: 900), () {
         _streamRetryScheduled = false;
         if (!mounted || !_autoRefresh || _state == null) return;
         if (!VirtualDisplayStream.instance.connected.value) {
-          unawaited(_startStream());
+          unawaited(_refreshStateAndRetryStream());
         }
       }));
+    }
+  }
+
+  Future<void> _refreshStateAndRetryStream() async {
+    final st = await VirtualDisplay.status();
+    if (!mounted) return;
+    if (st != null) {
+      setState(() {
+        _state = st;
+        if (_sizeIndex >= 0 && _sizeIndex < _kSizes.length &&
+            (_kSizes[_sizeIndex].width != st.width ||
+                _kSizes[_sizeIndex].height != st.height ||
+                _kSizes[_sizeIndex].dpi != st.dpi)) {
+          _sizeIndex = _kSizes.length;
+          _customW = st.width;
+          _customH = st.height;
+          _customDpi = st.dpi;
+        }
+      });
+    }
+    if (!mounted || !_autoRefresh) return;
+    if (!VirtualDisplayStream.instance.connected.value) {
+      await _startStream();
     }
   }
 
@@ -671,25 +697,21 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   }
 
   void _handleShotDragStart(DragStartDetails details) {
-    setState(() {
-      _dragStart = details.localPosition;
-      _dragCurrent = details.localPosition;
-    });
+    _dragState.value = (details.localPosition, details.localPosition);
   }
 
   void _handleShotDragUpdate(DragUpdateDetails details) {
-    if (_dragStart == null) return;
-    setState(() => _dragCurrent = details.localPosition);
+    final cur = _dragState.value;
+    if (cur == null) return;
+    _dragState.value = (cur.$1, details.localPosition);
   }
 
   /// 拖动结束：把起点/终点换算成虚拟屏坐标，按滑动距离给时长（短拖≈轻推，长拖≈快滑）
   void _handleShotDragEnd(Size boxSize) {
-    final start = _dragStart;
-    final end = _dragCurrent;
-    setState(() {
-      _dragStart = null;
-      _dragCurrent = null;
-    });
+    final drag = _dragState.value;
+    _dragState.value = null;
+    final start = drag?.$1;
+    final end = drag?.$2;
     if (start == null || end == null) return;
     final a = _toDisplayPoint(start, boxSize, clamp: true);
     final b = _toDisplayPoint(end, boxSize, clamp: true);
@@ -709,11 +731,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   }
 
   void _handleShotDragCancel() {
-    if (_dragStart == null && _dragCurrent == null) return;
-    setState(() {
-      _dragStart = null;
-      _dragCurrent = null;
-    });
+    _dragState.value = null;
   }
 
   /// 交互后延迟抓一帧：实时预览开着就让定时器来，关着也要让用户马上看到结果
@@ -1605,8 +1623,6 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
                 final dpr = MediaQuery.devicePixelRatioOf(context);
                 final cacheWidth = (constraints.maxWidth * dpr).round();
                 final box = constraints.biggest;
-                final dragStart = _dragStart;
-                final dragCurrent = _dragCurrent;
                 return GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTapUp: (details) => _handleShotTap(details, box),
@@ -1651,15 +1667,23 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
                           decodeWidth: cacheWidth > 0 ? cacheWidth : null,
                           fit: BoxFit.contain,
                         ),
-                        // 拖动反馈：手指按住的位置画个圈 + 起点到当前点的连线，松手才真正发 swipe
-                        if (dragStart != null && dragCurrent != null)
-                          CustomPaint(
-                            painter: _DragFeedbackPainter(
-                              start: dragStart,
-                              current: dragCurrent,
-                              color: theme.colorScheme.primary,
-                            ),
-                          ),
+                        // 拖动反馈：手指按住的位置画个圈 + 起点到当前点的连线，松手才真正发 swipe。
+                        // 只让这一层跟着 ValueNotifier 重绘，不重建整页。
+                        ValueListenableBuilder<(Offset, Offset)?>(
+                          valueListenable: _dragState,
+                          builder: (_, drag, __) {
+                            if (drag == null) return const SizedBox.shrink();
+                            return IgnorePointer(
+                              child: CustomPaint(
+                                painter: _DragFeedbackPainter(
+                                  start: drag.$1,
+                                  current: drag.$2,
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       ]);
                     },
                   ),

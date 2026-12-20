@@ -33,7 +33,8 @@ class FileRead {
   }
 
   static Future<Uint8List> read(String file) async {
-    return rootBundle.load(file).then((bateData) => bateData.buffer.asUint8List());
+    return rootBundle.load(file).then((bateData) =>
+        bateData.buffer.asUint8List(bateData.offsetInBytes, bateData.lengthInBytes));
     // return File(file).readAsBytes();
   }
 

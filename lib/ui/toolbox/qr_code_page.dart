@@ -369,7 +369,8 @@ class _QrEncodeState extends State<_QrEncode> with AutomaticKeepAliveClientMixin
     try {
       image = await render.toImage();
       final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      return byteData?.buffer.asUint8List();
+      if (byteData == null) return null;
+      return byteData.buffer.asUint8List(byteData.offsetInBytes, byteData.lengthInBytes);
     } finally {
       image?.dispose();
     }

@@ -79,13 +79,6 @@ public final class VdHost {
     private static final Object clientsLock = new Object();
     private static final java.util.ArrayList<StreamClient> streamClients = new java.util.ArrayList<>();
     private static final int MAX_STREAM_CLIENTS = 4;
-    private static byte[] streamScaleBuf;
-    private static byte[] streamRawBuf;
-    private static java.util.zip.Deflater streamDeflater;
-    private static android.graphics.Bitmap streamBitmap;
-    private static int streamBitmapW = 0;
-    private static int streamBitmapH = 0;
-    private static boolean jpegBroken = false;
     private static int lastFrameHash = 0;
     private static int lastFrameW = 0;
     private static int lastFrameH = 0;
@@ -97,10 +90,75 @@ public final class VdHost {
     /// 截图命令直接从内存编码 PNG（不再走 `screencap -d <displayId>`：那条路要额外拉
     /// 一个 shell 进程、部分机型对 virtual display 还返回空，预览就一直转圈）。
     private static final Object frameLock = new Object();
-    private static byte[] frameRgba;
+
+    /** 带引用计数的帧缓冲：采集线程填一块「不在池里」的缓冲，发布后旧缓冲等所有读者
+     *  （画面流编码 / 截图）release 再回池。以前就地覆盖同一个 byte[]，流编码/截图
+     *  可能读到写了一半的撕裂帧；resize 时还会出现「新尺寸 + 旧数组」直接越界。 */
+    private static final class FrameBuf {
+        final byte[] data;
+        int refs;
+        FrameBuf(byte[] data) { this.data = data; }
+    }
+
+    private static final class FrameSnap {
+        final FrameBuf buf;
+        final int w;
+        final int h;
+        final long seq;
+        FrameSnap(FrameBuf buf, int w, int h, long seq) {
+            this.buf = buf;
+            this.w = w;
+            this.h = h;
+            this.seq = seq;
+        }
+    }
+
+    private static FrameBuf publishedFrame;
+    private static final java.util.ArrayDeque<byte[]> freeFrames = new java.util.ArrayDeque<>();
     private static int frameWidth = 0;
     private static int frameHeight = 0;
     private static long frameSeq = 0;
+
+    /** 调用方必须 releaseFrame(snap.buf)。 */
+    private static FrameSnap acquireFrame() {
+        synchronized (frameLock) {
+            if (publishedFrame == null || frameWidth <= 0 || frameHeight <= 0) return null;
+            publishedFrame.refs++;
+            return new FrameSnap(publishedFrame, frameWidth, frameHeight, frameSeq);
+        }
+    }
+
+    private static void releaseFrameLocked(FrameBuf f) {
+        if (f == null) return;
+        if (--f.refs <= 0 && f != publishedFrame && freeFrames.size() < 4) {
+            // resize 之后旧尺寸的缓冲对新帧没用，别再塞回池里占位
+            int need = frameWidth * frameHeight * 4;
+            if (need > 0 && f.data.length >= need) freeFrames.add(f.data);
+        }
+    }
+
+    private static void releaseFrame(FrameBuf f) {
+        if (f == null) return;
+        synchronized (frameLock) {
+            releaseFrameLocked(f);
+        }
+    }
+
+    /** 从空闲池取一块 ≥need 的缓冲（调用方持有 frameLock）。 */
+    private static byte[] takeFreeFrame(int need) {
+        byte[] best = null;
+        java.util.Iterator<byte[]> it = freeFrames.iterator();
+        while (it.hasNext()) {
+            byte[] b = it.next();
+            if (b.length == need) {
+                it.remove();
+                return b;
+            }
+            if (b.length > need && (best == null || b.length < best.length)) best = b;
+        }
+        if (best != null) freeFrames.remove(best);
+        return best;
+    }
     private static final String DEFAULT_SHOT = "/data/local/tmp/proxypin_vd.shot.png";
 
     /// 被投到虚拟屏的包；用户如果在应用里 startActivity 抢到主屏，宿主会把它拉回来。
@@ -211,7 +269,6 @@ public final class VdHost {
         commandWorker = worker;
         activeStateFile = stateFile;
         startStreamServer();
-        startFrameSender();
         writeState(stateFile);
         File cmd = new File(cmdFile);
         int tick = 0;
@@ -455,7 +512,8 @@ public final class VdHost {
             }
         }, new Handler(imageThread.getLooper()));
         synchronized (frameLock) {
-            frameRgba = null;
+            publishedFrame = null;
+            freeFrames.clear();
             frameWidth = 0;
             frameHeight = 0;
             forceFramePublish = true;
@@ -487,14 +545,12 @@ public final class VdHost {
         int need = w * h * 4;
         byte[] dst;
         synchronized (frameLock) {
-            dst = (frameRgba != null && frameRgba.length == need) ? frameRgba : new byte[need];
-            // 先登记尺寸：后面写像素时 reading 方（shoot）可能同时读到半帧，
-            // 所以把「换缓冲」也放在锁里，写完再发布（见下方 synchronized）
-            if (frameRgba == null || frameRgba.length != need) frameRgba = dst;
+            dst = takeFreeFrame(need);
         }
+        if (dst == null) dst = new byte[need];
         if (pixelStride == 4 && rowStride == w * 4) {
             buf.rewind();
-            buf.get(dst, 0, dst.length);
+            buf.get(dst, 0, need);
         } else {
             for (int y = 0; y < h; y++) {
                 int rowStart = y * rowStride;
@@ -516,38 +572,42 @@ public final class VdHost {
             hash = 31 * hash + ((dst[i] & 0xff) << 16 | (dst[i + 1] & 0xff) << 8 | (dst[i + 2] & 0xff));
         }
         hash = 31 * hash + (dst[need - 1] & 0xff);
+        boolean published = false;
         synchronized (frameLock) {
-            frameRgba = dst;
-            frameWidth = w;
-            frameHeight = h;
             if (forceFramePublish || hash != lastFrameHash || w != lastFrameW || h != lastFrameH) {
                 forceFramePublish = false;
                 lastFrameHash = hash;
                 lastFrameW = w;
                 lastFrameH = h;
+                FrameBuf previous = publishedFrame;
+                publishedFrame = new FrameBuf(dst);
+                frameWidth = w;
+                frameHeight = h;
                 frameSeq++;
+                published = true;
+                if (previous != null) releaseFrameLocked(previous);
                 frameLock.notifyAll();
             }
         }
-        // 注意：复用同一个数组时 shoot 正在读也无妨（最多一帧撕裂，预览可接受），
-        // 但 shoot 里必须直接引用数组本身而不是重新分配，见 shoot()
+        if (!published) {
+            // 静态帧：这块没发布出去的缓冲还回池里复用，避免每帧都新分配几 MB
+            synchronized (frameLock) {
+                if (freeFrames.size() < 4) freeFrames.add(dst);
+            }
+        }
     }
 
     /** 把最近一帧写成 PNG 文件（shell 身份创建，其它 uid 可读）。 */
     private static void shoot(String path, int maxWidth) {
-        byte[] rgba;
-        int w;
-        int h;
-        synchronized (frameLock) {
-            rgba = frameRgba;
-            w = frameWidth;
-            h = frameHeight;
-        }
-        if (rgba == null || w <= 0 || h <= 0) {
+        FrameSnap snap = acquireFrame();
+        if (snap == null) {
             System.out.println("VD_SHOT_EMPTY");
             return;
         }
         try {
+            byte[] rgba = snap.buf.data;
+            int w = snap.w;
+            int h = snap.h;
             if (maxWidth > 0 && w > maxWidth) {
                 int dw = maxWidth;
                 int dh = Math.max(1, (int) ((long) h * maxWidth / w));
@@ -557,7 +617,10 @@ public final class VdHost {
             }
             byte[] png = encodePng(rgba, w, h);
             File f = new File(path);
-            java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
+            // 先写临时文件再原子 rename：Dart 侧靠「文件存在且非空」判断截图完成，
+            // 直接写目标文件可能读到写了一半的 PNG。
+            File tmp = new File(path + ".tmp." + android.os.Process.myPid());
+            java.io.FileOutputStream fo = new java.io.FileOutputStream(tmp);
             try {
                 fo.write(png);
                 fo.flush();
@@ -565,12 +628,44 @@ public final class VdHost {
                 fo.close();
             }
             try {
+                tmp.setReadable(true, false);
+            } catch (Throwable ignored) {
+            }
+            if (!tmp.renameTo(f)) {
+                try {
+                    f.delete();
+                } catch (Throwable ignored) {
+                }
+                if (!tmp.renameTo(f)) {
+                    java.io.FileInputStream in = new java.io.FileInputStream(tmp);
+                    try {
+                        java.io.FileOutputStream fo2 = new java.io.FileOutputStream(f);
+                        try {
+                            byte[] b = new byte[65536];
+                            int n;
+                            while ((n = in.read(b)) > 0) fo2.write(b, 0, n);
+                            fo2.flush();
+                        } finally {
+                            fo2.close();
+                        }
+                    } finally {
+                        in.close();
+                    }
+                    try {
+                        tmp.delete();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            try {
                 f.setReadable(true, false);
             } catch (Throwable ignored) {
             }
-            System.out.println("VD_SHOT_OK " + png.length + " " + w + "x" + h + " seq=" + frameSeq);
+            System.out.println("VD_SHOT_OK " + png.length + " " + w + "x" + h + " seq=" + snap.seq);
         } catch (Throwable t) {
             System.out.println("VD_SHOT_FAIL " + t);
+        } finally {
+            releaseFrame(snap.buf);
         }
     }
 
@@ -1151,13 +1246,27 @@ public final class VdHost {
         final Socket socket;
         final OutputStream out;
         volatile boolean enabled = false;
+        volatile boolean closed = false;
         volatile int maxWidth = 360;
         volatile int fps = 30;
         /** 0=auto（能用 JPEG 就用），1=强制 PNG，2=强制 JPEG */
         volatile int format = 0;
         volatile int quality = 80;
         volatile long lastSeq = -1;
-        long nextAtNanos = 0;
+        volatile long nextAtNanos = 0;
+        volatile boolean jpegBroken = false;
+        /** 每个客户端自己的编码器状态：不同客户端的分辨率/格式不同，共用一套静态缓冲
+         *  既会互相覆盖，也会让单个慢客户端阻塞所有客户端（现在的发送线程按客户端独立）。 */
+        byte[] scaleBuf;
+        byte[] rawBuf;
+        byte[] deflateBuf = new byte[65536];
+        java.util.zip.Deflater deflater;
+        android.graphics.Bitmap bitmap;
+        int bitmapW = 0;
+        int bitmapH = 0;
+        java.io.ByteArrayOutputStream jpegOut;
+        java.io.ByteArrayOutputStream pngIdat;
+        java.io.ByteArrayOutputStream pngOut;
 
         StreamClient(Socket socket) throws Exception {
             this.socket = socket;
@@ -1165,6 +1274,7 @@ public final class VdHost {
         }
 
         void closeQuietly() {
+            closed = true;
             try {
                 out.close();
             } catch (Throwable ignored) {
@@ -1188,7 +1298,7 @@ public final class VdHost {
             byte[] b = new byte[16];
             r.nextBytes(b);
             StringBuilder sb = new StringBuilder(32);
-            for (byte x : b) sb.append(String.format("%02x", x & 0xff));
+            for (byte x : b) sb.append(String.format(java.util.Locale.US, "%02x", x & 0xff));
             streamToken = sb.toString();
         } catch (Throwable t) {
             streamToken = Long.toHexString(System.nanoTime()) + Long.toHexString(Double.doubleToLongBits(Math.random()));
@@ -1213,15 +1323,8 @@ public final class VdHost {
                             final Socket client = streamServer.accept();
                             client.setTcpNoDelay(true);
                             final StreamClient sc = new StreamClient(client);
-                            synchronized (clientsLock) {
-                                if (streamClients.size() >= MAX_STREAM_CLIENTS) {
-                                    // 超过上限：踢掉最早的一路，保证新来的（通常是当前界面）能连上
-                                    StreamClient old = streamClients.remove(0);
-                                    old.closeQuietly();
-                                }
-                                streamClients.add(sc);
-                            }
-                            System.out.println("VD_STREAM_CLIENT");
+                            // 不在 accept 时就登记/踢旧连接：未通过 hello 握手的连接不应该占名额，
+                            // 否则本机任意 App 开几条不发数据的连接就能把正常预览挤掉。
                             startStreamReader(sc);
                         } catch (Throwable t) {
                             if (!stopped) System.out.println("VD_STREAM_ACCEPT_FAIL " + t);
@@ -1260,6 +1363,11 @@ public final class VdHost {
             public void run() {
                 try {
                     BufferedReader br = new BufferedReader(new InputStreamReader(sc.socket.getInputStream(), "UTF-8"));
+                    // 未握手的连接设读超时：防止本机程序开着一堆只连不发的 socket 无限占用读线程
+                    try {
+                        sc.socket.setSoTimeout(10000);
+                    } catch (Throwable ignored) {
+                    }
                     String line;
                     boolean authed = false;
                     while ((line = br.readLine()) != null) {
@@ -1269,6 +1377,26 @@ public final class VdHost {
                             // 第一条必须是 `hello <token>`；不带/带错直接断开（防本机其它 App 连上来偷画面/注入点击）
                             if (cmd.equals("hello " + streamToken)) {
                                 authed = true;
+                                try {
+                                    sc.socket.setSoTimeout(0);
+                                } catch (Throwable ignored) {
+                                }
+                                boolean rejected = false;
+                                synchronized (clientsLock) {
+                                    if (stopped) {
+                                        rejected = true;
+                                    } else {
+                                        if (streamClients.size() >= MAX_STREAM_CLIENTS) {
+                                            // 超过上限：踢掉最早的一路，保证新来的（通常是当前界面）能连上
+                                            StreamClient old = streamClients.remove(0);
+                                            old.closeQuietly();
+                                        }
+                                        streamClients.add(sc);
+                                    }
+                                }
+                                if (rejected) break;
+                                System.out.println("VD_STREAM_CLIENT");
+                                startClientSender(sc);
                             } else {
                                 System.out.println("VD_STREAM_UNAUTH");
                                 break;
@@ -1288,6 +1416,9 @@ public final class VdHost {
                                 sc.lastSeq = -1; // 立刻推一帧
                                 sc.nextAtNanos = 0;
                                 sc.enabled = true;
+                                synchronized (frameLock) {
+                                    frameLock.notifyAll();
+                                }
                             }
                             continue;
                         }
@@ -1311,109 +1442,117 @@ public final class VdHost {
     }
 
     /**
-     * 帧推送线程：等新帧（copyLatest 里 notifyAll）而不是死循环空转；
-     * 每个客户端按自己的 fps 节流、按自己的 maxWidth 缩放。
+     * 每个已认证客户端一条独立发送线程：慢/挂死的客户端只会卡住自己（以前共用一条发送线程，
+     * 一个客户端不读数据把 TCP 窗口塞满，所有客户端画面一起停摆）；空闲时在 frameLock 上等
+     * 新帧通知而不是空转，按各自 fps 节流、各自 maxWidth 缩放。
      */
-    private static void startFrameSender() {
+    private static void startClientSender(final StreamClient sc) {
         Thread sender = new Thread(new Runnable() {
             @Override
             public void run() {
-                while (!stopped) {
-                    try {
-                        long seq;
-                        synchronized (frameLock) {
-                            seq = frameSeq;
-                        }
-                        long now = System.nanoTime();
-                        long nextDeadline = Long.MAX_VALUE;
-                        StreamClient[] snapshot;
-                        synchronized (clientsLock) {
-                            snapshot = streamClients.toArray(new StreamClient[0]);
-                        }
-                        for (StreamClient c : snapshot) {
-                            if (!c.enabled) continue;
-                            if (seq <= 0 || seq == c.lastSeq) continue;
-                            long nextAt = c.nextAtNanos;
-                            if (now < nextAt) {
-                                if (nextAt < nextDeadline) nextDeadline = nextAt;
-                                continue;
-                            }
-                            if (sendStreamFrame(c, seq)) {
-                                c.lastSeq = seq;
-                                c.nextAtNanos = now + 1000000000L / Math.max(1, c.fps);
-                            }
-                        }
-                        synchronized (frameLock) {
-                            if (frameSeq == seq && !stopped) {
-                                long waitMs = 15;
-                                if (nextDeadline != Long.MAX_VALUE) {
-                                    long ms = (nextDeadline - System.nanoTime()) / 1000000L;
-                                    if (ms < 1) ms = 1;
-                                    if (ms < waitMs) waitMs = ms;
-                                }
-                                frameLock.wait(waitMs);
-                            }
-                        }
-                    } catch (InterruptedException e) {
-                        if (stopped) break;
-                    } catch (Throwable t) {
-                        try {
-                            Thread.sleep(20);
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                }
+                senderLoop(sc);
             }
         }, "vd-stream-send");
         sender.setDaemon(true);
         sender.start();
     }
 
-    private static boolean sendStreamFrame(StreamClient c, long seq) {
+    private static void senderLoop(StreamClient c) {
         try {
-            byte[] rgba;
-            int w;
-            int h;
-            synchronized (frameLock) {
-                rgba = frameRgba;
-                w = frameWidth;
-                h = frameHeight;
+            while (!stopped && !c.closed) {
+                try {
+                    FrameSnap snap = null;
+                    synchronized (frameLock) {
+                        long seq = frameSeq;
+                        if (!c.enabled || seq <= 0 || seq == c.lastSeq) {
+                            long waitMs = 500;
+                            frameLock.wait(waitMs);
+                            continue;
+                        }
+                        long now = System.nanoTime();
+                        if (now < c.nextAtNanos) {
+                            long ms = (c.nextAtNanos - now) / 1000000L;
+                            if (ms < 1) ms = 1;
+                            frameLock.wait(Math.min(ms, 100));
+                            continue;
+                        }
+                        if (publishedFrame == null || frameWidth <= 0 || frameHeight <= 0) {
+                            frameLock.wait(50);
+                            continue;
+                        }
+                        publishedFrame.refs++;
+                        snap = new FrameSnap(publishedFrame, frameWidth, frameHeight, seq);
+                    }
+                    long started = System.nanoTime();
+                    boolean ok;
+                    try {
+                        ok = sendStreamFrame(c, snap);
+                    } finally {
+                        releaseFrame(snap.buf);
+                    }
+                    if (!ok) break;
+                    synchronized (frameLock) {
+                        if (snap.seq > c.lastSeq) c.lastSeq = snap.seq;
+                    }
+                    c.nextAtNanos = started + 1000000000L / Math.max(1, c.fps);
+                } catch (InterruptedException e) {
+                    if (stopped) break;
+                } catch (Throwable t) {
+                    try {
+                        Thread.sleep(20);
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
+        } finally {
+            try {
+                if (c.bitmap != null && !c.bitmap.isRecycled()) c.bitmap.recycle();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (c.deflater != null) c.deflater.end();
+            } catch (Throwable ignored) {
+            }
+            removeStreamClient(c);
+        }
+    }
+
+    private static boolean sendStreamFrame(StreamClient c, FrameSnap snap) {
+        try {
+            byte[] rgba = snap.buf.data;
+            int w = snap.w;
+            int h = snap.h;
             if (rgba == null || w <= 0 || h <= 0) return false;
             int maxW = c.maxWidth;
             if (maxW > 0 && w > maxW) {
                 int dw = maxW;
                 int dh = Math.max(1, (int) ((long) h * maxW / w));
                 int need = dw * dh * 4;
-                byte[] scaled;
-                synchronized (frameLock) {
-                    if (streamScaleBuf == null || streamScaleBuf.length != need) streamScaleBuf = new byte[need];
-                    scaled = streamScaleBuf;
-                }
-                downscaleInto(rgba, w, h, dw, dh, scaled);
-                rgba = scaled;
+                if (c.scaleBuf == null || c.scaleBuf.length < need) c.scaleBuf = new byte[need];
+                downscaleInto(rgba, w, h, dw, dh, c.scaleBuf);
+                rgba = c.scaleBuf;
                 w = dw;
                 h = dh;
             }
             byte[] payload;
             int wireFmt;
-            if (c.format != 1 && !jpegBroken) {
+            if (c.format != 1 && !c.jpegBroken) {
                 byte[] jpg = null;
                 try {
-                    jpg = encodeJpegFast(rgba, w, h, c.quality);
+                    jpg = encodeJpegFast(c, rgba, w, h, c.quality);
                 } catch (Throwable t) {
-                    jpegBroken = true;
+                    c.jpegBroken = true;
                     System.out.println("VD_JPEG_FAIL " + t);
                 }
                 if (jpg != null) {
                     payload = jpg;
                     wireFmt = 2;
                 } else {
-                    payload = encodePngFast(rgba, w, h);
+                    payload = encodePngFast(c, rgba, w, h);
                     wireFmt = 1;
                 }
             } else {
-                payload = encodePngFast(rgba, w, h);
+                payload = encodePngFast(c, rgba, w, h);
                 wireFmt = 1;
             }
             // v2 帧头：0xFF + fmt(1: PNG / 2: JPEG) + w(4B) + h(4B) + len(4B) = 14 字节
@@ -1431,7 +1570,6 @@ public final class VdHost {
             return true;
         } catch (Throwable t) {
             System.out.println("VD_STREAM_SEND_FAIL " + t);
-            removeStreamClient(c);
             return false;
         }
     }
@@ -1466,29 +1604,31 @@ public final class VdHost {
      * 体积小 3~10 倍，高帧率（60~120fps）才推得动。
      * 首次失败（极少数机型 app_process 下 Bitmap 不可用）会置 jpegBroken 自动退回 PNG。
      */
-    private static byte[] encodeJpegFast(byte[] rgba, int w, int h, int quality) throws Exception {
-        if (streamBitmap == null || streamBitmapW != w || streamBitmapH != h || streamBitmap.isRecycled()) {
-            streamBitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
-            streamBitmapW = w;
-            streamBitmapH = h;
+    private static byte[] encodeJpegFast(StreamClient c, byte[] rgba, int w, int h, int quality) throws Exception {
+        if (c.bitmap == null || c.bitmapW != w || c.bitmapH != h || c.bitmap.isRecycled()) {
+            if (c.bitmap != null && !c.bitmap.isRecycled()) c.bitmap.recycle();
+            c.bitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            c.bitmapW = w;
+            c.bitmapH = h;
         }
         // ImageReader(RGBA_8888) 的字节序与 Bitmap(ARGB_8888) 的内存布局一致（R,G,B,A），可直接拷
-        streamBitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(rgba));
+        c.bitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(rgba, 0, w * h * 4));
         int q = clampInt(quality, 30, 95);
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(Math.max(2048, w * h / 6));
-        if (!streamBitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, out)) return null;
-        return out.toByteArray();
+        if (c.jpegOut == null) c.jpegOut = new java.io.ByteArrayOutputStream(Math.max(2048, w * h / 6));
+        else c.jpegOut.reset();
+        if (!c.bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, c.jpegOut)) return null;
+        return c.jpegOut.toByteArray();
     }
 
     /**
-     * 流式专用的快速 PNG 编码：复用 raw 缓冲 / Deflater 实例（BEST_SPEED），
+     * 流式专用的快速 PNG 编码：复用该客户端自己的 raw/deflate/输出缓冲（BEST_SPEED），
      * 避免每帧分配几 MB 临时数组与重复初始化压缩器。
      */
-    private static byte[] encodePngFast(byte[] rgba, int w, int h) throws Exception {
+    private static byte[] encodePngFast(StreamClient c, byte[] rgba, int w, int h) throws Exception {
         int rowLen = w * 4 + 1;
         int rawLen = rowLen * h;
-        if (streamRawBuf == null || streamRawBuf.length != rawLen) streamRawBuf = new byte[rawLen];
-        byte[] raw = streamRawBuf;
+        if (c.rawBuf == null || c.rawBuf.length != rawLen) c.rawBuf = new byte[rawLen];
+        byte[] raw = c.rawBuf;
         for (int y = 0; y < h; y++) {
             int src = y * w * 4;
             int dst = y * rowLen;
@@ -1502,20 +1642,23 @@ public final class VdHost {
                 }
             }
         }
-        if (streamDeflater == null) {
-            streamDeflater = new java.util.zip.Deflater(1);
+        if (c.deflater == null) {
+            c.deflater = new java.util.zip.Deflater(1);
         } else {
-            streamDeflater.reset();
+            c.deflater.reset();
         }
-        streamDeflater.setInput(raw);
-        streamDeflater.finish();
-        java.io.ByteArrayOutputStream idat = new java.io.ByteArrayOutputStream(Math.max(1024, rawLen / 16));
-        byte[] buf = new byte[65536];
-        while (!streamDeflater.finished()) {
-            int n = streamDeflater.deflate(buf);
-            if (n > 0) idat.write(buf, 0, n);
+        c.deflater.setInput(raw);
+        c.deflater.finish();
+        if (c.pngIdat == null) c.pngIdat = new java.io.ByteArrayOutputStream(Math.max(1024, rawLen / 16));
+        else c.pngIdat.reset();
+        byte[] buf = c.deflateBuf;
+        while (!c.deflater.finished()) {
+            int n = c.deflater.deflate(buf);
+            if (n > 0) c.pngIdat.write(buf, 0, n);
         }
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(idat.size() + 64);
+        if (c.pngOut == null) c.pngOut = new java.io.ByteArrayOutputStream(c.pngIdat.size() + 64);
+        else c.pngOut.reset();
+        java.io.ByteArrayOutputStream out = c.pngOut;
         out.write(new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A});
         java.io.ByteArrayOutputStream ihdr = new java.io.ByteArrayOutputStream();
         writeInt(ihdr, w);
@@ -1526,7 +1669,7 @@ public final class VdHost {
         ihdr.write(0);
         ihdr.write(0);
         writeChunk(out, "IHDR", ihdr.toByteArray());
-        writeChunk(out, "IDAT", idat.toByteArray());
+        writeChunk(out, "IDAT", c.pngIdat.toByteArray());
         writeChunk(out, "IEND", new byte[0]);
         return out.toByteArray();
     }

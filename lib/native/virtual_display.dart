@@ -412,7 +412,8 @@ class VirtualDisplay {
       image = frame.image;
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       if (data == null) return null;
-      return data.buffer.asUint8List();
+      // ByteData 可能是更大底层缓冲的一个视图：必须按 offset/length 切，不能整个 buffer 返回
+      return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
     } catch (e) {
       logger.w('virtual display shrink failed', error: e);
       return null;

@@ -182,11 +182,16 @@ class VirtualDisplayStream {
     if (connected.value == false && _socket == null) return;
     connected.value = false;
     fps.value = 0;
+    final old = _socket;
     _socket = null;
     final sub = _sub;
     _sub = null;
     try {
       sub?.cancel();
+    } catch (_) {}
+    // cancelOnError 只会取消订阅，不会关 socket：不 destroy 会泄漏 fd
+    try {
+      old?.destroy();
     } catch (_) {}
     _pending = Uint8List(0);
     if (_wantConnected && !_reconnecting) {

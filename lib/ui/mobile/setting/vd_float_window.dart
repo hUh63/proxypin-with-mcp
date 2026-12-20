@@ -72,7 +72,8 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
   /// 帧率跟随屏幕刷新率（高刷屏 90/120/144 都能跑满）
   int _fps = 60;
 
-  VirtualDisplayState get _state => widget.state;
+  late VirtualDisplayState _state = widget.state;
+  bool _refreshingState = false;
 
   @override
   void didChangeDependencies() {
@@ -88,7 +89,41 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
     final rr = View.maybeOf(context)?.display.refreshRate ?? 60;
     _fps = rr > 0 ? rr.round().clamp(30, VirtualDisplayStream.maxFps) : 60;
     unawaited(_restoreGeom(screen));
+    VirtualDisplayStream.instance.connected.addListener(_onConnectedChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _ensureStream());
+  }
+
+  /// 宿主重启/resize 后 port / token / 尺寸都会变：悬浮小窗手里的 state 是打开时的快照，
+  /// 断线时重新向宿主取一次，变了就换新参数重连（以前会拿着旧端口 + 旧令牌无限重试）。
+  void _onConnectedChanged() {
+    if (!mounted) return;
+    if (VirtualDisplayStream.instance.connected.value) return;
+    unawaited(_refreshStateAndReconnect());
+  }
+
+  Future<void> _refreshStateAndReconnect() async {
+    if (_refreshingState || !mounted) return;
+    _refreshingState = true;
+    try {
+      await Future.delayed(const Duration(milliseconds: 300));
+      if (!mounted) return;
+      final st = await VirtualDisplay.status();
+      if (!mounted || st == null) return;
+      if (st.displayId != _state.displayId ||
+          st.port != _state.port ||
+          st.token != _state.token ||
+          st.width != _state.width ||
+          st.height != _state.height) {
+        setState(() => _state = st);
+      }
+      if (st.port > 0 && mounted) {
+        await VirtualDisplayStream.instance
+            .connect(st.port, maxWidth: _targetWidth(), fps: _fps, token: st.token);
+      }
+    } catch (_) {
+    } finally {
+      _refreshingState = false;
+    }
   }
 
   Future<void> _restoreGeom(Size screen) async {
@@ -128,6 +163,7 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
 
   @override
   void dispose() {
+    VirtualDisplayStream.instance.connected.removeListener(_onConnectedChanged);
     _saveGeom();
     super.dispose();
   }

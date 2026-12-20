@@ -387,7 +387,7 @@ class CertificateManager {
     var caFile = File("$appPath${Platform.pathSeparator}ca.crt");
     if (!(await caFile.exists())) {
       var body = await FileRead.read('assets/certs/ca.crt');
-      await caFile.writeAsBytes(body.buffer.asUint8List());
+      await caFile.writeAsBytes(body);
     }
 
     return caFile;
@@ -415,7 +415,7 @@ class CertificateManager {
     var caFile = File("$appPath${Platform.pathSeparator}ca_key.pem");
     if (!(await caFile.exists())) {
       var body = await FileRead.read('assets/certs/ca_key.pem');
-      await caFile.writeAsBytes(body.buffer.asUint8List());
+      await caFile.writeAsBytes(body);
     }
 
     return caFile;

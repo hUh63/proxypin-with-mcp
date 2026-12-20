@@ -133,17 +133,16 @@ class McpBridge implements EventListener {
         }
       }
       if (headerNeedle != null) {
-        var hit = req.headers
-            .toMap()
-            .entries
-            .any((e) => e.key.toLowerCase().contains(headerNeedle) || e.value.toLowerCase().contains(headerNeedle));
+        // 直接遍历 entries：toMap() 每次都给每个请求拼一份新 Map，扫描上万条时白白分配
+        var hit = req.headers.entries.any((e) =>
+            e.key.toLowerCase().contains(headerNeedle) ||
+            e.value.any((v) => v.toLowerCase().contains(headerNeedle)));
         if (!hit) {
           final rh = req.response?.headers;
           if (rh != null) {
-            hit = rh
-                .toMap()
-                .entries
-                .any((e) => e.key.toLowerCase().contains(headerNeedle) || e.value.toLowerCase().contains(headerNeedle));
+            hit = rh.entries.any((e) =>
+                e.key.toLowerCase().contains(headerNeedle) ||
+                e.value.any((v) => v.toLowerCase().contains(headerNeedle)));
           }
         }
         if (!hit) continue;
@@ -152,16 +151,19 @@ class McpBridge implements EventListener {
         final body = req.body;
         if (body == null) continue;
         try {
-          if (!utf8.decode(body, allowMalformed: true).toLowerCase().contains(reqBodyNeedle)) continue;
+          // 走 bodyAsString：自动解 gzip/br/deflate + 按声明的 charset 解码 + 缓存结果。
+          // 以前直接 utf8.decode(body) 对压缩/GBK 请求体是乱码，永远搜不到。
+          if (!req.bodyAsString.toLowerCase().contains(reqBodyNeedle)) continue;
         } catch (_) {
           continue;
         }
       }
       if (respBodyNeedle != null) {
-        final body = req.response?.body;
-        if (body == null) continue;
+        final resp = req.response;
+        final body = resp?.body;
+        if (resp == null || body == null) continue;
         try {
-          if (!utf8.decode(body, allowMalformed: true).toLowerCase().contains(respBodyNeedle)) continue;
+          if (!resp.bodyAsString.toLowerCase().contains(respBodyNeedle)) continue;
         } catch (_) {
           continue;
         }

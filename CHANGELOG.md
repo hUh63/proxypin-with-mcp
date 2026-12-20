@@ -1,3 +1,22 @@
+## v1.69.139 (1.4.2+660)
+
+### 虚拟屏宿主（VdHost）核心修复
+- **帧缓冲竞态（撕裂帧 / resize 越界崩溃）**：以前 `copyLatest` 就地覆盖同一个 `byte[] frameRgba`，流编码线程和 `shot` 同时读这块内存 —— 推动态画面时可能编码到写了一半的撕裂帧；resize 时还会把新尺寸的数组提前挂上、旧尺寸还在读 → `ArrayIndexOutOfBounds`。改为带引用计数的帧缓冲池（`FrameBuf`/`FrameSnap` + `acquireFrame/releaseFrame`）：采集线程只填一块空闲缓冲，填完在锁内原子发布，旧缓冲等所有读者释放后回池复用，既零撕裂又几乎零分配
+- **每客户端独立发送线程**：以前所有画面流客户端共用一条发送线程 + 一套静态编码缓冲（Bitmap/Deflater/raw/scale）—— 一个客户端不读数据把 TCP 缓冲塞满就会阻塞其他所有客户端；而且不同分辨率客户端共用静态缓冲有并发覆盖风险。现在每个通过握手的客户端有自己的发送线程与编码器状态（Bitmap/Deflater/deflate 缓冲/输出缓冲全部复用），慢客户端只卡自己；空闲时在 `frameLock` 上等新帧通知，`stream start` 立即唤醒第一帧
+- **未认证连接不再占名额**：以前 accept 时就把连接塞进 `streamClients` 并踢掉最早一路，本机任意 App 开 4 条只连不发 `hello` 的连接就能把正常预览挤掉；现在通过 `hello <token>` 之后才登记，并且未握手连接 10 秒读超时，防止只连不发无限占读线程
+- **截图原子写**：`shot` 先写 `path.tmp.<pid>` 再 rename 到目标路径（带失败兜底复制），Dart 侧按「文件存在且非空」轮询时不会再读到写了一半的 PNG
+- 令牌生成显式用 `Locale.US` 格式化十六进制；释放旧帧时丢弃与当前分辨率不匹配的缓冲
+
+### Dart / 其他修复
+- **`ByteData.buffer.asUint8List()` 漏传 offset/length**：`VirtualDisplay.shrinkPng` 与二维码导出可能把视图外的底层缓冲字节一起返回（PNG 带垃圾前缀直接解码失败）；`FileRead.read`（根证书/私钥读取）同理，改为按 `offsetInBytes/lengthInBytes` 切
+- **虚拟屏悬浮小窗宿主重启后无法重连**：小窗拿的是打开时的 state 快照，宿主重启后 port/token 都变了，旧逻辑一直拿旧参数重试；现在断线时自动 `status()` 刷新 port/token/尺寸并重连
+- **虚拟屏页面断线重试同样先刷新 state**：宿主重启换了 displayId 后，旧 `_state` 导致重试连旧端口、回退截图也截旧屏；现在先取最新状态、同步分辨率选择器再重连
+- **拖动预览时整页重建**：`_dragCurrent` 改用 `ValueNotifier`，只重绘拖动反馈层，不再每个 pointer move 重建整页（含 30+ 个应用行），高刷屏拖动更顺
+- `VirtualDisplayStream._onClosed` 补 `destroy()`，`cancelOnError` 后不再泄漏 socket fd
+- **MCP 请求搜索（`getRecentRequests`）**：`requestBodySearch`/`responseBodySearch` 改走 `bodyAsString`（自动解 gzip/br/deflate + 正确 charset + 缓存），以前对压缩/GBK 请求体直接 `utf8.decode` 永远搜不到；header 搜索改直接遍历 `entries`，不再每请求拼一份 `toMap()`
+- 删除已废弃的本地 `lib/ui/mobile/setting/video_player.dart`（远端早已删除）
+
+
 ## v1.69.138 (1.4.2+659)
 
 ### 虚拟屏安全加固（理论风险 → 已封堵）
