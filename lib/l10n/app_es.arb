@@ -4068,5 +4068,10 @@
   "virtualDisplayFps": "Tasa de fotogramas",
   "virtualDisplayFpsAuto": "Automático",
   "virtualDisplayOverlay": "Ventana flotante",
-  "virtualDisplayOverlayHint": "Concede el permiso de superposición para mostrar la pantalla virtual sobre otras apps"
+  "virtualDisplayOverlayHint": "Concede el permiso de superposición para mostrar la pantalla virtual sobre otras apps",
+  "diffSelectBlock": "Select difference block",
+  "diffSelectLine": "Select current line",
+  "diffClearSelection": "Clear selection",
+  "diffCopySelected": "Copy selection",
+  "httpTrailers": "Trailers"
 }

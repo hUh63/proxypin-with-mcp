@@ -7008,5 +7008,10 @@
   "virtualDisplayFps": "Frame rate",
   "virtualDisplayFpsAuto": "Auto",
   "virtualDisplayOverlay": "Floating window",
-  "virtualDisplayOverlayHint": "Grant the overlay permission to show the virtual screen above other apps"
+  "virtualDisplayOverlayHint": "Grant the overlay permission to show the virtual screen above other apps",
+  "diffSelectBlock": "Select difference block",
+  "diffSelectLine": "Select current line",
+  "diffClearSelection": "Clear selection",
+  "diffCopySelected": "Copy selection",
+  "httpTrailers": "Trailers"
 }

@@ -5772,5 +5772,10 @@
   "virtualDisplayFps": "帧率",
   "virtualDisplayFpsAuto": "自动",
   "virtualDisplayOverlay": "跨应用悬浮窗",
-  "virtualDisplayOverlayHint": "需要授予「显示在其他应用上层」权限，才能在别的 App 上显示悬浮窗"
+  "virtualDisplayOverlayHint": "需要授予「显示在其他应用上层」权限，才能在别的 App 上显示悬浮窗",
+  "diffSelectBlock": "选中当前差异块",
+  "diffSelectLine": "选中当前行",
+  "diffClearSelection": "清除选择",
+  "diffCopySelected": "复制选中内容",
+  "httpTrailers": "尾部头部（Trailers）"
 }

@@ -4068,5 +4068,10 @@
   "virtualDisplayFps": "Tốc độ khung hình",
   "virtualDisplayFpsAuto": "Tự động",
   "virtualDisplayOverlay": "Cửa sổ nổi",
-  "virtualDisplayOverlayHint": "Cấp quyền hiển thị trên ứng dụng khác để hiện màn hình ảo"
+  "virtualDisplayOverlayHint": "Cấp quyền hiển thị trên ứng dụng khác để hiện màn hình ảo",
+  "diffSelectBlock": "Select difference block",
+  "diffSelectLine": "Select current line",
+  "diffClearSelection": "Clear selection",
+  "diffCopySelected": "Copy selection",
+  "httpTrailers": "Trailers"
 }

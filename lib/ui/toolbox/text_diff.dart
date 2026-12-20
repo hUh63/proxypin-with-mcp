@@ -545,8 +545,11 @@ class _TextDiffPageState extends State<TextDiffPage> {
   Timer? _persistTimer;
 
   // 长按检测（Listener 只观察、不吃事件，故不影响选中与输入法）。
-  Timer? _longPressTimer;
-  Offset? _pressDown;
+  /// 当前有文本选区的那一侧（true=左 / false=右 / null=无选区）；
+  /// 用于在源码视图底部显示「搜索 / 选择 / 剪切 / 复制 / 粘贴 / 更多」工具条。
+  bool? _selSide;
+  final ValueNotifier<bool?> _selSideNotifier = ValueNotifier<bool?>(null);
+  bool _syncingSel = false;
 
   AppLocalizations get localizations => AppLocalizations.of(context)!;
 
@@ -638,9 +641,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _unifiedH.dispose();
     _rightH.dispose();
     _persistTimer?.cancel();
-    _longPressTimer?.cancel();
     _densityTimer?.cancel();
     _densityVisible.dispose();
+    _selSideNotifier.dispose();
     _left.removeListener(_onLeftChanged);
     _right.removeListener(_onRightChanged);
     _leftUndo.removeListener(_onUndoChanged);
@@ -688,13 +691,61 @@ class _TextDiffPageState extends State<TextDiffPage> {
   }
 
   void _onLeftChanged() {
+    _syncSelectionToolbar(true);
     if (_left.text == _leftSnapshot) return; // 选区 / 滚动等非文本变化忽略
     _onTextChange();
   }
 
   void _onRightChanged() {
+    _syncSelectionToolbar(false);
     if (_right.text == _rightSnapshot) return;
     _onTextChange();
+  }
+
+  /// 跟踪哪一侧有非空选区（长按选词 / 拖把手）。只在「有没有选区/哪一侧」
+  /// 变化时 setState，拖动把手期间不会让整页反复重建。
+  void _syncSelectionToolbar(bool fromLeft) {
+    if (_syncingSel) return;
+    _syncingSel = true;
+    try {
+      final leftSel = !_left.selection.isCollapsed;
+      final rightSel = !_right.selection.isCollapsed;
+      if (leftSel && rightSel) {
+        // 两侧同时有选区（先长按左边再长按右边）：只保留当前操作的那一侧
+        if (fromLeft) {
+          final off = _right.selection.baseOffset.clamp(0, _right.text.length);
+          _right.setSelectionSilently(TextSelection.collapsed(offset: off));
+        } else {
+          final off = _left.selection.baseOffset.clamp(0, _left.text.length);
+          _left.setSelectionSilently(TextSelection.collapsed(offset: off));
+        }
+      }
+      final next = fromLeft
+          ? (leftSel ? true : (rightSel ? false : null))
+          : (rightSel ? false : (leftSel ? true : null));
+      _selSide = next;
+      if (_selSideNotifier.value != next) _selSideNotifier.value = next;
+    } finally {
+      _syncingSel = false;
+    }
+  }
+
+  String _selectedTextOf(bool isLeft) {
+    final c = isLeft ? _left : _right;
+    final sel = c.selection;
+    if (!sel.isValid || sel.isCollapsed) return '';
+    final text = c.text;
+    final start = sel.start.clamp(0, text.length);
+    final end = sel.end.clamp(start, text.length);
+    return text.substring(start, end);
+  }
+
+  void _clearSelection(bool isLeft) {
+    final c = isLeft ? _left : _right;
+    final off = c.selection.extentOffset.clamp(0, c.text.length);
+    c.setSelectionSilently(TextSelection.collapsed(offset: off));
+    _selSide = null;
+    _selSideNotifier.value = null;
   }
 
   bool textChanged = false;
@@ -1536,75 +1587,216 @@ class _TextDiffPageState extends State<TextDiffPage> {
   // ---------- 长按：把此处差异应用到另一侧 ----------
 
   void _onPointerDown(bool isLeft, PointerDownEvent e) {
-    // 必须 setState：搜索面板用的 controller（_findLeft / _findRight）由 _leftActive 决定，
-    // 不触发重建的话面板会继续操作**上一侧**的 controller ——
-    // 「先点右侧、再点左侧、然后回来点『下一个』」就会把跳转作用在错误的一侧。
+    // 选区 / 剪切粘贴 / 快捷输入的目标侧。长按选词交给编辑器内核自己处理
+    // （500ms 选中单词 + 拖把手扩展 + 跨行蓝色高亮），这里不再抢着弹菜单。
     if (_leftActive != isLeft) {
       setState(() => _leftActive = isLeft);
     }
-    _pressDown = e.position;
-    _longPressTimer?.cancel();
-    _longPressTimer = Timer(const Duration(milliseconds: 560), () {
-      if (!mounted) return;
-      _onLongPress(isLeft, e.position);
-    });
   }
 
-  void _onPointerMove(PointerMoveEvent e) {
-    final start = _pressDown;
-    if (start == null) return;
-    if ((e.position - start).distance > 14) _cancelLongPress();
+  // ---------- 文本选择后的底部工具条（源码视图） ----------
+
+  void _searchSelection(bool isLeft) {
+    final raw = _selectedTextOf(isLeft);
+    final needle = raw.trim();
+    if (needle.isEmpty) return;
+    _leftActive = isLeft;
+    final f = isLeft ? _findLeft : _findRight;
+    if (!f.isActive) _toggleFind(f);
+    f.findInputController.text = needle;
+    f.find(needle);
+    setState(() {});
   }
 
-  void _cancelLongPress() {
-    _longPressTimer?.cancel();
-    _longPressTimer = null;
-    _pressDown = null;
+  Future<void> _cutSelection(bool isLeft) async {
+    final c = isLeft ? _left : _right;
+    final text = _selectedTextOf(isLeft);
+    if (text.isEmpty) return;
+    c.cut();
+    _clearSelection(isLeft);
+    if (mounted) _toastText(localizations.cut);
   }
 
-  void _onLongPress(bool isLeft, Offset globalPos) {
+  Future<void> _copySelection(bool isLeft) async {
+    final text = _selectedTextOf(isLeft);
+    if (text.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
-    final controller = isLeft ? _left : _right;
-    int line;
+    _toastText(localizations.copied);
+  }
+
+  Future<void> _pasteSelection(bool isLeft) async {
+    final c = isLeft ? _left : _right;
     try {
-      final sel = controller.selection.start.clamp(0, controller.text.length);
-      line = controller.getLineAtOffset(sel);
+      await c.paste();
     } catch (_) {
       return;
     }
-    final block = _blockAtLine(isLeft, line);
-    if (block == null) {
-      _toast(localizations.diffNoChangeHere);
-      return;
+    if (!mounted) return;
+    _clearSelection(isLeft);
+    _toastText(localizations.paste);
+  }
+
+  DiffBlock? _blockAtSelection(bool isLeft) {
+    final c = isLeft ? _left : _right;
+    try {
+      final line = c.getLineAtOffset(c.selection.start.clamp(0, c.text.length));
+      return _blockAtLine(isLeft, line);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _showSelectionActions(bool isLeft) async {
+    final c = isLeft ? _left : _right;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.select_all, size: 20),
+            title: Text(localizations.selectAll),
+            onTap: () => Navigator.of(ctx).pop('all'),
+          ),
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.view_agenda_outlined, size: 20),
+            title: Text(localizations.diffSelectBlock),
+            onTap: () => Navigator.of(ctx).pop('block'),
+          ),
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.format_align_left, size: 20),
+            title: Text(localizations.diffSelectLine),
+            onTap: () => Navigator.of(ctx).pop('line'),
+          ),
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.highlight_off, size: 20),
+            title: Text(localizations.diffClearSelection),
+            onTap: () => Navigator.of(ctx).pop('clear'),
+          ),
+        ]),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'all':
+        c.selectAll();
+      case 'block':
+        final b = _blockAtSelection(isLeft);
+        final lines = b == null ? const <int>[] : (isLeft ? b.leftLines : b.rightLines);
+        if (b == null || lines.isEmpty) {
+          _toastText(localizations.diffNoChangeHere);
+          return;
+        }
+        final startLine = (isLeft ? b.leftStart : b.rightStart).clamp(0, c.lineCount - 1);
+        final endLine = (isLeft ? b.leftStart : b.rightStart) + lines.length - 1;
+        final startOff = c.getLineStartOffset(startLine.clamp(0, c.lineCount - 1));
+        final endOff = endLine + 1 < c.lineCount ? c.getLineStartOffset(endLine + 1) : c.text.length;
+        c.selection = TextSelection(baseOffset: startOff, extentOffset: endOff.clamp(startOff, c.text.length));
+      case 'line':
+        final line = c.getLineAtOffset(c.selection.start.clamp(0, c.text.length));
+        final startOff = c.getLineStartOffset(line.clamp(0, c.lineCount - 1));
+        final endOff = line + 1 < c.lineCount ? c.getLineStartOffset(line + 1) - 1 : c.text.length;
+        c.selection = TextSelection(baseOffset: startOff, extentOffset: endOff.clamp(startOff, c.text.length));
+      case 'clear':
+        _clearSelection(isLeft);
+    }
+  }
+
+  Future<void> _showSelectionMore(bool isLeft) async {
+    final b = _blockAtSelection(isLeft);
+    final canApply = b != null &&
+        (isLeft ? b.leftLines.isNotEmpty : b.rightLines.isNotEmpty);
+    final hasSel = _selectedTextOf(isLeft).isNotEmpty;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (canApply)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.input, size: 20),
+              title: Text(isLeft
+                  ? localizations.diffReplaceBlockLeft
+                  : localizations.diffReplaceBlockRight),
+              onTap: () => Navigator.of(ctx).pop('apply'),
+            ),
+          if (hasSel)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.text_fields, size: 20),
+              title: Text(localizations.diffCopySelected),
+              onTap: () => Navigator.of(ctx).pop('copy'),
+            ),
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.select_all, size: 20),
+            title: Text(localizations.selectAll),
+            onTap: () => Navigator.of(ctx).pop('all'),
+          ),
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.highlight_off, size: 20),
+            title: Text(localizations.diffClearSelection),
+            onTap: () => Navigator.of(ctx).pop('clear'),
+          ),
+        ]),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'apply':
+        if (b != null) _applyBlock(b, fromLeft: isLeft);
+      case 'copy':
+        await _copySelection(isLeft);
+      case 'all':
+        (isLeft ? _left : _right).selectAll();
+      case 'clear':
+        _clearSelection(isLeft);
+    }
+  }
+
+  /// 选中文本后在源码视图底部浮现的工具条（搜索 / 选择 / 剪切 / 复制 / 粘贴 / 更多）。
+  Widget _selectionToolbar() {
+    final side = _selSide;
+    if (side == null || _aligned) return const SizedBox.shrink();
+    if (_selectedTextOf(side).isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    Widget btn(IconData icon, String tip, VoidCallback onTap) {
+      return IconButton(
+        tooltip: tip,
+        onPressed: onTap,
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 42, minHeight: 40),
+        icon: Icon(icon, size: 20, color: theme.colorScheme.onSurface),
+      );
     }
 
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
-    final size = overlay?.size ?? MediaQuery.of(context).size;
-    final pos = RelativeRect.fromLTRB(
-      globalPos.dx,
-      globalPos.dy,
-      (size.width - globalPos.dx).clamp(0.0, size.width),
-      (size.height - globalPos.dy).clamp(0.0, size.height),
-    );
-
-    showMenu<String>(
-      context: context,
-      position: pos,
-      items: [
-        PopupMenuItem<String>(
-          value: 'apply',
-          child: Row(children: [
-            const Icon(Icons.input, size: 16),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(isLeft ? localizations.diffReplaceBlockLeft : localizations.diffReplaceBlockRight),
-            ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 4, 0, 2),
+      child: Center(
+        child: Material(
+          elevation: 4,
+          color: theme.colorScheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(24),
+          clipBehavior: Clip.antiAlias,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            btn(Icons.search, localizations.search, () => _searchSelection(side)),
+            btn(Icons.apps, localizations.selectAll, () => _showSelectionActions(side)),
+            btn(Icons.content_cut, localizations.cut, () => _cutSelection(side)),
+            btn(Icons.content_copy, localizations.copy, () => _copySelection(side)),
+            btn(Icons.content_paste, localizations.paste, () => _pasteSelection(side)),
+            btn(Icons.more_vert, localizations.more, () => _showSelectionMore(side)),
           ]),
         ),
-      ],
-    ).then((v) {
-      if (v == 'apply') _applyBlock(block, fromLeft: isLeft);
-    });
+      ),
+    );
   }
 
   DiffBlock? _blockAtLine(bool isLeft, int line) {
@@ -2013,6 +2205,13 @@ class _TextDiffPageState extends State<TextDiffPage> {
                     style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.primary),
                   ),
               ]),
+            ),
+          // 选中文本后的底部工具条（仅源码视图）：用独立的 ValueNotifier 驱动，
+          // 选区变化只重建这一颗小条，不重建整页。
+          if (!_aligned)
+            ValueListenableBuilder<bool?>(
+              valueListenable: _selSideNotifier,
+              builder: (_, __, ___) => _selectionToolbar(),
             ),
           // 快捷插入只在编辑视图有意义（对齐视图是只读渲染）。
           if (!_aligned) _snippetBar(),
@@ -5115,9 +5314,6 @@ class _TextDiffPageState extends State<TextDiffPage> {
           decoration: BoxDecoration(border: Border.all(color: Colors.black12)),
           child: Listener(
             onPointerDown: (e) => _onPointerDown(isLeft, e),
-            onPointerMove: _onPointerMove,
-            onPointerUp: (_) => _cancelLongPress(),
-            onPointerCancel: (_) => _cancelLongPress(),
             child: CodeForge(
               // CodeForge 的 lineWrap 是 late final，切换得新 key 重建；
               // controller / undoController 在 State 持有，重建不丢文本与撤销栈。
@@ -5131,8 +5327,13 @@ class _TextDiffPageState extends State<TextDiffPage> {
               textStyle: const TextStyle(fontSize: 14.5),
               matchHighlightStyle: matchStyle,
               findController: isLeft ? _findLeft : _findRight,
-              selectionStyle: CodeSelectionStyle(cursorColor: Theme.of(context).colorScheme.primary),
-            
+              // 长按选词 + 拖把手跨行选择用内核能力；内置的浮动工具条关掉，
+              // 改由页面底部 _selectionToolbar() 统一提供（与参考应用的 6 键样式一致）。
+              enableMobileContextMenu: false,
+              selectionStyle: CodeSelectionStyle(
+                cursorColor: Theme.of(context).colorScheme.primary,
+                selectionColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.38),
+              ),
               enableMinimap: false,),
           ),
         ),

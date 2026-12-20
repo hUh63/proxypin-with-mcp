@@ -123,6 +123,7 @@ class _HeadersWidgetState extends State<HeadersWidget> {
     final text3 = theme.brightness == Brightness.light ? const Color(0xFF8F959E) : DarkPalette.text3;
     var headerCount = 0;
     widget.message?.headers.forEach((_, values) => headerCount += values.length);
+    widget.message?.trailers?.forEach((_, values) => headerCount += values.length);
     final labelStyle = TextStyle(fontSize: 14, height: 1.5, letterSpacing: 0.3, color: text3);
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -170,36 +171,51 @@ class _HeadersWidgetState extends State<HeadersWidget> {
   /// 设计稿 .kv：130px 灰色头名（12.5px）+ 等宽值（12px），行间 #F2F3F5 细线
   List<Widget> _buildHeaderRows(BuildContext context, HttpMessage? message) {
     final theme = Theme.of(context);
+    final localizations = AppLocalizations.of(context)!;
     final text3 = theme.brightness == Brightness.light ? const Color(0xFF8F959E) : DarkPalette.text3;
     final divider = Divider(height: 1, thickness: 1, color: theme.dividerColor.withValues(alpha: 0.35));
 
     final rows = <Widget>[];
-    message?.headers.forEach((name, values) {
-      for (final v in values) {
-        if (rows.isNotEmpty) {
-          rows.add(divider);
-        }
-        rows.add(Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SizedBox(
-                  width: 130,
-                  // 长头名（如 Access-Control-Allow-Origin）允许换行，避免溢出遮挡值
-                  child: Text(name, style: TextStyle(fontSize: 13, height: 1.5, color: text3))),
-              const SizedBox(width: 8),
-              Expanded(
-                child: SelectableText(
-                  v,
-                  style: TextStyle(
-                      fontFamily: 'monospace', fontSize: 13, height: 1.5, color: theme.colorScheme.onSurface),
-                  contextMenuBuilder: contextMenu,
-                  maxLines: 8,
-                  minLines: 1,
+    void addRows(HttpHeaders? headers) {
+      headers?.forEach((name, values) {
+        for (final v in values) {
+          if (rows.isNotEmpty) {
+            rows.add(divider);
+          }
+          rows.add(Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SizedBox(
+                    width: 130,
+                    // 长头名（如 Access-Control-Allow-Origin）允许换行，避免溢出遮挡值
+                    child: Text(name, style: TextStyle(fontSize: 13, height: 1.5, color: text3))),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SelectableText(
+                    v,
+                    style: TextStyle(
+                        fontFamily: 'monospace', fontSize: 13, height: 1.5, color: theme.colorScheme.onSurface),
+                    contextMenuBuilder: contextMenu,
+                    maxLines: 8,
+                    minLines: 1,
+                  ),
                 ),
-              ),
-            ])));
-      }
-    });
+              ])));
+        }
+      });
+    }
+
+    addRows(message?.headers);
+    final trailers = message?.trailers;
+    if (trailers != null && trailers.entries.isNotEmpty) {
+      if (rows.isNotEmpty) rows.add(divider);
+      rows.add(Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          child: Text(localizations.httpTrailers,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: text3))));
+      rows.add(divider);
+      addRows(trailers);
+    }
     return rows;
   }
 
@@ -211,6 +227,15 @@ class _HeadersWidgetState extends State<HeadersWidget> {
         buffer.writeln('$name: $v');
       }
     });
+    final trailers = message.trailers;
+    if (trailers != null && trailers.entries.isNotEmpty) {
+      buffer.writeln();
+      trailers.forEach((name, values) {
+        for (final v in values) {
+          buffer.writeln('$name: $v');
+        }
+      });
+    }
     return buffer.toString().trimRight();
   }
 }

@@ -4068,5 +4068,10 @@
   "virtualDisplayFps": "เฟรมเรต",
   "virtualDisplayFpsAuto": "อัตโนมัติ",
   "virtualDisplayOverlay": "หน้าต่างลอย",
-  "virtualDisplayOverlayHint": "อนุญาตสิทธิ์แสดงซ้อนเพื่อแสดงหน้าจอเสมือนเหนือแอปอื่น"
+  "virtualDisplayOverlayHint": "อนุญาตสิทธิ์แสดงซ้อนเพื่อแสดงหน้าจอเสมือนเหนือแอปอื่น",
+  "diffSelectBlock": "Select difference block",
+  "diffSelectLine": "Select current line",
+  "diffClearSelection": "Clear selection",
+  "diffCopySelected": "Copy selection",
+  "httpTrailers": "Trailers"
 }

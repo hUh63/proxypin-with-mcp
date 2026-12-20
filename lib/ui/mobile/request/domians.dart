@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 /*
  * Copyright 2023 Hongen Wang All rights reserved.
  *
@@ -27,6 +28,7 @@ import 'package:proxypin/network/channel/host_port.dart';
 import 'package:proxypin/network/components/host_filter.dart';
 import 'package:proxypin/network/http/http.dart';
 import 'package:proxypin/network/http/http_client.dart';
+import 'package:proxypin/network/util/process_info.dart';
 import 'package:proxypin/ui/component/model/search_model.dart';
 import 'package:proxypin/ui/component/multi_select_controller.dart';
 import 'package:proxypin/ui/component/utils.dart';
@@ -54,6 +56,7 @@ class DomainList extends StatefulWidget {
 
 class DomainListState extends State<DomainList> with AutomaticKeepAliveClientMixin {
   final ScrollController _scrollController = ScrollController();
+  final Map<String, Future<Uint8List>> _iconFutures = {};
 
   GlobalKey<RequestSequenceState> requestSequenceKey = GlobalKey<RequestSequenceState>();
   late Configuration configuration;
@@ -230,8 +233,10 @@ class DomainListState extends State<DomainList> with AutomaticKeepAliveClientMix
     var value = containerMap[view.elementAt(index)];
     var time = value == null ? '' : formatDate(value.last.requestTime, [m, '/', d, ' ', HH, ':', nn, ':', ss]);
 
+    final firstRequest = value == null || value.isEmpty ? null : value.first;
     return ListTile(
         visualDensity: const VisualDensity(vertical: -4),
+        leading: _buildAppBadge(firstRequest?.processInfo),
         title: Text(view.elementAt(index).domain, maxLines: 1, overflow: TextOverflow.ellipsis),
         trailing: const Icon(Icons.chevron_right),
         subtitle: Text(localizations.domainListSubtitle(value?.length ?? '', time),
@@ -260,6 +265,36 @@ class DomainListState extends State<DomainList> with AutomaticKeepAliveClientMix
                 ));
           }));
         });
+  }
+
+  Widget _buildAppBadge(ProcessInfo? processInfo) {
+    final fallback = Container(
+      width: 32,
+      height: 32,
+      decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(6)),
+      alignment: Alignment.center,
+      child: Icon(Icons.public, size: 16, color: Theme.of(context).colorScheme.outline),
+    );
+    if (processInfo == null) return fallback;
+    final cachedIcon = processInfo.cacheIcon;
+    if (cachedIcon != null && cachedIcon.isNotEmpty) return _appIconImage(cachedIcon);
+    final iconFuture = _iconFutures.putIfAbsent(processInfo.id, processInfo.getIcon);
+    return FutureBuilder<Uint8List>(
+      future: iconFuture,
+      builder: (context, snapshot) {
+        final icon = snapshot.data;
+        if (icon != null && icon.isNotEmpty) return _appIconImage(icon);
+        return fallback;
+      },
+    );
+  }
+
+  Widget _appIconImage(Uint8List icon) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: Image.memory(icon, width: 32, height: 32, fit: BoxFit.cover, gaplessPlayback: true, cacheWidth: 64),
+    );
   }
 
   void scrollToTop() {

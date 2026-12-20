@@ -1,3 +1,23 @@
+## v1.69.146 (1.4.2+667)
+
+### 文本对比
+- **长按选择改为图片里的效果**：源码视图（左右两栏编辑器）长按选中文本后，不再弹出抢占手势的「应用到另一侧」菜单，而是保持系统原生的选词 + 蓝色选区，并在底部出现圆角浮动 6 键工具条（搜索 / 选区操作 / 剪切 / 复制 / 粘贴 / 更多）：
+  - 搜索：用选中文本直接驱动当前侧查找；
+  - 选区操作（九宫格）：全选本侧、选中当前差异块、选中当前行、清除选择；
+  - 更多（⋮）：用本侧覆盖另一侧的当前差异块（保留原先长按的应用能力）、复制所选、全选、清除；
+  - 两侧同时存在选区时自动只保留当前操作侧的选区；编辑器内核新增 `enableMobileContextMenu` 开关（fork 已更新，默认 true，对比页关掉内核自带的移动端上下文菜单）
+- l10n 新增 `diffSelectBlock` / `diffSelectLine` / `diffClearSelection` / `diffCopySelected`
+
+### 抓包 / HTTP/2（整合 upstream `fdc96331`）
+- **支持 HTTP/2 Trailers（修复 gRPC 请求一直 status 0，#1060）**：
+  - `HttpMessage` 新增 `trailers` 字段（与初始 headers 分开保存；请求/响应序列化、`copy()`、HAR 导入导出均带 `_trailers`）；
+  - 解码：没有 `:status` / `:path` 的 trailing HEADERS 不再当作新消息创建空响应（此前空指针/丢帧），而是合并进当前消息的 `trailers`；跨 CONTINUATION 的 trailers 同样正确聚合；
+  - 编码：带 trailers 的消息不再在最后一个 DATA 帧就 `END_STREAM`，body 发完补发 trailing HEADERS（过滤伪头与 connection 级头）；流式上传的请求在 DATA 完成后只补发 trailing HEADERS，不重复走请求拦截器；
+  - 转发链路：HTTP/2 客户端帧优先直写上游（含重定向/非翻译路径），待建连的请求把 trailers 先缓存，连接建立并发出初始 HEADERS 后按序补发；
+  - 详情页头列表与原始头文本展示 trailers（新增 l10n `httpTrailers`）；MQTT 协议嗅探把异常转交 HTTP 处理器，避免 TLS 连接异常被吞；
+  - 新增单测 `test/h2_trailers_test.dart`（响应 trailers 解析/编码、空 body 不发空 DATA、跨 CONTINUATION、请求 body+trailers、流式上传、初始 HEADERS 不误判）
+- 新增上游同步：移动端域名列表显示对应请求的 App 图标（`ProcessInfo.getIcon`，带按包名缓存与失败回退地球图标）
+
 ## v1.69.145 (1.4.2+666)
 
 ### MCP

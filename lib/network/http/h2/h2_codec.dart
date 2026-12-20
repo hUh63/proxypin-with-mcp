@@ -47,6 +47,10 @@ abstract class Http2Codec<T extends HttpMessage> implements Codec<T, T> {
 
   T createMessage(ChannelContext channelContext, FrameHeader frameHeader, Map<String, List<String>> headers);
 
+  /// 已有消息后到达的 HEADERS 是否为 trailers。trailers 不含
+  /// `:method`/`:path`（请求）或 `:status`（响应）等伪头部。
+  bool isTrailerHeaders(Map<String, List<String>> headers);
+
   T? getMessage(ChannelContext channelContext, FrameHeader frameHeader);
 
   // Per-stream SSE decoder instances keyed by HTTP/2 stream id
@@ -177,11 +181,12 @@ abstract class Http2Codec<T extends HttpMessage> implements Codec<T, T> {
           break;
         }
 
-        _decodeHeadersMessage(channelContext, frameHeader, parsedHeaders);
+        final decoded = _decodeHeaderBlock(channelContext, frameHeader, parsedHeaders);
         // 不能直接 return：switch 之后还有「isDone 时把 message 挂到 result.data
         // 并清理响应流」的公共逻辑，提前返回会让请求永远不 emit（上游等到超时）。
         _afterHeaders(channelContext, frameHeader, parsedHeaders, result,
-            List<int>.from(frameHeader.encode())..addAll(framePayload));
+            List<int>.from(frameHeader.encode())..addAll(framePayload),
+            message: decoded.message, isTrailers: decoded.isTrailers);
         break;
       case FrameType.continuation:
         //处理CONTINUATION帧
@@ -213,8 +218,9 @@ abstract class Http2Codec<T extends HttpMessage> implements Codec<T, T> {
           final completedFrame = FrameHeader(block.length, FrameType.headers,
               (originalFrame.flags & ~0x28) | FrameHeader.flagsEndHeaders, originalFrame.streamIdentifier);
           final completedHeaders = HeadersFrame(completedFrame, 0, false, null, null, block);
-          _decodeHeadersMessage(channelContext, completedFrame, completedHeaders);
-          _afterHeaders(channelContext, completedFrame, completedHeaders, result, forwarded);
+          final decoded = _decodeHeaderBlock(channelContext, completedFrame, completedHeaders);
+          _afterHeaders(channelContext, completedFrame, completedHeaders, result, forwarded,
+              message: decoded.message, isTrailers: decoded.isTrailers);
           break;
         }
 
@@ -437,9 +443,37 @@ abstract class Http2Codec<T extends HttpMessage> implements Codec<T, T> {
 
   List<Header> encodeHeaders(T message);
 
+  /// trailers 只能包含普通字段，不能带伪头部或连接级字段。
+  List<Header> encodeTrailerHeaders(HttpHeaders trailers) {
+    const forbidden = {'connection', 'proxy-connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'host'};
+    final headers = <Header>[];
+    trailers.forEach((key, values) {
+      final lower = key.toLowerCase();
+      if (lower.startsWith(':') || forbidden.contains(lower)) return;
+      for (var value in values) {
+        headers.add(Header(latin1.encode(lower), _sanitizeHeaderValue(latin1.encode(value))));
+      }
+    });
+    return headers;
+  }
+
   @override
   Uint8List encode(ChannelContext channelContext, T data) {
     var bytesBuilder = BytesBuilder();
+
+    // 只补发尾部 HEADERS（大 body 流式上传时初始 HEADERS 已经写过）
+    if (data.encodeTrailersOnly) {
+      data.encodeTrailersOnly = false;
+      writeHeadersFrame(
+        bytesBuilder,
+        channelContext,
+        data.streamId!,
+        encodeTrailerHeaders(data.trailers ?? HttpHeaders()),
+        endStream: true,
+        isTrailers: true,
+      );
+      return bytesBuilder.takeBytes();
+    }
 
     // 流式转发：body 由上层 forward 透传，encoder 只写 HEADERS 帧，
     // 且 endStream=false 保留 stream 让后续 DATA 帧进来。
@@ -455,6 +489,7 @@ abstract class Http2Codec<T extends HttpMessage> implements Codec<T, T> {
     }
 
     var emptyBody = data.body == null || data.body!.isEmpty;
+    final hasTrailers = data.trailers != null && data.trailers!.entries.isNotEmpty;
 
     // 1xx 信息响应（100 Continue / 103 Early Hints）只是中间响应，之后还有最终响应，
     // HEADERS 不能带 END_STREAM（RFC 9110 §15.2）——否则客户端认为流已终结，
@@ -464,8 +499,10 @@ abstract class Http2Codec<T extends HttpMessage> implements Codec<T, T> {
     //headers
     var headers = encodeHeaders(data);
 
+    // 有 trailers 时 stream 由最后的 trailing HEADERS 结束：初始 HEADERS
+    // 和最后一个 DATA 都不能提前带 END_STREAM。
     writeHeadersFrame(bytesBuilder, channelContext, data.streamId!, headers,
-        endStream: emptyBody && !interimResponse);
+        endStream: emptyBody && !interimResponse && !hasTrailers);
 
     //body
     if (!emptyBody) {
@@ -482,7 +519,19 @@ abstract class Http2Codec<T extends HttpMessage> implements Codec<T, T> {
         offset += maxFrameSize;
       }
       final tail = Uint8List.view(body.buffer, body.offsetInBytes + offset, body.length - offset);
-      _writeFrame(channelContext, bytesBuilder, FrameType.data, FrameHeader.flagsEndStream, data.streamId!, tail);
+      _writeFrame(channelContext, bytesBuilder, FrameType.data,
+          hasTrailers ? 0 : FrameHeader.flagsEndStream, data.streamId!, tail);
+    }
+
+    if (hasTrailers) {
+      writeHeadersFrame(
+        bytesBuilder,
+        channelContext,
+        data.streamId!,
+        encodeTrailerHeaders(data.trailers!),
+        endStream: true,
+        isTrailers: true,
+      );
     }
 
     return bytesBuilder.takeBytes();
@@ -495,6 +544,7 @@ abstract class Http2Codec<T extends HttpMessage> implements Codec<T, T> {
     List<Header> headers, {
     StreamSetting? setting,
     bool endStream = true,
+    bool isTrailers = false,
   }) {
     var fragment = _hpackEncoder.encode(headers);
     var maxSize = channelContext.setting?.maxFrameSize ?? maxFrameSize;
@@ -511,7 +561,9 @@ abstract class Http2Codec<T extends HttpMessage> implements Codec<T, T> {
       var fragOffset = 0;
       final firstChunk = Uint8List.view(rawFragment.buffer, rawFragment.offsetInBytes, maxSize);
       fragOffset = maxSize;
-      _writeHeadersFrame(bytesBuilder, channelContext, 0, streamId, firstChunk);
+      // CONTINUATION 不能携带 END_STREAM；trailers 跨帧时把它放在首个 HEADERS 上。
+      final initialFlags = (isTrailers && endStream) ? FrameHeader.flagsEndStream : 0;
+      _writeHeadersFrame(bytesBuilder, channelContext, initialFlags, streamId, firstChunk);
 
       while (rawFragment.length - fragOffset > maxSize) {
         final chunk = Uint8List.view(rawFragment.buffer, rawFragment.offsetInBytes + fragOffset, maxSize);
@@ -524,8 +576,8 @@ abstract class Http2Codec<T extends HttpMessage> implements Codec<T, T> {
       _writeFrame(
           channelContext, bytesBuilder, FrameType.continuation, FrameHeader.flagsEndHeaders, streamId, lastFragment);
 
-      if (endStream) {
-        //如果没有body，发送一个空的DATA帧
+      if (endStream && !isTrailers) {
+        //如果没有body，发送一个空的DATA帧（trailers 的 END_STREAM 在 trailing HEADERS 上）
         _writeFrame(channelContext, bytesBuilder, FrameType.data, FrameHeader.flagsEndStream, streamId, []);
       }
     }
@@ -721,9 +773,26 @@ abstract class Http2Codec<T extends HttpMessage> implements Codec<T, T> {
   }
 
   /// 对完整的 header block 做 HPACK 解码并创建 message（会注册到 channelContext）。
-  T _decodeHeadersMessage(
+  ///
+  /// 已有消息后到达的 HEADERS 如果是 trailers（如 gRPC 的 grpc-status /
+  /// grpc-message），只追加到 [HttpMessage.trailers]，不能再次 createMessage
+  /// —— trailers 没有 `:status` / `:method` 伪头部，再创建会直接抛异常把整条
+  /// 连接打挂（表现为 gRPC 请求一直 status 0）。
+  ({T message, bool isTrailers}) _decodeHeaderBlock(
       ChannelContext channelContext, FrameHeader frameHeader, HeadersFrame headersFrame) {
     Map<String, List<String>> headers = _parseHeaders(channelContext, headersFrame.headerBlockFragment);
+
+    final existing = getMessage(channelContext, frameHeader);
+    if (existing != null && isTrailerHeaders(headers)) {
+      final trailers = existing.trailers ??= HttpHeaders();
+      headers.forEach((key, values) {
+        if (!key.startsWith(":")) {
+          trailers.addValues(key, values);
+        }
+      });
+      existing.packageSize = (existing.packageSize ?? 0) + frameHeader.length;
+      return (message: existing, isTrailers: true);
+    }
 
     T message = createMessage(channelContext, frameHeader, headers);
 
@@ -735,13 +804,14 @@ abstract class Http2Codec<T extends HttpMessage> implements Codec<T, T> {
 
     message.streamId = frameHeader.streamIdentifier;
     message.packageSize = frameHeader.length;
-    return message;
+    return (message: message, isTrailers: false);
   }
 
   /// HEADERS（完整或分片收齐后）的统一后续处理：END_STREAM 判定、SSE 特例、
   /// 大 body 流式上传激活，以及原样转发。
   void _afterHeaders(ChannelContext channelContext, FrameHeader frameHeader,
-      HeadersFrame headersFrame, DecoderResult<T> result, List<int> forwarded) {
+      HeadersFrame headersFrame, DecoderResult<T> result, List<int> forwarded,
+      {required T message, required bool isTrailers}) {
     result.isDone = frameHeader.hasEndStreamFlag && frameHeader.hasEndHeadersFlag;
     // 请求体是否还会以 DATA 帧到达（翻译模式据此决定 h1 侧是否用 chunked 定界）
     if (this is Http2RequestDecoder) {
@@ -756,8 +826,20 @@ abstract class Http2Codec<T extends HttpMessage> implements Codec<T, T> {
       _headerEndStreamPending.remove(frameHeader.streamIdentifier);
     }
 
+    if (isTrailers) {
+      if (this is Http2RequestDecoder) {
+        final streamId = frameHeader.streamIdentifier;
+        if (_largeBodyStreamIds.remove(streamId)) {
+          // 大 body 流式上传：初始 HEADERS 与 DATA 已经直传，只补发 trailing HEADERS
+          message.encodeTrailersOnly = true;
+          result.isDone = true;
+        }
+      }
+      return;
+    }
+
     //handle special case for SSE
-    var possibleMessage = getMessage(channelContext, frameHeader);
+    var possibleMessage = message;
     if (possibleMessage is HttpResponse &&
         possibleMessage.headers.contentType.toLowerCase().startsWith('text/event-stream')) {
       result.forward = forwarded;
@@ -815,6 +897,11 @@ abstract class Http2Codec<T extends HttpMessage> implements Codec<T, T> {
 }
 
 class Http2RequestDecoder extends Http2Codec<HttpRequest> {
+  @override
+  bool isTrailerHeaders(Map<String, List<String>> headers) {
+    return !headers.containsKey(':method') && !headers.containsKey(':path');
+  }
+
   @override
   HttpRequest createMessage(ChannelContext channelContext, FrameHeader frameHeader, Map<String, List<String>> headers) {
     // 防御：畸形/恶意帧可能缺少伪头，抛受控异常交由上层降级处理，避免空指针崩溃
@@ -915,6 +1002,11 @@ class Http2RequestDecoder extends Http2Codec<HttpRequest> {
 }
 
 class Http2ResponseDecoder extends Http2Codec<HttpResponse> {
+  @override
+  bool isTrailerHeaders(Map<String, List<String>> headers) {
+    return !headers.containsKey(':status');
+  }
+
   @override
   HttpResponse createMessage(
       ChannelContext channelContext, FrameHeader frameHeader, Map<String, List<String>> headers) {

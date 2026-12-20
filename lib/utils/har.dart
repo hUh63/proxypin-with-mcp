@@ -52,6 +52,8 @@ class Har {
         "httpVersion": request.protocolVersion, // HTTP协议版本
         "cookies": [], // 请求携带的cookie
         "headers": _headers(request), // 请求头
+        if (request.trailers?.entries.isNotEmpty == true)
+          "_trailers": _trailers(request), // HTTP/2 尾随头部（gRPC 状态等）
         "queryString": _getQueryString(request), // 请求参数
         "postData": _getPostData(request), // 请求体
         "headersSize": -1, // 请求头大小
@@ -75,6 +77,8 @@ class Har {
       "httpVersion": request.response?.protocolVersion ?? '', // HTTP协议版本，未知不猜测
       "cookies": [], // 响应携带的cookie
       "headers": _headers(request.response), // 响应头
+      if (request.response?.trailers?.entries.isNotEmpty == true)
+        "_trailers": _trailers(request.response), // HTTP/2 尾随头部（gRPC 状态等）
       "content": {
         "size": _bodySize(request.response?.body, request.response?.originalBodyLength), // 响应体大小
         "mimeType": _getContentType(request.response?.headers.contentType), // 响应体类型
@@ -126,6 +130,7 @@ class Har {
         "httpVersion": request.protocolVersion,
         "cookies": [],
         "headers": _headers(request),
+        if (request.trailers?.entries.isNotEmpty == true) "_trailers": _trailers(request),
         "queryString": _getQueryString(request),
         "postData": _getPostData(request),
         "headersSize": -1,
@@ -158,6 +163,8 @@ class Har {
         "httpVersion": request.response?.protocolVersion ?? '',
         "cookies": [],
         "headers": _headers(request.response),
+        if (request.response?.trailers?.entries.isNotEmpty == true)
+          "_trailers": _trailers(request.response),
         "content": {
           "size": _bodySize(request.response?.body, request.response?.originalBodyLength),
           "mimeType": _getContentType(request.response?.headers.contentType),
@@ -326,6 +333,27 @@ class Har {
     return text.codeUnits;
   }
 
+  static List<Map<String, String>> _trailers(HttpMessage? message) {
+    var trailers = <Map<String, String>>[];
+    message?.trailers?.forEach((name, values) {
+      for (var element in values) {
+        trailers.add({'name': name, 'value': element});
+      }
+    });
+    return trailers;
+  }
+
+  static HttpHeaders? _parseTrailers(dynamic value) {
+    if (value is! List) return null;
+    final trailers = HttpHeaders();
+    for (var element in value) {
+      if (element is Map && element['name'] != null && element['value'] != null) {
+        trailers.add(element['name'].toString(), element['value'].toString());
+      }
+    }
+    return trailers.entries.isEmpty ? null : trailers;
+  }
+
   /// har to request
   static HttpRequest toRequest(Map har) {
     final request = har['request'];
@@ -378,6 +406,7 @@ class Har {
       final value = element['value'];
       httpRequest.headers.add(name, value is List ? value.join(',') : value?.toString() ?? '');
     }
+    httpRequest.trailers = _parseTrailers(request['_trailers']);
     final response = har['response'];
     HttpResponse? httpResponse;
     // status 在第三方 HAR 里可能是字符串 "200"，statusText 可能是数字；
@@ -397,6 +426,7 @@ class Har {
         final value = element['value'];
         httpResponse.headers.add(name, value is List ? value.join(',') : value?.toString() ?? '');
       }
+      httpResponse.trailers = _parseTrailers(response['_trailers']);
 
       final content = response['content'];
       final responseText = content is Map ? content['text'] : null;

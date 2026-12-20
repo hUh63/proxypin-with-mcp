@@ -4068,5 +4068,10 @@
   "virtualDisplayFps": "Tingkat bingkai",
   "virtualDisplayFpsAuto": "Otomatis",
   "virtualDisplayOverlay": "Jendela melayang",
-  "virtualDisplayOverlayHint": "Beri izin overlay untuk menampilkan layar virtual di atas aplikasi lain"
+  "virtualDisplayOverlayHint": "Beri izin overlay untuk menampilkan layar virtual di atas aplikasi lain",
+  "diffSelectBlock": "Select difference block",
+  "diffSelectLine": "Select current line",
+  "diffClearSelection": "Clear selection",
+  "diffCopySelected": "Copy selection",
+  "httpTrailers": "Trailers"
 }
