@@ -1,3 +1,16 @@
+## v1.69.142 (1.4.2+663)
+
+### 安卓虚拟屏
+- **逃逸恢复不再把主屏用户顶回桌面**：投屏 App 的 `startActivity` 抢到主屏时，旧实现直接在**主屏**发 `input keyevent 3`（HOME）再重新 launch——这会打断用户正在用的主屏 App，而且不带 `-d` 时若虚拟屏是焦点屏还会顺手把虚拟屏里的 App 也退掉。现在优先把抢走的那条任务**整体搬回虚拟屏**（`am task move-task <taskId> <displayId>`，失败退 `am stack move-task <taskId> <stackId> true`；taskId 从 `dumpsys activity activities` 里按 `Display #0` 分段解析 `Task{...#id}` + `ResumedActivity` 得出），搬成功后界面状态原样保留、不再重复 launch；两条命令都不可用才退回「只对主屏发 HOME」（`input -d 0 keyevent 3`）再重新拉起
+
+### 其他工具
+- **表格对比导出**：CSV 单元格增加公式注入防护（`=`/`+`/`-`/`@` 开头前加单引号，防 Excel 当公式执行）；Markdown 表格导出的列名与单元格统一转义 `|` 与换行（`<br>`），单元格里带竖线/多行时不再错列断表
+
+### 代码质量 / 同类排查
+- AI 接口返回非 JSON 对象或 `choices` 结构异常时给出明确的错误信息（以前 `data['choices']` 直接抛 NoSuchMethodError，报错看不出是接口返回格式问题）
+- 桌面设置页主题下拉的 `ThemeMode.values.firstWhere` 补 `orElse`，值异常时回落 system 不再崩溃
+
+
 ## v1.69.141 (1.4.2+662)
 
 ### 文本对比工具

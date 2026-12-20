@@ -909,15 +909,160 @@ public final class VdHost {
     private static void recoverIfEscaped(Context ctx) {
         final String pkg = trackedPackage;
         if (pkg == null || displayId <= 0) return;
-        final String top = topActivityPackageOnDisplay(0);
-        if (top == null || !top.equals(pkg)) return;
-        System.out.println("RECOVER " + pkg);
-        // 把主屏上被抢过去的 App 退回桌面（主屏不再停在那个 App 页面），再在虚拟屏上重新拉起；
-        // 不先置空 trackedPackage：拉起失败时下一拍还能再试，成功后 launchToDisplay 会刷新窗口
-        shell("input keyevent 3");
+        final String[] top = resumedInfoOnDisplay(0);
+        if (top == null || top[0] == null || !top[0].equals(pkg)) return;
+        System.out.println("RECOVER " + pkg + " task=" + top[1]);
+        // 优先把抢到主屏的那个任务「搬」回虚拟屏：以前直接在主屏按 HOME，
+        // 会把主屏当前任务（用户可能正在用的别的 App）一起顶到桌面。
+        boolean moved = false;
+        if (top[1] != null) moved = moveTaskToDisplay(top[1], displayId);
+        if (moved) {
+            System.out.println("RECOVER_MOVED " + pkg + " task=" + top[1]);
+            // 任务已整体搬到虚拟屏，界面状态还在，不用再 launch 一次（会重置页面）
+            return;
+        }
+        // 搬不动才退回：只对主屏发 HOME（不带 -d 会同时发给当前焦点屏，
+        // 虚拟屏若是焦点会把虚拟屏 App 也退掉）
+        shell("input -d 0 keyevent 3");
         launchToDisplay(ctx, pkg, null, displayId);
     }
 
+    /**
+     * 把指定任务移到目标屏幕。Android 各版本可用的命令不同：
+     * 11+ 支持 `am task move-task <taskId> <displayId>`，老版本用
+     * `am stack move-task <taskId> <stackId> true`（需先从 `am stack list` 找到目标屏的 stack）。
+     * 成功返回 true。
+     */
+    private static boolean moveTaskToDisplay(String taskId, int targetDisplay) {
+        if (taskId == null || taskId.isEmpty()) return false;
+        String out = shellOutput("am task move-task " + taskId + " " + targetDisplay);
+        if (out != null && !out.contains("Error") && !out.contains("Exception")
+                && !out.contains("Unknown command") && !out.contains("Usage")) {
+            return true;
+        }
+        final String stackId = stackIdForDisplay(targetDisplay);
+        if (stackId == null) return false;
+        out = shellOutput("am stack move-task " + taskId + " " + stackId + " true");
+        return out != null && !out.contains("Error") && !out.contains("Exception")
+                && !out.contains("Unknown command") && !out.contains("Usage");
+    }
+
+    /** 解析 `am stack list` / `am root-task list` 找目标屏的 stack id。 */
+    private static String stackIdForDisplay(int targetDisplay) {
+        final String out = shellOutput("am stack list");
+        if (out == null) return null;
+        java.util.regex.Pattern idPat =
+                java.util.regex.Pattern.compile("(?:Stack|RootTask|Task) id=(\\d+)\\b[^\\n]*displayId=(\\d+)");
+        java.util.regex.Matcher m = idPat.matcher(out);
+        while (m.find()) {
+            try {
+                if (Integer.parseInt(m.group(2)) == targetDisplay) return m.group(1);
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** 跑 shell 并把合并后的输出带回来（用于需要看命令结果的场景）。 */
+    private static String shellOutput(String command) {
+        Process process = null;
+        BufferedReader reader = null;
+        try {
+            ProcessBuilder pb = new ProcessBuilder("sh", "-c", command);
+            pb.redirectErrorStream(true);
+            process = pb.start();
+            reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (sb.length() < 8192) sb.append(line).append('\n');
+            }
+            reader.close();
+            process.waitFor();
+            return sb.toString();
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            try {
+                if (reader != null) reader.close();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (process != null) process.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /**
+     * 指定屏幕 resumed 的 {包名, 所在 taskId}；taskId 解析不到时为 null。
+     * 解析 `dumpsys activity activities`：按 `Display #N` / `mDisplayId=N` 分段，
+     * 记录当前 `Task{...#id}`，再在 ResumedActivity 行里取包名。
+     */
+    private static String[] resumedInfoOnDisplay(int targetDisplay) {
+        Process process = null;
+        BufferedReader reader = null;
+        try {
+            ProcessBuilder pb = new ProcessBuilder("sh", "-c", "dumpsys activity activities");
+            pb.redirectErrorStream(true);
+            process = pb.start();
+            reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+            java.util.regex.Pattern displayNum =
+                    java.util.regex.Pattern.compile("Display #(\\d+)|mDisplayId=(\\d+)");
+            java.util.regex.Pattern pkgPattern = java.util.regex.Pattern.compile("u\\d+\\s+([^/\\s]+)/");
+            java.util.regex.Pattern taskPat =
+                    java.util.regex.Pattern.compile("(?:Task|RootTask|ActivityStack)\\{[^}]*#(\\d+)");
+            String line;
+            int curDisplay = -1;
+            boolean sawDisplayHeader = false;
+            String curTask = null;
+            String[] result = null;
+            while ((line = reader.readLine()) != null) {
+                java.util.regex.Matcher dm = displayNum.matcher(line);
+                if (dm.find()) {
+                    sawDisplayHeader = true;
+                    String g = dm.group(1) != null ? dm.group(1) : dm.group(2);
+                    try {
+                        curDisplay = Integer.parseInt(g);
+                    } catch (Throwable ignored) {
+                    }
+                    curTask = null;
+                    continue;
+                }
+                java.util.regex.Matcher tm = taskPat.matcher(line);
+                if (tm.find()) {
+                    curTask = tm.group(1);
+                }
+                if (!line.contains("ResumedActivity")) continue;
+                java.util.regex.Matcher pm = pkgPattern.matcher(line);
+                if (!pm.find()) continue;
+                if (curDisplay == targetDisplay) {
+                    result = new String[]{pm.group(1), curTask};
+                    break;
+                }
+                // 老系统没有 Display 分段：把第一条当成主屏的
+                if (!sawDisplayHeader && targetDisplay == 0 && result == null) {
+                    result = new String[]{pm.group(1), curTask};
+                }
+            }
+            return result;
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            try {
+                if (reader != null) reader.close();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (process != null) process.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /**
+     * 指定屏幕上 resumed 的包名（兼容旧调用）。
+     */
     /**
      * 指定屏幕上 resumed 的包名。
      * 解析 `dumpsys activity activities`：按 `Display #N` / `mDisplayId=N` 分段，

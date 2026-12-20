@@ -160,7 +160,10 @@ class _PreferenceState extends State<Preference> {
                       appConfiguration.useAmoled = value == 'amoled';
                       appConfiguration.themeMode = value == 'amoled'
                           ? ThemeMode.dark
-                          : ThemeMode.values.firstWhere((mode) => mode.name == value);
+                          : ThemeMode.values.firstWhere(
+                              (mode) => mode.name == value,
+                              orElse: () => ThemeMode.system,
+                            );
                     },
                     focusColor: Colors.transparent,
                     items: [

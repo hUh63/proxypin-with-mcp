@@ -70,7 +70,15 @@ class AiAnalyzer {
         throw Exception('AI 接口返回 ${response.statusCode}：${_truncate(body, 300)}');
       }
       final data = jsonDecode(body);
-      final content = data['choices']?[0]?['message']?['content'];
+      if (data is! Map) {
+        throw Exception('AI 接口返回不是 JSON 对象：${_truncate(body, 300)}');
+      }
+      final choices = data['choices'];
+      dynamic content;
+      if (choices is List && choices.isNotEmpty && choices.first is Map) {
+        final msg = (choices.first as Map)['message'];
+        if (msg is Map) content = msg['content'];
+      }
       if (content is! String || content.isEmpty) {
         throw Exception('AI 未返回内容：${_truncate(body, 300)}');
       }

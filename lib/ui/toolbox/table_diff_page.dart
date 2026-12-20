@@ -767,11 +767,21 @@ class _TableDiffPageState extends State<TableDiffPage> {
   }
 
   /// 单元格里可能有逗号/换行/引号，CSV 必须按 RFC4180 包起来。
+  /// 另外以 = + - @ 开头的单元格会被 Excel 当公式执行（CSV 注入），前面补一个单引号。
   static String _csvCell(String v) {
-    if (v.contains(',') || v.contains('"') || v.contains('\n') || v.contains('\r')) {
-      return '"${v.replaceAll('"', '""')}"';
+    var out = v;
+    if (out.isNotEmpty && (out.startsWith('=') || out.startsWith('+') || out.startsWith('-') || out.startsWith('@'))) {
+      out = "'$out";
     }
-    return v;
+    if (out.contains(',') || out.contains('"') || out.contains('\n') || out.contains('\r')) {
+      return '"${out.replaceAll('"', '""')}"';
+    }
+    return out;
+  }
+
+  /// Markdown 表格单元格：竖线会拆列、换行会断表，统一转义。
+  static String _mdCell(String v) {
+    return v.replaceAll('|', '\\|').replaceAll('\r\n', '<br>').replaceAll('\n', '<br>').replaceAll('\r', '<br>');
   }
 
   /// 导出差异清单：一行一个「变化/新增/删除的行」，
@@ -806,14 +816,14 @@ class _TableDiffPageState extends State<TableDiffPage> {
           final rowNo = added ? row.rightIndex + 1 : row.leftIndex + 1;
           buf.writeln(asCsv
               ? '$rowNo,${_csvCell(result.columns[c].name)},${_csvCell(left)},${_csvCell(right)}'
-              : '| $rowNo | ${result.columns[c].name} | $left | $right |');
+              : '| $rowNo | ${_mdCell(result.columns[c].name)} | ${_mdCell(left)} | ${_mdCell(right)} |');
           exported++;
         }
       } else {
         for (final c in row.changedColumns) {
           buf.writeln(asCsv
               ? '${row.leftIndex + 1},${_csvCell(result.columns[c].name)},${_csvCell(l[c])},${_csvCell(r[c])}'
-              : '| ${row.leftIndex + 1} | ${result.columns[c].name} | ${l[c]} | ${r[c]} |');
+              : '| ${row.leftIndex + 1} | ${_mdCell(result.columns[c].name)} | ${_mdCell(l[c])} | ${_mdCell(r[c])} |');
           exported++;
         }
       }
