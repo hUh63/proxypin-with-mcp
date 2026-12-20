@@ -177,7 +177,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'bodies, two JSON payloads, two config snippets). Returns hunks with @@ headers, '
             '+/- lines and a one-line stats summary — no need to fetch flows or do the '
             'comparison yourself. Supports ignore_case / ignore_whitespace / '
-            'ignore_trailing_whitespace / ignore_blank_lines / ignore_comments / context_lines.',
+            'ignore_trailing_whitespace / ignore_blank_lines / ignore_comments / '
+            'ignore_numbers / ignore_line_pattern (regex for lines to skip) / context_lines.',
         'inputSchema': {
           'type': 'object',
           'properties': {
@@ -188,6 +189,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'ignore_trailing_whitespace': {'type': 'boolean'},
             'ignore_blank_lines': {'type': 'boolean'},
             'ignore_comments': {'type': 'boolean'},
+            'ignore_numbers': {'type': 'boolean', 'description': 'Treat all numbers as equal (#) when comparing'},
+            'ignore_line_pattern': {'type': 'string', 'description': 'Regex: lines matching it are ignored (e.g. timestamps/ids)'},
             'context_lines': {
               'type': 'integer',
               'description': 'Context lines around each change (default 3; 1 for very large texts)',
@@ -855,6 +858,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'ignore_trailing_whitespace': {'type': 'boolean'},
             'ignore_blank_lines': {'type': 'boolean'},
             'ignore_comments': {'type': 'boolean'},
+            'ignore_numbers': {'type': 'boolean', 'description': 'Treat all numbers as equal (#) when comparing'},
+            'ignore_line_pattern': {'type': 'string', 'description': 'Regex: lines matching it are ignored (e.g. timestamps/ids)'},
             'context_lines': {
               'type': 'integer',
               'description': 'Context lines around each change (default 3; 1 for very large texts)',

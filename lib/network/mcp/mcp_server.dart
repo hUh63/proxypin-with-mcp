@@ -1153,6 +1153,18 @@ class McpServer {
 
   /// 只读工具名判定（按前缀）。并发执行只对只读安全：写操作之间往往有因果
   /// （「先建规则再启用」），并发后语义就变了。
+  /// 把 `ignore_line_pattern` 参数编译成正则；空/非法模式一律当作「不忽略」。
+  /// 用 LLM 传入的模式很可能语法不对，这里不能抛异常把整个工具调用打挂。
+  static RegExp? _safeLinePattern(Object? raw) {
+    final s = raw == null ? '' : '$raw'.trim();
+    if (s.isEmpty) return null;
+    try {
+      return RegExp(s);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 两个文本块 → unified patch 载荷。
   /// `diff_texts` 与 `diff_flow_to_text` 共用，保证两边输出格式完全一致。
   static Map<String, dynamic> _textDiffPayload(
@@ -1164,6 +1176,8 @@ class McpServer {
     bool ignoreTrailingWhitespace = false,
     bool ignoreBlankLines = false,
     bool ignoreComments = false,
+    bool ignoreNumbers = false,
+    RegExp? ignoreLinePattern,
     int? contextOverride,
   }) {
     if (left.isEmpty && right.isEmpty) {
@@ -1185,6 +1199,8 @@ class McpServer {
       ignoreTrailingWhitespace: ignoreTrailingWhitespace,
       ignoreBlankLines: ignoreBlankLines,
       ignoreComments: ignoreComments,
+      ignoreNumbers: ignoreNumbers,
+      ignoreLinePattern: ignoreLinePattern,
     );
     sw.stop();
     if (hunks.isEmpty) {
@@ -4163,6 +4179,8 @@ class McpServer {
           ignoreTrailingWhitespace: mcpAsBool(args['ignore_trailing_whitespace']) ?? false,
           ignoreBlankLines: mcpAsBool(args['ignore_blank_lines']) ?? false,
           ignoreComments: mcpAsBool(args['ignore_comments']) ?? false,
+          ignoreNumbers: mcpAsBool(args['ignore_numbers']) ?? false,
+          ignoreLinePattern: _safeLinePattern(args['ignore_line_pattern']),
           contextOverride: mcpAsInt(args['context_lines']),
         );
       }
@@ -4257,6 +4275,8 @@ class McpServer {
           ignoreTrailingWhitespace: mcpAsBool(args['ignore_trailing_whitespace']) ?? false,
           ignoreBlankLines: mcpAsBool(args['ignore_blank_lines']) ?? false,
           ignoreComments: mcpAsBool(args['ignore_comments']) ?? false,
+          ignoreNumbers: mcpAsBool(args['ignore_numbers']) ?? false,
+          ignoreLinePattern: _safeLinePattern(args['ignore_line_pattern']),
           contextOverride: mcpAsInt(args['context_lines']),
         );
         return {

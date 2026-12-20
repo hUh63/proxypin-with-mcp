@@ -4293,7 +4293,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
       ),
     );
     final value = ctl.text.trim();
-    ctl.dispose();
+    final ctl0 = ctl;
+    // 对话框退场动画期间 builder 还可能重建，延后释放避免 used after dispose
+    Future<void>.delayed(const Duration(milliseconds: 400), ctl0.dispose);
     if (ok != true || !mounted) return;
     _ignoreLineText = value;
     try {

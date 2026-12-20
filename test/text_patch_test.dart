@@ -135,5 +135,21 @@ void main() {
       expect(p, contains('-a'));
       expect(p, contains('-b'));
     });
+
+    test('ignoreNumbers：只差数字的行不算差异', () {
+      const left = 'user 123 logged in at 10:00\nok\n';
+      const right = 'user 456 logged in at 11:30\nok\n';
+      final p = buildUnifiedPatch(left, right, ignoreNumbers: true);
+      expect(p, '');
+      expect(buildUnifiedPatch('a1\nb', 'a2\nb'), contains('-a1'));
+    });
+
+    test('ignoreLinePattern：命中正则的行被忽略', () {
+      const left = 'ts=10:00 hello\nts=10:01 world\n';
+      const right = 'ts=20:00 hello\nts=10:01 world\n';
+      final re = RegExp(r'^ts=');
+      expect(buildUnifiedPatch(left, right, ignoreLinePattern: re), '');
+      expect(buildUnifiedPatch(left, right), contains('-ts=10:00 hello'));
+    });
   });
 }

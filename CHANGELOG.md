@@ -1,3 +1,15 @@
+## v1.69.143 (1.4.2+664)
+
+### 安卓虚拟屏
+- **并发启动不再泄漏宿主进程**：快速连点启动 / 自动恢复与手动启动同时触发时，两次 `VirtualDisplay.start` 都会在 `status()` 里看到「未运行」而各起一个 `VdHost`，后写的 state 覆盖前者、先起的虚拟屏和 app_process 永远泄漏。现在同一时刻只保留一次启动任务（`_starting` Future 合并并发调用，结束自动释放）
+
+### MCP
+- `diff_texts` / `diff_flow_to_text` 新增 `ignore_numbers`（把所有数字归一成 `#` 再比较，日志时间戳/自增 id 这类整行只差数字的差异不再命中）与 `ignore_line_pattern`（按正则忽略整行，例如 `^ts=`），补丁生成链路 `buildPatchHunks` / `buildUnifiedPatch` / `patchSummary` 同步透传；非法正则会安全降级为不忽略，不会让工具调用抛异常
+
+### 文本对比 / 工具
+- 对比页「忽略匹配正则的行」对话框关闭后延后 400ms 释放输入框 controller（与其它对话框一致），避免退场动画期间重建触发 used-after-dispose
+
+
 ## v1.69.142 (1.4.2+663)
 
 ### 安卓虚拟屏

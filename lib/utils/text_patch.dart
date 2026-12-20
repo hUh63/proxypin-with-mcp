@@ -57,6 +57,8 @@ List<PatchHunk> buildPatchHunks(
   bool ignoreTrailingWhitespace = false,
   bool ignoreBlankLines = false,
   bool ignoreComments = false,
+  bool ignoreNumbers = false,
+  RegExp? ignoreLinePattern,
 }) {
   // 文本末尾的换行不是一个「空行」：'a\nb\n' 是 2 行，diffLines 因为要保留
   // 「末尾是否多一个换行」的差异会把它切成 3 段（最后一段为空），直接拿去写
@@ -90,6 +92,8 @@ List<PatchHunk> buildPatchHunks(
     ignoreTrailingWhitespace: ignoreTrailingWhitespace,
     ignoreBlankLines: ignoreBlankLines,
     ignoreComments: ignoreComments,
+    ignoreNumbers: ignoreNumbers,
+    ignoreLinePattern: ignoreLinePattern,
   );
   final n = diffs.length;
   if (n == 0) return const <PatchHunk>[];
@@ -183,6 +187,8 @@ String buildUnifiedPatch(
   bool ignoreTrailingWhitespace = false,
   bool ignoreBlankLines = false,
   bool ignoreComments = false,
+  bool ignoreNumbers = false,
+  RegExp? ignoreLinePattern,
 }) {
   final hunks = buildPatchHunks(
     left,
@@ -193,6 +199,8 @@ String buildUnifiedPatch(
     ignoreTrailingWhitespace: ignoreTrailingWhitespace,
     ignoreBlankLines: ignoreBlankLines,
     ignoreComments: ignoreComments,
+    ignoreNumbers: ignoreNumbers,
+    ignoreLinePattern: ignoreLinePattern,
   );
   if (hunks.isEmpty) return '';
   final sb = StringBuffer()
@@ -217,6 +225,8 @@ String buildUnifiedPatch(
   bool ignoreTrailingWhitespace = false,
   bool ignoreBlankLines = false,
   bool ignoreComments = false,
+  bool ignoreNumbers = false,
+  RegExp? ignoreLinePattern,
 }) {
   final hunks = buildPatchHunks(
     left,
@@ -227,6 +237,8 @@ String buildUnifiedPatch(
     ignoreTrailingWhitespace: ignoreTrailingWhitespace,
     ignoreBlankLines: ignoreBlankLines,
     ignoreComments: ignoreComments,
+    ignoreNumbers: ignoreNumbers,
+    ignoreLinePattern: ignoreLinePattern,
   );
   var added = 0;
   var removed = 0;

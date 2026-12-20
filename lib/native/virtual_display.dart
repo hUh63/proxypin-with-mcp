@@ -113,8 +113,37 @@ class VirtualDisplay {
     }
   }
 
+  static Future<VirtualDisplayState?>? _starting;
+
   /// 启动虚拟屏。成功后返回状态（含 displayId）。
+  ///
+  /// 并发调用（连点启动 / 自动恢复和手动同时触发）合并成同一次启动：
+  /// 以前两个调用都会在 status() 里看到「未运行」，各自起一个 VdHost，
+  /// 后写的 state 覆盖前一个，先起的虚拟屏和进程就泄漏了。
   static Future<VirtualDisplayState?> start({
+    int width = 720,
+    int height = 1280,
+    int dpi = 320,
+    String? mode,
+    bool keepExisting = true,
+  }) {
+    final inflight = _starting;
+    if (inflight != null) return inflight;
+    late final Future<VirtualDisplayState?> fut;
+    fut = _startOnce(
+      width: width,
+      height: height,
+      dpi: dpi,
+      mode: mode,
+      keepExisting: keepExisting,
+    ).whenComplete(() {
+      if (identical(_starting, fut)) _starting = null;
+    });
+    _starting = fut;
+    return fut;
+  }
+
+  static Future<VirtualDisplayState?> _startOnce({
     int width = 720,
     int height = 1280,
     int dpi = 320,
