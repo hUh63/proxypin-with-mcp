@@ -72,6 +72,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
 
   /// 跨应用原生悬浮窗是否正在显示
   bool _overlayRunning = false;
+  /// 上次启动原生悬浮窗时用的宿主 port / token：宿主重启后二者会变，悬浮窗需要跟着重启
+  int _overlayPort = 0;
+  String _overlayToken = '';
 
   /// 预览视图大小：默认自适应宽度，可自定义精确宽高（dp，不只是比例）
   bool _customPreview = false;
@@ -494,6 +497,11 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     if (state == null) {
       unawaited(VirtualDisplayStream.instance.close());
     } else {
+      // 宿主被系统杀掉后重启：port / token 都换了，正在显示的原生悬浮窗还拿着旧参数重试，
+      // 这里按新参数重新下发让它重连
+      if (overlay && (_overlayPort != state.port || _overlayToken != state.token)) {
+        unawaited(_restartOverlayFor(state));
+      }
       // 已经连上实时流就不必再截图（一帧马上会被推过来）；没连上才抓一张兜底
       if (!VirtualDisplayStream.instance.isConnected) unawaited(_capture());
       // 第一次看到运行状态：默认打开实时预览（宿主支持推流就直连推流，否则回退定时截图）
@@ -1462,6 +1470,33 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     }
   }
 
+  /// 宿主换了实例：用最新 state 的端口/令牌重新下发悬浮窗参数（服务内部会断开重连）。
+  Future<void> _restartOverlayFor(VirtualDisplayState state) async {
+    if (state.port <= 0) return;
+    try {
+      final aspect = state.width > 0 && state.height > 0 ? state.width / state.height : 0.5625;
+      final wDp = _customPreview ? _previewW : 180.0;
+      final hDp = _customPreview ? _previewH : (wDp / aspect).clamp(160.0, 520.0);
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      final r = await McpScreen.startVdOverlay(
+        port: state.port,
+        fps: _effectiveFps(),
+        widthDp: wDp.round().clamp(120, 400),
+        heightDp: hDp.round().clamp(140, 700),
+        maxWidth: (wDp * dpr).round().clamp(160, 1080),
+        virtualW: state.width,
+        virtualH: state.height,
+        token: state.token,
+      );
+      if (!mounted) return;
+      if (r['success'] == true) {
+        _overlayPort = state.port;
+        _overlayToken = state.token;
+      }
+    } catch (_) {
+    }
+  }
+
   /// 跨应用悬浮窗（原生 TYPE_APPLICATION_OVERLAY 窗口）：离开 App 也能看/操作虚拟屏。
   Future<void> _toggleSystemOverlay(VirtualDisplayState state) async {
     if (!McpScreen.isSupported) return;
@@ -1492,10 +1527,15 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
         maxWidth: (wDp * dpr).round().clamp(160, 1080),
         virtualW: state.width,
         virtualH: state.height,
+        token: state.token,
       );
       if (!mounted) return;
       if (r['success'] == true) {
-        setState(() => _overlayRunning = true);
+        setState(() {
+          _overlayRunning = true;
+          _overlayPort = state.port;
+          _overlayToken = state.token;
+        });
       } else if (r['needOverlayPermission'] == true) {
         await McpScreen.openOverlaySettings();
         if (mounted) _toast(localizations.virtualDisplayOverlayHint);

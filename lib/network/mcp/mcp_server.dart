@@ -2760,7 +2760,7 @@ class McpServer {
       '{"names": [...]} for exactly those tools, or {"compact": true} for a name+summary '
       'table (~7% of the bytes); '
       '`flows` accepts since_id for incremental polls; `analyze_traffic` gives a full '
-      'traffic summary in one call instead of pulling hundreds of flows; `batch_call` runs up to 50 '
+      'traffic summary in one call instead of pulling hundreds of flows; `batch_call` runs a list of calls in one '
       'tools in one round-trip (pass parallel:true for read-only batches).';
 
   /// gRPC 解析：拆长度前缀帧 + protobuf wire format 盲解，不需要 .proto 也能看字段。
@@ -3150,7 +3150,8 @@ class McpServer {
         if (raw is! List || raw.isEmpty) {
           return {'error': 'calls must be a non-empty array of {tool, args}'};
         }
-        final entries = raw.length > 50 ? raw.sublist(0, 50) : raw;
+        // 不再截断到 50 条：以前超出的调用会被静默丢掉，调用方完全不知道没执行
+        final entries = raw;
         final results = <Map<String, dynamic>>[];
 
         Future<Map<String, dynamic>> runOne(dynamic entry) async {

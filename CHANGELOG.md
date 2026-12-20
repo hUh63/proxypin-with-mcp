@@ -1,3 +1,19 @@
+## v1.69.140 (1.4.2+661)
+
+### 虚拟屏 / 原生悬浮窗修复
+- **UI 页开启「跨应用悬浮窗」漏传 token（致命）**：令牌握手上线后页面直接调 `McpScreen.startVdOverlay` 没带 `token`，悬浮窗连上就被宿主判定未认证断开、永远黑屏；已补传 `token`，并在宿主重启（port/token 变化）时自动用新参数重启悬浮窗重连
+- **悬浮窗 fps 修改无效**：`onStartCommand` 只在 `maxWidth` 变化时下发 `stream start`，改 fps 不生效；现在 fps 或宽度变化都重新下发。同端口复用判据改为严格 `newToken == token`（空令牌不再被当成「和旧令牌一致」）
+- **悬浮窗高帧率位图堆积**：每帧 `BitmapFactory.decodeByteArray` 新位图，旧位图靠 GC；现在 UI 线程换帧后立即 `recycle` 上一张，服务销毁时也回收当前帧（解码完成但服务已停的帧同样回收）
+- **悬浮窗触摸取消未清理**：补 `ACTION_CANCEL` 分支，取消手势后不再残留长按定时器触发幽灵长按
+- **`resize` 失败丢屏**：`releaseDisplay` 现在把 `displayId` 清成 -1（否则注入仍放行，可能把点击落到主屏/不存在屏）；新尺寸建屏失败会退回旧尺寸重建，不再把正在跑的虚拟屏整没了
+- **`pasteText` 剪贴板残留**：原剪贴板为空时输入的文字（可能是密码/验证码）会永久留在系统剪贴板；现在 `clearPrimaryClip()` 清掉，且只有确实写入过剪贴板才恢复
+- **`resolveLauncherActivity` 返回 `.MainActivity`**：`setClassName(pkg, ".Main")` 不会自动补包名，导致少数无 launcher intent 的应用启动失败；现在展开成 `pkg.MainActivity`
+
+### MCP / 性能
+- **`batch_call` 静默截断**：超过 50 条的调用会被 `sublist(0, 50)` 丢掉且无任何提示；现在完整执行全部条目（并发宽度仍然受限，只读并发、写操作串行保序）
+- **`get_stats` 平均耗时算错**：分母用了请求总数（把未收到响应的请求按 0ms 摊薄），改为只按已收到响应的请求数计算
+
+
 ## v1.69.139 (1.4.2+660)
 
 ### 虚拟屏宿主（VdHost）核心修复

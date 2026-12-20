@@ -369,6 +369,7 @@ public final class VdHost {
     private static boolean pasteText(Context ctx, String text) {
         ClipboardManager cm = null;
         ClipData prev = null;
+        boolean setClip = false;
         try {
             cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm == null) return false;
@@ -377,21 +378,32 @@ public final class VdHost {
             } catch (Throwable ignored) {
             }
             cm.setPrimaryClip(ClipData.newPlainText("proxypin_vd", text));
+            setClip = true;
             Thread.sleep(120);
             boolean ok = keyDirect(279);
             if (!ok) {
                 shell("input -d " + displayId + " keyevent 279");
                 ok = true;
             }
-            Thread.sleep(160);
+            Thread.sleep(180);
             return ok;
         } catch (Throwable t) {
             System.out.println("PASTE_FAIL " + t);
             return false;
         } finally {
-            if (cm != null && prev != null) {
+            if (cm != null && setClip) {
                 try {
-                    cm.setPrimaryClip(prev);
+                    if (prev != null) {
+                        cm.setPrimaryClip(prev);
+                    } else {
+                        // 原来剪贴板是空的：必须清掉刚写进去的文本，不能把用户输入的内容
+                        // （可能是密码/验证码）留在系统剪贴板里
+                        if (android.os.Build.VERSION.SDK_INT >= 28) {
+                            cm.clearPrimaryClip();
+                        } else {
+                            cm.setPrimaryClip(ClipData.newPlainText("", ""));
+                        }
+                    }
                 } catch (Throwable ignored) {
                 }
             }
@@ -769,6 +781,9 @@ public final class VdHost {
         virtualDisplay = null;
         imageReader = null;
         imageThread = null;
+        // 屏已销毁：必须清掉 displayId，否则后续 injectAllowed() 仍放行，把点击注入到不存在的屏
+        // （某些 ROM 会回退到默认屏 → 点到用户主屏）
+        displayId = -1;
     }
 
     /** 切换分辨率：release 后重建（屏上的任务会随之销毁，需要重新 launch） */
@@ -777,13 +792,22 @@ public final class VdHost {
             System.out.println("RESIZE_FAIL invalid args");
             return;
         }
+        final int oldW = width, oldH = height, oldDpi = dpi;
         releaseDisplay();
         width = w;
         height = h;
         dpi = d;
         if (!createDisplay()) {
-            System.out.println("RESIZE_FAIL create failed");
-            return;
+            // 新尺寸建屏失败：退回旧尺寸重建，别把正在跑的虚拟屏整没了
+            System.out.println("RESIZE_FAIL create failed, rollback to " + oldW + "x" + oldH);
+            width = oldW;
+            height = oldH;
+            dpi = oldDpi;
+            if (!createDisplay()) {
+                writeState(stateFile);
+                System.out.println("RESIZE_FAIL rollback failed");
+                return;
+            }
         }
         writeState(stateFile);
         System.out.println("VD_RESIZED display=" + displayId + " " + width + "x" + height + "@" + dpi);
@@ -864,7 +888,11 @@ public final class VdHost {
             if (last == null) return null;
             int slash = last.indexOf('/');
             if (slash < 0 || slash == last.length() - 1) return null;
-            return last.substring(slash + 1);
+            String comp = last.substring(slash + 1);
+            // `resolve-activity --brief` 常见输出是 `pkg/.MainActivity`（短横线写法）：
+            // Intent.setClassName(pkg, ".MainActivity") 不会自动补包名，必须展开成全类名
+            if (comp.startsWith(".")) comp = last.substring(0, slash) + comp;
+            return comp;
         } catch (Throwable t) {
             return null;
         }

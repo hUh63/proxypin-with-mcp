@@ -254,6 +254,7 @@ class McpBridge implements EventListener {
     var domainCount = <String, int>{};
     var totalSize = 0;
     var totalDuration = 0;
+    var responded = 0;
     var errorCount = 0;
     
     for (var req in requests) {
@@ -271,8 +272,9 @@ class McpBridge implements EventListener {
         // 大小统计
         totalSize += (req.body?.length ?? 0) + (req.response!.body?.length ?? 0);
         
-        // 耗时统计
+        // 耗时统计（只统计真正收到响应的请求，别把未完成的请求当 0ms 拉低平均值）
         totalDuration += req.response!.responseTime.difference(req.requestTime).inMilliseconds;
+        responded++;
       }
       
       // 域名统计
@@ -291,7 +293,7 @@ class McpBridge implements EventListener {
       'statusCodes': statusCount,
       'domains': domainCount,
       'totalSize': totalSize,
-      'averageDuration': requests.isEmpty ? 0 : totalDuration ~/ requests.length,
+      'averageDuration': responded == 0 ? 0 : totalDuration ~/ responded,
       'errorCount': errorCount,
     };
   }

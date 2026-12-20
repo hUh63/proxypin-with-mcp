@@ -72,6 +72,8 @@ class VdOverlayService : Service() {
     private var handleView: View? = null
     private var collapseBtn: TextView? = null
     private var lp: WindowManager.LayoutParams? = null
+    /** 最近一帧的 Bitmap 引用：换新帧时 recycle 旧的，避免高帧率下每帧一张原生位图堆积 */
+    private var currentBmp: android.graphics.Bitmap? = null
 
     /** 展开态窗口宽高（px）：折叠成单行标题栏时用它还原 */
     private var winW = 0
@@ -135,19 +137,20 @@ class VdOverlayService : Service() {
         val vwIn = i.getIntExtra("virtualW", 0)
         val vhIn = i.getIntExtra("virtualH", 0)
         val newToken = i.getStringExtra("token") ?: ""
-        // 令牌变了说明宿主换了实例，必须断开重新握手
-        if (running && newPort == port && (newToken.isEmpty() || newToken == token)) {
+        // 令牌变了说明宿主换了实例，必须断开重新握手（两边都为空才算一致）
+        if (running && newPort == port && newToken == token) {
             // 已在运行：只更新参数（resize 后虚拟屏宽高会变，必须同步，
             // 否则触摸坐标还按旧宽高映射，点到的地方全是错的）
+            val streamChanged = newFps != fps || newMaxWidth != maxWidth
             fps = newFps
+            maxWidth = newMaxWidth
             if (vwIn > 0 && vhIn > 0) {
                 displayW = vwIn
                 displayH = vhIn
             }
-            if (newMaxWidth != maxWidth) {
-                maxWidth = newMaxWidth
-                sendCmd("stream start $maxWidth $fps")
-            }
+            // fps 变了也必须重新下发 stream start（以前只在 maxWidth 变化时发，
+            // 导致 MCP overlay {fps:...} 对运行中的悬浮窗完全无效）
+            if (streamChanged) sendCmd("stream start $maxWidth $fps")
             return START_NOT_STICKY
         }
         // 换端口 / 重启：先断旧连接和旧窗口
@@ -191,6 +194,14 @@ class VdOverlayService : Service() {
         }
         stopNetwork()
         handler.removeCallbacksAndMessages(null)
+        val last = currentBmp
+        currentBmp = null
+        if (last != null && !last.isRecycled) {
+            try {
+                last.recycle()
+            } catch (_: Throwable) {
+            }
+        }
         removeWindow()
         super.onDestroy()
     }
@@ -487,6 +498,12 @@ class VdOverlayService : Service() {
                     }
                     true
                 }
+                MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(longTask)
+                    moved = false
+                    longFired = false
+                    true
+                }
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(longTask)
                     if (!longFired) {
@@ -660,7 +677,16 @@ class VdOverlayService : Service() {
                                 displayH = h
                             }
                             handler.post {
-                                if (running) imageView?.setImageBitmap(bmp)
+                                if (!running) {
+                                    bmp.recycle()
+                                    return@post
+                                }
+                                val prev = currentBmp
+                                imageView?.setImageBitmap(bmp)
+                                currentBmp = bmp
+                                if (prev != null && prev !== bmp && !prev.isRecycled) {
+                                    prev.recycle()
+                                }
                             }
                         }
                     }
