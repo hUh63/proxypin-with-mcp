@@ -176,7 +176,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'Unified diff between two text blocks you already have in hand (two response '
             'bodies, two JSON payloads, two config snippets). Returns hunks with @@ headers, '
             '+/- lines and a one-line stats summary — no need to fetch flows or do the '
-            'comparison yourself. Supports ignore_case / ignore_whitespace.',
+            'comparison yourself. Supports ignore_case / ignore_whitespace / '
+            'ignore_trailing_whitespace / ignore_blank_lines / ignore_comments / context_lines.',
         'inputSchema': {
           'type': 'object',
           'properties': {
@@ -184,6 +185,13 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'right': {'type': 'string', 'description': 'The changed text'},
             'ignore_case': {'type': 'boolean'},
             'ignore_whitespace': {'type': 'boolean'},
+            'ignore_trailing_whitespace': {'type': 'boolean'},
+            'ignore_blank_lines': {'type': 'boolean'},
+            'ignore_comments': {'type': 'boolean'},
+            'context_lines': {
+              'type': 'integer',
+              'description': 'Context lines around each change (default 3; 1 for very large texts)',
+            },
             'max_lines': {
               'type': 'integer',
               'description': 'Cap the patch to this many lines (default 400; raise it if you need the full patch)',
@@ -844,6 +852,13 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'side': {'type': 'string', 'enum': ['response', 'request']},
             'ignore_case': {'type': 'boolean'},
             'ignore_whitespace': {'type': 'boolean'},
+            'ignore_trailing_whitespace': {'type': 'boolean'},
+            'ignore_blank_lines': {'type': 'boolean'},
+            'ignore_comments': {'type': 'boolean'},
+            'context_lines': {
+              'type': 'integer',
+              'description': 'Context lines around each change (default 3; 1 for very large texts)',
+            },
             'max_lines': {
               'type': 'integer',
               'description': 'Cap the patch to this many lines (default 400; raise it if you need the full patch)',

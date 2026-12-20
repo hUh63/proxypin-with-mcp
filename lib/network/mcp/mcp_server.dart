@@ -1161,13 +1161,19 @@ class McpServer {
     required int maxLines,
     required bool ignoreCase,
     required bool ignoreWhitespace,
+    bool ignoreTrailingWhitespace = false,
+    bool ignoreBlankLines = false,
+    bool ignoreComments = false,
+    int? contextOverride,
   }) {
     if (left.isEmpty && right.isEmpty) {
       return {'identical': true, 'stats': '0 added, 0 removed', 'patch': ''};
     }
     // 大文本不拒绝，只把上下文收窄到 1 行：hunk 体积小一半以上，
     // 而「哪里变了、变成什么」这条信息一点不少（省的是 token，不是能力）。
-    final context = (left.length + right.length) > 500000 ? 1 : 3;
+    final context = (contextOverride != null && contextOverride >= 0)
+        ? contextOverride
+        : ((left.length + right.length) > 500000 ? 1 : 3);
     final sw = Stopwatch()..start();
     // 只跑一次 diff：patch 与统计都基于同一份 hunks。
     final hunks = buildPatchHunks(
@@ -1176,13 +1182,36 @@ class McpServer {
       context: context,
       ignoreCase: ignoreCase,
       ignoreWhitespace: ignoreWhitespace,
+      ignoreTrailingWhitespace: ignoreTrailingWhitespace,
+      ignoreBlankLines: ignoreBlankLines,
+      ignoreComments: ignoreComments,
     );
     sw.stop();
     if (hunks.isEmpty) {
-      return {'identical': true, 'stats': '0 added, 0 removed', 'patch': ''};
+      return {
+        'identical': true,
+        'stats': '0 added, 0 removed',
+        'hunks': 0,
+        'added': 0,
+        'removed': 0,
+        'context_lines': context,
+        'elapsed_ms': sw.elapsedMilliseconds,
+        'patch': '',
+      };
     }
+    // 统计先按完整 hunks 数完：以前边截断边计数，patch 被 max_lines 截断时
+    // added/removed 也一起变小，调用方会误以为只改了几行。
     var added = 0;
     var removed = 0;
+    for (final h in hunks) {
+      for (final l in h.lines) {
+        if (l.startsWith('+')) {
+          added++;
+        } else if (l.startsWith('-')) {
+          removed++;
+        }
+      }
+    }
     final sb = StringBuffer()
       ..writeln('--- left')
       ..writeln('+++ right');
@@ -1196,11 +1225,6 @@ class McpServer {
       sb.writeln(h.header);
       emitted++;
       for (final l in h.lines) {
-        if (l.startsWith('+')) {
-          added++;
-        } else if (l.startsWith('-')) {
-          removed++;
-        }
         if (emitted >= maxLines) {
           truncated = true;
           break;
@@ -1208,6 +1232,7 @@ class McpServer {
         sb.writeln(l);
         emitted++;
       }
+      if (truncated) break;
     }
     return {
       'identical': false,
@@ -4135,6 +4160,10 @@ class McpServer {
           maxLines: maxLines,
           ignoreCase: mcpAsBool(args['ignore_case']) ?? false,
           ignoreWhitespace: mcpAsBool(args['ignore_whitespace']) ?? false,
+          ignoreTrailingWhitespace: mcpAsBool(args['ignore_trailing_whitespace']) ?? false,
+          ignoreBlankLines: mcpAsBool(args['ignore_blank_lines']) ?? false,
+          ignoreComments: mcpAsBool(args['ignore_comments']) ?? false,
+          contextOverride: mcpAsInt(args['context_lines']),
         );
       }
       case 'apply_patch_to_text': {
@@ -4225,6 +4254,10 @@ class McpServer {
           maxLines: maxLines,
           ignoreCase: mcpAsBool(args['ignore_case']) ?? false,
           ignoreWhitespace: mcpAsBool(args['ignore_whitespace']) ?? false,
+          ignoreTrailingWhitespace: mcpAsBool(args['ignore_trailing_whitespace']) ?? false,
+          ignoreBlankLines: mcpAsBool(args['ignore_blank_lines']) ?? false,
+          ignoreComments: mcpAsBool(args['ignore_comments']) ?? false,
+          contextOverride: mcpAsInt(args['context_lines']),
         );
         return {
           'id': id,

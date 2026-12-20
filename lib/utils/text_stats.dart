@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 /// 一段文本的统计结果（Notepad++ 的「文档摘要」、VS Code 的 Word Count）。
 class TextStats {
   const TextStats({
@@ -49,6 +47,7 @@ class TextStats {
     var maxLineLength = 0;
     var longestLine = 1;
     var paragraphs = 0;
+    var bytes = 0;
     var lineLength = 0;
     var line = 1;
     var inWord = false;
@@ -59,6 +58,24 @@ class TextStats {
 
     for (var i = 0; i < text.length; i++) {
       final c = text.codeUnitAt(i);
+      // UTF-8 字节数直接按码元累加，避免为了统计体积再 utf8.encode 整篇复制一份
+      if (c < 0x80) {
+        bytes += 1;
+      } else if (c < 0x800) {
+        bytes += 2;
+      } else if (c >= 0xD800 &&
+          c <= 0xDBFF &&
+          i + 1 < text.length &&
+          (text.codeUnitAt(i + 1) & 0xFC00) == 0xDC00) {
+        bytes += 4;
+      } else if (c >= 0xDC00 &&
+          c <= 0xDFFF &&
+          i > 0 &&
+          (text.codeUnitAt(i - 1) & 0xFC00) == 0xD800) {
+        // 已随高代理按 4 字节计过
+      } else {
+        bytes += 3;
+      }
       if (c == 10) {
         if (lineLength > maxLineLength) {
           maxLineLength = lineLength;
@@ -100,7 +117,7 @@ class TextStats {
       words: words,
       chars: text.length,
       charsNoSpace: charsNoSpace,
-      bytes: utf8.encode(text).length,
+      bytes: bytes,
       maxLineLength: maxLineLength,
       longestLine: longestLine,
       paragraphs: paragraphs,
@@ -298,10 +315,9 @@ class TextStructure {
       };
 }
 
-/// 整段文本的 UTF-8 字节数。
+/// 整段文本的 UTF-8 字节数（只数长度，不分配 `Uint8List`）。
 ///
-/// [TextStats] 里的 `bytes` 走 `utf8.encode`（要分配一个等长的 `Uint8List`）。
-/// 只想知道长度时用这个：状态栏每次选区变化都要算一次，不该产生垃圾。
+/// 状态栏每次选区变化都要算一次，不能为了一个数字产生垃圾。
 int utf8LengthOf(String text) => utf8LengthOfRange(text, 0, text.length);
 
 /// `[start, end)` 区间的 UTF-8 字节数（选区统计用，越界自动收敛）。
@@ -321,10 +337,18 @@ int utf8LengthOfRange(String text, int start, int end) {
     } else if (c < 0x800) {
       bytes += 2;
     } else if (c >= 0xD800 && c <= 0xDBFF) {
-      // 合法的高位代理后面跟低位代理，合起来 4 字节。孤立高位代理编码时会变成
-      // U+FFFD（3 字节），这里按 4 算最多差一个字节，对「这段话多大」无影响。
-      bytes += 4;
-      if (i + 1 < b) i++;
+      // 合法的高位代理后面跟低位代理，合起来 4 字节；孤立代理编码成 U+FFFD（3 字节）
+      if (i + 1 < b) {
+        final d = text.codeUnitAt(i + 1);
+        if (d >= 0xDC00 && d <= 0xDFFF) {
+          bytes += 4;
+          i++;
+        } else {
+          bytes += 3;
+        }
+      } else {
+        bytes += 3;
+      }
     } else {
       bytes += 3;
     }

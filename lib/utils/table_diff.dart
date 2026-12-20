@@ -37,7 +37,20 @@ class TableData {
 /// 猜测分隔符。返回命中最多的那个；一个都没命中时回退逗号。
 String guessDelimiter(String text) {
   // 只看前 20 行，避免大文件上白跑。
-  final sample = text.split('\n').take(20).join('\n');
+  // 注意不能先 text.split('\n') 再 take(20)：那会先把整个几十 MB 的文件切成行数组，
+  // 只为了取前 20 行。这里只扫描到第 20 个换行为止。
+  var cut = -1;
+  var from = 0;
+  for (var k = 0; k < 20; k++) {
+    final i = text.indexOf('\n', from);
+    if (i < 0) {
+      cut = text.length;
+      break;
+    }
+    cut = i;
+    from = i + 1;
+  }
+  final sample = cut < 0 ? text : text.substring(0, cut);
   const candidates = <String>[',', '\t', ';', '|'];
   var best = ',';
   var bestScore = -1;

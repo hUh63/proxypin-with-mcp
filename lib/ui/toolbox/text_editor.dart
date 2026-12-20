@@ -2673,7 +2673,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
       return;
     }
     var pattern = fc.isRegex ? query : RegExp.escape(query);
-    if (fc.matchWholeWord) pattern = '\\b$pattern\\b';
+    if (fc.matchWholeWord) pattern = '\\b(?:$pattern)\\b';
     final RegExp re;
     try {
       re = RegExp(pattern, caseSensitive: fc.caseSensitive);
@@ -2793,7 +2793,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final to = sel.end.clamp(0, text.length);
     if (from >= to) return;
     var pattern = fc.isRegex ? query : RegExp.escape(query);
-    if (fc.matchWholeWord) pattern = '\\b$pattern\\b';
+    if (fc.matchWholeWord) pattern = '\\b(?:$pattern)\\b';
     final RegExp re;
     try {
       re = RegExp(pattern, caseSensitive: fc.caseSensitive);
@@ -2826,7 +2826,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
       return;
     }
     var pattern = fc.isRegex ? query : RegExp.escape(query);
-    if (fc.matchWholeWord) pattern = '\\b$pattern\\b';
+    if (fc.matchWholeWord) pattern = '\\b(?:$pattern)\\b';
     final RegExp re;
     try {
       re = RegExp(pattern, caseSensitive: fc.caseSensitive);
@@ -2872,7 +2872,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final repl = fc.replaceInputController.text;
     if (query.isEmpty) return 0;
     var pattern = fc.isRegex ? query : RegExp.escape(query);
-    if (fc.matchWholeWord) pattern = '\\b$pattern\\b';
+    if (fc.matchWholeWord) pattern = '\\b(?:$pattern)\\b';
     final RegExp re;
     try {
       re = RegExp(pattern, caseSensitive: fc.caseSensitive);
@@ -9898,7 +9898,9 @@ class _TextEditorPageState extends State<TextEditorPage> {
     // 原段在新文本里的起始行
     final newFirst = up ? oth.$1 : cur.$1 + oth.$2 - cur.$2;
     final newLine = (newFirst + (line - cur.$1)).clamp(0, next.length - 1).toInt();
-    final newOffset = (_offsetOfLine(joined, newLine) + column).clamp(0, joined.length).toInt();
+    final lineStart = _offsetOfLine(joined, newLine);
+    final lineEnd = newLine + 1 < next.length ? _offsetOfLine(joined, newLine + 1) - 1 : joined.length;
+    final newOffset = (lineStart + column).clamp(lineStart, lineEnd).toInt();
     controller.replaceRange(0, text.length, joined);
     controller.selection = TextSelection.collapsed(offset: newOffset);
     setState(() {});
@@ -9911,14 +9913,16 @@ class _TextEditorPageState extends State<TextEditorPage> {
     if (controller == null || span == null) return;
     final text = controller.text;
     final line = text.substring(span.start, span.end);
+    final caret = controller.selection.isValid ? controller.selection.extentOffset : span.start;
+    final column = (caret - span.start).clamp(0, line.length).toInt();
     if (above) {
       controller.replaceRange(span.start, span.start, '$line\n');
-      controller.selection = TextSelection.collapsed(offset: span.start);
+      controller.selection = TextSelection.collapsed(offset: span.start + column);
     } else {
       final tail = span.hasNewline ? span.end + 1 : text.length;
       final insert = span.hasNewline ? '$line\n' : '\n$line';
       controller.replaceRange(tail, tail, insert);
-      controller.selection = TextSelection.collapsed(offset: tail);
+      controller.selection = TextSelection.collapsed(offset: tail + (span.hasNewline ? 0 : 1) + column);
     }
     setState(() {});
   }

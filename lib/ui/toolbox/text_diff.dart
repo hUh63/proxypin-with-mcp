@@ -341,10 +341,16 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   /// 把某个会话的内容载入左右两栏并重算。
   void _applyTab(_DiffTab t) {
+    _applyStack.clear();
+    _leftUndo.clear();
+    _rightUndo.clear();
     _leftName = t.leftName;
     _rightName = t.rightName;
     _leftPath = t.leftPath;
     _rightPath = t.rightPath;
+    // 先改快照再赋值，避免监听器排多余的防抖比较（_compare 也会再取消一次）
+    _leftSnapshot = t.leftText;
+    _rightSnapshot = t.rightText;
     _left.text = t.leftText;
     _right.text = t.rightText;
     // 换内容后滚动位置没有意义，回到顶部。
@@ -356,6 +362,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
       }
     }
     _staleDisk = false;
+    _markDiskBaseline();
     _compare();
     _persistNow();
     setState(() {});
@@ -620,6 +627,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
   @override
   void dispose() {
     SmartCompletion.enabled.removeListener(_onSmartChanged);
+    _textDebounce?.cancel();
+    _textDebounce = null;
     _staleTimer?.cancel();
     _optionsTimer?.cancel();
     _foldsTimer?.cancel();
@@ -689,14 +698,17 @@ class _TextDiffPageState extends State<TextDiffPage> {
   }
 
   bool textChanged = false;
+  Timer? _textDebounce;
 
   void _onTextChange() {
     if (textChanged) return;
     textChanged = true;
-    Future.delayed(const Duration(milliseconds: 1200), () {
+    // 用可取消的 Timer：手动比较 / 换文件 / 交换两侧之后不必再等这一拍重复算一遍
+    _textDebounce = Timer(const Duration(milliseconds: 500), () {
+      _textDebounce = null;
+      textChanged = false;
       if (!mounted) return;
       _compare();
-      textChanged = false;
     });
   }
 
@@ -1026,6 +1038,16 @@ class _TextDiffPageState extends State<TextDiffPage> {
       );
 
   void _compare() {
+    _textDebounce?.cancel();
+    _textDebounce = null;
+    textChanged = false;
+    // 序号必须在「空文本早退」之前递增：否则大文件 diff 正在后台算的时候用户把内容清空，
+    // 早退不涨序号，后台旧结果回来时序号仍然对得上、又被画回空编辑器上。
+    final seq = ++_compareSeq;
+    // 先同步快照：随后 clearDecoration / notifyListeners 都会触发 listener，
+    // 快照一致可让 _onLeftChanged 直接早退，避免多余的 1.2s 兜底重排。
+    _leftSnapshot = _left.text;
+    _rightSnapshot = _right.text;
     // 比较内容变了，上一轮的「已看」标记就不再有意义
     _reviewed.clear();
     // 块下标是按上一版内容算的，内容一变就会指到别的块上，一起清掉。
@@ -1035,8 +1057,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
     if (_left.text.isEmpty && _right.text.isEmpty) {
       _lastDiffs = null;
       _lastDiffsKey = '';
-      if (_summary != null || _blocks.isNotEmpty) {
+      if (_computing || _summary != null || _blocks.isNotEmpty) {
         setState(() {
+          _computing = false;
           _summary = null;
           _blocks = [];
           _navIndex = -1;
@@ -1045,13 +1068,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
       return;
     }
 
-    // 先同步快照：随后 clearDecoration / notifyListeners 都会触发 listener，
-    // 快照一致可让 _onLeftChanged 直接早退，避免多余的 1.2s 兜底重排。
-    _leftSnapshot = _left.text;
-    _rightSnapshot = _right.text;
-
     final args = _diffArgs();
-    final seq = ++_compareSeq;
 
     // 两个阈值任一超出就走 isolate：字符数管「长行」，行数管「多行」——
     // 行级 LCS 的代价跟行数走，3 万行的短行文件和 3 MB 的长行文件一样卡。
@@ -1723,9 +1740,16 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   void _clearAll() {
     _applyStack.clear();
-    if (_left.text.isEmpty && _right.text.isEmpty) return;
-    _left.text = '';
-    _right.text = '';
+    // 两侧本来就是空文本时也要把文件名/路径/忽略项清掉（比如打开两个空文件后点清空）
+    _leftSnapshot = '';
+    _rightSnapshot = '';
+    if (_left.text.isNotEmpty) _left.text = '';
+    if (_right.text.isNotEmpty) _right.text = '';
+    _marks.clear();
+    _reviewed.clear();
+    _expandedFolds.clear();
+    _lastDiffs = null;
+    _lastDiffsKey = '';
     _leftName = '';
     _rightName = '';
     _leftPath = '';
@@ -1736,6 +1760,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _leftUndo.clear();
     _rightUndo.clear();
     _clearHighlights();
+    _compare();
     // 忽略集合是按内容存的，换了文件就该重新开始 —— 否则「A 文件里忽略的
     // 那行」会悄悄让 B 文件里同内容的差异消失。
     if (_ignoredLines.isNotEmpty) {
@@ -1771,6 +1796,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
         }
       });
       _markDiskBaseline();
+      // 立即重比，不等输入防抖（之前从文件树/系统选择器选完文件要干等 1.2 秒才出差异）
+      _compare();
       // 超过 8MB 只读了前 8MB：不提示的话，用户会拿着「后半段都一样」的结论做决定。
       if (content.truncated) _toast(localizations.diffFileTruncated);
     } catch (e) {
@@ -2378,10 +2405,11 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _applyStack.clear();
     final l = _left.text;
     final r = _right.text;
+    // 先更新快照再赋值：否则第一次赋值就会触发 _onLeftChanged → 排一个 1.2s 后的重复比较
+    _leftSnapshot = r;
+    _rightSnapshot = l;
     _left.text = r;
     _right.text = l;
-    _leftSnapshot = _right.text;
-    _rightSnapshot = _left.text;
     // 文件名跟着内容走，否则「原文件 · a.txt」会指向交换后的另一份内容。
     final ln = _leftName;
     _leftName = _rightName;

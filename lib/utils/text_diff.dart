@@ -74,7 +74,9 @@ Set<int> ignoredRegionLines(String text, RegExp begin, RegExp end) {
   final out = <int>{};
   var inside = false;
   for (var i = 0; i < lines.length; i++) {
-    final line = lines[i];
+    // 去掉行尾 \r：CRLF 文件里每行都以 \r 结尾，`^// region$` 这类锚点正则会匹配不上
+    var line = lines[i];
+    if (line.endsWith('\r')) line = line.substring(0, line.length - 1);
     if (!inside) {
       if (!begin.hasMatch(line)) continue;
       out.add(i);
@@ -114,6 +116,10 @@ String _normKey(String s, bool ignoreCase, bool ignoreWhitespace,
     if (k.isNotEmpty && k.codeUnitAt(0) == 0xFEFF) k = k.substring(1);
     return k;
   }
+  // 行尾 \r / 行首 BOM 先归一：CRLF 文件里每行都以 \r 结尾，若不先剥掉，
+  // 带 `$` 锚点的 ignoreLinePattern 永远匹配不上，行尾空白判断也会被 \r 干扰。
+  if (k.endsWith('\r')) k = k.substring(0, k.length - 1);
+  if (k.contains('\uFEFF')) k = k.replaceAll('\uFEFF', '');
   // 忽略匹配某模式的行（Beyond Compare 的「忽略不重要的差异」）：
   // 典型用法是日志/抓包对比时忽略带时间戳、请求 id 的那些行。
   if (ignoreLinePattern != null && ignoreLinePattern.hasMatch(k)) return '';
@@ -126,13 +132,6 @@ String _normKey(String s, bool ignoreCase, bool ignoreWhitespace,
   // 忽略空白行：整篇的空行都归一成空串，于是「一边多几个空行」不再算差异。
   // 只影响比较用的 key，显示仍是原文（Beyond Compare 的「忽略空白行」）。
   if (ignoreBlankLines && k.trim().isEmpty) return '';
-  // 行尾 \r 是「换行符风格」不是内容：CRLF 与 LF 的文件必须逐行能对上，
-  // 否则整篇都会被标成修改（Windows/macOS 互传文件时最常踩）。
-  if (k.endsWith('\r')) k = k.substring(0, k.length - 1);
-  // BOM 同理：Windows 存出来的 UTF-8 文件开头会多一个 U+FEFF，肉眼看不见，
-  // 却会让「第一行」整行不同 —— 用户看到的就是「明明一样，第一行却标红了」。
-  // 真正需要比较零宽字符的场景（比如排查隐藏字符）有「特殊字符检测」专门做。
-  if (k.contains('\uFEFF')) k = k.replaceAll('\uFEFF', '');
   // 忽略数字（Beyond Compare 的同名规则）：日志里的时间戳、自增 id、耗时数字
   // 全归成 `#`，于是「同一行只差一个数字」不再算差异。
   if (ignoreNumbers) k = k.replaceAll(_digits, '#');
