@@ -28,8 +28,15 @@ void main() {
 
   test('division keeps integers when exact', () {
     expect(ExprEval.evaluate('10/2').value, 5);
+    expect(ExprEval.evaluate('10/2').value, isA<int>());
     expect(ExprEval.evaluate('10/4').value, 2.5);
     expect(ExprEval.evaluate('1/0').isError, isTrue);
+    expect(ExprEval.evaluate('1 % 0').isError, isTrue);
+  });
+
+  test('negative shift is a friendly error, not a crash', () {
+    final r = ExprEval.evaluate('1 << -1');
+    expect(r.isError, isTrue);
   });
 
   test('numbers in other bases', () {

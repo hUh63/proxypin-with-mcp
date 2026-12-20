@@ -125,12 +125,9 @@ class McpBridge implements EventListener {
         }
       }
       if (domainNeedle != null) {
-        try {
-          final host = Uri.parse(req.requestUrl).host.toLowerCase();
-          if (!host.contains(domainNeedle)) continue;
-        } catch (_) {
-          continue;
-        }
+        // requestUri 是缓存的 Uri：以前每条都 Uri.parse(requestUrl) 重新解析一次
+        final host = req.requestUri?.host.toLowerCase() ?? '';
+        if (host.isEmpty || !host.contains(domainNeedle)) continue;
       }
       if (headerNeedle != null) {
         // 直接遍历 entries：toMap() 每次都给每个请求拼一份新 Map，扫描上万条时白白分配

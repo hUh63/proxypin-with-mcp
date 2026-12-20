@@ -179,11 +179,17 @@ class RequestBreakpointInterceptor extends Interceptor {
           request.method = req.method;
           // 先渲染 URI 中的 {{var}}(如 host / path / query 里可能用到)
           final renderedUri = _renderEnv(req.uri) ?? req.uri;
-          Uri uri = Uri.parse(renderedUri);
-          if (uri.isScheme('https')) {
-            request.uri = uri.path + (uri.hasQuery ? "?${uri.query}" : "");
+          // 用户在断点面板里改出的 URL 可能是非法/含空格的：不能抛异常把整条
+          // 请求的恢复流程打断（completer.then 里未捕获异常会导致请求永远挂着）。
+          final Uri? uri = Uri.tryParse(renderedUri);
+          if (uri != null) {
+            if (uri.isScheme('https')) {
+              request.uri = uri.path + (uri.hasQuery ? "?${uri.query}" : "");
+            } else {
+              request.uri = uri.toString();
+            }
           } else {
-            request.uri = uri.toString();
+            request.uri = renderedUri;
           }
 
           request.headers.clear();

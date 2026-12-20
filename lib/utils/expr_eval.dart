@@ -488,12 +488,15 @@ class _Parser {
         if (a is int && b is int) return a * b;
         return a.toDouble() * b.toDouble();
       case '/':
-        final a = _toNumber(left, pos).toDouble();
-        final b = _toNumber(right, pos).toDouble();
+        final na = _toNumber(left, pos);
+        final nb = _toNumber(right, pos);
+        final b = nb.toDouble();
         if (b == 0) throw _ExprError('division by zero');
-        final result = a / b;
-        if (result == result.roundToDouble() && a is int && b is int && a % b == 0) {
-          return a ~/ b;
+        final result = na.toDouble() / b;
+        // 两个整数且整除时返回整数（10/2 → 5），否则保留小数。
+        // 以前先把 na 转成 double 再判 `a is int`，那个分支永远进不去。
+        if (na is int && nb is int && result == result.roundToDouble()) {
+          return na ~/ nb;
         }
         return result;
       case '%':
@@ -530,10 +533,16 @@ class _Parser {
         return _toNumber(left, pos).toInt() | _toNumber(right, pos).toInt();
       case '^':
         return _toNumber(left, pos).toInt() ^ _toNumber(right, pos).toInt();
-      case '<<':
-        return _toNumber(left, pos).toInt() << _toNumber(right, pos).toInt();
-      case '>>':
-        return _toNumber(left, pos).toInt() >> _toNumber(right, pos).toInt();
+      case '<<': {
+        final sh = _toNumber(right, pos).toInt();
+        if (sh < 0) throw _ExprError('negative shift');
+        return _toNumber(left, pos).toInt() << sh;
+      }
+      case '>>': {
+        final sh = _toNumber(right, pos).toInt();
+        if (sh < 0) throw _ExprError('negative shift');
+        return _toNumber(left, pos).toInt() >> sh;
+      }
       default:
         throw _ExprError('unsupported operator "$op"');
     }
