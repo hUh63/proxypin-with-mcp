@@ -1,4 +1,5 @@
 import 'package:xml/xml.dart';
+import 'package:proxypin/utils/lang.dart' show stripLeadingBom;
 
 class XML {
   /// 格式化 XML
@@ -8,7 +9,7 @@ class XML {
     }
 
     try {
-      final document = XmlDocument.parse(xmlString);
+      final document = XmlDocument.parse(stripLeadingBom(xmlString));
       return document.toXmlString(pretty: true, indent: '  ');
     } catch (_) {
       return xmlString;

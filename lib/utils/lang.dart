@@ -42,11 +42,16 @@ extension DateTimeFormat on DateTime {
   }
 }
 
+/// 去掉开头的 UTF-8 BOM（U+FEFF）：Windows 存的文本常带，jsonDecode / XML 解析
+/// 遇到它直接报错，表现为「点格式化没反应」。
+String stripLeadingBom(String s) =>
+    s.isNotEmpty && s.codeUnitAt(0) == 0xFEFF ? s.substring(1) : s;
+
 class JSON {
   ///  格式化json
   static String pretty(String jsonString) {
     try {
-      var jsonObject = jsonDecode(jsonString);
+      var jsonObject = jsonDecode(stripLeadingBom(jsonString));
       var encoder = JsonEncoder.withIndent('  ');
       return encoder.convert(jsonObject);
     } catch (e) {
@@ -57,7 +62,7 @@ class JSON {
   /// 压缩json
   static String compact(String jsonString) {
     try {
-      var jsonObject = jsonDecode(jsonString);
+      var jsonObject = jsonDecode(stripLeadingBom(jsonString));
       return jsonEncode(jsonObject);
     } catch (e) {
       return jsonString;

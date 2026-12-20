@@ -97,6 +97,9 @@ int _countOutsideQuotes(String line, String d) {
 ///
 /// [delimiter] 为空时自动猜测。
 TableData parseTable(String text, {String? delimiter, bool firstRowIsHeader = true}) {
+  // Windows 导出的 CSV 常带 BOM：不剥掉的话第一列表头会变成 "\uFEFFid"，
+  // 跟另一侧（无 BOM）的 "id" 配不上，整列被当成「删一列 + 增一列」。
+  if (text.isNotEmpty && text.codeUnitAt(0) == 0xFEFF) text = text.substring(1);
   final d = (delimiter == null || delimiter.isEmpty) ? guessDelimiter(text) : delimiter;
   final rawRows = _splitRecords(text, d);
   if (rawRows.isEmpty) {

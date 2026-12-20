@@ -108,11 +108,11 @@ class VirtualDisplayStream {
       if (_token.isNotEmpty) sendCommand('hello $_token');
       requestFrames();
       _sub = socket.listen(
-        (chunk) => _onData(chunk),
-        onDone: _onClosed,
+        (chunk) => _onData(chunk, socket),
+        onDone: () => _onClosed(socket),
         onError: (Object e) {
           logger.w('vd stream error: $e');
-          _onClosed();
+          _onClosed(socket);
         },
         cancelOnError: true,
       );
@@ -178,7 +178,10 @@ class VirtualDisplayStream {
     _pending = Uint8List(0);
   }
 
-  void _onClosed() {
+  void _onClosed([Socket? which]) {
+    // 旧连接的 onDone/onError 可能在重连后补发：只处理当前 socket 的事件，
+    // 否则会把刚建好的新连接当旧连接拆掉，画面闪断/反复重连。
+    if (which != null && !identical(_socket, which)) return;
     if (connected.value == false && _socket == null) return;
     connected.value = false;
     fps.value = 0;
@@ -223,7 +226,8 @@ class VirtualDisplayStream {
   Uint8List _accum = Uint8List(0);
   int _accLen = 0;
 
-  void _onData(Uint8List chunk) {
+  void _onData(Uint8List chunk, [Socket? which]) {
+    if (which != null && !identical(_socket, which)) return;
     if (chunk.isEmpty) return;
     final Uint8List buf;
     final bool owned; // true = 用的是累积缓冲，载荷必须拷出来（缓冲会被后续数据覆盖）

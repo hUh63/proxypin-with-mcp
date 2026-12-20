@@ -35,6 +35,7 @@ import 'package:proxypin/ui/component/invisible_char_highlighter.dart';
 import 'package:proxypin/ui/component/search/finder.dart';
 import 'package:proxypin/ui/component/lint_binding.dart';
 import 'package:proxypin/ui/component/snippet_bar.dart';
+import 'package:proxypin/utils/lang.dart' show stripLeadingBom;
 import 'package:proxypin/utils/highlight_languages.dart';
 import 'package:proxypin/utils/tool_snippets.dart';
 import 'package:proxypin/utils/code_keywords.dart';
@@ -248,7 +249,7 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
       return;
     }
     try {
-      final pretty = const JsonEncoder.withIndent('  ').convert(jsonDecode(text));
+      final pretty = const JsonEncoder.withIndent('  ').convert(jsonDecode(stripLeadingBom(text)));
       if (pretty != text) _controller.text = pretty;
     } on FormatException catch (e) {
       _toast('${localizations.fail}: $e');
@@ -268,7 +269,7 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
       return;
     }
     try {
-      final compact = jsonEncode(jsonDecode(text));
+      final compact = jsonEncode(jsonDecode(stripLeadingBom(text)));
       if (compact != text) _controller.text = compact;
     } on FormatException catch (e) {
       _toast('${localizations.fail}: $e');
@@ -592,7 +593,8 @@ int _jsonNodeCount(Object? root, {int limit = 200001}) {
 /// isolate 入口：美化 JSON。解析失败返回 null（异常不能跨 isolate 传）。
 String? _prettyJsonIsolate(String text) {
   try {
-    return const JsonEncoder.withIndent('  ').convert(jsonDecode(text));
+    final s = text.isNotEmpty && text.codeUnitAt(0) == 0xFEFF ? text.substring(1) : text;
+    return const JsonEncoder.withIndent('  ').convert(jsonDecode(s));
   } catch (_) {
     return null;
   }
@@ -601,7 +603,8 @@ String? _prettyJsonIsolate(String text) {
 /// isolate 入口：压缩 JSON。
 String? _compactJsonIsolate(String text) {
   try {
-    return jsonEncode(jsonDecode(text));
+    final s = text.isNotEmpty && text.codeUnitAt(0) == 0xFEFF ? text.substring(1) : text;
+    return jsonEncode(jsonDecode(s));
   } catch (_) {
     return null;
   }

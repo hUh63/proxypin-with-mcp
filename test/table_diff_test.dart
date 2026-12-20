@@ -55,6 +55,12 @@ void main() {
       expect(t.rows[0][1], '2');
     });
 
+    test('带 UTF-8 BOM 的 CSV 表头不被污染', () {
+      final t = parseTable('\uFEFFid,age\n1,2');
+      expect(t.headers, ['id', 'age']);
+      expect(t.rows[0], ['1', '2']);
+    });
+
     test('列数不齐时补齐', () {
       final t = parseTable('a,b,c\n1,2');
       expect(t.rowCount, 1);

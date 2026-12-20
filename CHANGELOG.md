@@ -1,3 +1,14 @@
+## v1.69.144 (1.4.2+665)
+
+### 安卓虚拟屏
+- **实时流重连不再被旧连接的关闭事件误杀**：`_onClosed` / `_onData` 现在校验事件来自「当前 socket」（`identical(_socket, which)`）。旧连接取消订阅后补发的 `onDone`/`onError` 以前会把刚建好的新 socket 置空并反复重连，表现为画面闪断
+
+### 表格对比 / 文本工具
+- **BOM 兼容**：Windows 导出的 CSV 带 UTF-8 BOM 时，第一列表头会变成 `\uFEFFid` 与另一侧 `id` 配不上，整列被误判「删一列 + 增一列」——`parseTable` 现在先剥掉开头 BOM
+- **JSON / XML 格式化忽略开头 BOM**：`JSON.pretty` / `JSON.compact` / `XML.pretty` 以及 JSON 查看器的大小文件两条路径都先剥 BOM，修复带 BOM 的 JSON 点格式化「没反应」/ 提示 invalid JSON 的问题
+- 新增单测：带 BOM 的 CSV 表头解析（`test/table_diff_test.dart`）
+
+
 ## v1.69.143 (1.4.2+664)
 
 ### 安卓虚拟屏
