@@ -18,6 +18,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:proxypin/network/http/http.dart';
+import 'package:proxypin/native/wakelock.dart';
 import 'package:proxypin/utils/listenable_list.dart';
 
 /// 重放任务状态
@@ -116,6 +117,8 @@ class ReplayTask extends ChangeNotifier {
   /// 启动任务
   void start() {
     status = ReplayTaskStatus.waiting;
+    // 任务执行期间保持 CPU 唤醒（issue #1062），完成/暂停/取消时释放
+    unawaited(TaskWakeLock.acquire());
     _schedule(initialDelay);
   }
 
@@ -135,6 +138,7 @@ class ReplayTask extends ChangeNotifier {
     _timer = null;
     status = ReplayTaskStatus.paused;
     nextRunAt = null;
+    unawaited(TaskWakeLock.release());
     notifyListeners();
   }
 
@@ -144,6 +148,7 @@ class ReplayTask extends ChangeNotifier {
     final elapsed = DateTime.now().difference(_scheduledAt).inMilliseconds;
     final remainingMs = (_currentDelayMs - elapsed).clamp(0, _currentDelayMs);
     status = ReplayTaskStatus.waiting;
+    unawaited(TaskWakeLock.acquire());
     _schedule(remainingMs);
   }
 
@@ -165,6 +170,7 @@ class ReplayTask extends ChangeNotifier {
     if (executedCount >= totalCount) {
       status = ReplayTaskStatus.completed;
       nextRunAt = null;
+      unawaited(TaskWakeLock.release());
       notifyListeners();
       onFinished?.call();
       return;
@@ -194,6 +200,7 @@ class ReplayTask extends ChangeNotifier {
     _timer = null;
     status = ReplayTaskStatus.cancelled;
     nextRunAt = null;
+    unawaited(TaskWakeLock.release());
     notifyListeners();
     onFinished?.call();
   }

@@ -20,6 +20,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/cron_expression.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/storage/path.dart';
+import 'package:proxypin/native/wakelock.dart';
 import 'package:proxypin/network/util/serial_file_writer.dart';
 
 /// 无参数无返回值的回调类型
@@ -203,12 +204,18 @@ class McpScheduler {
       logger.w('任务 ${task.name} 有动作描述但未注册执行器，跳过');
       return;
     }
-    for (var i = 0; i < list.length; i++) {
-      try {
-        await _executor!(list[i]);
-      } catch (e, st) {
-        logger.e('任务 ${task.name} 的第 ${i + 1}/${list.length} 个动作执行失败', error: e, stackTrace: st);
+    // 定时任务执行期间持有唤醒锁（issue #1062），结束后释放
+    await TaskWakeLock.acquire();
+    try {
+      for (var i = 0; i < list.length; i++) {
+        try {
+          await _executor!(list[i]);
+        } catch (e, st) {
+          logger.e('任务 ${task.name} 的第 ${i + 1}/${list.length} 个动作执行失败', error: e, stackTrace: st);
+        }
       }
+    } finally {
+      await TaskWakeLock.release();
     }
   }
 

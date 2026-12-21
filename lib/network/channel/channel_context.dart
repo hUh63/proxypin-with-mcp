@@ -26,12 +26,47 @@ class ChannelContext {
   //和远程服务端的连接
   Channel? serverChannel;
 
-  /// 一次性上游通道（重定向建立的）：只服务建立它的那一次请求。
-  ///
-  /// 重定向目标往往和原请求不是同一个 host，如果后续请求复用这条通道就会把请求
-  /// 发到重定向目标去（上游 #1058：只配 POST 重定向时，紧跟着的 CORS 预检 OPTIONS
-  /// 会被送到 B 服务器 → 随机 405）。复用前一律识别并关闭重建。
-  Channel? oneShotServerChannel;
+  /// 重定向等临时上游使用独立 context 时，指向其所属的客户端连接 context。
+  /// 临时上游不能污染主连接的 [serverChannel]，否则同一客户端的下一个请求
+  /// 会被复用到重定向目标（可能是另一个 host）。
+  ChannelContext? parentContext;
+
+  /// 主连接上由重定向创建的临时上游，客户端断开时需要一并关闭。
+  final Set<Channel> _auxiliaryChannels = {};
+
+  /// 客户端连接已进入 inactive 回调；用于拒绝该窗口内新建的临时上游。
+  bool clientInactive = false;
+
+  /// 临时上游是否已把最终响应写回客户端。用于区分正常响应后的关闭和
+  /// 响应前的上游断开。
+  bool responseDelivered = false;
+
+  void addAuxiliaryChannel(Channel channel) => _auxiliaryChannels.add(channel);
+
+  void removeAuxiliaryChannel(Channel channel) => _auxiliaryChannels.remove(channel);
+
+  void closeAuxiliaryChannels() {
+    final channels = _auxiliaryChannels.toList();
+    _auxiliaryChannels.clear();
+    for (final channel in channels) {
+      channel.close();
+    }
+  }
+
+  /// 为重定向等独立上游创建子 context。客户端通道和事件监听仍与主连接共享，
+  /// 但上游连接、协议状态和 h2 stream 状态互不影响。
+  ChannelContext createAuxiliaryContext(HttpRequest request) {
+    final clientProtocol = clientChannel?.selectedProtocol;
+    final h2Client = clientProtocol == 'h2' || clientProtocol == 'h2-14' || request.protocolVersion == 'HTTP/2';
+    final context = ChannelContext()
+      ..clientChannel = clientChannel
+      ..listener = listener
+      ..parentContext = this
+      ..forceHttp1Upstream = true
+      ..currentRequest = request;
+    if (h2Client) context._pendingTranslatedRequest = request;
+    return context;
+  }
 
   // 建立服务端连接 / TLS 握手耗时（毫秒），供「分阶段耗时」展示
   int? connectTimeMs;
@@ -73,6 +108,10 @@ class ChannelContext {
   final _pendingHttp2StreamFrames = <int, BytesBuilder>{};
   final _pendingHttp2Trailers = <int, HttpRequest>{};
 
+  /// 临时上游固定使用 HTTP/1.1 编解码（如重定向），即使它是明文连接，
+  /// 也需要把 h2 客户端的请求/响应翻译成 h1。
+  bool forceHttp1Upstream = false;
+
   /// 是否启用 h2 ↔ HTTP/1.1 协议转换（上游 v1.4.0 引入）。
   ///
   /// 该特性把 h2 客户端的多 stream 请求串行翻译成 h1 发往上游，再把 h1 响应
@@ -90,7 +129,11 @@ class ChannelContext {
   bool get isHttp2Translation {
     if (!enableHttp2Translation) return false;
     final clientProtocol = clientChannel?.selectedProtocol;
-    if (clientProtocol != 'h2' && clientProtocol != 'h2-14') return false;
+    final clientIsH2 = clientProtocol == 'h2' || clientProtocol == 'h2-14';
+    if (forceHttp1Upstream) {
+      return clientIsH2 || currentRequest?.protocolVersion == 'HTTP/2';
+    }
+    if (!clientIsH2) return false;
     final server = serverChannel;
     if (server == null || !server.isSsl) return false;
     final serverProtocol = server.selectedProtocol;
@@ -238,14 +281,8 @@ class ChannelContext {
     if (connecting != null) return connecting;
     final connected = serverChannel;
     if (connected != null) {
-      if (identical(oneShotServerChannel, connected)) {
-        serverChannel = null;
-        oneShotServerChannel = null;
-        connected.close();
-      } else {
-        currentRequest?.connectionReused = true;
-        return Future.value(connected);
-      }
+      currentRequest?.connectionReused = true;
+      return Future.value(connected);
     }
     return _connectingServerChannel ??= _connectServerChannel(hostAndPort, channelHandler);
   }

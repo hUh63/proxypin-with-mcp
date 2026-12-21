@@ -23,6 +23,7 @@ import 'package:flutter/services.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/network/components/repeat_task_manager.dart';
+import 'package:proxypin/native/wakelock.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 ///高级重放
@@ -262,6 +263,8 @@ class _CustomRepeatState extends State<CustomRepeatDialog> {
 
             //定时发起请求
             Future.delayed(Duration(milliseconds: delayValue), () => submitTask(totalCount));
+            // 重放任务运行期间持有唤醒锁（issue #1062）
+            unawaited(TaskWakeLock.acquire());
             Navigator.of(context).pop();
           },
         ),
@@ -273,10 +276,12 @@ class _CustomRepeatState extends State<CustomRepeatDialog> {
   void submitTask(int counter) {
     // 用户已在「发送队列」取消该任务
     if (_task?.status == RepeatTaskStatus.canceled) {
+      unawaited(TaskWakeLock.release());
       return;
     }
     if (counter <= 0) {
       if (_task != null) RepeatTaskManager.instance.markCompleted(_task!);
+      unawaited(TaskWakeLock.release());
       return;
     }
     if (_task != null && _task!.status == RepeatTaskStatus.scheduled) {

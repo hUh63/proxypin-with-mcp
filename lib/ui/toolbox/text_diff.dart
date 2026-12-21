@@ -1698,9 +1698,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
           _toastText(localizations.diffNoChangeHere);
           return;
         }
-        final startLine = (isLeft ? b.leftStart : b.rightStart).clamp(0, c.lineCount - 1);
-        final endLine = (isLeft ? b.leftStart : b.rightStart) + lines.length - 1;
-        final startOff = c.getLineStartOffset(startLine.clamp(0, c.lineCount - 1));
+        final startLine = lines.first.clamp(0, c.lineCount - 1);
+        final endLine = lines.last.clamp(startLine, c.lineCount - 1);
+        final startOff = c.getLineStartOffset(startLine);
         final endOff = endLine + 1 < c.lineCount ? c.getLineStartOffset(endLine + 1) : c.text.length;
         c.selection = TextSelection(baseOffset: startOff, extentOffset: endOff.clamp(startOff, c.text.length));
       case 'line':

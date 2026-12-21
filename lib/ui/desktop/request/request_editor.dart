@@ -38,6 +38,7 @@ import 'package:proxypin/ui/component/split_view.dart';
 import 'package:proxypin/ui/component/state_component.dart';
 import 'package:proxypin/ui/configuration.dart';
 import 'package:proxypin/ui/content/body.dart';
+import 'package:proxypin/mcp/capture/curl_builder.dart';
 import 'package:proxypin/utils/curl.dart';
 import 'package:proxypin/utils/highlight_languages.dart';
 import 'package:proxypin/utils/form_url.dart';
@@ -174,6 +175,15 @@ class RequestEditorState extends State<RequestEditor> {
           toolbarHeight: Platform.isWindows ? 36 : null,
           centerTitle: true,
           actions: [
+            if (widget.request != null)
+              IconButton(
+                  tooltip: localizations.reset,
+                  icon: const Icon(Icons.restore),
+                  onPressed: resetEditor),
+            IconButton(
+                tooltip: localizations.copyCurl,
+                icon: const Icon(Icons.content_copy_outlined),
+                onPressed: copyEditedCurl),
             TextButton.icon(
                 onPressed: () async {
                   if (widget.source == RequestEditorSource.editor) {
@@ -311,6 +321,43 @@ class RequestEditorState extends State<RequestEditor> {
       newResponse.headers.addAll(headers);
       newResponse.body = bodyBytes;
       widget.onExecuteResponse?.call(newResponse);
+    }
+  }
+
+  /// 恢复成打开编辑器时的原始请求/响应内容（#1019），丢弃当前未发送的修改。
+  void resetEditor() {
+    final original = widget.request;
+    if (original != null) {
+      request = original;
+      requestLineKey.currentState?.change(original.requestUrl, original.method);
+      requestKey.currentState?.change(original);
+    }
+    final originalResponse = widget.response;
+    if (originalResponse != null) {
+      response = originalResponse;
+      responseKey.currentState?.change(originalResponse);
+    }
+    setState(() {});
+  }
+
+  /// 把编辑中的请求（可能尚未发送）复制为 cURL 命令（#1019）。
+  Future<void> copyEditedCurl() async {
+    final currentState = requestLineKey.currentState;
+    if (currentState == null) return;
+    try {
+      final bodyBytes = requestKey.currentState?.getBodyBytes();
+      final headers = requestKey.currentState?.getHeaders() ?? HttpHeaders();
+      final url = _renderEnv(currentState.requestUrl.text);
+      _renderHeadersInPlace(headers);
+      final edited = HttpRequest(currentState.requestMethod, Uri.parse(url).toString(),
+          protocolVersion: this.request?.protocolVersion ?? 'HTTP/1.1');
+      edited.headers.addAll(headers);
+      edited.body = bodyBytes;
+      final curl = CurlBuilder.build(edited, redact: false);
+      await Clipboard.setData(ClipboardData(text: curl));
+      if (mounted) FlutterToastr.show(localizations.copied, context);
+    } catch (e) {
+      if (mounted) FlutterToastr.show('${localizations.fail}: $e', context);
     }
   }
 

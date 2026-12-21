@@ -301,6 +301,10 @@ class McpPlugin : FlutterPlugin {
             }
             "screenshot" -> screenshot()
             "getOwnSignature" -> ownSignature()
+            // 任务执行期间持有 PARTIAL_WAKE_LOCK（脚本 / 重放 / 定时任务），
+            // 避免熄屏后进入 Doze 被冻结（issue #1062）。
+            "acquireWakeLock" -> acquireWakeLock((args["timeoutMs"] as? Number)?.toLong() ?: 0L)
+            "releaseWakeLock" -> releaseWakeLock()
             "openAccessibilitySettings" -> openAccessibilitySettings()
             "openShizukuSettings" -> openShizukuSettings()
             "requestShizukuAuthorization" -> requestShizukuAuthorization()
@@ -412,6 +416,49 @@ class McpPlugin : FlutterPlugin {
         } catch (e: Exception) {
             mapOf<String, Any>("ok" to false, "error" to (e.message ?: ""))
         }
+    }
+
+    // ---- 任务执行期间保持唤醒（issue #1062） ----
+
+    private var taskWakeLock: android.os.PowerManager.WakeLock? = null
+    private val taskWakeLockRefs = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /**
+     * 获取（引用计数）一个 PARTIAL_WAKE_LOCK，用于脚本 / 重放 / 定时任务执行期间
+     * 防止熄屏后 CPU 休眠导致任务被冻结。timeoutMs <= 0 时用 10 分钟兜底，
+     * 避免调用方异常路径忘记释放而永久持锁。
+     */
+    @Synchronized
+    private fun acquireWakeLock(timeoutMs: Long): Map<String, Any> {
+        val ctx = context ?: return mapOf("success" to false, "error" to "no context")
+        return try {
+            taskWakeLockRefs.incrementAndGet()
+            val lock = taskWakeLock ?: (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "proxypin:task")
+                .apply { setReferenceCounted(false) }
+                .also { taskWakeLock = it }
+            if (!lock.isHeld) {
+                val timeout = if (timeoutMs > 0) timeoutMs else 10 * 60 * 1000L
+                lock.acquire(timeout)
+            }
+            mapOf("success" to true, "count" to taskWakeLockRefs.get())
+        } catch (e: Throwable) {
+            mapOf("success" to false, "error" to (e.message ?: "acquire failed"))
+        }
+    }
+
+    @Synchronized
+    private fun releaseWakeLock(): Map<String, Any> {
+        val remaining = if (taskWakeLockRefs.get() > 0) taskWakeLockRefs.decrementAndGet() else 0
+        if (remaining == 0) {
+            val lock = taskWakeLock
+            taskWakeLock = null
+            try {
+                if (lock != null && lock.isHeld) lock.release()
+            } catch (_: Throwable) {
+            }
+        }
+        return mapOf("success" to true, "count" to remaining)
     }
 
     private fun getDeviceInfo(): Map<String, Any> {

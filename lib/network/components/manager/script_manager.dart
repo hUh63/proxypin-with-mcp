@@ -26,6 +26,7 @@ import 'package:proxypin/network/util/cache.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/network/util/url_pattern.dart';
 import 'package:proxypin/network/util/random.dart';
+import 'package:proxypin/native/wakelock.dart';
 import 'package:proxypin/storage/path.dart';
 import 'package:proxypin/ui/component/device.dart';
 import 'package:http/http.dart' as http;
@@ -588,6 +589,8 @@ async function onResponse(context, request, response) {
   /// 复用 runScript 的上下文注入（context/request/onRequest 调用）。
   Future<Map<String, dynamic>?> runStandalone(ScriptItem item) async {
     if (!enabled || !item.enabled) return null;
+    // 脚本可能跑很久，熄屏后需要持有唤醒锁（issue #1062）
+    await TaskWakeLock.acquire();
     try {
       final request = HttpRequest(HttpMethod.get, 'http://standalone.local/script/${item.name ?? 'unnamed'}');
       final ctxMap = scriptContext(item);
@@ -609,6 +612,8 @@ async function onResponse(context, request, response) {
     } catch (e, st) {
       logger.e('独立运行脚本失败: ${item.name}', error: e, stackTrace: st);
       return null;
+    } finally {
+      await TaskWakeLock.release();
     }
   }
 

@@ -1,3 +1,26 @@
+## v1.69.149 (1.4.2+670)
+
+### 文本对比
+- 选区工具条「选中当前差异块」改为按该块在这一侧的实际行号范围（`leftLines.first..last` / `rightLines.first..last`）选择，修改块含新增行时不再少选或错位
+
+### 网络（整合 upstream `3803a9d8`）
+- **重定向上游彻底隔离**：重定向改用独立的辅助 context（共享客户端通道与监听器，但上游连接、协议状态、h2 stream 状态互不影响），不再把重定向目标写进主连接的 `serverChannel`：
+  - 主连接原有上游连接保留给后续请求复用（此前会被关闭）；
+  - 最终响应写回客户端后自动关闭一次性的重定向连接（SSE/WebSocket 除外）；
+  - 客户端断开时一并关闭所有重定向临时连接；客户端已断开时新重定向直接放弃；
+  - h2→h1 翻译场景重定向前补发服务端前言（粘性标记保证只发一次）；h2 stream 清理走主 context；
+  - 移除已不需要的 `oneShotServerChannel` 兼容逻辑；
+  - 新增回归测试 `test/redirect_channel_reuse_test.dart`（跨源 POST 重定向后，同连接的 OPTIONS 仍打到原 host）
+
+### 请求编辑（#1019）
+- 移动 / 桌面「编辑请求」页顶部新增「重置」与「复制为 cURL」：
+  - 重置：把 URL / 方法 / 头 / body 恢复为打开编辑器时的原始内容（仅打开已有请求时显示）；
+  - 复制为 cURL：把当前编辑中（尚未发送）的请求按 cURL 命令复制到剪贴板（含环境变量渲染）
+
+### 任务保活（#1062）
+- Android 新增 PARTIAL_WAKE_LOCK 支持（`McpPlugin` 的 `acquireWakeLock` / `releaseWakeLock`，引用计数 + 10 分钟兜底超时）；
+- 脚本独立运行（`ScriptManager.runStandalone`）、MCP 定时任务（`McpScheduler._runTask`）、重放任务（`ReplayTask` 生命周期）与高级重放的完成/取消之间都会成对持有 / 释放唤醒锁，熄屏后任务不再被系统冻结
+
 ## v1.69.148 (1.4.2+669)
 
 ### MCP / 性能
