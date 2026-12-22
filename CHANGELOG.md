@@ -1,3 +1,10 @@
+## v1.69.150 (1.4.2+671)
+
+### 修复
+- 重写规则的方法匹配（`RequestRewriteRule.method`）此前只在规则编辑器的查找路径生效，重定向 / 请求改写 / 响应改写走的是 `getRewriteRule(url, types)`，不校验方法 —— 配了「仅 POST 重定向」的规则，紧随其后的 OPTIONS 预检也会被重定向走（跨源 405）。
+  - `RequestRewriteManager.getRewriteRule` 新增可选 `method` 参数并与 `RequestRewriteRule.match` 打通；
+  - `getRedirectRule` / `requestRewrite` / `responseRewrite` / 连接失败改写 / 详情页「已启用重写」判断都按请求方法过滤
+
 ## v1.69.149 (1.4.2+670)
 
 ### 文本对比

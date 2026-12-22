@@ -163,7 +163,7 @@ class RequestRewriteInterceptor extends Interceptor {
   /// 优先级：method 精确匹配 > 不限制 method（null）。
   Future<String?> getRedirectRule(String? url, {HttpMethod? method}) async {
     var manager = await requestRewriteManager;
-    var rewriteRule = manager.getRewriteRule(url, [RuleType.redirect]);
+    var rewriteRule = manager.getRewriteRule(url, [RuleType.redirect], method: method);
     if (rewriteRule == null) {
       return null;
     }
@@ -194,7 +194,7 @@ class RequestRewriteInterceptor extends Interceptor {
     var rewriteRule = manager.getRewriteRule(url, [
       RuleType.requestReplace,
       RuleType.requestUpdate,
-    ]);
+    ], method: request.method);
 
     if (rewriteRule?.type == RuleType.requestReplace) {
       var rewriteItems = await manager.getRewriteItems(rewriteRule!);
@@ -228,7 +228,7 @@ class RequestRewriteInterceptor extends Interceptor {
     var rewriteRule = manager.getRewriteRule(url, [
       RuleType.responseReplace,
       RuleType.responseUpdate,
-    ]);
+    ], method: response.request?.method);
     if (rewriteRule == null) {
       return false;
     }

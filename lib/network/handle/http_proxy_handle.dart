@@ -280,7 +280,8 @@ class HttpProxyChannelHandler extends ChannelHandler<HttpRequest> {
   Future<bool> _tryHandleRewriteResponseOnConnectFailure(
       ChannelContext channelContext, Channel clientChannel, HttpRequest request, dynamic error) async {
     final manager = await RequestRewriteManager.instance;
-    final rewriteRule = manager.getRewriteRule(request.requestUrl, [RuleType.responseReplace, RuleType.responseUpdate]);
+    final rewriteRule = manager.getRewriteRule(request.requestUrl, [RuleType.responseReplace, RuleType.responseUpdate],
+        method: request.method);
     if (rewriteRule == null) {
       return false;
     }
