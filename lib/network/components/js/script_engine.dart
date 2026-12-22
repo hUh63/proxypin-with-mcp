@@ -151,6 +151,12 @@ class JavaScriptEngine {
       final channelCallbacks = JavascriptRuntime.channelFunctionsRegistered[flutterJs.getEngineInstanceId()];
       channelCallbacks!["ConsoleLog"] = consoleLog;
     }
+    // 上游 f0aa2f14：console.qr('TEXT') 在日志面板里渲染为二维码（issue #873）
+    flutterJs.evaluate("""
+    console.qr = function(data) {
+      sendMessage('ConsoleLog', JSON.stringify(['qr', data == null ? '' : String(data)]));
+    };
+    """);
     Md5Bridge.registerMd5(flutterJs);
     FileBridge.registerFile(flutterJs);
     // 上游 #719：注入全局 require(url) / loadLibrary(url)，支持加载第三方 JS 库

@@ -33,9 +33,9 @@ import 'package:http/http.dart' as http;
 import 'package:get/get.dart';
 import 'package:proxypin/network/components/manager/script_manager.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/ui/component/script_log_output.dart';
 import 'package:proxypin/ui/component/utils.dart';
 import 'package:proxypin/ui/component/widgets.dart';
-import 'package:proxypin/utils/data_uri.dart';
 import 'package:proxypin/utils/lang.dart';
 import 'package:proxypin/utils/platform.dart';
 
@@ -248,7 +248,8 @@ class _ScriptConsoleState extends State<ScriptConsoleWidget> {
         // 这时再收到 consoleLog 直接丢掉，否则 setState 会打到已 dispose 的 State。
         if (!mounted) return "ok";
         setState(() {
-          var logInfo = LogInfo(call.arguments['level'], call.arguments['output']);
+          var logInfo = LogInfo(call.arguments['level'], call.arguments['output'],
+              isQr: call.arguments['isQr'] == true);
           logs.add(logInfo);
         });
 
@@ -314,14 +315,14 @@ class _ScriptConsoleState extends State<ScriptConsoleWidget> {
                 return Padding(
                     padding: const EdgeInsets.only(top: 5),
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(logs[index].time.format(), style: const TextStyle(fontSize: 13, color: Colors.grey)),
                         const SizedBox(width: 10),
                         Text(logs[index].level, style: TextStyle(fontSize: 13, color: color)),
                         const SizedBox(width: 10),
                         Expanded(
-                            child: scriptLogContent(logs[index].output,
-                                style: TextStyle(fontSize: 13, color: color))),
+                            child: ScriptLogOutput(logs[index].output, color: color, isQr: logs[index].isQr)),
                       ],
                     ));
               },

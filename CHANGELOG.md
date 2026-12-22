@@ -1,3 +1,11 @@
+## v1.69.151 (1.4.2+672)
+
+### 脚本（整合 upstream `f0aa2f14`，issue #873）
+- `console.qr('TEXT')`：脚本控制台新增二维码输出 API，日志面板把该条目渲染为二维码（点按放大弹窗，含原文文本）；文本超过二维码容量或为空时自动回退为普通文本
+- 新增 `ScriptLogOutput` 组件：普通文本仍走原有 `scriptLogContent`（保留图片 data URI 直接出图），只对 `isQr` 条目出二维码；桌面控制台与移动端控制台 / 浮窗日志全部接入
+- `LogInfo` 新增 `isQr` 字段（JSON 序列化 / 反序列化带 `isQr`），脚本模板补 `console.qr` 提示
+- 新增测试 `test/script_log_info_test.dart`、`test/script_log_output_test.dart`
+
 ## v1.69.150 (1.4.2+671)
 
 ### 修复
