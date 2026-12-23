@@ -4073,5 +4073,13 @@
   "diffSelectLine": "Select current line",
   "diffClearSelection": "Clear selection",
   "diffCopySelected": "Copy selection",
-  "httpTrailers": "Trailers"
+  "httpTrailers": "Trailers",
+  "requestAction": "การทำงานกำหนดเอง",
+  "requestActionManage": "จัดการการทำงาน",
+  "requestActionEmpty": "ยังไม่มีการทำงานกำหนดเอง แตะจัดการเพื่อสร้าง",
+  "requestActionScript": "สคริปต์ (function onAction(context, request))",
+  "requestActionResult": "ผลลัพธ์การทำงาน",
+  "requestActionOutput": "เอาต์พุต",
+  "requestActionFailed": "การทำงานล้มเหลว",
+  "requestActionRunning": "กำลังทำงาน"
 }

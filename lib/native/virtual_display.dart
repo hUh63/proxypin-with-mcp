@@ -189,8 +189,11 @@ class VirtualDisplay {
   /// 写一条命令给宿主（宿主每 200ms 取一次）
   static Future<bool> _sendCommand(String command, {String? mode}) async {
     // 实时预览 / 悬浮窗连着宿主时，命令直接走 loopback socket：
-    // 不用每次交互都跑一趟 Shizuku shell 去 echo 命令文件（省 100ms+）
-    if (VirtualDisplayStream.instance.sendCommand(command)) return true;
+    // 不用每次交互都跑一趟 Shizuku shell 去 echo 命令文件（省 100ms+）。
+    // 必须同时确认 isConnected：宿主刚被杀时 socket 未必已经触发 onDone，
+    // 往半死连接里 add() 会成功返回但数据直接丢掉（点了没反应）。
+    final stream = VirtualDisplayStream.instance;
+    if (stream.isConnected && stream.sendCommand(command)) return true;
     try {
       // 追加而不是覆盖：连点两下（tap tap）时后一条不会把前一条冲掉
       final result = await _shell('echo ${_q(command)} >> $_cmdFile', timeoutMs: 8000, mode: mode);

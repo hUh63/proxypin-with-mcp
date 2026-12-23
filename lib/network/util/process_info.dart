@@ -211,7 +211,14 @@ class ProcessInfo {
     var xml = await File('$path/Contents/Info.plist').readAsString();
     var key = "<key>CFBundleIconFile</key>";
     var indexOf = xml.indexOf(key);
-    var iconName = xml.substring(indexOf + key.length, xml.indexOf("</string>", indexOf));
+    if (indexOf < 0) {
+      throw StateError('CFBundleIconFile not found in Info.plist');
+    }
+    var end = xml.indexOf("</string>", indexOf);
+    if (end < 0 || end < indexOf + key.length) {
+      throw StateError('CFBundleIconFile value not found in Info.plist');
+    }
+    var iconName = xml.substring(indexOf + key.length, end);
     iconName = iconName.trim().replaceAll("<string>", "");
     var icon = iconName.endsWith(".icns") ? iconName : "$iconName.icns";
     String iconPath = "$path/Contents/Resources/$icon";

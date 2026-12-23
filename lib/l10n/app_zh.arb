@@ -5777,5 +5777,13 @@
   "diffSelectLine": "选中当前行",
   "diffClearSelection": "清除选择",
   "diffCopySelected": "复制选中内容",
-  "httpTrailers": "尾部头部（Trailers）"
+  "httpTrailers": "尾部头部（Trailers）",
+  "requestAction": "自定义动作",
+  "requestActionManage": "管理自定义动作",
+  "requestActionEmpty": "还没有自定义动作，点击「管理」创建一个。",
+  "requestActionScript": "脚本（function onAction(context, request)）",
+  "requestActionResult": "动作结果",
+  "requestActionOutput": "输出",
+  "requestActionFailed": "动作执行失败",
+  "requestActionRunning": "正在执行"
 }

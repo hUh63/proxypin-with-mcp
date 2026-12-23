@@ -4073,5 +4073,13 @@
   "diffSelectLine": "Select current line",
   "diffClearSelection": "Clear selection",
   "diffCopySelected": "Copy selection",
-  "httpTrailers": "Trailers"
+  "httpTrailers": "Trailers",
+  "requestAction": "Aksi khusus",
+  "requestActionManage": "Kelola aksi",
+  "requestActionEmpty": "Belum ada aksi khusus. Ketuk Kelola untuk membuatnya.",
+  "requestActionScript": "Skrip (function onAction(context, request))",
+  "requestActionResult": "Hasil aksi",
+  "requestActionOutput": "Keluaran",
+  "requestActionFailed": "Aksi gagal",
+  "requestActionRunning": "Menjalankan"
 }

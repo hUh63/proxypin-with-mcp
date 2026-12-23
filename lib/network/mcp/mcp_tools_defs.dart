@@ -1417,6 +1417,34 @@ List<Map<String, dynamic>> _nativeToolsJson() {
         },
       },
       {
+        'name': 'list_request_actions',
+        'description':
+            'List user-defined custom request actions (JS snippets shown in the request list '
+                'context menu). Call this before run_request_action to get valid ids/names.',
+        'inputSchema': {'type': 'object', 'properties': {}},
+      },
+      {
+        'name': 'run_request_action',
+        'description':
+            'Run a custom request action (configured by the user in the app) against one '
+                'captured request. The script receives the request object and can use fetch() '
+                'to push data to a webhook or transform it; returns console logs and output.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'action_id': {
+              'type': 'string',
+              'description': 'Custom action id or name (call list_request_actions first)',
+            },
+            'request_id': {
+              'type': 'string',
+              'description': 'Captured request id (from get_recent_requests / search_flows)',
+            },
+          },
+          'required': ['action_id', 'request_id'],
+        },
+      },
+      {
         'name': 'artex_health',
         'description':
             'ARTEX is a headless pentest toolbox running in Termux (:8787 API, :8788 capture '

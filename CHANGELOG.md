@@ -1,3 +1,21 @@
+## v1.69.152 (1.4.2+673)
+
+### 请求列表：自定义动作（issue #1061）+ 复制原始响应（issue #1019）
+- 新增「自定义动作」：配置一段 JS 脚本，长按（移动端）/右键（桌面端）任意请求即可手动执行。脚本可拿到 `request`（url/method/headers/body）与 `context`，可用 `fetch()` 推 Webhook、`console.log` 输出日志、`clearRequests()` 等；执行结果弹窗展示 console 日志与返回值（20 秒超时）
+- 移动端长按菜单新增「复制原始请求 / 复制原始响应」，桌面端复制子菜单新增「复制原始响应」（状态行 + 响应头 + 完整响应体）
+- MCP 新增 `list_request_actions` / `run_request_action` 两个工具，可在 MCP 侧枚举并执行这些自定义动作
+- 新增文件：`lib/utils/request_actions.dart`、`lib/network/util/request_action_runner.dart`、`lib/ui/component/request_actions_dialog.dart`
+
+### 移动端请求列表（整合 upstream `1a78f77e`）
+- 紧凑请求行：响应尚未返回时改用请求体的内容类型（JSON / FORM …）显示，返回后仍用响应类型；MQTT / WS 已在方法列展示，不再在类型位重复
+
+### 虚拟屏
+- 通过画面流 socket 下发命令前先确认流处于已连接状态（`isConnected`）：宿主刚被杀、socket 还没触发 onDone 时，不再把命令写进半死连接导致「点了没反应」
+- `VirtualDisplayStream.sendCommand` 同样校验 `connected`
+
+### 其它修复
+- macOS 应用图标读取（`process_info._getMacIcon`）：Info.plist 缺少 `CFBundleIconFile` 或值缺失时抛出明确异常，不再用非法下标 substring 触发 RangeError
+
 ## v1.69.151 (1.4.2+672)
 
 ### 脚本（整合 upstream `f0aa2f14`，issue #873）

@@ -4073,5 +4073,13 @@
   "diffSelectLine": "Select current line",
   "diffClearSelection": "Clear selection",
   "diffCopySelected": "Copy selection",
-  "httpTrailers": "Trailers"
+  "httpTrailers": "Trailers",
+  "requestAction": "Hành động tùy chỉnh",
+  "requestActionManage": "Quản lý hành động",
+  "requestActionEmpty": "Chưa có hành động tùy chỉnh. Nhấn Quản lý để tạo.",
+  "requestActionScript": "Tập lệnh (function onAction(context, request))",
+  "requestActionResult": "Kết quả hành động",
+  "requestActionOutput": "Đầu ra",
+  "requestActionFailed": "Hành động thất bại",
+  "requestActionRunning": "Đang chạy"
 }

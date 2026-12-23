@@ -4073,5 +4073,13 @@
   "diffSelectLine": "Select current line",
   "diffClearSelection": "Clear selection",
   "diffCopySelected": "Copy selection",
-  "httpTrailers": "Trailers"
+  "httpTrailers": "Trailers",
+  "requestAction": "Acciones personalizadas",
+  "requestActionManage": "Gestionar acciones",
+  "requestActionEmpty": "Aún no hay acciones personalizadas. Toca Gestionar para crear una.",
+  "requestActionScript": "Script (function onAction(context, request))",
+  "requestActionResult": "Resultado de la acción",
+  "requestActionOutput": "Salida",
+  "requestActionFailed": "La acción falló",
+  "requestActionRunning": "Ejecutando"
 }

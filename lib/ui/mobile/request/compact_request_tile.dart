@@ -480,11 +480,12 @@ class CompactRequestTile extends StatelessWidget {
   }
 
   String _resolveTypeLabel(bool isGraphql) {
-    if (request.protocolVersion == 'MQTT') return 'MQTT';
-    if (request.isWebSocket || response?.isWebSocket == true) return 'WS';
+    // MQTT / WS 已在方法列展示，避免同一行重复出现两次
+    if (request.protocolVersion == 'MQTT' || request.isWebSocket || response?.isWebSocket == true) return '';
     if (isGraphql) return 'GQL';
-    final ct = response?.contentType;
-    if (ct == null || ct == ContentType.http) return '';
+    // 响应尚未返回时，至少展示请求体的类型（如 JSON / FORM）
+    final ct = response == null ? request.contentType : response!.contentType;
+    if (ct == ContentType.http) return '';
     if (ct == ContentType.formUrl || ct == ContentType.formData) return 'FORM';
     return ct.name.toUpperCase();
   }

@@ -146,7 +146,7 @@ class VirtualDisplayStream {
   /// 通过 socket 发一条控制命令（一行）。未连接 / 写失败返回 false，调用方回退 shell。
   bool sendCommand(String line) {
     final s = _socket;
-    if (s == null) return false;
+    if (s == null || !connected.value) return false;
     try {
       s.add(utf8.encode('$line\n'));
       return true;

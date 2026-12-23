@@ -31,6 +31,8 @@ import 'package:proxypin/network/mcp/mcp_bridge.dart';
 import 'package:proxypin/network/mcp/mcp_runtime.dart';
 import 'package:proxypin/network/mcp/mcp_h2_server.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/network/util/request_action_runner.dart';
+import 'package:proxypin/utils/request_actions.dart';
 import 'package:proxypin/network/util/cert/emudhra.dart';
 import 'package:proxypin/network/util/cert/ja3_registry.dart';
 import 'package:proxypin/network/util/crts.dart';
@@ -6205,6 +6207,61 @@ class McpServer {
           };
         } catch (e) {
           return {'error': 'Failed to set reverse proxy: $e'};
+        }
+
+      case 'list_request_actions':
+        try {
+          final actions = await RequestActionStore.load();
+          return {
+            'total': actions.length,
+            'actions': actions
+                .map((a) => {
+                      'id': a.id,
+                      'name': a.name,
+                      'enabled': a.enabled,
+                      'script_chars': a.script.length,
+                    })
+                .toList(),
+          };
+        } catch (e) {
+          return {'error': 'Failed to list request actions: $e'};
+        }
+
+      case 'run_request_action':
+        try {
+          final actionKey =
+              ((mcpAsString(args['action_id']) ?? mcpAsString(args['action']) ?? '')).trim();
+          final id = (mcpAsString(args['request_id']) ?? mcpAsString(args['id']) ?? '').trim();
+          if (actionKey.isEmpty) return {'error': 'action_id is required'};
+          if (id.isEmpty) return {'error': 'request_id is required'};
+          final actions = await RequestActionStore.load();
+          RequestAction? action;
+          for (final a in actions) {
+            if (a.id == actionKey || a.name == actionKey) {
+              action = a;
+              break;
+            }
+          }
+          if (action == null) {
+            return {'error': 'request action not found: $actionKey'};
+          }
+          HttpRequest? req;
+          for (final r in McpBridge().sourceView) {
+            if (r.requestId == id) {
+              req = r;
+              break;
+            }
+          }
+          if (req == null) {
+            return {'error': 'request not found: $id (call get_recent_requests for valid ids)'};
+          }
+          final result = await RequestActionRunner.run(action, req);
+          return {
+            'action': action.name.isEmpty ? action.id : action.name,
+            ...result.toJson(),
+          };
+        } catch (e) {
+          return {'error': 'Failed to run request action: $e'};
         }
 
       default:

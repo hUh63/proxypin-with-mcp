@@ -5777,5 +5777,13 @@
   "diffSelectLine": "選中當前行",
   "diffClearSelection": "清除選擇",
   "diffCopySelected": "複製選中內容",
-  "httpTrailers": "尾部頭部（Trailers）"
+  "httpTrailers": "尾部頭部（Trailers）",
+  "requestAction": "自訂動作",
+  "requestActionManage": "管理自訂動作",
+  "requestActionEmpty": "還沒有自訂動作，點擊「管理」建立一個。",
+  "requestActionScript": "腳本（function onAction(context, request)）",
+  "requestActionResult": "動作結果",
+  "requestActionOutput": "輸出",
+  "requestActionFailed": "動作執行失敗",
+  "requestActionRunning": "正在執行"
 }

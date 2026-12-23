@@ -34,6 +34,7 @@ import 'package:proxypin/network/util/cache.dart';
 import 'package:proxypin/storage/favorites.dart';
 import 'package:proxypin/ui/component/multi_select_controller.dart';
 import 'package:proxypin/ui/component/multi_window.dart';
+import 'package:proxypin/ui/component/request_actions_dialog.dart';
 import 'package:proxypin/ui/component/utils.dart';
 import 'package:proxypin/ui/component/widgets.dart';
 import 'package:proxypin/ui/configuration.dart';
@@ -322,6 +323,7 @@ class _RequestWidgetState extends State<RequestWidget> {
       ContextMenuItem.separator(),
       _menuAction(localizations.requestRewrite, _RequestMenuAction.requestRewrite),
       _menuAction(localizations.requestMap, _RequestMenuAction.requestMap),
+      _menuAction(localizations.requestAction, _RequestMenuAction.requestAction),
       _menuAction(localizations.script, _RequestMenuAction.script),
       _menuAction(localizations.aiTitle, _RequestMenuAction.aiAnalysis),
       ContextMenuItem.separator(),
@@ -338,6 +340,7 @@ class _RequestWidgetState extends State<RequestWidget> {
     return [
       _copyMenuAction(localizations.copyUrl, _RequestCopyMenuAction.copyUrl),
       _copyMenuAction(localizations.copyRawRequest, _RequestCopyMenuAction.rawRequest),
+      _copyMenuAction(localizations.copyRawResponse, _RequestCopyMenuAction.rawResponse),
       _copyMenuAction(localizations.copyRequestResponse, _RequestCopyMenuAction.requestResponse),
       _copyMenuAction(localizations.copyAsPythonRequests, _RequestCopyMenuAction.pythonRequests),
       _copyMenuAction(localizations.copyAsFetch, _RequestCopyMenuAction.fetch),
@@ -396,6 +399,9 @@ class _RequestWidgetState extends State<RequestWidget> {
             builder: (context) =>
                 RequestMapEdit(url: widget.request.domainPath, title: widget.request.hostAndPort?.host));
         break;
+      case _RequestMenuAction.requestAction:
+        showRequestActionPicker(context, widget.request);
+        break;
       case _RequestMenuAction.script:
         await _openScriptDialog();
         break;
@@ -439,6 +445,14 @@ class _RequestWidgetState extends State<RequestWidget> {
         break;
       case _RequestCopyMenuAction.rawRequest:
         await _copyText(copyRawRequest(widget.request));
+        break;
+      case _RequestCopyMenuAction.rawResponse:
+        final resp = widget.response.get() ?? widget.request.response;
+        if (resp == null) {
+          if (mounted) FlutterToastr.show(localizations.fail, rootNavigator: true, context);
+        } else {
+          await _copyText(await copyRawResponse(resp));
+        }
         break;
       case _RequestCopyMenuAction.requestResponse:
         await _copyText(copyRequest(widget.request, widget.response.get()));
@@ -667,6 +681,7 @@ enum _RequestMenuAction {
   editRequest,
   requestRewrite,
   requestMap,
+  requestAction,
   script,
   aiAnalysis,
   favorite,
@@ -678,6 +693,6 @@ enum _RequestMenuAction {
   batchCancel,
 }
 
-enum _RequestCopyMenuAction { copyUrl, rawRequest, requestResponse, pythonRequests, fetch }
+enum _RequestCopyMenuAction { copyUrl, rawRequest, rawResponse, requestResponse, pythonRequests, fetch }
 
 enum _RequestExportMenuAction { request, requestBody, response, responseBody, har }

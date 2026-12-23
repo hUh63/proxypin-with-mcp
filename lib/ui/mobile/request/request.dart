@@ -30,6 +30,7 @@ import 'package:proxypin/network/http/http_client.dart';
 import 'package:proxypin/network/util/cache.dart';
 import 'package:proxypin/storage/favorites.dart';
 import 'package:proxypin/ui/component/multi_select_controller.dart';
+import 'package:proxypin/ui/component/request_actions_dialog.dart';
 import 'package:proxypin/ui/component/utils.dart';
 import 'package:proxypin/ui/component/widgets.dart';
 import 'package:proxypin/ui/configuration.dart';
@@ -42,6 +43,7 @@ import 'package:proxypin/ui/mobile/request/request_editor.dart';
 import 'package:proxypin/ui/mobile/setting/request_rewrite.dart';
 import 'package:proxypin/ui/mobile/setting/script.dart';
 import 'package:proxypin/utils/curl.dart';
+import 'package:proxypin/utils/export_request.dart';
 import 'package:proxypin/utils/keyword_highlight.dart';
 import 'package:proxypin/utils/lang.dart';
 import 'package:proxypin/utils/navigator.dart';
@@ -267,6 +269,52 @@ class RequestRowState extends State<RequestRow> {
                           },
                           label: localizations.copyCurl,
                           icon: Icons.code),
+                    ),
+                    //copy raw request / raw response（issue #1019）
+                    menuItem(
+                      left: itemButton(
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: copyRawRequest(request))).then((value) {
+                              FlutterToastr.show(localizations.copied, availableContext);
+                              Navigator.maybePop(availableContext);
+                            });
+                          },
+                          label: localizations.copyRawRequest,
+                          icon: Icons.input),
+                      right: itemButton(
+                          onPressed: () async {
+                            final resp = response ?? request.response;
+                            final ctx = availableContext;
+                            if (resp == null) {
+                              FlutterToastr.show(localizations.fail, ctx);
+                              return;
+                            }
+                            final text = await copyRawResponse(resp);
+                            if (!ctx.mounted) return;
+                            await Clipboard.setData(ClipboardData(text: text));
+                            if (!ctx.mounted) return;
+                            FlutterToastr.show(localizations.copied, ctx);
+                            Navigator.maybePop(ctx);
+                          },
+                          label: localizations.copyRawResponse,
+                          icon: Icons.output),
+                    ),
+                    //自定义动作（issue #1061）
+                    menuItem(
+                      left: itemButton(
+                          onPressed: () {
+                            Navigator.maybePop(availableContext);
+                            showRequestActionPicker(availableContext, request);
+                          },
+                          label: localizations.requestAction,
+                          icon: Icons.extension_outlined),
+                      right: itemButton(
+                          onPressed: () {
+                            Navigator.maybePop(availableContext);
+                            showRequestActionsManager(availableContext);
+                          },
+                          label: localizations.requestActionManage,
+                          icon: Icons.tune),
                     ),
                     //repeat
                     menuItem(

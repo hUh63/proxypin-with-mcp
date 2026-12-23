@@ -7013,5 +7013,13 @@
   "diffSelectLine": "Select current line",
   "diffClearSelection": "Clear selection",
   "diffCopySelected": "Copy selection",
-  "httpTrailers": "Trailers"
+  "httpTrailers": "Trailers",
+  "requestAction": "Custom Actions",
+  "requestActionManage": "Manage Actions",
+  "requestActionEmpty": "No custom actions yet. Tap Manage to create one.",
+  "requestActionScript": "Script (function onAction(context, request))",
+  "requestActionResult": "Action Result",
+  "requestActionOutput": "Output",
+  "requestActionFailed": "Action failed",
+  "requestActionRunning": "Running"
 }
