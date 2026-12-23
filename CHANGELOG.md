@@ -1,3 +1,17 @@
+## v1.69.153 (1.4.2+674)
+
+### 整合 upstream `cf331546`：实时流量按「接入客户端 + 应用」筛选
+- `SearchModel` 新增 `clientSource`（全部 / 本机 / 远程设备）、`clientHost`（具体客户端 IP）与 `applicationId`（应用包名，及"未知应用"哨兵）三个筛选条件，参与 `isNotEmpty`、`clone()` 与 `filter()`；`isRemoteClient/isLocalClient` 正确处理 `127.x`、`::1`、`::ffff:127.x`、`localhost` 与空地址
+- 搜索条件面板新增「应用」下拉：一级区分本机 / 远程设备，二级列出每台远程设备 IP，三级列出该设备/本机下的应用（带 `未知应用` 兜底）；只在实时抓包搜索中显示（历史会话没有客户端地址）
+- 桌面端 `Search` 与移动端 `MobileSearch` 新增 `requestsProvider`，由实时列表容器提供请求来源；历史页面不传 → 不显示应用筛选
+- 新增单元测试 `test/search_client_filter_test.dart`
+
+### MCP 性能
+- `McpBridge.getRecentRequests` 增加无过滤快路径：`limit=20` 这类最常见的调用直接从容器尾部倒序取 N 条，不再全量扫描 + 排序；一旦检测到时间序逆序会自动回退到完整排序路径
+
+### 虚拟屏
+- 修复断线自动重连与用户主动关闭的竞态：`VirtualDisplayStream._reconnectLoop` 重连时不再把 `_wantConnected` 重新置回 true，避免页面关闭后又被重连拉起
+
 ## v1.69.152 (1.4.2+673)
 
 ### 请求列表：自定义动作（issue #1061）+ 复制原始响应（issue #1019）

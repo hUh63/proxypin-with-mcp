@@ -66,6 +66,9 @@ class RequestListState extends State<RequestListWidget> {
   /// 小窗等外部视图需要据此展示与主列表一致的结果（上游 #783 第 4 条）。
   SearchModel? get currentSearchModel => _currentSearchModel;
 
+  /// 当前实时抓包列表的请求（搜索面板用来生成设备 / 应用筛选项，上游 cf331546）。
+  Iterable<HttpRequest> get requestsSource => container.source;
+
   AppLocalizations get localizations => AppLocalizations.of(context)!;
 
   @override

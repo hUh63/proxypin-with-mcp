@@ -18,6 +18,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/ui/component/search_condition.dart';
 import 'package:proxypin/ui/component/search_history.dart';
 import 'package:proxypin/ui/component/utils.dart';
+import 'package:proxypin/network/http/http.dart';
 import 'package:proxypin/ui/configuration.dart';
 
 import '../../component/model/search_model.dart';
@@ -26,7 +27,10 @@ class MobileSearch extends StatefulWidget {
   final Function(SearchModel searchModel)? onSearch;
   final bool showSearch;
 
-  const MobileSearch({super.key, this.onSearch, this.showSearch = false});
+  /// 实时请求来源（用于应用/设备筛选项）；历史记录页不传 → 不显示应用筛选。
+  final Iterable<HttpRequest> Function()? requestsProvider;
+
+  const MobileSearch({super.key, this.onSearch, this.showSearch = false, this.requestsProvider});
 
   @override
   State<StatefulWidget> createState() {
@@ -190,6 +194,8 @@ class MobileSearchState extends State<MobileSearch> {
                       child: SearchConditions(
                         padding: const EdgeInsets.only(left: 15, right: 15, top: 10),
                         searchModel: searchModel,
+                        showAppFilter: widget.requestsProvider != null,
+                        requests: widget.requestsProvider?.call() ?? const [],
                         onSearch: (val) {
                           setState(() {
                             searchModel = val;

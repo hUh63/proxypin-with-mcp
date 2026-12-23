@@ -7021,5 +7021,6 @@
   "requestActionResult": "Action Result",
   "requestActionOutput": "Output",
   "requestActionFailed": "Action failed",
-  "requestActionRunning": "Running"
+  "requestActionRunning": "Running",
+  "unknownApplication": "Unknown app"
 }

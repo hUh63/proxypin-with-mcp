@@ -4081,5 +4081,6 @@
   "requestActionResult": "Hasil aksi",
   "requestActionOutput": "Keluaran",
   "requestActionFailed": "Aksi gagal",
-  "requestActionRunning": "Menjalankan"
+  "requestActionRunning": "Menjalankan",
+  "unknownApplication": "Aplikasi tidak dikenal"
 }

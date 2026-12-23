@@ -102,6 +102,34 @@ class McpBridge implements EventListener {
         (responseBodySearch != null && responseBodySearch.isNotEmpty) ? responseBodySearch.toLowerCase() : null;
     final checkDuration = minDuration != null || maxDuration != null;
 
+    // 快路径（性能）：无任何过滤条件时最常见的调用（limit=20）。container 基本按抓取顺序追加，
+    // 从尾部倒序取 limit 条即可，省掉"全量扫描 + 排序"；若发现时间序有逆序则回退完整路径。
+    final hasFilter = appNeedle != null ||
+        urlNeedle != null ||
+        methodUpper != null ||
+        statusNeedle != null ||
+        domainNeedle != null ||
+        headerNeedle != null ||
+        reqBodyNeedle != null ||
+        respBodyNeedle != null ||
+        checkDuration;
+    if (!hasFilter && limit > 0) {
+      final fast = <HttpRequest>[];
+      DateTime? prevTime;
+      var monotonic = true;
+      for (var i = source.length - 1; i >= 0 && fast.length < limit; i--) {
+        final req = source[i];
+        final t = req.requestTime;
+        if (prevTime != null && t.isAfter(prevTime)) {
+          monotonic = false;
+          break;
+        }
+        prevTime = t;
+        fast.add(req);
+      }
+      if (monotonic) return fast;
+    }
+
     final matched = <HttpRequest>[];
     for (final req in source) {
       if (appNeedle != null) {

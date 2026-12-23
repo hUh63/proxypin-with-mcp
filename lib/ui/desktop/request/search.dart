@@ -17,6 +17,7 @@
 import 'package:flutter/material.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/http/content_type.dart';
+import 'package:proxypin/network/http/http.dart';
 import 'package:proxypin/ui/component/search_condition.dart';
 import 'package:proxypin/ui/component/search_history.dart';
 import 'package:proxypin/ui/configuration.dart';
@@ -28,7 +29,10 @@ import '../../component/model/search_model.dart';
 class Search extends StatefulWidget {
   final Function(SearchModel searchModel)? onSearch;
 
-  const Search({super.key, this.onSearch});
+  /// 历史记录没有保存接入客户端地址，因此只在实时抓包列表显示应用筛选。
+  final Iterable<HttpRequest> Function()? requestsProvider;
+
+  const Search({super.key, this.onSearch, this.requestsProvider});
 
   @override
   State<StatefulWidget> createState() {
@@ -179,6 +183,8 @@ class SearchState extends State<Search> {
                                     style: theme.textTheme.bodyMedium?.copyWith(fontSize: 14),
                                     child: SearchConditions(
                                         searchModel: searchModel,
+                                        showAppFilter: widget.requestsProvider != null,
+                                        requests: widget.requestsProvider?.call() ?? const [],
                                         onClose: () => Navigator.of(dialogContext).pop(),
                                         onSearch: (val) {
                                           setState(() {

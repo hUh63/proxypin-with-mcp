@@ -4081,5 +4081,6 @@
   "requestActionResult": "ผลลัพธ์การทำงาน",
   "requestActionOutput": "เอาต์พุต",
   "requestActionFailed": "การทำงานล้มเหลว",
-  "requestActionRunning": "กำลังทำงาน"
+  "requestActionRunning": "กำลังทำงาน",
+  "unknownApplication": "แอปที่ไม่รู้จัก"
 }

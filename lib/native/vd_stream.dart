@@ -74,7 +74,11 @@ class VirtualDisplayStream {
 
   /// 连上宿主并请求推流。已连同一端口时只更新推流参数。
   Future<bool> connect(int port,
-      {int maxWidth = 360, int fps = 60, int format = 0, String? token}) async {
+      {int maxWidth = 360,
+      int fps = 60,
+      int format = 0,
+      String? token,
+      bool autoReconnect = true}) async {
     if (port <= 0) return false;
     _maxWidth = maxWidth.clamp(60, 2160).toInt();
     _fps = clampFps(fps);
@@ -84,7 +88,8 @@ class VirtualDisplayStream {
       requestFrames();
       return true;
     }
-    _wantConnected = true;
+    // 重连循环里不能把用户刚 close() 掉的 _wantConnected 又置回 true
+    if (autoReconnect) _wantConnected = true;
     final seq = ++_connSeq;
     await _closeSocket();
     _port = port;
@@ -209,7 +214,9 @@ class VirtualDisplayStream {
       while (_wantConnected) {
         await Future.delayed(Duration(milliseconds: delay));
         if (!_wantConnected) return;
-        if (await connect(_port, maxWidth: _maxWidth, fps: _fps, format: _format)) return;
+        if (await connect(_port, maxWidth: _maxWidth, fps: _fps, format: _format, autoReconnect: false)) {
+          return;
+        }
         delay = delay >= 3000 ? 3000 : delay + 600;
       }
     } finally {

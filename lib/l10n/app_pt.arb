@@ -4082,5 +4082,6 @@
   "requestActionResult": "Resultado da ação",
   "requestActionOutput": "Saída",
   "requestActionFailed": "A ação falhou",
-  "requestActionRunning": "Executando"
+  "requestActionRunning": "Executando",
+  "unknownApplication": "Aplicativo desconhecido"
 }

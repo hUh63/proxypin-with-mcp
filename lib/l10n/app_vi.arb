@@ -4081,5 +4081,6 @@
   "requestActionResult": "Kết quả hành động",
   "requestActionOutput": "Đầu ra",
   "requestActionFailed": "Hành động thất bại",
-  "requestActionRunning": "Đang chạy"
+  "requestActionRunning": "Đang chạy",
+  "unknownApplication": "Ứng dụng không xác định"
 }
