@@ -1,3 +1,11 @@
+## v1.69.156 (1.4.2+677)
+
+### MCP：历史会话的 WebSocket 消息也能读了
+- `flow(part=messages)` 与官方 `get_flow_messages` 不再对 `history_id` 一律返回「未保存」：实时流优先取 FlowStore 的帧，为空（或指定了 `history_id`）时回退到 `request.allMessages`（HAR 的 `_webSocketMessages` 导入时已还原到 request/response.messages）
+
+### 虚拟屏
+- 断线重连循环发起重连前先检查 `isConnected`：如果页面 / 切换端口已经连上了，重连循环直接让位退出，不再把刚建好的新连接顶掉
+
 ## v1.69.155 (1.4.2+676)
 
 ### 修复 v1.69.154 的编译错误（#1066 补丁漏提交）

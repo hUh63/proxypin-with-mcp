@@ -214,6 +214,8 @@ class VirtualDisplayStream {
       while (_wantConnected) {
         await Future.delayed(Duration(milliseconds: delay));
         if (!_wantConnected) return;
+        // 别的入口（页面重新 connect / 切了端口）已经连上了：让位退出，别把它顶掉。
+        if (isConnected) return;
         if (await connect(_port, maxWidth: _maxWidth, fps: _fps, format: _format, autoReconnect: false)) {
           return;
         }

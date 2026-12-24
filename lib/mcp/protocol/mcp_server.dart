@@ -352,14 +352,21 @@ class McpServer {
             'required': ['id'],
           },
           handler: (args) async {
-            // 历史记录只存请求/响应，不保存 WebSocket 帧
-            if (_intArg(args['history_id']) != null) {
-              return {'available': false, 'reason': 'websocket frames are not saved in history records'};
+            final request = await _resolveFlow(store, args);
+            // 实时流取 FlowStore 收集的帧；历史会话的帧在 HAR 的 _webSocketMessages 里
+            // （Har.toRequest 已还原到 request/response.messages），两处都为空才报不可用。
+            final frames = () {
+              if (_intArg(args['history_id']) == null) {
+                final live = store.frames(request.requestId);
+                if (live.isNotEmpty) return live;
+              }
+              return request.allMessages;
+            }();
+            if (frames.isEmpty) {
+              return {'available': false, 'reason': 'no websocket frames for this flow'};
             }
-            var id = args['id']?.toString();
-            await _resolveFlow(store, args);
             return FlowView.messages(
-              store.frames(id ?? ''),
+              frames,
               offset: _intArgOr(args['offset'], 0),
               limit: _intArgOr(args['limit'], FlowView.maxWsFrames),
               includeBinary: args['include_binary'] == true,

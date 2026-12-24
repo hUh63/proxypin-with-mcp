@@ -4088,13 +4088,17 @@ class McpServer {
           return {'id': req.requestId, 'curl': _generateCurl(req)};
         }
         if (part == 'messages') {
-          if (historyId != null) {
+          // 实时流优先取 FlowStore 收集的帧（有界）；历史会话的帧存在 HAR 的
+          // _webSocketMessages 里（Har.toRequest 已还原到 request/response.messages），
+          // 实时帧为空时也回退到请求对象自身的 allMessages。
+          final liveFrames = historyId != null ? null : _getHistoryStore().frames(req.requestId);
+          final frames = (liveFrames != null && liveFrames.isNotEmpty) ? liveFrames : req.allMessages;
+          if (frames.isEmpty) {
             return {
               'available': false,
-              'reason': 'websocket frames are not saved in history records',
+              'reason': 'no websocket frames for this flow',
             };
           }
-          final frames = _getHistoryStore().frames(req.requestId);
           return FlowView.messages(
             frames,
             offset: offset,
