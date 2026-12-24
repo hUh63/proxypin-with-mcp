@@ -552,7 +552,7 @@ void showExportDialog(
               },
             ),
             // 上游 #976：WebSocket 会话导出（含 protobuf 之类的二进制帧）
-            if (requests.any((r) => r.isWebSocket || r.messages.isNotEmpty))
+            if (requests.any((r) => r.isWebSocket || r.allMessages.isNotEmpty))
               ListTile(
                 leading: const Icon(Icons.swap_horiz),
                 title: Text(localizations.exportWsFrames),
@@ -801,7 +801,7 @@ Future<void> exportWsFrames(
   VoidCallback? onSuccess,
 }) async {
   final localizations = AppLocalizations.of(context)!;
-  final sessions = requests.where((r) => r.messages.isNotEmpty).toList();
+  final sessions = requests.where((r) => r.allMessages.isNotEmpty).toList();
   if (sessions.isEmpty) {
     FlutterToastr.show(localizations.exportWsFramesEmpty, context, backgroundColor: Colors.red);
     return;

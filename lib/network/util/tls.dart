@@ -73,7 +73,7 @@ class TLS {
     return null;
   }
 
-  ///判断是否是TLS Client Hello
+  /// 判断是否是TLS Client Hello
   static bool isTLSClientHello(Uint8List data) {
     if (data.length < 43) return false;
     if (data[0] != 0x16 /* handshake */) return false;
@@ -81,6 +81,28 @@ class TLS {
     if (data[5] != 0x01 /* client_hello */) return false;
     if (data[9] != 0x03 || data[10] < 0x00 || data[10] > 0x03) return false;
     return true;
+  }
+
+  /// 数据是否像一条 TLS 握手记录的开头（可能只有 1~5 字节、内容还没到齐）。
+  ///
+  /// 用于分片到达的 ClientHello 重组：MSS=1460 时 2KB 的后量子 ClientHello 会被
+  /// 拆成多个 TCP 分段，只看 [isTLSClientHello]（要求 ≥43 字节）会把后续分段误判成
+  /// 普通流量。这里只认 record type=handshake(0x16) 与 major version=0x03。
+  static bool looksLikeHandshakeStart(Uint8List data) {
+    if (data.isEmpty || data[0] != 0x16) return false;
+    if (data.length > 1 && data[1] != 0x03) return false;
+    if (data.length > 2 && data[2] > 0x03) return false;
+    return true;
+  }
+
+  /// 字节流开头第一条 TLS 记录总共占多少字节（5 字节 record 头 + 声明的内容长度）。
+  ///
+  /// 长度不足 5 字节或声明值非法（0 / 超过 TLS 记录上限 16384+2048）时返回 null。
+  static int? recordTotalLength(Uint8List data) {
+    if (data.length < 5) return null;
+    final length = (data[3] << 8) | data[4];
+    if (length == 0 || length > 16384 + 2048) return null;
+    return 5 + length;
   }
 
   ///从TLS Client Hello 解析域名

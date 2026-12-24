@@ -1,3 +1,20 @@
+## v1.69.154 (1.4.2+675)
+
+### 修复 upstream #1067：分片到达的 TLS ClientHello 握手卡死 30s
+- 后量子混合密钥交换（X25519MLKEM768）让 ClientHello 涨到 ~2KB，在 MSS=1460 的链路上必被拆成多个 TCP 分段。此前只把首包交给 `SecureSocket.secureServer(bufferedData:)`，后续分段进了普通读路径被丢弃 → 握手一直等到客户端 30s 超时（`-2 SSL handshake failed`）
+- `Network.onEvent` 新增 ClientHello 分片重组：`TLS.looksLikeHandshakeStart` 识别 TLS 握手记录开头（哪怕只有 1~5 字节），`TLS.recordTotalLength` 按 record 头声明的长度判断是否收齐；未收齐时缓存在 `ChannelContext.tlsHandshakePending`，收齐后一次性交给 `ssl()`。非 TLS 流量（如 CONNECT 隧道里的其它协议）不受影响，头非法时仍按原行为交给 `ssl()` 报错
+- 新增单元测试 `test/tls_client_hello_fragment_test.dart`
+
+### 修复 upstream #1066：SOCKS5 非 443 端口的 HTTPS 被转发到 443
+- `ssl()` 在缺少 SNI 时回退到 SOCKS5 目标主机（此前只认 SNI / `channelContext.host`，两者都没有就会进入系统地址查询）
+- 没有显式 CONNECT 目标时，目标端口沿用 SOCKS5 CONNECT 指定的端口，普通 TLS 仍默认 443
+
+### 修复 upstream #1065：导出 HAR / WebSocket 会话 / 历史记录时丢失服务端方向的帧
+- 实时抓包把两个方向分别记在 `request.messages`（客户端）与 `response.messages`（服务端），而 `Har.toHar` 与 `WsExport` 只遍历了 `request.messages` → 服务端帧全部丢掉（「历史里看只剩第一条」）
+- 新增 `HttpRequest.allMessages`（两侧合并、按时间排序）；`Har.toHar` 的 `_webSocketMessages`、`WsExport.buildJsonl/buildZip`、`exportWsFrames` 全部改用它
+- HAR 导入 `_readWebSocketMessages` 现在把 receive 帧还原到 `response.messages`，与实时抓包形态一致
+- 新增单元测试 `test/ws_export_merge_test.dart`
+
 ## v1.69.153 (1.4.2+674)
 
 ### 整合 upstream `cf331546`：实时流量按「接入客户端 + 应用」筛选

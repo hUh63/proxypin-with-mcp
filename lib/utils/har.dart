@@ -97,9 +97,10 @@ class Har {
     // `_webSocketMessages` 已是事实标准（DevTools / Charles / 各类 HAR 工具都认）。
     // 二进制帧（opcode=2，例如 protobuf）的 data 按 base64 给，配合 opcode 足以还原。
     // 单帧超大时截断：一个几十 MB 的帧会把 HAR 撑到没法打开。
-    if (request.messages.isNotEmpty) {
+    final wsFrames = request.allMessages;
+    if (wsFrames.isNotEmpty) {
       const maxFrame = 1024 * 1024;
-      har['_webSocketMessages'] = request.messages.map((frame) {
+      har['_webSocketMessages'] = wsFrames.map((frame) {
         final payload = frame.payloadData;
         final clipped = payload.length > maxFrame;
         final data = clipped ? payload.sublist(0, maxFrame) : payload;
@@ -515,7 +516,13 @@ class Har {
         time: time,
       );
       frame.isFromClient = type == 'send' || type == 'client' || type == 'sent';
-      request.addMessage(frame);
+      // 与实时抓包保持同一形态：客户端帧挂在 request.messages，服务端帧挂在
+      // response.messages（下游 UI / 导出 / 统计都按两侧合并读取）。
+      if (!frame.isFromClient && request.response != null) {
+        request.response!.messages.add(frame);
+      } else {
+        request.addMessage(frame);
+      }
     }
   }
 

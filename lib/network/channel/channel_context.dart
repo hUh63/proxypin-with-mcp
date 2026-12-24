@@ -31,6 +31,13 @@ class ChannelContext {
   /// 会被复用到重定向目标（可能是另一个 host）。
   ChannelContext? parentContext;
 
+  /// 客户端首个 TLS ClientHello 跨 TCP 分段到达时的已收字节。
+  ///
+  /// 后量子密钥交换（X25519MLKEM768）让 ClientHello 涨到 ~2KB，在 MSS=1460 的链路上
+  /// 必然被拆成多段；在收齐首条 TLS record 之前先缓存在这里，收齐后一次性交给
+  /// `SecureSocket.secureServer(bufferedData:)`，否则后续分段会被当作普通流量丢失。
+  Uint8List? tlsHandshakePending;
+
   /// 主连接上由重定向创建的临时上游，客户端断开时需要一并关闭。
   final Set<Channel> _auxiliaryChannels = {};
 

@@ -218,8 +218,30 @@ class Server extends Network {
       return;
     }
 
-    //ssl握手
-    if (hostAndPort?.isSsl() == true || TLS.isTLSClientHello(data)) {
+    //ssl握手（含分片到达的 ClientHello 重组：后量子 X25519MLKEM768 的 ClientHello ~2KB，
+    //MSS=1460 时必被拆成多个 TCP 分段。只把首包交给 SecureSocket 会让后续分段落到
+    //普通读路径被丢弃，握手一直等到客户端 30s 超时（上游 #1067）。）
+    final bool hasPendingTls = channelContext.tlsHandshakePending != null;
+    if (hasPendingTls || TLS.looksLikeHandshakeStart(data) || hostAndPort?.isSsl() == true) {
+      if (hasPendingTls || TLS.looksLikeHandshakeStart(data)) {
+        final pending = channelContext.tlsHandshakePending;
+        final bytes = pending == null ? data : _concatTlsBytes(pending, data);
+        final recordLength = TLS.recordTotalLength(bytes);
+        // 首条 TLS record 还没收齐：先缓冲等后续分段（不足 6 字节时还看不出是不是 ClientHello，
+        // 也要等）；头不合法且已够长说明不是 TLS，交给 ssl() 按原样处理。
+        if (recordLength == null) {
+          if (bytes.length < 6) {
+            channelContext.tlsHandshakePending = bytes;
+            return;
+          }
+        } else if (bytes.length < recordLength) {
+          channelContext.tlsHandshakePending = bytes;
+          return;
+        }
+        channelContext.tlsHandshakePending = null;
+        ssl(channelContext, channel, bytes);
+        return;
+      }
       ssl(channelContext, channel, data);
       return;
     }
@@ -262,7 +284,8 @@ class Server extends Network {
 
       if (hostAndPort == null) {
         var domain = serviceName;
-        var port = 443;
+        // SNI 只提供主机名，目标端口由 SOCKS5 CONNECT 指定（上游 #1066）。
+        var port = socksProxy?.port ?? 443;
 
         if (domain == null) {
           var remote = await ProcessInfoPlugin.getRemoteAddressByPort(channel.remoteSocketAddress.port);
@@ -426,4 +449,12 @@ class Client extends Network {
     // 「任务入队任务」的自循环，队列永远排不空（曾经因此让测试挂起）。
     await channel.dispatcher.channelRead(channelContext, channel, data);
   }
+}
+
+/// 拼接分片到达的 ClientHello 字节（最多 18KB，直接新分配即可）。
+Uint8List _concatTlsBytes(Uint8List a, Uint8List b) {
+  final out = Uint8List(a.length + b.length);
+  out.setRange(0, a.length, a);
+  out.setRange(a.length, out.length, b);
+  return out;
 }

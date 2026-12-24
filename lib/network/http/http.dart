@@ -486,6 +486,18 @@ class HttpRequest extends HttpMessage {
     return super.charset ?? 'utf-8';
   }
 
+  /// WebSocket / SSE 的完整帧序列：客户端帧（[messages]）与服务端帧（[response]?.messages）。
+  ///
+  /// 实时抓包时两个方向分别挂在 request 与 response 上（见 WebSocketChannelHandler）；
+  /// 导出 HAR / zip、历史会话、统计都必须用这份合并视图——只看 [messages] 会丢掉
+  /// 服务端方向的所有帧（上游 #1065）。
+  List<WebSocketFrame> get allMessages {
+    final serverFrames = response?.messages;
+    if (messages.isEmpty) return serverFrames ?? const <WebSocketFrame>[];
+    if (serverFrames == null || serverFrames.isEmpty) return messages;
+    return <WebSocketFrame>[...messages, ...serverFrames]..sort((a, b) => a.time.compareTo(b.time));
+  }
+
   ///复制请求
   HttpRequest copy({String? uri}) {
     // 非标准方法（rawMethod）必须跟着复制，否则重放/另存时请求行会变成 UNKNOWN。

@@ -57,7 +57,7 @@ class WsExport {
   static String buildJsonl(HttpRequest request) {
     final buffer = StringBuffer();
     var seq = 0;
-    for (final frame in request.messages) {
+    for (final frame in request.allMessages) {
       seq++;
       buffer.writeln(jsonEncode(_frameRecord(seq, frame)));
     }
@@ -92,14 +92,15 @@ class WsExport {
       archive.addFile(ArchiveFile(name, bytes.length, bytes));
     }
 
+    final frames = request.allMessages;
     final jsonl = StringBuffer();
     final transcript = StringBuffer();
     transcript.writeln('WebSocket session: ${request.requestUrl}');
-    transcript.writeln('frames: ${request.messages.length}');
+    transcript.writeln('frames: ${frames.length}');
     transcript.writeln('');
 
     var seq = 0;
-    for (final frame in request.messages) {
+    for (final frame in frames) {
       seq++;
       jsonl.writeln(jsonEncode(_frameRecord(seq, frame)));
 
