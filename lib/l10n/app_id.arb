@@ -4082,5 +4082,7 @@
   "requestActionOutput": "Keluaran",
   "requestActionFailed": "Aksi gagal",
   "requestActionRunning": "Menjalankan",
-  "unknownApplication": "Aplikasi tidak dikenal"
+  "unknownApplication": "Aplikasi tidak dikenal",
+  "diffSelectExtendUp": "Perluas pilihan ke atas",
+  "diffSelectExtendDown": "Perluas pilihan ke bawah"
 }

@@ -4083,5 +4083,7 @@
   "requestActionOutput": "Saída",
   "requestActionFailed": "A ação falhou",
   "requestActionRunning": "Executando",
-  "unknownApplication": "Aplicativo desconhecido"
+  "unknownApplication": "Aplicativo desconhecido",
+  "diffSelectExtendUp": "Estender seleção para cima",
+  "diffSelectExtendDown": "Estender seleção para baixo"
 }

@@ -7022,5 +7022,7 @@
   "requestActionOutput": "Output",
   "requestActionFailed": "Action failed",
   "requestActionRunning": "Running",
-  "unknownApplication": "Unknown app"
+  "unknownApplication": "Unknown app",
+  "diffSelectExtendUp": "Extend selection up",
+  "diffSelectExtendDown": "Extend selection down"
 }

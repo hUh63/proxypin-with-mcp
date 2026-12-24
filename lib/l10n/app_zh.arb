@@ -5786,5 +5786,7 @@
   "requestActionOutput": "输出",
   "requestActionFailed": "动作执行失败",
   "requestActionRunning": "正在执行",
-  "unknownApplication": "未知应用"
+  "unknownApplication": "未知应用",
+  "diffSelectExtendUp": "向上扩展选区",
+  "diffSelectExtendDown": "向下扩展选区"
 }

@@ -4082,5 +4082,7 @@
   "requestActionOutput": "เอาต์พุต",
   "requestActionFailed": "การทำงานล้มเหลว",
   "requestActionRunning": "กำลังทำงาน",
-  "unknownApplication": "แอปที่ไม่รู้จัก"
+  "unknownApplication": "แอปที่ไม่รู้จัก",
+  "diffSelectExtendUp": "ขยายการเลือกขึ้น",
+  "diffSelectExtendDown": "ขยายการเลือกลง"
 }

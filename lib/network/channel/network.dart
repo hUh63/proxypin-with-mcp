@@ -258,7 +258,10 @@ class Server extends Network {
   /// ssl握手
   void ssl(ChannelContext channelContext, Channel channel, Uint8List data) async {
     var hostAndPort = channelContext.host;
-    String? serviceName = TLS.getDomain(data) ?? hostAndPort?.host;
+    // 上游 #1066：SOCKS5 CONNECT 已经记下目标 host:port；没有 SNI（或没有显式 CONNECT）时
+    // 必须沿用 SOCKS5 目标，否则非 443 端口的 HTTPS 会被转发到 443。
+    final ProxyInfo? socksProxy = channelContext.getAttribute(AttributeKeys.socks5Proxy);
+    String? serviceName = TLS.getDomain(data) ?? hostAndPort?.host ?? socksProxy?.host;
     Channel? remoteChannel;
     // 在任何 await 之前固定这次的兼容链：配置随时可能被改，握手却只能用同一条链签完
     final chainMode = EmudhraChains.normalize(configuration.emudhraChain);

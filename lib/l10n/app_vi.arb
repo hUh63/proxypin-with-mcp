@@ -4082,5 +4082,7 @@
   "requestActionOutput": "Đầu ra",
   "requestActionFailed": "Hành động thất bại",
   "requestActionRunning": "Đang chạy",
-  "unknownApplication": "Ứng dụng không xác định"
+  "unknownApplication": "Ứng dụng không xác định",
+  "diffSelectExtendUp": "Mở rộng vùng chọn lên",
+  "diffSelectExtendDown": "Mở rộng vùng chọn xuống"
 }

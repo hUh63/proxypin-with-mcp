@@ -557,6 +557,29 @@ class _TextDiffPageState extends State<TextDiffPage> {
   final ValueNotifier<bool?> _selSideNotifier = ValueNotifier<bool?>(null);
   bool _syncingSel = false;
 
+  // ---------- 对齐视图（双栏只读渲染）的文本选择 ----------
+  // 长按一行即选中（该行蓝底），保持按住上下拖动可跨多行扩展；底部浮出圆角
+  // 6 键工具条，不出现系统选择手柄（对齐视图不是 TextField，没有浮动手柄）。
+  bool _alignedSelLeft = true;
+  int _alignedSelAnchor = -1; // 长按起始行的可见行下标
+  int _alignedSelExtent = -1; // 当前拖动到的可见行下标
+  final GlobalKey _leftPaneKey = GlobalKey();
+  final GlobalKey _rightPaneKey = GlobalKey();
+
+  bool get _hasAlignedSel => _alignedSelAnchor >= 0 && _alignedSelExtent >= 0;
+
+  int get _alignedSelStart =>
+      _alignedSelAnchor <= _alignedSelExtent ? _alignedSelAnchor : _alignedSelExtent;
+
+  int get _alignedSelEnd =>
+      _alignedSelAnchor <= _alignedSelExtent ? _alignedSelExtent : _alignedSelAnchor;
+
+  void _clearAlignedSelection() {
+    if (_alignedSelAnchor < 0 && _alignedSelExtent < 0) return;
+    _alignedSelAnchor = -1;
+    _alignedSelExtent = -1;
+  }
+
   AppLocalizations get localizations => AppLocalizations.of(context)!;
 
   @override
@@ -752,6 +775,169 @@ class _TextDiffPageState extends State<TextDiffPage> {
     c.setSelectionSilently(TextSelection.collapsed(offset: off));
     _selSide = null;
     _selSideNotifier.value = null;
+  }
+
+  // ---------- 对齐视图的选择：开始 / 拖动 / 工具条动作 ----------
+
+  void _beginAlignedSelection(bool left, int row) {
+    setState(() {
+      _alignedSelLeft = left;
+      _alignedSelAnchor = row;
+      _alignedSelExtent = row;
+    });
+  }
+
+  /// 把下标夹到 [0, hi]（int.clamp 在部分 Dart 版本返回 num，直接当索引可能编译错）。
+  static int _clampIdx(int v, int hi) => v < 0 ? 0 : (v > hi ? hi : v);
+
+  /// 把全局 Y 坐标换算成该侧对齐视图的可见行下标（按等行高估算）。
+  int? _alignedRowIndexAt(bool left, double globalY, int count) {
+    final box = (left ? _leftPaneKey : _rightPaneKey).currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    final localY = box.globalToLocal(Offset(0, globalY)).dy;
+    final vCtrl = left ? _leftV : _rightV;
+    final offset = vCtrl.hasClients ? vCtrl.offset : 0.0;
+    final idx = ((localY + offset) / _rowHeight).floor();
+    return _clampIdx(idx, count - 1);
+  }
+
+  void _updateAlignedSelection(double globalY) {
+    if (_alignedSelAnchor < 0) return;
+    final rows = _visibleRows(_alignedRows());
+    if (rows.isEmpty) return;
+    var row = _alignedRowIndexAt(_alignedSelLeft, globalY, rows.length);
+    if (row == null) return;
+
+    // 手指拖出可视区上下边界时按行滚动，让长文件也能选到屏幕外的行。
+    final box =
+        (_alignedSelLeft ? _leftPaneKey : _rightPaneKey).currentContext?.findRenderObject() as RenderBox?;
+    final vCtrl = _alignedSelLeft ? _leftV : _rightV;
+    if (box != null && box.hasSize && vCtrl.hasClients) {
+      final localY = box.globalToLocal(Offset(0, globalY)).dy;
+      double shift = 0;
+      if (localY < 24) {
+        shift = -_rowHeight * 2;
+      } else if (localY > box.size.height - 24) {
+        shift = _rowHeight * 2;
+      }
+      if (shift != 0) {
+        final target = (vCtrl.offset + shift).clamp(0.0, vCtrl.position.maxScrollExtent).toDouble();
+        if (target != vCtrl.offset) {
+          vCtrl.jumpTo(target);
+          row = _alignedRowIndexAt(_alignedSelLeft, globalY, rows.length) ?? row;
+        }
+      }
+    }
+    if (row != _alignedSelExtent) {
+      final next = row;
+      setState(() => _alignedSelExtent = next);
+    }
+  }
+
+  /// 当前对齐视图选区的文本（缺失侧的行与折叠摘要行跳过）。
+  String _alignedSelectedText() {
+    if (!_hasAlignedSel) return '';
+    final rows = _visibleRows(_alignedRows());
+    if (rows.isEmpty) return '';
+    final s = _clampIdx(_alignedSelStart, rows.length - 1);
+    final e = _clampIdx(_alignedSelEnd, rows.length - 1);
+    final buf = StringBuffer();
+    for (var i = s; i <= e; i++) {
+      final r = rows[i];
+      if (r.isFold) continue;
+      final t = _alignedSelLeft ? r.leftText : r.rightText;
+      if (t == null) continue;
+      if (buf.isNotEmpty) buf.write('\n');
+      buf.write(t);
+    }
+    return buf.toString();
+  }
+
+  void _expandAlignedSelection(int delta) {
+    if (!_hasAlignedSel) return;
+    final total = _visibleRows(_alignedRows()).length;
+    if (total == 0) return;
+    final next = _clampIdx(_alignedSelExtent + delta, total - 1);
+    if (next == _alignedSelExtent) return;
+    setState(() => _alignedSelExtent = next);
+  }
+
+  void _selectAllAligned() {
+    final total = _visibleRows(_alignedRows()).length;
+    if (total == 0) return;
+    setState(() {
+      _alignedSelAnchor = 0;
+      _alignedSelExtent = total - 1;
+    });
+  }
+
+  Future<void> _copyAlignedSelection() async {
+    final text = _alignedSelectedText();
+    if (text.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    _toastText(localizations.copied);
+  }
+
+  void _searchAlignedSelection() {
+    final needle = _alignedSelectedText().trim();
+    if (needle.isEmpty) return;
+    _leftActive = _alignedSelLeft;
+    final f = _alignedSelLeft ? _findLeft : _findRight;
+    if (!f.isActive) _toggleFind(f);
+    f.findInputController.text = needle;
+    f.find(needle);
+    setState(_clearAlignedSelection);
+  }
+
+  Future<void> _showAlignedSelectionMore() async {
+    final rows = _visibleRows(_alignedRows());
+    final anchor = _alignedSelAnchor;
+    final row = anchor >= 0 && anchor < rows.length ? rows[anchor] : null;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.content_copy, size: 20),
+            title: Text(localizations.copy),
+            onTap: () => Navigator.of(ctx).pop('copy'),
+          ),
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.search, size: 20),
+            title: Text(localizations.search),
+            onTap: () => Navigator.of(ctx).pop('search'),
+          ),
+          if (row != null && !row.isFold && _blockIndexAtRow(row) >= 0)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.input, size: 20),
+              title: Text(localizations.diffSelectBlock),
+              onTap: () => Navigator.of(ctx).pop('block'),
+            ),
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.highlight_off, size: 20),
+            title: Text(localizations.diffClearSelection),
+            onTap: () => Navigator.of(ctx).pop('clear'),
+          ),
+        ]),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'copy':
+        await _copyAlignedSelection();
+      case 'search':
+        _searchAlignedSelection();
+      case 'block':
+        if (row != null) _showRowBlockMenu(row);
+      case 'clear':
+        setState(_clearAlignedSelection);
+    }
   }
 
   bool textChanged = false;
@@ -1109,6 +1295,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _reviewed.clear();
     // 块下标是按上一版内容算的，内容一变就会指到别的块上，一起清掉。
     _marks.clear();
+    // 对齐视图选区的行下标同样按上一版 rows 算的，内容一变就失效。
+    _clearAlignedSelection();
     _charDiffCache.clear();
     _visCache = null;
     if (_left.text.isEmpty && _right.text.isEmpty) {
@@ -1805,6 +1993,42 @@ class _TextDiffPageState extends State<TextDiffPage> {
     );
   }
 
+  /// 对齐视图长按选择后的底部浮条（6 键：搜索 / 全选 / 向上扩展 / 向下扩展 / 复制 / 更多）。
+  Widget _alignedSelectionToolbar() {
+    if (!_hasAlignedSel) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    Widget btn(IconData icon, String tip, VoidCallback onTap) {
+      return IconButton(
+        tooltip: tip,
+        onPressed: onTap,
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 42, minHeight: 40),
+        icon: Icon(icon, size: 20, color: theme.colorScheme.onSurface),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 4, 0, 2),
+      child: Center(
+        child: Material(
+          elevation: 4,
+          color: theme.colorScheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(24),
+          clipBehavior: Clip.antiAlias,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            btn(Icons.search, localizations.search, _searchAlignedSelection),
+            btn(Icons.apps, localizations.selectAll, _selectAllAligned),
+            btn(Icons.keyboard_arrow_up, localizations.diffSelectExtendUp, () => _expandAlignedSelection(-1)),
+            btn(Icons.keyboard_arrow_down, localizations.diffSelectExtendDown, () => _expandAlignedSelection(1)),
+            btn(Icons.content_copy, localizations.copy, _copyAlignedSelection),
+            btn(Icons.more_vert, localizations.more, _showAlignedSelectionMore),
+          ]),
+        ),
+      ),
+    );
+  }
+
   DiffBlock? _blockAtLine(bool isLeft, int line) {
     for (final b in _blocks) {
       final lines = isLeft ? b.leftLines : b.rightLines;
@@ -2220,6 +2444,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
               valueListenable: _selSideNotifier,
               builder: (_, __, ___) => _selectionToolbar(),
             ),
+          if (_aligned) _alignedSelectionToolbar(),
           // 快捷插入只在编辑视图有意义（对齐视图是只读渲染）。
           if (!_aligned) _snippetBar(),
           _bottomBar(),
@@ -7395,6 +7620,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
     final out = _computeVisibleRows(rows);
     _visKey = key;
     _visCache = out;
+    // 可见行集合变了（切了仅差异/类型过滤/聚焦/折叠）：旧选区的行下标已错位，清掉。
+    _clearAlignedSelection();
     return out;
   }
 
@@ -7776,6 +8003,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
             scrollDirection: Axis.horizontal,
             controller: hCtrl,
             child: SizedBox(
+              key: left ? _leftPaneKey : _rightPaneKey,
               width: w,
               child: ListView.builder(
                 controller: vCtrl,
@@ -7829,9 +8057,14 @@ class _TextDiffPageState extends State<TextDiffPage> {
                     // 看到差异想改的时候不用先切模式再自己找位置）。
                     return GestureDetector(
                       behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        if (_hasAlignedSel) setState(_clearAlignedSelection);
+                      },
                       onDoubleTap: () => _editAtRow(row, left: left),
-                      // 长按这一行 → 这一处差异的快捷菜单（用左/用右/复制/标记/聚焦）。
-                      onLongPress: () => _showRowBlockMenu(row),
+                      // 长按 → 选中该行；保持按住上下拖动可扩展多行（蓝色高亮，无系统选择手柄），
+                      // 选区出现后底部浮出 6 键工具条（原差异块菜单在工具条「更多」里）。
+                      onLongPressStart: (_) => _beginAlignedSelection(left, i),
+                      onLongPressMoveUpdate: (d) => _updateAlignedSelection(d.globalPosition.dy),
                       child: bordered,
                     );
                   }
@@ -7977,6 +8210,14 @@ class _TextDiffPageState extends State<TextDiffPage> {
         : (present && typeEdge != null
             ? typeEdge.withValues(alpha: isDark ? 0.85 : 0.75)
             : Colors.transparent);
+    // 对齐视图的长按选择：本行属于选区且在选中侧 → 文本区铺一层蓝色（像文本选择）。
+    final bool selected = rowIndex >= 0 &&
+        _hasAlignedSel &&
+        _alignedSelLeft == left &&
+        rowIndex >= _alignedSelStart &&
+        rowIndex <= _alignedSelEnd &&
+        present;
+    final Color? selBg = selected ? Colors.blue.withValues(alpha: isDark ? 0.38 : 0.30) : null;
     return Container(
       decoration: BoxDecoration(
         color: sideBg,
@@ -8007,35 +8248,51 @@ class _TextDiffPageState extends State<TextDiffPage> {
           const SizedBox(width: 5),
           // 不裁剪：横向滚动由外层负责，长行能一直往右看。
           Expanded(
-            child: tokenLine != null
-                ? Text.rich(
-                    hasDiff
-                        ? _tokenSpanWithDiff(tokenLine, textStyle, diffRanges, diffBg)
-                        : _tokenSpan(tokenLine, textStyle),
-                    maxLines: _wrap ? null : 1,
-                    softWrap: _wrap,
-                    overflow: TextOverflow.visible)
-                : (_findQuery.isEmpty
-                    ? (hasDiff
-                        ? Text.rich(
-                            _spansWithBg(text, textStyle, diffRanges, diffBg),
-                            maxLines: _wrap ? null : 1,
-                            softWrap: _wrap,
-                            overflow: TextOverflow.visible)
-                        : Text(text,
-                            maxLines: _wrap ? null : 1,
-                            softWrap: _wrap,
-                            overflow: TextOverflow.visible,
-                            style: textStyle))
-                    : Text.rich(
-                        _highlightSpan(text, textStyle, rowIndex),
-                        maxLines: _wrap ? null : 1,
-                        softWrap: _wrap,
-                        overflow: TextOverflow.visible)),
+            child: selBg == null
+                ? _alignedTextWidget(tokenLine, hasDiff, diffRanges, diffBg, text, textStyle, rowIndex)
+                : ColoredBox(
+                    color: selBg,
+                    child: _alignedTextWidget(
+                        tokenLine, hasDiff, diffRanges, diffBg, text, textStyle, rowIndex),
+                  ),
           ),
         ],
       ),
     );
+  }
+
+  /// 对齐视图单元格里的文本渲染（语法高亮优先，其次差异逐字高亮 / 查找高亮 / 纯文本）。
+  Widget _alignedTextWidget(
+    List<HighlightStyledSegment>? tokenLine,
+    bool hasDiff,
+    List<({int start, int end})>? diffRanges,
+    Color diffBg,
+    String text,
+    TextStyle textStyle,
+    int rowIndex,
+  ) {
+    if (tokenLine != null) {
+      return Text.rich(
+          hasDiff
+              ? _tokenSpanWithDiff(tokenLine, textStyle, diffRanges!, diffBg)
+              : _tokenSpan(tokenLine, textStyle),
+          maxLines: _wrap ? null : 1,
+          softWrap: _wrap,
+          overflow: TextOverflow.visible);
+    }
+    if (_findQuery.isEmpty) {
+      if (hasDiff) {
+        return Text.rich(_spansWithBg(text, textStyle, diffRanges!, diffBg),
+            maxLines: _wrap ? null : 1, softWrap: _wrap, overflow: TextOverflow.visible);
+      }
+      return Text(text,
+          maxLines: _wrap ? null : 1,
+          softWrap: _wrap,
+          overflow: TextOverflow.visible,
+          style: textStyle);
+    }
+    return Text.rich(_highlightSpan(text, textStyle, rowIndex),
+        maxLines: _wrap ? null : 1, softWrap: _wrap, overflow: TextOverflow.visible);
   }
 
   /// 把一行文本按查找词切成多段（命中处加底色）。
