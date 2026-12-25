@@ -1,3 +1,9 @@
+## v1.69.159 (1.4.2+680)
+
+### 修复 v1.69.158 的编译错误（`library;` 指令位置）
+- `lib/native/rust_diff.dart` 的 `@ffi.DefaultAsset(...) library;` 必须写在所有 import 之前（Dart 语言规范），否则 analyze / 各平台 dart 编译都报 `library_directive_not_first`
+- 新增 `RustDiff.failed` 供测试断言内核真的被调用（`test/rust_pair_lines_test.dart` 首个用例由「available」改为「调用后 failed == false」）
+
 ## v1.69.158 (1.4.2+679)
 
 ### Rust 内核试点：文本对比「相似度加权行配对」交给 Rust（native assets build hook + FFI）

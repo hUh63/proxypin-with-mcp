@@ -1,9 +1,3 @@
-import 'dart:convert';
-import 'dart:ffi' as ffi;
-import 'dart:typed_data';
-
-import 'package:ffi/ffi.dart';
-
 /// 文本对比「相似度加权行配对」的 Rust 内核（`rust/src/lib.rs` 的 `pp_pair_lines`）。
 ///
 /// 由 `hook/build.dart`（native_toolchain_rust）在各平台编译/打包为 code asset。
@@ -11,6 +5,12 @@ import 'package:ffi/ffi.dart';
 /// 返回 null，调用方回退原有纯 Dart 实现——功能不受影响。
 @ffi.DefaultAsset('package:proxypin/proxypin_core.dart')
 library;
+
+import 'dart:convert';
+import 'dart:ffi' as ffi;
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
 
 @ffi.Native<
     ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Int32,
@@ -35,6 +35,9 @@ class RustDiff {
   static bool enabled = true;
 
   static bool get available => enabled && !_failed;
+
+  /// 是否已发生过加载/调用失败（失败后永久回退 Dart）。测试用来确认内核真的被用上了。
+  static bool get failed => _failed;
 
   /// 返回 null 表示不可用/失败，调用方应回退 Dart 实现。
   static List<({int left, int right})>? pairLines(

@@ -6,10 +6,13 @@ List<String> _sig(List<LineDiff> diffs) =>
     [for (final d in diffs) '${d.type.name}|${d.leftLine}|${d.rightLine}|${d.text}'];
 
 void main() {
-  test('Rust 内核 code asset 已加载可用', () {
-    // 构建钩子 hook/build.dart 会把 rust/ 编成 code asset；这里断言它能被加载，
-    // 否则说明构建链路有问题（此时 pairLines 会自动回退 Dart，功能不受影响）。
-    expect(RustDiff.available, isTrue,
+  test('Rust 内核 code asset 真正被调用（没有回退 Dart）', () {
+    // 构建钩子 hook/build.dart 会把 rust/ 编成 code asset；调一次带相似行的 diff，
+    // 失败会被 RustDiff 捕获并回退 Dart（failed 置 true）。这里断言没回退。
+    RustDiff.enabled = true;
+    final out = diffLines('alpha beta gamma\nalpha beta delta', 'alpha beta gamma!\nalpha beta epsilon');
+    expect(out, isNotEmpty);
+    expect(RustDiff.failed, isFalse,
         reason: 'native_toolchain_rust 构建的 proxypin_core 未加载，pairLines 已回退 Dart 实现');
   });
 
