@@ -2,7 +2,7 @@ name: proxypin
 description: ProxyPin
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 
-version: 1.4.2+678
+version: 1.4.2+679
 
 environment:
   # 与 pubspec.lock 的 sdks 段保持一致（code_forge 10.14.0 起要求 Dart ^3.13.2）
@@ -65,6 +65,11 @@ dependencies:
   # 直接用到的（原先是 code_forge / 其它包的传递依赖，显式声明避免哪天上游去掉就编译不过）
   re_highlight: ^0.0.3
   crypto: ^3.0.7
+  # 文本对比的 Rust 内核（rust/）：由 build hook 编译成各平台 code asset
+  # （见 hook/build.dart 与 lib/native/rust_diff.dart）
+  hooks: ^2.2.0
+  code_assets: ^2.2.0
+  native_toolchain_rust: ^1.2.0
 
 dev_dependencies:
   flutter_test:

@@ -1,3 +1,12 @@
+## v1.69.158 (1.4.2+679)
+
+### Rust 内核试点：文本对比「相似度加权行配对」交给 Rust（native assets build hook + FFI）
+- 新增 Rust crate `rust/`（`proxypin_core`，无第三方依赖，`cdylib` + `staticlib`）：`pp_pair_lines` 逐行等价移植 `text_diff.dart` 的 `_pairLines`——相似度矩阵（含长度比预筛、公共前后缀剥离、超长行前缀粗分、DP buffer 复用）+ 加权 LCS DP + 回溯（含 `m*n>20000` 按位置配对、`maxSim<similarity` 早退）
+- 新增 `hook/build.dart`：用 `native_toolchain_rust` 构建为 code asset `package:proxypin/proxypin_core.dart`（`rust-toolchain.toml` 固定 1.90.0 + 各平台 target）
+- 新增 `lib/native/rust_diff.dart`：`@Native` 绑定 + `RustDiff.pairLines`（行列表 `[u32 LE 长度][UTF-8]` 编码、malloc/free 由 Dart 侧管理）；任何加载/调用失败只发生一次并永久回退纯 Dart 实现，功能不受影响
+- `lib/utils/text_diff.dart` 的 `_pairLines` 在归一化后优先走 Rust 快路径
+- 新增 `test/rust_pair_lines_test.dart`：6 组用例对拍（Dart 与 Rust 结果逐条一致）+ 110×110 行基准打印 Dart / Rust 耗时与加速比
+
 ## v1.69.157 (1.4.2+678)
 
 ### 整合 upstream #1068：CVE-2026-114015（Apple）畸形叶子证书模式（默认关闭）

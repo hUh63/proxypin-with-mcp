@@ -16,6 +16,8 @@
 
 import 'dart:typed_data';
 
+import 'package:proxypin/native/rust_diff.dart';
+
 // 行级文本对比：Patience Diff（错位时用 lookahead 兜底）。
 //
 // LCS 会跨远距离匹配（左第 1 行的 `abc` 跟右第 80 行的 `abc` 算公共行），
@@ -592,6 +594,11 @@ List<({int left, int right})> _pairLines(List<String> leftTexts,
       .map((s) => _normKey(s, ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace,
           ignoreBlankLines, ignoreComments, null, ignoreNumbers))
       .toList();
+
+  // Rust 内核快路径（lib/native/rust_diff.dart / rust/src/lib.rs）：同样的相似度矩阵
+  // 计算 + DP + 回溯，交给原生代码；下面对 Dart 实现保持原样，内核不可用时自动回退。
+  final rustPairs = RustDiff.pairLines(lk, rk, similarity);
+  if (rustPairs != null) return rustPairs;
 
   // 相似度矩阵用扁平 Int32List：m 个小 List 在大块上就是 m 次分配 + m 个对象头，
   // 而这里的规模上限是两万格。同一轮里顺手记下最大相似度 —— 最大都够不上阈值时

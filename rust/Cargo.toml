@@ -1,0 +1,16 @@
+[package]
+name = "proxypin_core"
+version = "0.1.0"
+edition = "2021"
+description = "Proxypin 的高密度纯计算内核（文本对比的行配对相似度等）"
+publish = false
+
+[lib]
+# cdylib 供 Android/Windows/Linux/macOS 动态加载；staticlib 供 iOS 等要求静态链接的平台
+crate-type = ["cdylib", "staticlib"]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = true
+panic = "abort"
