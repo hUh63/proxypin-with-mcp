@@ -1,3 +1,15 @@
+## v1.69.162 (1.4.2+683)
+
+### 整合 upstream 306d1e0236：所有上游连接路径统一按 SOCKS5 CONNECT 目标落点
+- 新增 `ChannelContext.resolveConnectTarget(logical)`：SOCKS5 CONNECT 已经确定了真实 TCP 目标，SNI / HTTP Host 仅用于 TLS SNI、证书、展示
+- TLS 转发（`network.dart`）、HTTP 代理上游（`http_proxy_handle.dart`）与 MQTT 嗅探（`protocol_sniffer.dart`）三条路径统一走它（原 HTTP 代理处 `socksProxy.port!` 的非法空断言一并去掉）
+- 新增 `test/socks5_connect_target_test.dart`
+
+### 排查 upstream #1069（macOS 长期运行 FD 耗尽 errno 24 + 停止抓包后高 CPU）
+- macOS `AppDelegate` 启动时把 `RLIMIT_NOFILE` 软限制抬到 8192（GUI 进程默认只有 256；代理每条连接至少 2 个 FD）
+- `Channel.close()`：`Socket.close()` 限时 2 秒，超时/失败改 `destroy()` 强制回收 FD（对端不回 FIN 时不再挂住）
+- `RelayHandler.exceptionCaught()`：异常时同时关闭对端 `remoteChannel`（基类只关出错的一侧，非目标流量走 Relay 时对端 FD 会残留）
+
 ## v1.69.161 (1.4.2+682)
 
 ### Rust 内核热路径优化（v1.69.160 基准 1.1x → 本轮重写内循环）

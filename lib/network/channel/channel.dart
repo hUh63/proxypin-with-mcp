@@ -270,9 +270,15 @@ class Channel {
       logger.w('[$id] cancel socket subscription failed', error: e);
     }
     try {
-      await _socket.close();
+      // 对端异常 / 半开不回 FIN 时 Socket.close() 可能长时间不完成（FD 一直占着，
+      // macOS 上是 errno 24 "Too many open files" 的主要来源之一，上游 #1069）。
+      // 限时等待，超时或失败就 destroy() 强制回收底层 FD。
+      await _socket.close().timeout(const Duration(seconds: 2));
     } catch (e) {
-      logger.w('[$id] close socket failed', error: e);
+      logger.w('[$id] close socket failed, destroy it', error: e);
+      try {
+        _socket.destroy();
+      } catch (_) {}
     }
   }
 

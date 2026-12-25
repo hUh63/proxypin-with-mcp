@@ -25,4 +25,13 @@ class RelayHandler extends ChannelHandler<Object> {
   void channelInactive(ChannelContext channelContext, Channel channel) {
     remoteChannel.close();
   }
+
+  @override
+  void exceptionCaught(ChannelContext channelContext, Channel channel, dynamic error,
+      {StackTrace? trace}) {
+    // 基类只会关「出错的这一侧」；中转链路必须把对端也关掉，否则非目标流量
+    // （域名白名单外走 RelayHandler）异常断开时会残留对端 socket FD（上游 #1069）。
+    remoteChannel.close();
+    super.exceptionCaught(channelContext, channel, error, trace: trace);
+  }
 }
