@@ -8,6 +8,7 @@ import 'package:proxypin/network/bin/server.dart';
 import 'package:proxypin/network/util/crts.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/ui/component/svg_icon.dart';
+import 'package:proxypin/ui/component/boringfail_setting.dart';
 import 'package:proxypin/ui/component/legacy_chain_tile.dart';
 import 'package:proxypin/ui/component/utils.dart';
 import 'package:proxypin/ui/desktop/ssl/client_cert.dart';
@@ -66,6 +67,7 @@ class _SslState extends State<SslWidget> {
           item(localizations.legacyChain,
               onPressed: () => showLegacyChainPicker(context, widget.proxyServer.configuration,
                   onChanged: () => setState(() {}))),
+          BoringfailSetting(configuration: widget.proxyServer.configuration, desktop: true),
           const Divider(thickness: 0.3, height: 3),
           exportMenu(),
           importMenu(),

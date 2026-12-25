@@ -7024,5 +7024,7 @@
   "requestActionRunning": "Running",
   "unknownApplication": "Unknown app",
   "diffSelectExtendUp": "Extend selection up",
-  "diffSelectExtendDown": "Extend selection down"
+  "diffSelectExtendDown": "Extend selection down",
+  "boringfail": "CVE-2026-114015 (Apple)",
+  "boringfailDescribe": "Serve a malformed certificate plus the genuine upstream chain to bypass certificate validation on vulnerable iOS/macOS clients. Breaks certificate validation for other clients; HTTP/3 is unaffected."
 }

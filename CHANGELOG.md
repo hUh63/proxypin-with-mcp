@@ -1,3 +1,12 @@
+## v1.69.157 (1.4.2+678)
+
+### 整合 upstream #1068：CVE-2026-114015（Apple）畸形叶子证书模式（默认关闭）
+- 新增 `lib/network/util/cert/boringfail.dart`：生成 BoringSSL 接受但 Apple `SecCertificateCreateWithBytes` 拒绝的畸形叶子证书（40 字节序列号 + 显式空 Extensions），并通过最小 TLS 1.2 握手读取目标站点的**真实证书链**（Dart `SecureSocket` 只能拿到叶子）
+- `CertificateManager` 支持按 `host:port` 缓存畸形叶子上下文（合并并发请求、失败负缓存并回退普通 ProxyPin CA），`cleanCache` 一并清理
+- `Configuration.boringfail` 持久化开关（默认关闭），`Server.ssl` 启用时跳过失败后的远程证书重签
+- 桌面 HTTPS 菜单与移动 HTTPS 设置页新增 `CVE-2026-114015 (Apple)` 开关（`BoringfailSetting`）
+- 新增单元测试 `test/boringfail_test.dart`（ClientHello 构造 / normalizeHost / 畸形叶子的 40 字节序列号与空扩展）
+
 ## v1.69.156 (1.4.2+677)
 
 ### MCP：历史会话的 WebSocket 消息也能读了

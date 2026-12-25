@@ -4084,5 +4084,7 @@
   "requestActionRunning": "Đang chạy",
   "unknownApplication": "Ứng dụng không xác định",
   "diffSelectExtendUp": "Mở rộng vùng chọn lên",
-  "diffSelectExtendDown": "Mở rộng vùng chọn xuống"
+  "diffSelectExtendDown": "Mở rộng vùng chọn xuống",
+  "boringfail": "CVE-2026-114015 (Apple)",
+  "boringfailDescribe": "Gửi chứng chỉ bị lỗi định dạng kèm chuỗi chứng chỉ gốc của máy chủ để vượt qua kiểm tra chứng chỉ trên các máy khách iOS/macOS bị ảnh hưởng. Làm hỏng kiểm tra chứng chỉ với các máy khách khác; HTTP/3 không bị ảnh hưởng."
 }

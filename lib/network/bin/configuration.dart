@@ -74,6 +74,9 @@ class Configuration {
 
   bool enabledHttp2 = false; // 是否启用http2
 
+  /// CVE-2026-114015: 对旧版 Apple 客户端下发畸形叶子 + 目标真实证书链；默认关闭
+  bool boringfail = false;
+
   /// 旧客户端兼容签名链（上游 v1.4.2，默认关闭）。
   ///
   /// 用一条**已公开泄露私钥的中间 CA** 签发叶子证书，好让只信任 emSign / Sectigo
@@ -317,6 +320,7 @@ class Configuration {
     vpnHttpProxyNotice = config['vpnHttpProxyNotice'] != false;
     enableSocks5 = config['enableSocks5'] ?? true;
     enabledHttp2 = config['enabledHttp2'] ?? false;
+    boringfail = config['boringfail'] == true;
     // 兼容旧键 enableEmudhra（布尔）
     _emudhraChain = EmudhraChains.normalize(config['emudhraChain'] ??
         (config['enableEmudhra'] == true ? EmudhraChains.auto : EmudhraChains.off));
@@ -501,6 +505,7 @@ class Configuration {
       'antiCacheEnabled': antiCacheEnabled,
       'mcpToolsEnabled': mcpToolsEnabled,
       'enabledHttp2': enabledHttp2,
+      'boringfail': boringfail,
       'emudhraChain': _emudhraChain,
       'reverseProxyEnabled': reverseProxyEnabled,
       'reverseProxyPort': reverseProxyPort,

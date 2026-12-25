@@ -5788,5 +5788,7 @@
   "requestActionRunning": "正在执行",
   "unknownApplication": "未知应用",
   "diffSelectExtendUp": "向上扩展选区",
-  "diffSelectExtendDown": "向下扩展选区"
+  "diffSelectExtendDown": "向下扩展选区",
+  "boringfail": "CVE-2026-114015（Apple）",
+  "boringfailDescribe": "对存在漏洞的 iOS/macOS 客户端下发畸形叶子证书和真实上游证书链，绕过证书校验。会导致其他客户端证书校验失败，且不影响 HTTP/3。"
 }

@@ -4084,5 +4084,7 @@
   "requestActionRunning": "Menjalankan",
   "unknownApplication": "Aplikasi tidak dikenal",
   "diffSelectExtendUp": "Perluas pilihan ke atas",
-  "diffSelectExtendDown": "Perluas pilihan ke bawah"
+  "diffSelectExtendDown": "Perluas pilihan ke bawah",
+  "boringfail": "CVE-2026-114015 (Apple)",
+  "boringfailDescribe": "Mengirim sertifikat cacat ditambah rantai asli upstream untuk melewati validasi sertifikat pada klien iOS/macOS yang rentan. Merusak validasi sertifikat untuk klien lain; HTTP/3 tidak terpengaruh."
 }

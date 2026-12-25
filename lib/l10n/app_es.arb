@@ -4084,5 +4084,7 @@
   "requestActionRunning": "Ejecutando",
   "unknownApplication": "Aplicación desconocida",
   "diffSelectExtendUp": "Ampliar selección hacia arriba",
-  "diffSelectExtendDown": "Ampliar selección hacia abajo"
+  "diffSelectExtendDown": "Ampliar selección hacia abajo",
+  "boringfail": "CVE-2026-114015 (Apple)",
+  "boringfailDescribe": "Envía un certificado malformado junto con la cadena genuina del servidor para eludir la validación de certificados en clientes iOS/macOS vulnerables. Rompe la validación en otros clientes; HTTP/3 no se ve afectado."
 }

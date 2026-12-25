@@ -4084,5 +4084,7 @@
   "requestActionRunning": "กำลังทำงาน",
   "unknownApplication": "แอปที่ไม่รู้จัก",
   "diffSelectExtendUp": "ขยายการเลือกขึ้น",
-  "diffSelectExtendDown": "ขยายการเลือกลง"
+  "diffSelectExtendDown": "ขยายการเลือกลง",
+  "boringfail": "CVE-2026-114015 (Apple)",
+  "boringfailDescribe": "ส่งใบรับรองที่ผิดรูปแบบพร้อมห่วงโซ่จริงจากเซิร์ฟเวอร์เพื่อข้ามการตรวจสอบใบรับรองบนไคลเอนต์ iOS/macOS ที่มีช่องโหว่ จะทำให้ไคลเอนต์อื่นตรวจสอบใบรับรองล้มเหลว และไม่กระทบ HTTP/3"
 }

@@ -22,6 +22,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
+import 'package:proxypin/ui/component/boringfail_setting.dart';
 import 'package:proxypin/ui/component/legacy_chain_tile.dart';
 import 'package:proxypin/native/native_method.dart';
 import 'package:proxypin/network/bin/server.dart';
@@ -151,6 +152,8 @@ class _MobileSslState extends State<MobileSslWidget> {
                 onChanged: () {
                   if (mounted) setState(() {});
                 }),
+            Divider(height: 0, thickness: 0.3, color: dividerColor),
+            BoringfailSetting(configuration: widget.proxyServer.configuration),
           ]),
           const SizedBox(height: 12),
           // Export options

@@ -265,6 +265,7 @@ class Server extends Network {
     Channel? remoteChannel;
     // 在任何 await 之前固定这次的兼容链：配置随时可能被改，握手却只能用同一条链签完
     final chainMode = EmudhraChains.normalize(configuration.emudhraChain);
+    final boringfailEnabled = configuration.boringfail;
     TlsClientHello? clientHello;
     String? connectUserAgent;
     if (chainMode == EmudhraChains.auto) {
@@ -331,7 +332,8 @@ class Server extends Network {
       }
 
       //ssl自签证书
-      var certificate = await CertificateManager.getCertificateContext(serviceName!, chainId: legacyChainId);
+      var certificate = await CertificateManager.getCertificateContext(serviceName!,
+          chainId: legacyChainId, boringfail: boringfailEnabled, port: hostAndPort.port);
       var selectedProtocol = remoteChannel?.selectedProtocol;
 
       final offeredProtocols = TLS.supportProtocols(data);
@@ -380,7 +382,7 @@ class Server extends Network {
       }
 
       //客户端ssl验证失败时, 拉取远程服务器真实证书重新生成叶子证书, 客户端重连后即可通过校验
-      if (error is TlsException && serviceName != null) {
+      if (error is TlsException && serviceName != null && !boringfailEnabled) {
         try {
           var refreshed = await CertificateManager.generateByRemoteCert(serviceName, remoteChannel?.peerCertificate,
               chainId: legacyChainId);
