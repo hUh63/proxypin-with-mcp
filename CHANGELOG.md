@@ -1,3 +1,9 @@
+## v1.69.160 (1.4.2+681)
+
+### 修复 Rust FFI 输出缓冲申请字节数（SIGABRT / munmap_chunk: invalid pointer）
+- `lib/native/rust_diff.dart`：`package:ffi` 的 `malloc.allocate<T>(byteCount)` 参数是**字节数**，原来对 `Int32` 输出缓冲传的是元素个数 `outCap`，只申请了 1/4 需要的字节 → Rust 写穿堆，测试里表现为 `munmap_chunk(): invalid pointer` + `Shell subprocess crashed with SIGABRT`
+- `test/rust_pair_lines_test.dart` 重写：真实路径是 `buildDiffBlocks(diffLines(...))`（`_pairLines` 由 `buildDiffBlocks` 调用，只调 `diffLines` 测不到 Rust 配对），对拍改为比对 `DiffBlock.pairs` + 30×30 块用例；基准同样改走 `buildDiffBlocks`
+
 ## v1.69.159 (1.4.2+680)
 
 ### 修复 v1.69.158 的编译错误（`library;` 指令位置）

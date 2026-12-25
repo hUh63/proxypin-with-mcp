@@ -65,10 +65,12 @@ class RustDiff {
 
     final leftBytes = _encodeLines(left);
     final rightBytes = _encodeLines(right);
+    // 注意：package:ffi 的 Allocator.allocate<T>(byteCount) 参数是**字节数**，
+    // Int32 输出缓冲要按 outCap * sizeof(Int32) 申请，少算会让 Rust 写穿堆。
     final outCap = (m < n ? m : n) * 2;
     final leftPtr = malloc.allocate<ffi.Uint8>(leftBytes.length);
     final rightPtr = malloc.allocate<ffi.Uint8>(rightBytes.length);
-    final outPtr = malloc.allocate<ffi.Int32>(outCap);
+    final outPtr = malloc.allocate<ffi.Int32>(outCap * ffi.sizeOf<ffi.Int32>());
     try {
       leftPtr.asTypedList(leftBytes.length).setAll(0, leftBytes);
       rightPtr.asTypedList(rightBytes.length).setAll(0, rightBytes);
