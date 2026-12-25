@@ -4,13 +4,17 @@
 //!
 //! Dart 侧 `text_diff.dart` 的 `_pairLines` 在 20000 格（`_pairMaxCells`）以内，
 //! 每一格（删除行 × 新增行）都要算一次字符级 LCS 相似度（O(len²)），再做一次
-//! (m+1)×(n+1) 的 DP 与回溯。这是整个 diff 最耗 CPU 的一段：在 Dart 里几十毫秒
-//! 到几百毫秒（大块、长行时更慢），Rust release 下通常只需几毫秒。
+//! (m+1)×(n+1) 的 DP 与回溯。这是整个 diff 最耗 CPU 的一段。
 //!
 //! 输入/输出全部走 C ABI，不依赖任何第三方 crate（离线也能构建）：
 //! - 行列表的编码：每行 `[u32 LE 长度][UTF-8 字节]` 依次拼接；
 //! - 输出：`[left0, right0, left1, right1, ...]`，返回值是配对数，
 //!   -1 = 输入非法，-2 = 输出缓冲区不够大。
+//!
+//! v1.1 性能优化（语义与 Dart 版逐条等价，Dart 单测对拍）：
+//! - 所有行压平到单个 UTF-16 缓冲 + 偏移表（原来每行一个 `Vec<u16>`，上万次小分配）；
+//! - 相似度 DP 用 `u16`（LCS ≤ 2000）并去掉内层循环的边界检查；
+//! - 复用跨行的 scratch（两次 `resize` 只在变长时发生）。
 
 use std::slice;
 
@@ -19,9 +23,30 @@ const PAIR_MAX_CELLS: usize = 20000;
 /// 与 Dart 侧 `_similarityScore` 保持一致：超长行不做字符级 LCS，用共同前缀比例。
 const LONG_LINE: usize = 2000;
 
+/// 把行列表压平成 `(utf16 缓冲, 偏移表)`（len = 行数 + 1），一次分配搞定。
+fn flatten_utf16(lines: &[&str]) -> (Vec<u16>, Vec<u32>) {
+    let mut buf: Vec<u16> = Vec::with_capacity(lines.iter().map(|s| s.len()).sum());
+    let mut off: Vec<u32> = Vec::with_capacity(lines.len() + 1);
+    for s in lines {
+        off.push(buf.len() as u32);
+        buf.extend(s.encode_utf16());
+    }
+    off.push(buf.len() as u32);
+    (buf, off)
+}
+
+#[inline]
+fn line_at<'a>(buf: &'a [u16], off: &[u32], i: usize) -> &'a [u16] {
+    let s = off[i] as usize;
+    let e = off[i + 1] as usize;
+    &buf[s..e]
+}
+
 /// 两行的相似度（千分比，0..1000）：字符级 LCS 长度占较长行长度的比例。
 /// 与 Dart `_similarityScore` 逐行等价（输入都是 UTF-16 code units）。
-fn similarity_score(a: &[u16], b: &[u16], prev: &mut Vec<i32>, cur: &mut Vec<i32>) -> i32 {
+///
+/// `prev` / `cur` 是跨调用复用的 DP 行缓冲（u16 足够：LCS ≤ min(len) ≤ 2000）。
+fn similarity_score(a: &[u16], b: &[u16], prev: &mut Vec<u16>, cur: &mut Vec<u16>) -> i32 {
     if a == b {
         return 1000;
     }
@@ -57,24 +82,33 @@ fn similarity_score(a: &[u16], b: &[u16], prev: &mut Vec<i32>, cur: &mut Vec<i32
             prev.resize(need, 0);
             cur.resize(need, 0);
         }
-        prev[..need].fill(0);
+        // 复用的 buffer 里留着上一次调用最后一轮的值：DP 第一行必须全 0。
+        for v in prev[..need].iter_mut() {
+            *v = 0;
+        }
+        let bpart = &b[prefix..prefix + bn];
         for i in 1..=am {
             let ai = a[prefix + i - 1];
             cur[0] = 0;
-            for j in 1..=bn {
-                cur[j] = if ai == b[prefix + j - 1] {
-                    prev[j - 1] + 1
-                } else {
-                    let up = prev[j];
-                    let left = cur[j - 1];
-                    if left > up {
+            // 下标都在 [0, bn] 内（need = bn + 1，已 resize / 已校验 len ≥ need）。
+            unsafe {
+                let pp = prev.as_ptr();
+                let cc = cur.as_mut_ptr();
+                let mut left: u16 = 0;
+                for j in 1..=bn {
+                    let up = *pp.add(j);
+                    let v = if ai == *bpart.get_unchecked(j - 1) {
+                        *pp.add(j - 1) + 1
+                    } else if left > up {
                         left
                     } else {
                         up
-                    }
-                };
+                    };
+                    *cc.add(j) = v;
+                    left = v;
+                }
             }
-            std::mem::swap(prev, cur);
+            std::mem::swap(&mut *prev, &mut *cur);
         }
         lcs += prev[bn] as usize;
     }
@@ -159,27 +193,29 @@ pub extern "C" fn pp_pair_lines(
         }
     } else {
         // Dart 用 String.codeUnits（UTF-16），这里同样转 UTF-16 以保证逐字符等价。
-        let l16: Vec<Vec<u16>> = lefts.iter().map(|s| s.encode_utf16().collect()).collect();
-        let r16: Vec<Vec<u16>> = rights.iter().map(|s| s.encode_utf16().collect()).collect();
+        let (lbuf, loff) = flatten_utf16(&lefts);
+        let (rbuf, roff) = flatten_utf16(&rights);
         let mut sim = vec![0i32; m * n];
         let mut max_sim = 0i32;
-        let mut sprev: Vec<i32> = Vec::new();
-        let mut scur: Vec<i32> = Vec::new();
+        let mut sprev: Vec<u16> = Vec::new();
+        let mut scur: Vec<u16> = Vec::new();
         for i in 0..m {
-            let li = l16[i].len();
+            let li = line_at(&lbuf, &loff, i);
+            let llen = li.len();
             let row_base = i * n;
             for j in 0..n {
-                let v = if l16[i] == r16[j] {
+                let rj = line_at(&rbuf, &roff, j);
+                let v = if li == rj {
                     1000
                 } else {
-                    let lj = r16[j].len();
-                    let shorter = li.min(lj);
-                    let longer = li.max(lj);
+                    let rlen = rj.len();
+                    let shorter = llen.min(rlen);
+                    let longer = llen.max(rlen);
                     // 长度比都够不到阈值时，这一对不可能配对 —— 跳过字符级 LCS（与 Dart 同）。
                     if longer == 0 || (shorter * 1000 / longer) < similarity as usize {
                         0
                     } else {
-                        similarity_score(&l16[i], &r16[j], &mut sprev, &mut scur)
+                        similarity_score(li, rj, &mut sprev, &mut scur)
                     }
                 };
                 sim[row_base + j] = v;
@@ -310,5 +346,54 @@ mod tests {
         // "abc" vs "abd": 共同前缀 "ab" → lcs=2 → 2*1000/3 = 666
         assert_eq!(similarity_score(&[97, 98, 99], &[97, 98, 100], &mut vec![], &mut vec![]), 666);
         assert_eq!(similarity_score(&[97], &[98], &mut vec![], &mut vec![]), 0);
+    }
+
+    /// 参考实现：朴素 O(m·n) LCS（两行 DP，不做任何优化）。
+    fn classic_lcs_len(a: &[u16], b: &[u16]) -> usize {
+        let mut prev = vec![0usize; b.len() + 1];
+        let mut cur = vec![0usize; b.len() + 1];
+        for i in 1..=a.len() {
+            for j in 1..=b.len() {
+                cur[j] = if a[i - 1] == b[j - 1] {
+                    prev[j - 1] + 1
+                } else {
+                    prev[j].max(cur[j - 1])
+                };
+            }
+            std::mem::swap(&mut prev, &mut cur);
+            for v in cur.iter_mut() {
+                *v = 0;
+            }
+        }
+        prev[b.len()]
+    }
+
+    #[test]
+    fn optimized_similarity_matches_classic_dp_on_random_inputs() {
+        let mut seed: u64 = 0x9E3779B97F4A7C15;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut prev: Vec<u16> = Vec::new();
+        let mut cur: Vec<u16> = Vec::new();
+        for _ in 0..2000 {
+            let la = (next() % 60) as usize;
+            let lb = (next() % 60) as usize;
+            let alpha = 3 + (next() % 6) as u16;
+            let a: Vec<u16> = (0..la).map(|_| 97 + (next() % alpha as u64) as u16).collect();
+            let b: Vec<u16> = (0..lb).map(|_| 97 + (next() % alpha as u64) as u16).collect();
+            let expect = if a == b {
+                1000
+            } else if a.is_empty() || b.is_empty() {
+                0
+            } else {
+                let lcs = classic_lcs_len(&a, &b);
+                ((lcs as i64 * 1000) / a.len().max(b.len()) as i64) as i32
+            };
+            assert_eq!(similarity_score(&a, &b, &mut prev, &mut cur), expect, "a={a:?} b={b:?}");
+        }
     }
 }

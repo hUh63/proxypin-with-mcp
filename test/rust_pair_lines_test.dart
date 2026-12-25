@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxypin/native/rust_diff.dart';
 import 'package:proxypin/utils/text_diff.dart';
@@ -81,6 +83,48 @@ void main() {
         expect(rustSig, dartSig, reason: 'left=$left right=$right ignoreWhitespace=$ignoreWs');
       }
     }
+    RustDiff.enabled = true;
+  });
+
+  test('随机文档对拍：Rust 与 Dart 的配对结果一致（200 组）', () {
+    final rand = Random(1234567);
+    const alpha = 'abcdefghijklmnopqrstuvwxyz0123456789 _;=(){}';
+    String line() => String.fromCharCodes(
+        List.generate(1 + rand.nextInt(40), (_) => alpha.codeUnitAt(rand.nextInt(alpha.length))));
+    String mutate(String s) {
+      if (s.isEmpty) return s;
+      final i = rand.nextInt(s.length);
+      return s.substring(0, i) + alpha[rand.nextInt(alpha.length)] + s.substring(i + 1);
+    }
+
+    var checked = 0;
+    for (var round = 0; round < 200; round++) {
+      final n = 4 + rand.nextInt(46);
+      final left = List<String>.generate(n, (_) => line());
+      final right = <String>[];
+      for (final l in left) {
+        final r = rand.nextInt(4);
+        if (r == 0) {
+          right.add(l); // 相同行
+        } else if (r == 1) {
+          right.add(mutate(l)); // 相似行
+        } else if (r == 2) {
+          right.add(mutate(mutate(l))); // 改两处
+        } // r == 3：整行删除
+      }
+      for (var k = 0; k < rand.nextInt(4); k++) {
+        right.insert(rand.nextInt(right.length + 1), line()); // 纯新增
+      }
+      final a = left.join('\n');
+      final b = right.join('\n');
+      RustDiff.enabled = false;
+      final dartSig = _diffSig(a, b);
+      RustDiff.enabled = true;
+      final rustSig = _diffSig(a, b);
+      expect(rustSig, dartSig, reason: 'round=$round');
+      checked++;
+    }
+    expect(checked, 200);
     RustDiff.enabled = true;
   });
 
