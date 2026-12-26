@@ -1,3 +1,8 @@
+## v1.69.166 (1.4.2+687)
+
+### 修复 v1.69.165 的编译错误
+- `CombinedEventListener.onMessage`：`hostAndPort` / `pathAndQuery` 定义在 `HttpRequest` 上（不在 `HttpMessage`），改为 `message is HttpRequest ? message : (message is HttpResponse ? message.request : null)` 后再过滤
+
 ## v1.69.165 (1.4.2+686)
 
 ### Rust 内核第三段：文本对比「行级 Patience Diff」交给 Rust（`pp_diff_lines`）

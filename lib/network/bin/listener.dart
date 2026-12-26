@@ -46,8 +46,9 @@ class CombinedEventListener extends EventListener {
     if (stopped) return;
     // 与 onRequest / onResponse 一致：命中域名 / URL（API）过滤的会话，其
     // WebSocket / SSE / MQTT 帧也不分发给记录型监听（上游 c0e2b479）。
-    final HttpMessage req = message is HttpResponse ? (message.request ?? message) : message;
-    if (HostFilter.filter(req.hostAndPort?.host, path: req.pathAndQuery)) return;
+    final HttpRequest? req =
+        message is HttpRequest ? message : (message is HttpResponse ? message.request : null);
+    if (req != null && HostFilter.filter(req.hostAndPort?.host, path: req.pathAndQuery)) return;
     for (var element in listeners) {
       element.onMessage(channel, message, frame);
     }
