@@ -28,6 +28,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/ui/component/guide_center.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 判断某种语法能不能预览（编辑器工具栏据此决定按钮是否出现）。
 bool canPreviewLanguage({required String key, required String label}) {
@@ -124,7 +125,7 @@ class HtmlPreviewPage extends StatelessWidget {
                       child: SingleChildScrollView(
                         padding: const EdgeInsets.all(12),
                         child: SelectableText(content,
-                            style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', height: 1.45)),
+                            style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', height: 1.45), contextMenuBuilder: ui_cm.contextMenu),
                       ),
                     ),
                   ]),

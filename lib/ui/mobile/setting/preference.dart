@@ -28,6 +28,7 @@ import 'package:proxypin/native/pip.dart';
 import 'package:proxypin/ui/mobile/setting/reachability_probe.dart';
 import 'package:proxypin/ui/mobile/setting/virtual_display.dart';
 import 'package:proxypin/ui/mobile/setting/theme.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 ///设置
 ///@author wanghongen
@@ -793,7 +794,8 @@ class _PreferenceState extends State<Preference> {
                   subtitle: SelectableText(
                     configuration.wsTrafficToken ?? '-',
                     style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-                  ),
+                    contextMenuBuilder: ui_cm.contextMenu,
+                    ),
                   trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                     IconButton(
                         tooltip: localizations.copy,

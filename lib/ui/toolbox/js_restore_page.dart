@@ -24,6 +24,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/js_deobfuscator.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/ui/toolbox/text_editor.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// JS 还原（内置 jsrestore）：把混淆的 JS 反混淆 / 反编译成可读代码。
 ///
@@ -369,7 +370,8 @@ class _JsRestorePageState extends State<JsRestorePage> {
             child: SelectableText(
               _logs.join('\n'),
               style: const TextStyle(fontSize: 11.5, height: 1.4, fontFamily: 'monospace'),
-            ),
+              contextMenuBuilder: ui_cm.contextMenu,
+              ),
           ),
         ),
       );
@@ -402,7 +404,8 @@ class _JsRestorePageState extends State<JsRestorePage> {
           child: SelectableText(
             _output,
             style: const TextStyle(fontSize: 12, height: 1.45, fontFamily: 'monospace'),
-          ),
+            contextMenuBuilder: ui_cm.contextMenu,
+            ),
         ),
       ),
     );

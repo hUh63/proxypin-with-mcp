@@ -28,6 +28,7 @@ import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/ui/component/tool_kit.dart';
 import 'package:proxypin/utils/smali_tool.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 class CrcPage extends StatefulWidget {
   const CrcPage({super.key});
@@ -183,7 +184,7 @@ class _CrcPageState extends State<CrcPage> {
               child: Row(children: [
                 Text('${loc.crcWholeFile}: ', style: const TextStyle(fontSize: 12)),
                 SelectableText(Crc32Tool.hex(_fileCrc),
-                    style: const TextStyle(fontSize: 13, fontFamily: 'monospace')),
+                    style: const TextStyle(fontSize: 13, fontFamily: 'monospace'), contextMenuBuilder: ui_cm.contextMenu),
                 const SizedBox(width: 12),
                 Text('${_bytes!.length} B',
                     style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurfaceVariant)),

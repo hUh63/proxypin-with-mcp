@@ -27,6 +27,7 @@ import 'package:proxypin/network/util/security_rule_store.dart';
 import 'package:proxypin/network/util/security_verifier.dart';
 import 'package:proxypin/ui/component/security_ai_dialog.dart';
 import 'package:proxypin/ui/component/utils.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 安全自检页：对已抓到的流量做安全基线核查，把发现按风险等级列出，
 /// 可导出 Markdown 报告、交给 AI 解读。
@@ -358,7 +359,8 @@ class _SecurityAuditPageState extends State<SecurityAuditPage> {
                       '${issue.method} ${issue.url}',
                       style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant, fontFamily: 'monospace'),
                       maxLines: 2,
-                    ),
+                      contextMenuBuilder: ui_cm.contextMenu,
+                      ),
                   ),
                 ],
               ),

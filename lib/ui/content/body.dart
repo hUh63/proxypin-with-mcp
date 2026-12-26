@@ -59,6 +59,7 @@ import '../component/search/search_controller.dart';
 import '../component/search/virtualized_highlight_text.dart';
 import '../toolbox/encoder.dart';
 import '../toolbox/file_preview.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// body 选区菜单：整个文本即全部内容，复制全部用“全选”即可，故不提供“复制值”
 Widget bodyContextMenu(BuildContext context, EditableTextState editableTextState) =>
@@ -1287,7 +1288,8 @@ class _GrpcView extends StatelessWidget {
       child: SelectableText(
         _render(decoded),
         style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-      ),
+        contextMenuBuilder: ui_cm.contextMenu,
+        ),
     );
   }
 

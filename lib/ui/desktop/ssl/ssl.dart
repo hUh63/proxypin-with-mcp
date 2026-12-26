@@ -17,6 +17,7 @@ import 'package:proxypin/utils/ip.dart';
 import 'package:proxypin/utils/net_image.dart';
 import 'package:proxypin/utils/platform.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 class SslWidget extends StatefulWidget {
   final ProxyServer proxyServer;
@@ -320,7 +321,7 @@ class _SslState extends State<SslWidget> {
                                     }),
                                 const SizedBox(height: 10),
                                 futureWidget(CertificateManager.systemCertificateName(),
-                                    (name) => SelectableText(localizations.androidRootRename(name))),
+                                    (name) => SelectableText(localizations.androidRootRename(name), contextMenuBuilder: ui_cm.contextMenu)),
                                 const SizedBox(height: 10),
                                 ClipRRect(
                                     child: Align(

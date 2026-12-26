@@ -39,6 +39,7 @@ import 'package:proxypin/network/util/artex_web_server.dart';
 import 'package:proxypin/ui/toolbox/artex_page.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 class ArtexWebPage extends StatefulWidget {
   const ArtexWebPage({super.key});
@@ -315,7 +316,7 @@ class _ArtexWebPageState extends State<ArtexWebPage> {
               height: 260,
               child: SingleChildScrollView(
                 child: SelectableText(msg,
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5)),
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5), contextMenuBuilder: ui_cm.contextMenu),
               ),
             ),
             actions: [

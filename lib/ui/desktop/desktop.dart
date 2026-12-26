@@ -57,6 +57,7 @@ import 'package:proxy_manager/proxy_manager.dart';
 import '../app_update/app_update_repository.dart';
 import '../component/split_view.dart';
 import '../toolbox/toolbox.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// @author wanghongen
 /// 2023/10/8
@@ -389,7 +390,7 @@ class _DesktopHomePagePageState extends State<DesktopHomePage> implements EventL
                   constraints: const BoxConstraints(maxWidth: 600),
                   child: SelectableText(
                       localizations.deskNavUpgradeBody,
-                      style: const TextStyle(fontSize: 14))));
+                      style: const TextStyle(fontSize: 14), contextMenuBuilder: ui_cm.contextMenu)));
         });
   }
 }

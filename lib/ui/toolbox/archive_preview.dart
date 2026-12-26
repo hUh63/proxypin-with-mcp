@@ -26,6 +26,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 支持的压缩格式（按扩展名判断）。
 enum ArchiveKind { zip, tar, tarGz, gzip, unsupported }
@@ -306,7 +307,7 @@ class _ArchivePreviewPageState extends State<ArchivePreviewPage> {
             height: 480,
             child: SingleChildScrollView(
               child: SelectableText(text,
-                  style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', height: 1.45)),
+                  style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', height: 1.45), contextMenuBuilder: ui_cm.contextMenu),
             ),
           ),
           actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(localizations.close))],

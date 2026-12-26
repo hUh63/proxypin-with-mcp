@@ -18,6 +18,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/pinning_helper.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// SSL Pinning 绕过辅助页。
 ///
@@ -149,7 +150,7 @@ class _PinningPageState extends State<PinningPage> {
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: SelectableText(_log,
-                        style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
+                        style: const TextStyle(fontFamily: 'monospace', fontSize: 11), contextMenuBuilder: ui_cm.contextMenu),
                   ),
                 ],
                 const SizedBox(height: 20),

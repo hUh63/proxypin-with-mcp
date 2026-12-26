@@ -19,6 +19,7 @@ import 'package:proxypin/network/http/http.dart';
 import 'package:proxypin/network/mcp/mcp_bridge.dart';
 import 'package:proxypin/network/mcp/mcp_server.dart';
 import 'package:proxypin/network/util/api_extractor.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 附件：多类型
 class _Attachment {
@@ -772,7 +773,8 @@ class _AiChatPageState extends State<AiChatPage> {
           SelectableText(
             msg.content,
             style: TextStyle(fontSize: 13.5, height: 1.45, color: msg.isError ? cs.error : null),
-          ),
+            contextMenuBuilder: ui_cm.contextMenu,
+            ),
           // Agent 工具调用记录
           for (final (name, _) in msg.toolCalls)
             Padding(

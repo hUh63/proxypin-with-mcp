@@ -97,6 +97,7 @@ import 'package:proxypin/ui/toolbox/editor_quick_open.dart';
 import 'package:proxypin/ui/toolbox/compiler_log_page.dart';
 import 'package:proxypin/ui/toolbox/editor_file_browser.dart';
 import 'package:path_provider/path_provider.dart' show getApplicationDocumentsDirectory;
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 文本编辑工具：CodeForge 编辑器 + 多文档 + 语言高亮 + 正则查找替换。
 ///
@@ -10347,7 +10348,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
                       child: SelectableText(
                         preview(true),
                         style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', height: 1.3),
-                      ),
+                        contextMenuBuilder: ui_cm.contextMenu,
+                        ),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -11656,7 +11658,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
                       child: SelectableText(
                         result,
                         style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5, height: 1.35),
-                      ),
+                        contextMenuBuilder: ui_cm.contextMenu,
+                        ),
                     ),
                   ),
                 ),

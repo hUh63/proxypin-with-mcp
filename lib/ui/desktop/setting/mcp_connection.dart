@@ -26,6 +26,7 @@ import 'package:proxypin/network/mcp/mcp_server.dart';
 import 'package:proxypin/ui/desktop/toolbar/mcp_panel.dart';
 import 'package:proxypin/ui/component/mcp_transport_tiles.dart';
 import 'package:proxypin/ui/component/multi_window.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 桌面端 MCP 连接设置页面
 class DesktopMcpConnection extends StatefulWidget {
@@ -423,7 +424,8 @@ class _DesktopMcpConnectionState extends State<DesktopMcpConnection> {
                           child: SelectableText(
                             configJson,
                             style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                          ),
+                            contextMenuBuilder: ui_cm.contextMenu,
+                            ),
                         ),
                         const SizedBox(height: 12),
                         Row(
@@ -562,7 +564,8 @@ class _DesktopMcpConnectionState extends State<DesktopMcpConnection> {
           child: SelectableText(
             value,
             style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
-          ),
+            contextMenuBuilder: ui_cm.contextMenu,
+            ),
         ),
         IconButton(
           icon: const Icon(Icons.copy, size: 16),

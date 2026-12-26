@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/ui/toolbox/text_editor_docs.dart';
 import 'package:proxypin/utils/rename_template.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 单个文档重命名（文档列表里每行的「重命名」）。
 ///
@@ -387,7 +388,8 @@ class _BatchRenameSheetState extends State<_BatchRenameSheet> {
             SelectableText(
               localizations.timePatternHelpBody,
               style: const TextStyle(fontSize: 12.5, height: 1.7, fontFamily: 'monospace'),
-            ),
+              contextMenuBuilder: ui_cm.contextMenu,
+              ),
             const SizedBox(height: 12),
             Text(
               '${_timeFmt.text}  →  $sample',

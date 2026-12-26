@@ -16,6 +16,7 @@ import '../component/app_dialog.dart';
 import '../component/json/json_text.dart';
 import '../component/json/json_viewer.dart';
 import '../component/json/theme.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 ///以聊天对话框样式展示websocket消息
 class Websocket extends StatefulWidget {
@@ -174,7 +175,7 @@ class _PacketPreviewDialogState extends State<PacketPreviewDialog> {
     // 压缩解压出的文本
     if (_decoded.kind == WsPayloadKind.compressed && _decoded.text != null) {
       tabs.add(const Tab(text: 'DECOMPRESSED'));
-      views.add(_scroll(SelectableText(_decoded.text!)));
+      views.add(_scroll(SelectableText(_decoded.text!, contextMenuBuilder: ui_cm.contextMenu)));
     }
     // JSON（文本或解压后）
     if (_isJson) {
@@ -185,9 +186,9 @@ class _PacketPreviewDialogState extends State<PacketPreviewDialog> {
     }
     // 始终提供 TEXT / HEX
     tabs.add(const Tab(text: 'TEXT'));
-    views.add(_scroll(SelectableText(safeTextPreview(widget.bytes))));
+    views.add(_scroll(SelectableText(safeTextPreview(widget.bytes), contextMenuBuilder: ui_cm.contextMenu)));
     tabs.add(const Tab(text: 'HEX'));
-    views.add(_scroll(SelectableText(_hexDump(widget.bytes))));
+    views.add(_scroll(SelectableText(_hexDump(widget.bytes), contextMenuBuilder: ui_cm.contextMenu)));
 
     final initial = tabIndex < tabs.length ? tabIndex : 0;
 
@@ -284,7 +285,7 @@ class _PacketPreviewDialogState extends State<PacketPreviewDialog> {
     }
 
     if (jsonData == null) {
-      return SelectableText(safeTextPreview(widget.bytes));
+      return SelectableText(safeTextPreview(widget.bytes), contextMenuBuilder: ui_cm.contextMenu);
     }
 
     return JsonText(json: jsonData, indent: Platforms.isDesktop() ? '    ' : '  ', colorTheme: ColorTheme.of(context));

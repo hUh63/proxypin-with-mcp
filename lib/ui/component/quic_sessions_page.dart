@@ -15,6 +15,7 @@ import 'package:proxypin/network/util/quic/quic_1rtt.dart';
 import 'package:proxypin/network/util/quic/quic_keylog.dart';
 import 'package:proxypin/network/util/quic/quic_probe.dart';
 import 'package:proxypin/ui/component/utils.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 class QuicSessionsPage extends StatelessWidget {
   const QuicSessionsPage({super.key});
@@ -348,7 +349,7 @@ class QuicSessionsPage extends StatelessWidget {
                           ),
                           const SizedBox(height: 3),
                           SelectableText(item.preview,
-                              style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', height: 1.4)),
+                              style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', height: 1.4), contextMenuBuilder: ui_cm.contextMenu),
                           if (item.headers.isNotEmpty) ...[
                             const SizedBox(height: 6),
                             Container(
@@ -369,7 +370,7 @@ class QuicSessionsPage extends StatelessWidget {
                                   const SizedBox(height: 4),
                                   for (final h in item.headers)
                                     SelectableText('${h.name}: ${h.value}',
-                                        style: const TextStyle(fontSize: 11, fontFamily: 'monospace', height: 1.4)),
+                                        style: const TextStyle(fontSize: 11, fontFamily: 'monospace', height: 1.4), contextMenuBuilder: ui_cm.contextMenu),
                                 ],
                               ),
                             ),

@@ -29,6 +29,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/native/mcp_screen.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 一套机型预设（就是那几条 ro.product 属性）。
 class DeviceSpoofPreset {
@@ -286,7 +287,7 @@ class _DeviceSpoofPageState extends State<DeviceSpoofPage> {
                     Expanded(
                       flex: 6,
                       child: SelectableText(_current[k] ?? '—',
-                          style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace')),
+                          style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace'), contextMenuBuilder: ui_cm.contextMenu),
                     ),
                   ]),
                 ),

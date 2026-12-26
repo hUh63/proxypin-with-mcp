@@ -26,6 +26,7 @@ import '../component/buttons.dart';
 import '../component/request_pick_sheet.dart';
 import '../component/text_field.dart';
 import '../component/tool_kit.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 解析 URL：只保留 `?` 之后的查询串；没有 `?` 则整段当作查询串。
 String extractQuery(String input) {
@@ -290,7 +291,7 @@ class _HeaderRow extends StatelessWidget {
             ),
           ]),
           const SizedBox(height: 4),
-          SelectableText(value, style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5)),
+          SelectableText(value, style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5), contextMenuBuilder: ui_cm.contextMenu),
         ]),
       ),
     );

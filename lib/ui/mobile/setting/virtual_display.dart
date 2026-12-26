@@ -16,6 +16,7 @@ import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/ui/component/vd_frame_view.dart';
 import 'package:proxypin/ui/mobile/setting/vd_float_window.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 虚拟屏：把目标 App 投到一块用户看不见的屏上后台运行，手机前台照常使用。
 ///
@@ -590,7 +591,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
           context: context,
           builder: (context) => AlertDialog(
             title: Text(localizations.virtualDisplayLog),
-            content: SingleChildScrollView(child: SelectableText(log)),
+            content: SingleChildScrollView(child: SelectableText(log, contextMenuBuilder: ui_cm.contextMenu)),
             actions: [
               TextButton(onPressed: () => Navigator.pop(context), child: Text(localizations.close)),
             ],

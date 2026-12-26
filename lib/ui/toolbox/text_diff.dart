@@ -58,6 +58,7 @@ import 'package:proxypin/utils/text_file_reader.dart';
 import 'package:proxypin/utils/tool_snippets.dart';
 import 'package:proxypin/utils/smart_completion.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 文本对比工具
 /// - 左右两个 CodeForge 输入；
@@ -6419,7 +6420,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
                             : merged,
                         style: TextStyle(
                             fontSize: _fontSize - 1, fontFamily: 'monospace'),
-                      ),
+                        contextMenuBuilder: ui_cm.contextMenu,
+                        ),
                     ),
                   ),
                 ),

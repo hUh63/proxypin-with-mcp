@@ -25,6 +25,7 @@ import 'package:proxypin/network/util/cert/x509.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/ui/component/utils.dart';
 import 'package:proxypin/ui/component/widgets.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 以弹框方式展示客户端证书管理
 Future<void> showClientCertDialog(BuildContext context) {
@@ -418,7 +419,7 @@ class _ClientCertDialogState extends State<ClientCertDialog> {
         child: Row(children: [
           Text(label, style: infoLabelStyle),
           const SizedBox(width: 12),
-          Expanded(child: SelectableText(value, style: infoValueStyle, textAlign: TextAlign.right)),
+          Expanded(child: SelectableText(value, style: infoValueStyle, textAlign: TextAlign.right, contextMenuBuilder: ui_cm.contextMenu)),
         ]));
 
     return [

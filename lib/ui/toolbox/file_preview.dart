@@ -35,6 +35,7 @@ import 'package:proxypin/ui/toolbox/archive_preview.dart';
 import 'package:proxypin/ui/toolbox/html_preview.dart';
 import 'package:proxypin/ui/toolbox/media_preview.dart';
 import 'package:proxypin/ui/toolbox/text_editor.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 文件类别（决定用哪个预览页）。
 enum FilePreviewKind { media, archive, html, text, binary }
@@ -250,7 +251,7 @@ class FilePreviewPage {
             Expanded(
               child: SingleChildScrollView(
                 child: SelectableText(head,
-                    style: const TextStyle(fontSize: 10.5, fontFamily: 'monospace', height: 1.4)),
+                    style: const TextStyle(fontSize: 10.5, fontFamily: 'monospace', height: 1.4), contextMenuBuilder: ui_cm.contextMenu),
               ),
             ),
           ]),
@@ -598,7 +599,7 @@ class _TextViewerPageState extends State<TextViewerPage> {
             const SizedBox(width: 8),
             Expanded(
               child: SelectableText(lines[index],
-                  style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', height: 1.45)),
+                  style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', height: 1.45), contextMenuBuilder: ui_cm.contextMenu),
             ),
           ]),
         );

@@ -38,6 +38,7 @@ import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/utils/text_diff.dart';
 import 'package:proxypin/utils/text_file_reader.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 class ThreeWayMergePage extends StatefulWidget {
   /// 从对比页进来时可以预填：左侧当基线、右侧当「我的」，用户只需再选「他的」。
@@ -212,7 +213,8 @@ class _ThreeWayMergePageState extends State<ThreeWayMergePage> {
             child: SelectableText(
               clipped,
               style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-            ),
+              contextMenuBuilder: ui_cm.contextMenu,
+              ),
           ),
         ),
         actions: [

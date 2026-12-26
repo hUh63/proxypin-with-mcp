@@ -18,6 +18,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData, rootBundle
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/utils/net_image.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 内置文档中心：离线查看全部功能使用教程、规范文档与开发文档。
 ///
@@ -300,7 +301,7 @@ class _MarkdownLiteViewState extends State<MarkdownLiteView> {
                 style: TextStyle(
                     fontSize: 12, color: Theme.of(context).colorScheme.error)),
           ),
-          SelectableText(widget.content, style: const TextStyle(fontSize: 13.5, height: 1.5)),
+          SelectableText(widget.content, style: const TextStyle(fontSize: 13.5, height: 1.5), contextMenuBuilder: ui_cm.contextMenu),
         ]),
       );
     }
@@ -383,7 +384,7 @@ class _MarkdownLiteViewState extends State<MarkdownLiteView> {
                     const SizedBox(height: 8),
                     SelectableText(link,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white38, fontSize: 10.5)),
+                        style: const TextStyle(color: Colors.white38, fontSize: 10.5), contextMenuBuilder: ui_cm.contextMenu),
                   ]),
                 ),
               ),
@@ -499,7 +500,8 @@ class _MarkdownLiteViewState extends State<MarkdownLiteView> {
               child: SelectableText(
                 displayCode,
                 style: const TextStyle(fontSize: 12, fontFamily: 'monospace', color: Color(0xFFD4D4D4), height: 1.5),
-              ),
+                contextMenuBuilder: ui_cm.contextMenu,
+                ),
             ),
             // 代码块操作条：示例（演示说明）+ 复制
             Container(
@@ -660,7 +662,7 @@ class _MarkdownLiteViewState extends State<MarkdownLiteView> {
     flushParagraph();
     if (inCode && codeLines.isNotEmpty) {
       widgets.add(SelectableText(codeLines.join('\n'),
-          style: const TextStyle(fontSize: 12, fontFamily: 'monospace')));
+          style: const TextStyle(fontSize: 12, fontFamily: 'monospace'), contextMenuBuilder: ui_cm.contextMenu));
     }
 
     // 分页渲染：先渲染前 _visible 个块，避免长文档首帧卡顿

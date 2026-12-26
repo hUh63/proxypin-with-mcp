@@ -14,6 +14,7 @@ import 'package:proxypin/utils/platform.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../storage/shared_preference_keys.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 class PCCertChecker {
   static bool checked = false;
@@ -279,21 +280,21 @@ class _AutomaticInstallState extends State<_AutomaticInstall> {
                 Text('Name', style: infoLabelStyle),
                 Expanded(
                     child: SelectableText(certDetails!.subject['2.5.4.3'] ?? 'ProxyPin CA',
-                        style: infoValueStyle, textAlign: TextAlign.right)),
+                        style: infoValueStyle, textAlign: TextAlign.right, contextMenuBuilder: ui_cm.contextMenu)),
               ]),
               const SizedBox(height: 6),
               Row(children: [
                 Text('Expires', style: infoLabelStyle),
                 Expanded(
                     child: SelectableText(certDetails!.validity.notAfter.toLocal().toString().split(' ').first,
-                        style: infoValueStyle, textAlign: TextAlign.right)),
+                        style: infoValueStyle, textAlign: TextAlign.right, contextMenuBuilder: ui_cm.contextMenu)),
               ]),
               const SizedBox(height: 6),
               Row(children: [
                 Text('Fingerprint', style: infoLabelStyle),
                 Expanded(
                   child: SelectableText(certDetails!.sha1Thumbprint ?? '-',
-                      style: infoValueStyle, textAlign: TextAlign.right),
+                      style: infoValueStyle, textAlign: TextAlign.right, contextMenuBuilder: ui_cm.contextMenu),
                 ),
               ])
             ]

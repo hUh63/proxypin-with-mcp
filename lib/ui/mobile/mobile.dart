@@ -65,6 +65,7 @@ import 'package:proxypin/utils/navigator.dart';
 import '../app_update/app_update_repository.dart';
 import 'package:proxypin/ui/component/multi_window.dart';
 import 'package:proxypin/ui/mobile/debug/breakpoint_executor.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 ///移动端首页
 ///@author wanghongen
@@ -479,7 +480,7 @@ class MobileHomeState extends State<MobileHomePage> implements EventListener, Li
                     child: Text(localizations.close))
               ],
               title: Text(title, style: const TextStyle(fontSize: 18)),
-              content: SelectableText(content));
+              content: SelectableText(content, contextMenuBuilder: ui_cm.contextMenu));
         });
   }
 }

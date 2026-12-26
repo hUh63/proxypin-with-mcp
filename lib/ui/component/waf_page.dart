@@ -22,6 +22,7 @@ import 'package:proxypin/network/util/waf_probe.dart';
 import 'package:proxypin/ui/component/request_pick_sheet.dart';
 import 'package:proxypin/ui/component/tool_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// WAF 载荷变异 + 主动探测页。
 ///
@@ -680,7 +681,7 @@ class _WafPageState extends State<WafPage> {
           Align(
             alignment: Alignment.centerLeft,
             child: SelectableText(r.payload,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12), contextMenuBuilder: ui_cm.contextMenu),
           ),
           if (r.bodySnippet.isNotEmpty)
             Align(
@@ -734,7 +735,8 @@ class _WafPageState extends State<WafPage> {
               SelectableText(
                 v.output,
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-              ),
+                contextMenuBuilder: ui_cm.contextMenu,
+                ),
               if (v.note.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),

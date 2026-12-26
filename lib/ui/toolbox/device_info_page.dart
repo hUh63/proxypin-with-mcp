@@ -34,6 +34,7 @@ import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/native/mcp_screen.dart';
 import 'package:proxypin/utils/platform.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 class DeviceInfoPage extends StatefulWidget {
   const DeviceInfoPage({super.key});
@@ -285,7 +286,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                             ),
                             Expanded(
                               child: SelectableText(entry.value[i].value,
-                                  style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
+                                  style: const TextStyle(fontSize: 12, fontFamily: 'monospace'), contextMenuBuilder: ui_cm.contextMenu),
                             ),
                           ]),
                         ),

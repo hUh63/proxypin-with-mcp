@@ -33,6 +33,7 @@ import 'package:proxypin/ui/component/widgets.dart';
 import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/ui/configuration.dart';
 import 'package:proxypin/ui/desktop/desktop.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// MCP 服务设置面板（桌面）。样式对齐 Proxyman 的 Settings → MCP：
 /// MCP Server（启用开关 + 锁、描述、运行状态、MCP 配置、Claude Code/Codex/Manual
@@ -767,7 +768,7 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
         Padding(
           padding: const EdgeInsets.only(right: 34),
           child: SelectableText(_currentCommand,
-              minLines: 2, style: mono.copyWith(color: cs.onSurface.withValues(alpha: 0.9))),
+              minLines: 2, style: mono.copyWith(color: cs.onSurface.withValues(alpha: 0.9)), contextMenuBuilder: ui_cm.contextMenu),
         ),
         Positioned(
           top: 2,

@@ -23,6 +23,7 @@ import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/components/ai_analyzer.dart';
 import 'package:proxypin/network/util/security_audit.dart';
 import 'package:proxypin/ui/component/utils.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 安全自检的 AI 分析。
 ///
@@ -180,7 +181,7 @@ class _SecurityAiDialogState extends State<SecurityAiDialog> {
                       Text(AppLocalizations.of(context)!.securityAiRawFallback,
                           style: const TextStyle(fontSize: 11, color: Colors.grey)),
                       const SizedBox(height: 6),
-                      SelectableText(_raw, style: const TextStyle(fontSize: 12.5, height: 1.5)),
+                      SelectableText(_raw, style: const TextStyle(fontSize: 12.5, height: 1.5), contextMenuBuilder: ui_cm.contextMenu),
                     ],
                   ],
                 ),

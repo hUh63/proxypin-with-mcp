@@ -31,6 +31,7 @@ import 'package:proxypin/network/util/artex_client.dart';
 import 'package:proxypin/network/util/artex_service.dart';
 import 'package:proxypin/network/util/artex_session.dart';
 import 'package:proxypin/ui/component/ai_analysis.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 const JsonEncoder _pretty = JsonEncoder.withIndent('  ');
 
@@ -138,7 +139,7 @@ Widget artexKeyValues(BuildContext context, Map<String, dynamic> data,
                 style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor)),
           ),
           Expanded(
-            child: SelectableText(text, style: theme.textTheme.bodySmall),
+            child: SelectableText(text, style: theme.textTheme.bodySmall, contextMenuBuilder: ui_cm.contextMenu),
           ),
         ],
       ),
@@ -202,7 +203,8 @@ Future<void> artexShowTextSheet(
                     fontFamily: mono ? 'monospace' : null,
                     height: 1.45,
                   ),
-                ),
+                  contextMenuBuilder: ui_cm.contextMenu,
+                  ),
               ),
             ),
           ),
@@ -614,14 +616,14 @@ class ArtexTasksPanel extends StatelessWidget {
                 dense: true,
                 leading: const Icon(Icons.description_outlined, size: 20),
                 title: Text(loc.artexTaskDesc),
-                subtitle: SelectableText(task.description),
+                subtitle: SelectableText(task.description, contextMenuBuilder: ui_cm.contextMenu),
               ),
             if (task.goal.isNotEmpty)
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.gps_fixed, size: 20),
                 title: Text(loc.artexTaskGoal),
-                subtitle: SelectableText(task.goal),
+                subtitle: SelectableText(task.goal, contextMenuBuilder: ui_cm.contextMenu),
               ),
             if (task.goals.isNotEmpty) ...[
               artexSectionTitle(context, 'Goals'),
@@ -1303,7 +1305,8 @@ class _ArtexLogsPanelState extends State<ArtexLogsPanel> {
                               height: 1.4,
                               color: color,
                             ),
-                          ),
+                            contextMenuBuilder: ui_cm.contextMenu,
+                            ),
                         );
                       },
                     ),
@@ -1837,7 +1840,8 @@ class _ArtexServicePanelState extends State<ArtexServicePanel> {
             child: SelectableText(
               s.serviceLog.isEmpty ? 'no log' : s.serviceLog,
               style: const TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.45),
-            ),
+              contextMenuBuilder: ui_cm.contextMenu,
+              ),
           ),
         ),
       ),
@@ -1994,7 +1998,8 @@ class _ArtexChatSheetState extends State<ArtexChatSheet> {
                             child: SelectableText(
                               m['content'] ?? '',
                               style: theme.textTheme.bodySmall?.copyWith(height: 1.55),
-                            ),
+                              contextMenuBuilder: ui_cm.contextMenu,
+                              ),
                           ),
                         );
                       },

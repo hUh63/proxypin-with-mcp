@@ -25,6 +25,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/utils/file_splitter.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 class FileSplitPage extends StatefulWidget {
   const FileSplitPage({super.key});
@@ -298,7 +299,7 @@ class _FileSplitPageState extends State<FileSplitPage> with SingleTickerProvider
           if (_mergedPath != null) ...[
             const SizedBox(height: 8),
             SelectableText(_mergedPath!,
-                style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace')),
+                style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace'), contextMenuBuilder: ui_cm.contextMenu),
             Text('$_mergedBytes B',
                 style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurfaceVariant)),
           ],

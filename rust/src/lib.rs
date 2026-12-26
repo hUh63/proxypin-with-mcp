@@ -339,22 +339,29 @@ pub extern "C" fn pp_diff_chars(
                 if bn > 0 { vec![(pre as i32, (pre + bn) as i32)] } else { Vec::new() },
             )
         } else {
-            // 2) 扁平 DP（u16：LCS ≤ min(am, bn) ≤ 4000）。
+            // 2) 扁平 DP（u16：LCS ≤ min(am, bn) ≤ 4000）+ 去边界检查的内层循环（行缓冲法）。
+            //    每行只保留上一个值 left_v，省掉一次随机读（与 `similarity_score` 同款写法）。
             let stride = bn + 1;
             let mut dp: Vec<u16> = vec![0u16; (am + 1) * stride];
             let bpart = &b[pre..pre + bn];
-            for i in 0..am {
-                let ai = a[pre + i];
-                let row_base = (i + 1) * stride;
-                let prev_base = i * stride;
-                for j in 0..bn {
-                    dp[row_base + j + 1] = if ai == bpart[j] {
-                        dp[prev_base + j] + 1
-                    } else {
-                        let up = dp[prev_base + j + 1];
-                        let left_value = dp[row_base + j];
-                        if up >= left_value { up } else { left_value }
-                    };
+            unsafe {
+                let dp_ptr = dp.as_mut_ptr();
+                for i in 0..am {
+                    let ai = *a.get_unchecked(pre + i);
+                    let row = dp_ptr.add((i + 1) * stride);
+                    let prev = dp_ptr.add(i * stride);
+                    *row = 0;
+                    let mut left_v: u16 = 0;
+                    for j in 0..bn {
+                        let v = if ai == *bpart.get_unchecked(j) {
+                            *prev.add(j) + 1
+                        } else {
+                            let up = *prev.add(j + 1);
+                            if up >= left_v { up } else { left_v }
+                        };
+                        *row.add(j + 1) = v;
+                        left_v = v;
+                    }
                 }
             }
             // 3) 回溯（与 Dart 的分支顺序一致，结果逐条相同）。

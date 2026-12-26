@@ -27,6 +27,7 @@ import 'package:proxypin/network/util/fuzz_dictionary.dart';
 import 'package:proxypin/network/util/request_fuzzer.dart';
 import 'package:proxypin/ui/component/fuzz_dictionary_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 手动 Fuzz：把你自己写的取值逐条替换进一条请求发送，把响应摆在一起对照。
 ///
@@ -831,7 +832,8 @@ class _FuzzerPageState extends State<FuzzerPage> {
               child: SelectableText(
                 outcome.body.isEmpty ? (outcome.error ?? '') : outcome.body,
                 style: const TextStyle(fontSize: 12, fontFamily: 'monospace', height: 1.4),
-              ),
+                contextMenuBuilder: ui_cm.contextMenu,
+                ),
             ),
           ),
         ),

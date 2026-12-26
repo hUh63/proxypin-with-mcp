@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 在工具箱展示的入口页：单页 Tab 形式，减少多页面跳转
 class DevToolsPage extends StatefulWidget {
@@ -354,7 +355,7 @@ class _JwtDecodePageState extends State<JwtDecodePage> {
           borderRadius: BorderRadius.circular(8),
         ),
         child: SelectableText(body,
-            style: const TextStyle(fontSize: 13, fontFamily: 'monospace', color: Color(0xFFD4D4D4))),
+            style: const TextStyle(fontSize: 13, fontFamily: 'monospace', color: Color(0xFFD4D4D4)), contextMenuBuilder: ui_cm.contextMenu),
       ),
     ]);
   }
@@ -536,7 +537,7 @@ class _ShaHashPageState extends State<ShaHashPage> {
               borderRadius: BorderRadius.circular(8),
             ),
             child: SelectableText(entry.value,
-                style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
+                style: const TextStyle(fontSize: 12, fontFamily: 'monospace'), contextMenuBuilder: ui_cm.contextMenu),
           ),
           const SizedBox(height: 10),
         ],

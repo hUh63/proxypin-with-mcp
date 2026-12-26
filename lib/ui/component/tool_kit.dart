@@ -33,6 +33,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 工具页顶部说明卡（含示例与常用场景）。
 class ToolIntro extends StatelessWidget {
@@ -320,7 +321,8 @@ class ToolResultBox extends StatelessWidget {
               height: 1.5,
               color: isEmpty ? theme.hintColor : theme.textTheme.bodyMedium?.color,
             ),
-          ),
+            contextMenuBuilder: ui_cm.contextMenu,
+            ),
         ],
       ),
     );

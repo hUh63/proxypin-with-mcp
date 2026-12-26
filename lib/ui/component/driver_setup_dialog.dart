@@ -22,6 +22,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/transparent/driver_manager.dart';
 import 'package:proxypin/network/transparent/netfilter_bridge.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 打开「内核抓包运行库」设置面板：检测 WinDivert 运行库、一键放置、
 /// 以及只读探测系统内其它内核抓包能力（NetFilter / Npcap）。
@@ -245,7 +246,7 @@ class _DriverSetupDialogState extends State<_DriverSetupDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(width: 130, child: Text(label, style: TextStyle(fontSize: 12.5, color: Colors.grey[700]))),
-            Expanded(child: SelectableText(value, style: const TextStyle(fontSize: 12.5))),
+            Expanded(child: SelectableText(value, style: const TextStyle(fontSize: 12.5), contextMenuBuilder: ui_cm.contextMenu)),
           ],
         ),
       );

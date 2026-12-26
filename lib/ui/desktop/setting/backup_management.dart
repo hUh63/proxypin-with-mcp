@@ -24,6 +24,7 @@ import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/util/backup_service.dart';
 import 'package:proxypin/network/util/file_read.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 桌面端备份管理页面
 class DesktopBackupManagement extends StatefulWidget {
@@ -376,7 +377,8 @@ class _DesktopBackupManagementState extends State<DesktopBackupManagement> {
               child: SelectableText(
                 content,
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-              ),
+                contextMenuBuilder: ui_cm.contextMenu,
+                ),
             ),
           ),
           actions: [

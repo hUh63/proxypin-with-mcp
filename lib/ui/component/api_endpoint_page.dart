@@ -10,6 +10,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/http/http.dart';
 import 'package:proxypin/network/util/api_extractor.dart';
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// API 端点页面
 class ApiEndpointPage extends StatefulWidget {
@@ -499,7 +500,8 @@ class _ApiEndpointPageState extends State<ApiEndpointPage> {
             child: SelectableText(
               value,
               style: const TextStyle(fontFamily: 'monospace'),
-            ),
+              contextMenuBuilder: ui_cm.contextMenu,
+              ),
           ),
         ],
       ),

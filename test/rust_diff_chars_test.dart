@@ -62,13 +62,13 @@ void main() {
   });
 
   test('字符级 diff 基准：Rust 对比 Dart', () {
-    // 两行 1500 字符、中段 400×400（16 万格 DP），模拟「一行里改了一小段」的典型场景。
-    final base = List.generate(1500, (i) => String.fromCharCode(0x4e00 + (i * 7) % 200)).join();
-    final changed = base.substring(0, 550) + ('测' * 400) + base.substring(950);
+    // 两行 2000 字符、中段 800×800（64 万格 DP），模拟「一行里改了一小段」的典型场景。
+    final base = List.generate(2000, (i) => String.fromCharCode(0x4e00 + (i * 7) % 200)).join();
+    final changed = base.substring(0, 600) + ('测' * 800) + base.substring(1400);
 
     RustDiff.enabled = false;
     final sw = Stopwatch()..start();
-    for (var i = 0; i < 8; i++) {
+    for (var i = 0; i < 5; i++) {
       diffChars(base, changed);
     }
     sw.stop();
@@ -76,13 +76,13 @@ void main() {
 
     RustDiff.enabled = true;
     final sw2 = Stopwatch()..start();
-    for (var i = 0; i < 8; i++) {
+    for (var i = 0; i < 5; i++) {
       diffChars(base, changed);
     }
     sw2.stop();
     final rustMs = sw2.elapsedMicroseconds / 1000;
     // ignore: avoid_print
-    print('diffChars 8x: Dart ${dartMs.toStringAsFixed(1)}ms, Rust ${rustMs.toStringAsFixed(1)}ms '
+    print('diffChars 5x: Dart ${dartMs.toStringAsFixed(1)}ms, Rust ${rustMs.toStringAsFixed(1)}ms '
         '(${(dartMs / (rustMs == 0 ? 0.001 : rustMs)).toStringAsFixed(2)}x)');
 
     expect(RustDiff.failed, isFalse);

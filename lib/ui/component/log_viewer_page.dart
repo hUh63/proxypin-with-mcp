@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 日志级别
 enum LogLevel { debug, info, warning, error }
@@ -586,7 +587,7 @@ class _LogViewerPageState extends State<LogViewerPage> {
               const SizedBox(height: 16),
               Text(localizations.logViewMessage, style: const TextStyle(fontWeight: FontWeight.bold)),
               const SizedBox(height: 8),
-              SelectableText(log.message),
+              SelectableText(log.message, contextMenuBuilder: ui_cm.contextMenu),
               if (log.stackTrace != null) ...[
                 const SizedBox(height: 16),
                 Text(localizations.logViewStack, style: const TextStyle(fontWeight: FontWeight.bold)),
@@ -603,7 +604,8 @@ class _LogViewerPageState extends State<LogViewerPage> {
                       fontSize: 12,
                       fontFamily: 'monospace',
                     ),
-                  ),
+                    contextMenuBuilder: ui_cm.contextMenu,
+                    ),
                 ),
               ],
             ],
@@ -642,7 +644,7 @@ class _LogViewerPageState extends State<LogViewerPage> {
               ),
             ),
           ),
-          Expanded(child: SelectableText(value)),
+          Expanded(child: SelectableText(value, contextMenuBuilder: ui_cm.contextMenu)),
         ],
       ),
     );

@@ -31,6 +31,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/net_diagnostics.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 class NetToolsPage extends StatefulWidget {
   const NetToolsPage({super.key});
@@ -135,7 +136,8 @@ class _ResultPane extends StatelessWidget {
             child: SelectableText(
               text.isEmpty ? '—' : text,
               style: const TextStyle(fontSize: 12, fontFamily: 'monospace', height: 1.35),
-            ),
+              contextMenuBuilder: ui_cm.contextMenu,
+              ),
           ),
         ),
       ]),

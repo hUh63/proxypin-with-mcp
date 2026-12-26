@@ -37,6 +37,7 @@ import 'package:proxypin/utils/ip.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 ///远程设备
 ///Remote device
@@ -570,7 +571,7 @@ class _RemoteDevicePageState extends State<RemoteDevicePage> {
                       children: [
                         Text('${localizations.localIP}:'),
                         const SizedBox(width: 5),
-                        SelectableText('$host:$port'),
+                        SelectableText('$host:$port', contextMenuBuilder: ui_cm.contextMenu),
                       ],
                     ),
                     const SizedBox(height: 10),

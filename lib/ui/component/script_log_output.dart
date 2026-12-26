@@ -17,6 +17,7 @@
 import 'package:flutter/material.dart';
 import 'package:proxypin/utils/data_uri.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// Script console output.
 ///
@@ -80,7 +81,7 @@ class ScriptLogOutput extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (showQrData) ...[
-            SelectableText(qrData, style: TextStyle(fontSize: 12, color: color ?? Colors.grey.shade700)),
+            SelectableText(qrData, style: TextStyle(fontSize: 12, color: color ?? Colors.grey.shade700), contextMenuBuilder: ui_cm.contextMenu),
             const SizedBox(height: 6),
           ],
           MouseRegion(
@@ -149,7 +150,8 @@ class ScriptLogOutput extends StatelessWidget {
                           data,
                           textAlign: TextAlign.center,
                           style: const TextStyle(color: Colors.black87, fontSize: 12),
-                        ),
+                          contextMenuBuilder: ui_cm.contextMenu,
+                          ),
                       ),
                     ),
                   ],

@@ -21,6 +21,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/device_profile.dart';
 
 import '../component/buttons.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 设备指纹生成器：按机型模板合成一份自洽的 Android 设备指纹。
 class DeviceProfilePage extends StatefulWidget {
@@ -119,7 +120,7 @@ class _DeviceProfilePageState extends State<DeviceProfilePage> {
                         ),
                         Expanded(
                           child: SelectableText(e.value,
-                              style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+                              style: const TextStyle(fontFamily: 'monospace', fontSize: 12), contextMenuBuilder: ui_cm.contextMenu),
                         ),
                       ]),
                     );

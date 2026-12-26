@@ -26,6 +26,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 图片字节缓存（LRU，最多 [maxEntries] 张 / [maxTotalBytes] 字节）。
 class NetImageLoader {
@@ -238,7 +239,8 @@ class _NetImageState extends State<NetImage> {
             widget.url,
             maxLines: 2,
             style: TextStyle(fontSize: 11, color: theme.colorScheme.outline),
-          ),
+            contextMenuBuilder: ui_cm.contextMenu,
+            ),
         ),
       ]),
     );

@@ -25,6 +25,7 @@ import 'package:proxypin/network/util/cert/x509.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/ui/component/utils.dart';
 import 'package:proxypin/ui/component/widgets.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 class MobileClientCertPage extends StatefulWidget {
   const MobileClientCertPage({super.key});
@@ -370,7 +371,7 @@ class _MobileClientCertEditPageState extends State<MobileClientCertEditPage> {
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(k, style: infoLabelStyle),
           const SizedBox(width: 12),
-          Expanded(child: SelectableText(v, style: infoValueStyle, textAlign: TextAlign.right)),
+          Expanded(child: SelectableText(v, style: infoValueStyle, textAlign: TextAlign.right, contextMenuBuilder: ui_cm.contextMenu)),
         ]));
 
     return Column(children: [

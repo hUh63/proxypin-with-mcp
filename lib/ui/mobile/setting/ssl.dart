@@ -38,6 +38,7 @@ import 'package:proxypin/ui/mobile/setting/client_cert.dart';
 import 'package:proxypin/utils/lang.dart';
 import 'package:proxypin/utils/net_image.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 class MobileSslWidget extends StatefulWidget {
   final ProxyServer proxyServer;
@@ -384,7 +385,7 @@ class _AndroidCaInstallState extends State<AndroidCaInstall> with SingleTickerPr
       futureWidget(
           CertificateManager.systemCertificateName(),
           (name) => SelectableText(localizations.androidRootRename(name),
-              style: const TextStyle(fontWeight: FontWeight.w500))),
+              style: const TextStyle(fontWeight: FontWeight.w500), contextMenuBuilder: ui_cm.contextMenu)),
       const SizedBox(height: 10),
       FilledButton(
           onPressed: () async => _downloadCert(await CertificateManager.systemCertificateName()),
@@ -940,7 +941,8 @@ class _IosCaInstallState extends State<IosCaInstall> {
         textAlign: TextAlign.right,
         maxLines: 2,
         minLines: 1,
-      ))
+        contextMenuBuilder: ui_cm.contextMenu,
+        ))
     ]);
   }
 

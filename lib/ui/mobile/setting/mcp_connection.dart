@@ -15,6 +15,7 @@ import 'package:proxypin/native/mcp_screen.dart';
 import 'package:proxypin/utils/ip.dart';
 import 'package:proxypin/ui/component/mcp_transport_tiles.dart';
 import 'package:proxypin/ui/mobile/setting/mcp_automation.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// MCP 设置页面
 /// 展示 MCP 服务状态、自动启动、连接信息、AI 配置指南、控制模式、可用工具列表
@@ -1003,7 +1004,8 @@ class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindi
                                   fontSize: 13,
                                   color: Theme.of(context).colorScheme.onSurface,
                                 ),
-                              ),
+                                contextMenuBuilder: ui_cm.contextMenu,
+                                ),
                             ),
                             Positioned(
                               top: 8,

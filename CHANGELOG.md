@@ -1,3 +1,13 @@
+## v1.69.164 (1.4.2+685)
+
+### Rust 字符级 LCS 内循环优化 + 基准放大
+- `pp_diff_chars` 的 DP 内循环改成行缓冲 `left_v` + `get_unchecked`（与 `similarity_score` 同款写法）：每格省一次随机读、去掉边界检查
+- 基准改为 2000 字符行、中段 800×800（64 万格），`test/rust_diff_chars_test.dart` 打印 Dart / Rust 耗时与加速比
+
+### #1073 补齐：全 App 的 SelectableText 选区菜单统一接入「在浏览器打开」
+- 59 个文件 / 94 处 `SelectableText(...)` 统一加上 `contextMenuBuilder: ui_cm.contextMenu`（JSON 查看器、日志查看器、请求对比页、脚本日志、WAF、SSL 证书、工具箱各页…）
+- 加上 v1.69.163 的 body / headers / panel / websocket / 请求编辑页，任何界面选中含链接的文本都能一键在系统浏览器打开
+
 ## v1.69.163 (1.4.2+684)
 
 ### Rust 内核第二段：文本对比「字符级 LCS 差异」交给 Rust（`pp_diff_chars`）

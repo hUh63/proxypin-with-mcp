@@ -32,6 +32,7 @@ import 'package:proxypin/utils/desktop_support.dart';
 import 'package:proxypin/ui/configuration.dart';
 import 'package:proxypin/ui/content/mcp_task_manager_page.dart';
 import 'package:proxypin/ui/content/websocket_intercept_manager.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// @author wanghongen
 /// 2024/1/2
@@ -316,7 +317,8 @@ class _PreferenceState extends State<Preference> {
                       subtitle: SelectableText(
                         configuration.wsTrafficToken ?? '-',
                         style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-                      ),
+                        contextMenuBuilder: ui_cm.contextMenu,
+                        ),
                       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                         IconButton(
                             tooltip: localizations.copy,

@@ -30,6 +30,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/components/ai_analyzer.dart';
 import 'package:proxypin/utils/editor_ai_history.dart';
 import 'package:proxypin/utils/text_diff.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 enum EditorAiAction { explain, comment, review, tests, improve, ask }
 
@@ -364,7 +365,7 @@ class _EditorAiAssistDialogState extends State<EditorAiAssistDialog> {
           width: 560,
           height: 420,
           child: SingleChildScrollView(
-            child: SelectableText(e.answer, style: const TextStyle(fontSize: 12, height: 1.55)),
+            child: SelectableText(e.answer, style: const TextStyle(fontSize: 12, height: 1.55), contextMenuBuilder: ui_cm.contextMenu),
           ),
         ),
         actions: [
@@ -537,7 +538,8 @@ class _EditorAiAssistDialogState extends State<EditorAiAssistDialog> {
                       child: SelectableText(
                         _result!,
                         style: const TextStyle(fontSize: 12, height: 1.55),
-                      ),
+                        contextMenuBuilder: ui_cm.contextMenu,
+                        ),
                     ),
                   ),
                 ),

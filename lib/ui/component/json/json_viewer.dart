@@ -25,6 +25,7 @@ import 'package:proxypin/utils/lang.dart';
 import 'package:proxypin/utils/platform.dart';
 
 import '../search/search_controller.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 大集合被截断时显示的“显示全部”按钮（超大 JSON 渲染保护）
 Widget _buildShowAllButton(BuildContext context, int total, VoidCallback onPressed) {
@@ -103,7 +104,7 @@ class _JsonViewerState extends State<JsonViewer> {
           matchTotalCount: matchTotalCount,
           matchKeys: matchKeys);
     } else {
-      return SelectableText(showCursor: true, content?.toString() ?? '');
+      return SelectableText(showCursor: true, content?.toString() ?? '', contextMenuBuilder: ui_cm.contextMenu);
     }
   }
 
@@ -424,7 +425,7 @@ Widget _getValueWidget(dynamic value, ColorTheme colorTheme,
     );
   }
 
-  return SelectableText(showCursor: true, valueStr, style: style);
+  return SelectableText(showCursor: true, valueStr, style: style, contextMenuBuilder: ui_cm.contextMenu);
 }
 
 List<InlineSpan> _highlightText(String text, TextStyle textStyle,

@@ -18,6 +18,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 图片 data URI 解析（上游 #873：脚本日志直接输出图片，例如二维码）。
 ///
@@ -54,7 +55,7 @@ Uint8List? decodeImageDataUri(String text) {
 Widget scriptLogContent(String output, {TextStyle? style, double size = 160}) {
   final image = decodeImageDataUri(output);
   if (image == null) {
-    return SelectableText(output, style: style);
+    return SelectableText(output, style: style, contextMenuBuilder: ui_cm.contextMenu);
   }
 
   return Column(

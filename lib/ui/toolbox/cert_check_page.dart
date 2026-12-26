@@ -21,6 +21,7 @@ import 'package:flutter/material.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/cert/x509.dart';
 import 'package:proxypin/utils/cert_risk_check.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 证书风险检测页。
 ///
@@ -232,7 +233,7 @@ class _CertCheckPageState extends State<CertCheckPage> {
               child: Text(key, style: const TextStyle(fontSize: 12, color: Colors.grey)),
             ),
             Expanded(
-              child: SelectableText(value, style: const TextStyle(fontSize: 12)),
+              child: SelectableText(value, style: const TextStyle(fontSize: 12), contextMenuBuilder: ui_cm.contextMenu),
             ),
           ],
         ),

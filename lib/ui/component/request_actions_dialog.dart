@@ -3,6 +3,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/http/http.dart';
 import 'package:proxypin/network/util/request_action_runner.dart';
 import 'package:proxypin/utils/request_actions.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 请求列表「自定义动作」：选一个用户配置的动作对这条请求执行（issue #1061）。
 Future<void> showRequestActionPicker(BuildContext context, HttpRequest request) async {
@@ -101,14 +102,14 @@ Future<void> showRequestActionResultDialog(
                 if (hasOutput) ...[
                   Text(loc.requestActionOutput, style: theme.textTheme.labelMedium),
                   const SizedBox(height: 4),
-                  SelectableText(result.output!, style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5)),
+                  SelectableText(result.output!, style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5), contextMenuBuilder: ui_cm.contextMenu),
                   const SizedBox(height: 8),
                 ],
                 if (result.logs.isNotEmpty) ...[
                   Text('console', style: theme.textTheme.labelMedium),
                   const SizedBox(height: 4),
                   SelectableText(result.logs.join('\n'),
-                      style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5)),
+                      style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5), contextMenuBuilder: ui_cm.contextMenu),
                 ],
                 if (result.ok && !hasOutput && result.logs.isEmpty)
                   Text(loc.operationSuccess),

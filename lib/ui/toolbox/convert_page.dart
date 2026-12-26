@@ -27,6 +27,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/utils/num_convert.dart';
 import 'package:proxypin/utils/smali_tool.dart';
 import 'package:proxypin/utils/zh_convert.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 class ConvertPage extends StatefulWidget {
   const ConvertPage({super.key});
@@ -138,7 +139,8 @@ class _ToolScaffold extends StatelessWidget {
                   child: SelectableText(
                     output.isEmpty ? '—' : output,
                     style: TextStyle(fontSize: 13, fontFamily: mono ? 'monospace' : null),
-                  ),
+                    contextMenuBuilder: ui_cm.contextMenu,
+                    ),
                 ),
                 if (output.isNotEmpty)
                   Positioned(

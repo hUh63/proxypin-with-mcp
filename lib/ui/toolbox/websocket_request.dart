@@ -12,6 +12,7 @@ import '../component/app_dialog.dart';
 import '../component/json/json_text.dart';
 import '../component/json/json_viewer.dart';
 import '../component/json/theme.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// Simple WebSocket request page: connect to ws/wss URL, send text, view messages
 class WebSocketRequestPage extends StatefulWidget {
@@ -471,7 +472,7 @@ class _WebSocketRequestPageState extends State<WebSocketRequestPage> {
             color: displayOnLeft ? Colors.green.withValues(alpha: 0.2) : Colors.blue.withValues(alpha: 0.2),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: SelectableText(bubbleText),
+          child: SelectableText(bubbleText, contextMenuBuilder: ui_cm.contextMenu),
         );
         final previewButton = IconButton(
           onPressed: () {
@@ -588,13 +589,13 @@ class _PreviewDialogState extends State<_PreviewDialog> {
                 // TEXT
                 SingleChildScrollView(
                   padding: const EdgeInsets.all(8),
-                  child: SelectableText(safeTextPreview(widget.bytes)),
+                  child: SelectableText(safeTextPreview(widget.bytes), contextMenuBuilder: ui_cm.contextMenu),
                 ),
 
                 // HEX
                 SingleChildScrollView(
                   padding: const EdgeInsets.all(8),
-                  child: SelectableText(widget.bytes.map(intToHex).join(" ")),
+                  child: SelectableText(widget.bytes.map(intToHex).join(" "), contextMenuBuilder: ui_cm.contextMenu),
                 ),
               ]),
             ),
@@ -619,7 +620,7 @@ class _PreviewDialogState extends State<_PreviewDialog> {
     }
 
     if (jsonData == null) {
-      return SelectableText(safeTextPreview(widget.bytes));
+      return SelectableText(safeTextPreview(widget.bytes), contextMenuBuilder: ui_cm.contextMenu);
     }
 
     return JsonText(json: jsonData, indent: '    ', colorTheme: ColorTheme.of(context));
@@ -635,7 +636,7 @@ class _PreviewDialogState extends State<_PreviewDialog> {
     }
 
     if (jsonData == null) {
-      return SelectableText(safeTextPreview(widget.bytes));
+      return SelectableText(safeTextPreview(widget.bytes), contextMenuBuilder: ui_cm.contextMenu);
     }
 
     return JsonViewer(json.decode(body), colorTheme: ColorTheme.of(context));

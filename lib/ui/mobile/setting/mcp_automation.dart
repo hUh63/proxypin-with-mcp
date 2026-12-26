@@ -23,6 +23,7 @@ import 'package:proxypin/ui/component/guide_center.dart';
 import 'package:proxypin/ui/component/multi_window_compat.dart';
 import 'package:proxypin/ui/component/utils.dart';
 import 'package:proxypin/utils/platform.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// MCP 自动化配置页面
 /// 定时任务 · 事件监听 · 规则引擎 · Prompts · Roots · 工作流
@@ -2304,7 +2305,7 @@ class _McpAutomationPageState extends State<McpAutomationPage>
         content: SizedBox(
           width: double.maxFinite,
           child: SingleChildScrollView(
-            child: SelectableText(text, style: const TextStyle(fontSize: 13, fontFamily: 'monospace')),
+            child: SelectableText(text, style: const TextStyle(fontSize: 13, fontFamily: 'monospace'), contextMenuBuilder: ui_cm.contextMenu),
           ),
         ),
         actions: [
@@ -2391,7 +2392,7 @@ class _McpAutomationPageState extends State<McpAutomationPage>
         content: SizedBox(
           width: double.maxFinite,
           child: SingleChildScrollView(
-            child: SelectableText(text, style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
+            child: SelectableText(text, style: const TextStyle(fontSize: 12, fontFamily: 'monospace'), contextMenuBuilder: ui_cm.contextMenu),
           ),
         ),
         actions: [

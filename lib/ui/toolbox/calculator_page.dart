@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:proxypin/network/util/calc_engine.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 计算与编解码工具箱：进制/补码、位运算、字节序、IEEE754、CRC 与哈希。
 ///
@@ -197,7 +198,8 @@ class _ResultView extends StatelessWidget {
                   child: SelectableText(
                     text,
                     style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-                  ),
+                    contextMenuBuilder: ui_cm.contextMenu,
+                    ),
                 ),
               ],
             ),

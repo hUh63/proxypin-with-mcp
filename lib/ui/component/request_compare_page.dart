@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/http/http.dart';
 import 'package:proxypin/network/util/request_comparator.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 请求对比页面
 class RequestComparePage extends StatefulWidget {
@@ -161,7 +162,8 @@ class _RequestComparePageState extends State<RequestComparePage> with SingleTick
                   SelectableText(
                     _result.detailedReport(localizations),
                     style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                  ),
+                    contextMenuBuilder: ui_cm.contextMenu,
+                    ),
                 ],
               ),
             ),
@@ -319,7 +321,7 @@ class _RequestComparePageState extends State<RequestComparePage> with SingleTick
       children: [
         Text(localizations.cmpRequestLabel(label), style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12)),
         const SizedBox(height: 4),
-        SelectableText(value, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+        SelectableText(value, style: const TextStyle(fontFamily: 'monospace', fontSize: 12), contextMenuBuilder: ui_cm.contextMenu),
       ],
     );
   }
@@ -358,7 +360,8 @@ class _RequestComparePageState extends State<RequestComparePage> with SingleTick
             child: SelectableText(
               code.isEmpty ? localizations.cmpEmpty : code,
               style: const TextStyle(color: Colors.greenAccent, fontFamily: 'monospace', fontSize: 12),
-            ),
+              contextMenuBuilder: ui_cm.contextMenu,
+              ),
           ),
         ],
       ),
