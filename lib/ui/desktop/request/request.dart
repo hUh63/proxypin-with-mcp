@@ -587,11 +587,13 @@ class _RequestWidgetState extends State<RequestWidget> {
         });
   }
 
-  void onRepeat(HttpRequest httpRequest) {
+  // 返回重放响应：自定义重放的「收到指定状态码自动停止」靠它拿状态码（upstream #1071）。
+  Future<HttpResponse> onRepeat(HttpRequest httpRequest) {
     var request = httpRequest.copy(uri: httpRequest.requestUrl);
     var proxyInfo = widget.proxyServer.isRunning ? ProxyInfo.of("127.0.0.1", widget.proxyServer.port) : null;
-    HttpClients.proxyRequest(request, proxyInfo: proxyInfo);
+    final future = HttpClients.proxyRequest(request, proxyInfo: proxyInfo);
     FlutterToastr.show(localizations.reSendRequest, context, rootNavigator: true);
+    return future;
   }
 
   PopupMenuItem popupItem(String text, {VoidCallback? onTap}) {

@@ -21,6 +21,7 @@ import 'package:code_forge/code_forge.dart';
 import 'package:date_format/date_format.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/network/http/content_type.dart';
@@ -29,6 +30,7 @@ import 'package:proxypin/network/util/logger.dart';
 
 import '../../utils/lang.dart';
 import '../../utils/platform.dart';
+import '../../utils/url_selection.dart';
 import '../toolbox/encoder.dart';
 import '../configuration.dart';
 import 'multi_window.dart';
@@ -270,7 +272,42 @@ List<ContextMenuButtonItem> sendToToolItems(BuildContext context, String payload
       },
       type: ContextMenuButtonType.custom,
     ),
+    ...openInBrowserItems(context, payload, onDone),
   ];
+}
+
+/// “在浏览器打开”（upstream #1073）：选中的内容里有 http(s) 链接时追加菜单项。
+List<ContextMenuButtonItem> openInBrowserItems(BuildContext context, String payload, VoidCallback onDone) {
+  final url = extractUrlFromSelection(payload);
+  if (url == null) return const [];
+  final l10n = AppLocalizations.of(context)!;
+  return [
+    ContextMenuButtonItem(
+      label: l10n.openInBrowser,
+      onPressed: () {
+        onDone();
+        openInBrowser(url, context);
+      },
+      type: ContextMenuButtonType.custom,
+    ),
+  ];
+}
+
+/// 用系统默认浏览器打开链接；失败弹提示（不改变当前页面）。
+Future<void> openInBrowser(String url, BuildContext context) async {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return;
+  try {
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) {
+      FlutterToastr.show(AppLocalizations.of(context)!.openInBrowserFailed, context);
+    }
+  } catch (e) {
+    logger.w('open in browser failed: $e');
+    if (context.mounted) {
+      FlutterToastr.show(AppLocalizations.of(context)!.openInBrowserFailed, context);
+    }
+  }
 }
 
 /// code_forge 右键菜单版的“发送到解码器 / AES 解密”，与 [sendToToolItems] 同两项、同标签。
@@ -292,6 +329,12 @@ List<CustomContextMenu> codeForgeSendToToolItems(BuildContext context, String Fu
       description: '',
       onPress: () => openAesWindow(context, payload),
     ),
+    if (extractUrlFromSelection(payload) case final url?)
+      CustomContextMenu(
+        label: isZh ? '在浏览器打开' : 'Open in browser',
+        description: '',
+        onPress: () => openInBrowser(url, context),
+      ),
   ];
 }
 

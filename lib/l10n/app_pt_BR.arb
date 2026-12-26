@@ -4087,5 +4087,9 @@
   "diffSelectExtendUp": "Estender seleção para cima",
   "diffSelectExtendDown": "Estender seleção para baixo",
   "boringfail": "CVE-2026-114015 (Apple)",
-  "boringfailDescribe": "Envia um certificado malformado mais a cadeia genuína do servidor para contornar a validação de certificados em clientes iOS/macOS vulneráveis. Quebra a validação para outros clientes; HTTP/3 não é afetado."
+  "boringfailDescribe": "Envia um certificado malformado mais a cadeia genuína do servidor para contornar a validação de certificados em clientes iOS/macOS vulneráveis. Quebra a validação para outros clientes; HTTP/3 não é afetado.",
+  "repeatStopStatus": "Parar automaticamente no status",
+  "repeatStoppedByStatus": "Parado antecipadamente: recebido {code}",
+  "openInBrowser": "Abrir no navegador",
+  "openInBrowserFailed": "Não foi possível abrir o navegador"
 }

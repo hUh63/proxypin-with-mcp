@@ -22,6 +22,7 @@ import 'package:proxypin/ui/component/multi_window_compat.dart';
 import 'package:flutter/material.dart';
 import 'package:proxypin/ui/component/editor_theme.dart';
 import 'package:flutter/services.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_utils;
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/network/channel/host_port.dart';
@@ -905,6 +906,7 @@ class _RequestLineState extends State<_RequestLine> {
   Widget build(BuildContext context) {
     return TextField(
         controller: requestUrl,
+        contextMenuBuilder: ui_utils.contextMenu,
         decoration: InputDecoration(
             prefix: Padding(
               padding: const EdgeInsets.only(right: 6),
@@ -1237,6 +1239,7 @@ class KeyValState extends State<KeyValWidget> with AutomaticKeepAliveClientMixin
         padding: const EdgeInsets.only(right: 5),
         child: TextFormField(
             readOnly: widget.readOnly,
+            contextMenuBuilder: ui_utils.contextMenu,
             style: TextStyle(fontSize: 13, fontWeight: isKey ? FontWeight.w500 : null),
             controller: textController,
             onChanged: (val) => notifierChange(),

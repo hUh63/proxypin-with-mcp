@@ -24,6 +24,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/network/components/repeat_task_manager.dart';
 import 'package:proxypin/native/wakelock.dart';
+import 'package:proxypin/utils/repeat_status.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 ///高级重放
@@ -51,6 +52,8 @@ class _CustomRepeatState extends State<CustomRepeatDialog> {
   TextEditingController minInterval = TextEditingController(text: '0');
   TextEditingController maxInterval = TextEditingController(text: '1000');
   TextEditingController delay = TextEditingController(text: '0');
+  // 收到指定状态码自动停止（upstream #1071），空 = 不启用
+  TextEditingController stopStatus = TextEditingController();
 
   bool fixed = true;
   bool keepSetting = true;
@@ -81,6 +84,7 @@ class _CustomRepeatState extends State<CustomRepeatDialog> {
           minInterval.text = s(data['minInterval']);
           maxInterval.text = s(data['maxInterval']);
           delay.text = s(data['delay']);
+          stopStatus.text = s(data['stopStatus']);
           fixed = data['fixed'] == true;
           keepSetting = true;
         }
@@ -97,6 +101,7 @@ class _CustomRepeatState extends State<CustomRepeatDialog> {
     delay.dispose();
     minInterval.dispose();
     maxInterval.dispose();
+    stopStatus.dispose();
     super.dispose();
   }
 
@@ -167,6 +172,8 @@ class _CustomRepeatState extends State<CustomRepeatDialog> {
                   const SizedBox(height: 8),
                   field(localizations.repeatDelay, textField(delay)), //延时
                   const SizedBox(height: 8),
+                  field(localizations.repeatStopStatus, textField(stopStatus)), //收到状态码自动停止
+                  const SizedBox(height: 8),
                   field(
                       localizations.scheduleTime,
                       InkWell(
@@ -234,6 +241,7 @@ class _CustomRepeatState extends State<CustomRepeatDialog> {
                     'minInterval': minInterval.text,
                     'maxInterval': maxInterval.text,
                     'delay': delay.text,
+                    'stopStatus': stopStatus.text,
                     'fixed': fixed
                   }));
             } else {
@@ -287,7 +295,23 @@ class _CustomRepeatState extends State<CustomRepeatDialog> {
     if (_task != null && _task!.status == RepeatTaskStatus.scheduled) {
       RepeatTaskManager.instance.markRunning(_task!);
     }
-    widget.onRepeat.call();
+    submitOnce(counter);
+  }
+
+  // 发一次请求并决定是否继续（收到指定状态码时提前结束，upstream #1071）。
+  Future<void> submitOnce(int counter) async {
+    Object? result;
+    try {
+      result = await widget.onRepeat.call();
+    } catch (e) {
+      logger.e('重放失败', error: e);
+    }
+    final statusCode = repeatStatusCodeOf(result);
+    if (statusCode != null && repeatStopStatusMatches(stopStatus.text, statusCode)) {
+      if (_task != null) RepeatTaskManager.instance.markCompleted(_task!);
+      unawaited(TaskWakeLock.release());
+      return;
+    }
     if (_task != null) RepeatTaskManager.instance.record(_task!, ok: true);
 
     int intervalValue = int.tryParse(interval.text) ?? 0;

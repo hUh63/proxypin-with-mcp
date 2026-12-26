@@ -254,19 +254,21 @@ class _FavoriteItemState extends State<_FavoriteItem> {
         });
   }
 
-  void onRepeat(HttpRequest request) {
+  // 返回重放响应：自定义重放的「收到指定状态码自动停止」靠它拿状态码（upstream #1071）。
+  Future<HttpResponse?> onRepeat(HttpRequest request) {
     var httpRequest = request.copy(uri: request.requestUrl);
     if (widget.panel.proxyServer == null) {
-      return;
+      return Future.value(null);
     }
 
     var proxyInfo =
         widget.panel.proxyServer!.isRunning ? ProxyInfo.of("127.0.0.1", widget.panel.proxyServer!.port) : null;
-    HttpClients.proxyRequest(httpRequest, proxyInfo: proxyInfo);
+    final future = HttpClients.proxyRequest(httpRequest, proxyInfo: proxyInfo);
 
     if (mounted) {
       FlutterToastr.show(localizations.reSendRequest, context);
     }
+    return future;
   }
 
   PopupMenuItem popupItem(String text, {VoidCallback? onTap}) {

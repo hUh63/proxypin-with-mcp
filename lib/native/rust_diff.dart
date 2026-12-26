@@ -25,6 +25,29 @@ external int _ppPairLines(
   int outCapacity,
 );
 
+@ffi.Native<
+    ffi.Int32 Function(ffi.Pointer<ffi.Uint16>, ffi.Size, ffi.Pointer<ffi.Uint16>, ffi.Size,
+        ffi.Pointer<ffi.Int32>, ffi.Size)>(symbol: 'pp_diff_chars')
+external int _ppDiffChars(
+  ffi.Pointer<ffi.Uint16> a,
+  int aLen,
+  ffi.Pointer<ffi.Uint16> b,
+  int bLen,
+  ffi.Pointer<ffi.Int32> out,
+  int outCapacity,
+);
+
+/// 字符级 LCS 差异（与 `text_diff.dart` 的 `diffChars` 返回值同形）。
+class RustCharDiff {
+  /// 左侧被删除/改动的半开区间 `[start, end)`。
+  final List<({int start, int end})> leftRanges;
+
+  /// 右侧被新增/改动的半开区间 `[start, end)`。
+  final List<({int start, int end})> rightRanges;
+
+  const RustCharDiff(this.leftRanges, this.rightRanges);
+}
+
 class RustDiff {
   RustDiff._();
 
@@ -86,6 +109,56 @@ class RustDiff {
     } finally {
       malloc.free(leftPtr);
       malloc.free(rightPtr);
+      malloc.free(outPtr);
+    }
+  }
+
+  /// 字符级 LCS（UTF-16 code unit 级，与 Dart `diffChars` 逐条等价）。
+  /// 返回 null 表示不可用/失败，调用方应回退 Dart 实现。
+  static RustCharDiff? diffChars(String left, String right) {
+    if (!available) return null;
+    try {
+      return _callChars(left, right);
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  static RustCharDiff _callChars(String left, String right) {
+    final a = Uint16List.fromList(left.codeUnits);
+    final b = Uint16List.fromList(right.codeUnits);
+    // 输出最多：2 个计数 + 左右各 2 个 i32 / 每字符（区间数 ≤ 字符数）。
+    final outCap = 2 + 2 * (a.length + b.length);
+    final aPtr = a.isEmpty ? ffi.nullptr.cast<ffi.Uint16>() : malloc.allocate<ffi.Uint16>(a.length * ffi.sizeOf<ffi.Uint16>());
+    final bPtr = b.isEmpty ? ffi.nullptr.cast<ffi.Uint16>() : malloc.allocate<ffi.Uint16>(b.length * ffi.sizeOf<ffi.Uint16>());
+    final outPtr = malloc.allocate<ffi.Int32>(outCap * ffi.sizeOf<ffi.Int32>());
+    try {
+      if (a.isNotEmpty) aPtr.asTypedList(a.length).setAll(0, a);
+      if (b.isNotEmpty) bPtr.asTypedList(b.length).setAll(0, b);
+      final written = _ppDiffChars(aPtr, a.length, bPtr, b.length, outPtr, outCap);
+      if (written < 2) {
+        throw StateError('pp_diff_chars returned $written');
+      }
+      final out = outPtr.asTypedList(outCap);
+      final leftCount = out[0];
+      final left = <({int start, int end})>[];
+      var p = 1;
+      for (var i = 0; i < leftCount; i++) {
+        left.add((start: out[p], end: out[p + 1]));
+        p += 2;
+      }
+      final rightCount = out[p];
+      p += 1;
+      final right = <({int start, int end})>[];
+      for (var i = 0; i < rightCount; i++) {
+        right.add((start: out[p], end: out[p + 1]));
+        p += 2;
+      }
+      return RustCharDiff(left, right);
+    } finally {
+      if (a.isNotEmpty) malloc.free(aPtr);
+      if (b.isNotEmpty) malloc.free(bPtr);
       malloc.free(outPtr);
     }
   }

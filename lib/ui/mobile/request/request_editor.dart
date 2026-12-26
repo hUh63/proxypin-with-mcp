@@ -21,6 +21,7 @@ import 'package:code_forge/code_forge.dart';
 import 'package:flutter/material.dart';
 import 'package:proxypin/ui/component/editor_theme.dart';
 import 'package:flutter/services.dart';
+import 'package:proxypin/ui/component/utils.dart' as ui_utils;
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/network/bin/server.dart';
@@ -921,6 +922,7 @@ class _RequestLineState extends State<_RequestLine> {
         maxLines: 3,
         autofocus: false,
         controller: requestUrl,
+        contextMenuBuilder: ui_utils.contextMenu,
         decoration: InputDecoration(
             prefixIcon: Padding(
               padding: const EdgeInsets.only(left: 6, right: 6),
@@ -1234,6 +1236,7 @@ class KeyValState extends State<KeyValWidget> with AutomaticKeepAliveClientMixin
                       maxLines: 3,
                       initialValue: headerName,
                       readOnly: widget.readOnly,
+                      contextMenuBuilder: ui_utils.contextMenu,
                       decoration: InputDecoration(labelText: localizations.headerName),
                       onChanged: (value) {
                         headerName = value;
@@ -1301,6 +1304,7 @@ class KeyValState extends State<KeyValWidget> with AutomaticKeepAliveClientMixin
                       maxLines: 8,
                       initialValue: val,
                       readOnly: widget.readOnly,
+                      contextMenuBuilder: ui_utils.contextMenu,
                       decoration: InputDecoration(labelText: localizations.value),
                       onChanged: (value) => val = value,
                     )

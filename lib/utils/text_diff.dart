@@ -699,6 +699,11 @@ CharDiff diffChars(String left, String right) {
       rightRanges: <({int start, int end})>[],
     );
   }
+  // Rust 内核快路径（lib/native/rust_diff.dart）：UTF-16 code unit 级 LCS 回溯，
+  // 语义与下面的 Dart 实现逐条等价；不可用时自动回退。
+  final rust = RustDiff.diffChars(left, right);
+  if (rust != null) return CharDiff(leftRanges: rust.leftRanges, rightRanges: rust.rightRanges);
+
   final a = left.codeUnits;
   final b = right.codeUnits;
   final m = a.length;

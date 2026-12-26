@@ -5790,5 +5790,9 @@
   "diffSelectExtendUp": "向上擴展選區",
   "diffSelectExtendDown": "向下擴展選區",
   "boringfail": "CVE-2026-114015（Apple）",
-  "boringfailDescribe": "對存在漏洞的 iOS/macOS 用戶端下發畸形葉子憑證和真實上游憑證鏈，繞過憑證校驗。會導致其他用戶端憑證校驗失敗，且不影響 HTTP/3。"
+  "boringfailDescribe": "對存在漏洞的 iOS/macOS 用戶端下發畸形葉子憑證和真實上游憑證鏈，繞過憑證校驗。會導致其他用戶端憑證校驗失敗，且不影響 HTTP/3。",
+  "repeatStopStatus": "達到狀態碼自動停止",
+  "repeatStoppedByStatus": "已收到 {code}，提前停止",
+  "openInBrowser": "在瀏覽器開啟",
+  "openInBrowserFailed": "無法開啟瀏覽器"
 }

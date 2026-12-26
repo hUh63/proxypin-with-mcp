@@ -1,3 +1,27 @@
+## v1.69.163 (1.4.2+684)
+
+### Rust 内核第二段：文本对比「字符级 LCS 差异」交给 Rust（`pp_diff_chars`）
+- `rust/src/lib.rs` 新增 `pp_diff_chars`：UTF-16 code unit 级 LCS + 回溯，语义与 Dart `diffChars` 逐条等价（公共前后缀剥离、`_diffCharsMaxCells=4M` 退化、DP 回溯分支顺序一致），输出直接是合并好的半开区间
+- `lib/native/rust_diff.dart` 新增 `RustDiff.diffChars`（FFI 绑定；输出缓冲按 `outCap * sizeOf<Int32>()` 字节申请）；`text_diff.dart` 的 `diffChars` 在「两串相等」快路径之后先走 Rust，不可用时自动回退 Dart
+- 新增 `test/rust_diff_chars_test.dart`：固定用例 + emoji/中文 + 200 组随机对拍 + 25 万格大中段等价 + 基准（打印 Dart / Rust 耗时与加速比）
+- Rust 单测新增 `diff_chars_basic_cases` / `diff_chars_random_invariants`（LCS 性质不变量）
+
+### 实现 upstream #1071：自定义重放「收到指定状态码自动停止」
+- 新增 `lib/utils/repeat_status.dart`：`repeatStopStatusMatches`（`200` / `2xx` / `200-299` / `*`，逗号/分号/中文标点分隔）+ `repeatStatusCodeOf`（宽容解析重放回调返回值）
+- 移动端 / 桌面端「自定义重放」页新增「达到状态码自动停止」输入框（随设置保存到 `customerRepeat`）；命中规则即提前结束并提示「已收到 {code}，提前停止」
+- 请求详情 / 收藏的 `onRepeat` 改为返回重放响应（供取状态码）
+- 新增 `test/repeat_stop_status_test.dart`
+
+### 实现 upstream #1073：文本选择菜单「在浏览器打开」
+- 新增 `lib/utils/url_selection.dart`：`extractUrlFromSelection`（整段链接 / 句中链接 / `www.` 补 https / 剥句尾标点与包裹括号；非 http(s) 不识别）
+- `ui/component/utils.dart` 的 `sendToToolItems` 追加「在浏览器打开」（body / headers / panel / websocket / JSON 查看器 / 虚拟化高亮文本的选区菜单都生效），桌面 code_forge 右键菜单同样追加
+- 请求编辑页（移动/桌面）URL 输入框与 KeyVal 字段接入 `contextMenu` 构建器
+- 9 语言新增 `openInBrowser` / `openInBrowserFailed`；新增 `test/url_selection_test.dart`
+
+### 其它
+- `EditorDocuments.persist` 改用 `controller.contentVersion` 做 O(1) 变更判断（不再比较整份文本）
+- `channel_dispatcher.dart` 补显式类型标注
+
 ## v1.69.162 (1.4.2+683)
 
 ### 整合 upstream 306d1e0236：所有上游连接路径统一按 SOCKS5 CONNECT 目标落点

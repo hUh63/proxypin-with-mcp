@@ -394,14 +394,16 @@ class _FavoriteItemState extends State<_FavoriteItem> {
                 pendingItems: ['${request.methodLabel} ${request.domainPath}']))));
   }
 
-  void onRepeat(HttpRequest request) {
+  // 返回重放响应：自定义重放的「收到指定状态码自动停止」靠它拿状态码（upstream #1071）。
+  Future<HttpResponse> onRepeat(HttpRequest request) {
     var httpRequest = request.copy(uri: request.requestUrl);
     var proxyInfo = widget.proxyServer.isRunning ? ProxyInfo.of("127.0.0.1", widget.proxyServer.port) : null;
-    HttpClients.proxyRequest(httpRequest, proxyInfo: proxyInfo);
+    final future = HttpClients.proxyRequest(httpRequest, proxyInfo: proxyInfo);
 
     if (mounted) {
       FlutterToastr.show(localizations.reSendRequest, context);
     }
+    return future;
   }
 
   //重命名

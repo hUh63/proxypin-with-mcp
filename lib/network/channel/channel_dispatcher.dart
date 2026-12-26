@@ -256,7 +256,7 @@ class ChannelDispatcher extends ChannelHandler<Uint8List> {
           if (channelContext.isHttp2Translation) {
             // HTTP/1.1 没有对应的 trailing HEADERS；body 已按长度发完。
           } else if (channelContext.isHttp2StreamForwarded(streamId)) {
-            final target = channelContext.getAttribute(channel.id);
+            final Channel? target = channelContext.getAttribute(channel.id);
             if (target != null) {
               await target.write(channelContext, data);
             }

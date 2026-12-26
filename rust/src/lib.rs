@@ -22,6 +22,8 @@ use std::slice;
 const PAIR_MAX_CELLS: usize = 20000;
 /// 与 Dart 侧 `_similarityScore` 保持一致：超长行不做字符级 LCS，用共同前缀比例。
 const LONG_LINE: usize = 2000;
+/// 与 Dart 侧 `_diffCharsMaxCells` 保持一致：中段 m×n 超过它退化成「整段替换」。
+const DIFF_CHARS_MAX_CELLS: usize = 4_000_000;
 
 /// 把行列表压平成 `(utf16 缓冲, 偏移表)`（len = 行数 + 1），一次分配搞定。
 fn flatten_utf16(lines: &[&str]) -> (Vec<u16>, Vec<u32>) {
@@ -283,6 +285,151 @@ pub extern "C" fn pp_pair_lines(
     pairs.len() as i32
 }
 
+/// 字符级 LCS 回溯（与 Dart `text_diff.dart` 的 `diffChars` 逐条等价）。
+///
+/// 输入是 UTF-16 code units（Dart `String.codeUnits`），与 Dart 的 substring 下标一致。
+/// 输出布局（i32 数组）：
+///   `out[0]` = 左侧区间个数 L；`out[1..1+2L]` = `(start, end)` 半开区间；
+///   紧接 `out[1+2L]` = 右侧区间个数 R；其后 `2R` 个 i32 为右侧区间。
+/// 返回写入的 i32 总数（≥2）；-1 = 输入非法；-2 = 输出容量不足。
+#[no_mangle]
+pub extern "C" fn pp_diff_chars(
+    a_ptr: *const u16,
+    a_len: usize,
+    b_ptr: *const u16,
+    b_len: usize,
+    out_ptr: *mut i32,
+    out_capacity: usize,
+) -> i32 {
+    if (a_ptr.is_null() && a_len > 0) || (b_ptr.is_null() && b_len > 0) {
+        return -1;
+    }
+    let a: &[u16] = if a_len == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(a_ptr, a_len) }
+    };
+    let b: &[u16] = if b_len == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(b_ptr, b_len) }
+    };
+    let m = a.len();
+    let n = b.len();
+
+    let (left, right): (Vec<(i32, i32)>, Vec<(i32, i32)>) = if a == b {
+        (Vec::new(), Vec::new())
+    } else {
+        // 1) 剥公共前缀 / 后缀：改一个字符的行能砍掉九成以上 DP 单元格。
+        let max_affix = m.min(n);
+        let mut pre = 0usize;
+        while pre < max_affix && a[pre] == b[pre] {
+            pre += 1;
+        }
+        let mut suf = 0usize;
+        while suf < max_affix - pre && a[m - 1 - suf] == b[n - 1 - suf] {
+            suf += 1;
+        }
+        let am = m - pre - suf;
+        let bn = n - pre - suf;
+        if am == 0 || bn == 0 || am * bn > DIFF_CHARS_MAX_CELLS {
+            // 一侧中段为空（纯增/纯删）或中段太大：整段替换。
+            (
+                if am > 0 { vec![(pre as i32, (pre + am) as i32)] } else { Vec::new() },
+                if bn > 0 { vec![(pre as i32, (pre + bn) as i32)] } else { Vec::new() },
+            )
+        } else {
+            // 2) 扁平 DP（u16：LCS ≤ min(am, bn) ≤ 4000）。
+            let stride = bn + 1;
+            let mut dp: Vec<u16> = vec![0u16; (am + 1) * stride];
+            let bpart = &b[pre..pre + bn];
+            for i in 0..am {
+                let ai = a[pre + i];
+                let row_base = (i + 1) * stride;
+                let prev_base = i * stride;
+                for j in 0..bn {
+                    dp[row_base + j + 1] = if ai == bpart[j] {
+                        dp[prev_base + j] + 1
+                    } else {
+                        let up = dp[prev_base + j + 1];
+                        let left_value = dp[row_base + j];
+                        if up >= left_value { up } else { left_value }
+                    };
+                }
+            }
+            // 3) 回溯（与 Dart 的分支顺序一致，结果逐条相同）。
+            let mut left_pos: Vec<i32> = Vec::new();
+            let mut right_pos: Vec<i32> = Vec::new();
+            let mut i = am;
+            let mut j = bn;
+            while i > 0 && j > 0 {
+                if a[pre + i - 1] == b[pre + j - 1] {
+                    i -= 1;
+                    j -= 1;
+                } else if dp[(i - 1) * stride + j] >= dp[i * stride + j - 1] {
+                    left_pos.push((pre + i - 1) as i32);
+                    i -= 1;
+                } else {
+                    right_pos.push((pre + j - 1) as i32);
+                    j -= 1;
+                }
+            }
+            while i > 0 {
+                left_pos.push((pre + i - 1) as i32);
+                i -= 1;
+            }
+            while j > 0 {
+                right_pos.push((pre + j - 1) as i32);
+                j -= 1;
+            }
+            (merge_ranges(left_pos), merge_ranges(right_pos))
+        }
+    };
+
+    let need = 2 + 2 * left.len() + 2 * right.len();
+    if out_capacity < need || out_ptr.is_null() {
+        return -2;
+    }
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, need) };
+    let mut p = 0usize;
+    out[p] = left.len() as i32;
+    p += 1;
+    for (s, e) in &left {
+        out[p] = *s;
+        out[p + 1] = *e;
+        p += 2;
+    }
+    out[p] = right.len() as i32;
+    p += 1;
+    for (s, e) in &right {
+        out[p] = *s;
+        out[p + 1] = *e;
+        p += 2;
+    }
+    need as i32
+}
+
+/// 把位置列表合并成连续半开区间 `(start, end)`（与 Dart `_mergeAdjacent` 一致）。
+fn merge_ranges(mut positions: Vec<i32>) -> Vec<(i32, i32)> {
+    positions.sort_unstable();
+    let mut ranges: Vec<(i32, i32)> = Vec::new();
+    if let Some(&first) = positions.first() {
+        let mut start = first;
+        let mut prev = first;
+        for &p in &positions[1..] {
+            if p == prev + 1 {
+                prev = p;
+            } else {
+                ranges.push((start, prev + 1));
+                start = p;
+                prev = p;
+            }
+        }
+        ranges.push((start, prev + 1));
+    }
+    ranges
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -394,6 +541,85 @@ mod tests {
                 ((lcs as i64 * 1000) / a.len().max(b.len()) as i64) as i32
             };
             assert_eq!(similarity_score(&a, &b, &mut prev, &mut cur), expect, "a={a:?} b={b:?}");
+        }
+    }
+    // ---- pp_diff_chars（字符级 LCS）---
+
+    fn diff_chars(a: &[u16], b: &[u16]) -> (Vec<(i32, i32)>, Vec<(i32, i32)>) {
+        let cap = 2 + 2 * (a.len() + b.len());
+        let mut out = vec![0i32; cap];
+        let n = pp_diff_chars(a.as_ptr(), a.len(), b.as_ptr(), b.len(), out.as_mut_ptr(), cap);
+        assert!(n >= 2);
+        let total = n as usize;
+        let lc = out[0] as usize;
+        let left: Vec<(i32, i32)> = (0..lc).map(|i| (out[1 + 2 * i], out[1 + 2 * i + 1])).collect();
+        let base = 1 + 2 * lc;
+        let rc = out[base] as usize;
+        let right: Vec<(i32, i32)> = (0..rc)
+            .map(|i| (out[base + 1 + 2 * i], out[base + 1 + 2 * i + 1]))
+            .collect();
+        assert_eq!(base + 1 + 2 * rc, total);
+        (left, right)
+    }
+
+    fn u16s(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+
+    #[test]
+    fn diff_chars_basic_cases() {
+        assert_eq!(diff_chars(&u16s("abc"), &u16s("abc")), (vec![], vec![]));
+        assert_eq!(diff_chars(&u16s("abc"), &u16s("axc")), (vec![(1, 2)], vec![(1, 2)]));
+        assert_eq!(diff_chars(&u16s("abc"), &u16s("ab")), (vec![(2, 3)], vec![]));
+        assert_eq!(diff_chars(&u16s("ab"), &u16s("abc")), (vec![], vec![(2, 3)]));
+        assert_eq!(
+            diff_chars(&u16s("var count = 1;"), &u16s("var count = 2;")),
+            (vec![(12, 13)], vec![(12, 13)])
+        );
+        assert_eq!(diff_chars(&[], &u16s("xy")), (vec![], vec![(0, 2)]));
+    }
+
+    fn kept(s: &[u16], ranges: &[(i32, i32)]) -> Vec<u16> {
+        let mut out = Vec::new();
+        let mut ri = 0usize;
+        for (idx, &c) in s.iter().enumerate() {
+            let idx = idx as i32;
+            while ri < ranges.len() && ranges[ri].1 <= idx {
+                ri += 1;
+            }
+            let in_range = ri < ranges.len() && ranges[ri].0 <= idx && idx < ranges[ri].1;
+            if !in_range {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn diff_chars_random_invariants() {
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..2000 {
+            let la = (next() % 60) as usize;
+            let lb = (next() % 60) as usize;
+            let alpha = 2 + (next() % 6) as u16;
+            let a: Vec<u16> = (0..la).map(|_| 97 + (next() % alpha as u64) as u16).collect();
+            let b: Vec<u16> = (0..lb).map(|_| 97 + (next() % alpha as u64) as u16).collect();
+            let (left, right) = diff_chars(&a, &b);
+            for w in [&left, &right] {
+                for (k, &(s, e)) in w.iter().enumerate() {
+                    assert!(0 <= s && s < e);
+                    if k > 0 {
+                        assert!(w[k - 1].1 < s);
+                    }
+                }
+            }
+            assert_eq!(kept(&a, &left), kept(&b, &right), "a={a:?} b={b:?}");
         }
     }
 }

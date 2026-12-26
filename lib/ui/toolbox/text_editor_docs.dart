@@ -249,8 +249,12 @@ class EditorDocuments {
 
   bool _persistPending = false;
 
-  /// 上一次成功写到磁盘的正文（id → 文本），用于跳过没变化的写盘。
-  final Map<String, String> _lastWrite = <String, String>{};
+  /// 上一次成功落盘时的文本版本（id → controller.contentVersion）。
+  ///
+  /// 以前存的是整份正文、靠 `String ==` 判断「有没有变」——1MB 的文档就是
+  /// 一次 1MB 的逐字节比较，而且每份文档都要比一次。内核本来就有
+  /// `contentVersion`（只在文本真变时 +1），存版本号就是 O(1)。
+  final Map<String, int> _lastWriteVersion = <String, int>{};
 
   /// 只落盘「保留」的文档；其余视为临时文件，退出即丢。
   Future<void> persist() {
@@ -276,16 +280,17 @@ class EditorDocuments {
       // 中途失败（磁盘满 / 被系统杀掉）会让磁盘上什么都不剩。
       final keepNames = <String>{'manifest.json'};
       // 已关闭/取消保留的文档不必再记「上次写了什么」。
-      _lastWrite.removeWhere((id, _) => !kept.any((d) => d.id == id));
+      _lastWriteVersion.removeWhere((id, _) => !kept.any((d) => d.id == id));
       for (final d in kept) {
         final cache = File('${dir.path}/${d.id}.txt');
         // 置顶 / 拖拽 / 关闭都会触发一次全量落盘，但正文通常一个字都没改。
         // 内容没变且磁盘上文件还在就跳过写 —— 50 份保留文档时能省 49 次全量写。
+        final version = d.controller.contentVersion;
         final unchanged =
-            _lastWrite[d.id] == d.text && await cache.exists();
+            _lastWriteVersion[d.id] == version && await cache.exists();
         if (!unchanged) {
           await cache.writeAsString(d.text);
-          _lastWrite[d.id] = d.text;
+          _lastWriteVersion[d.id] = version;
         }
         keepNames.add('${d.id}.txt');
         manifest.add({

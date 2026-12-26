@@ -7026,5 +7026,22 @@
   "diffSelectExtendUp": "Extend selection up",
   "diffSelectExtendDown": "Extend selection down",
   "boringfail": "CVE-2026-114015 (Apple)",
-  "boringfailDescribe": "Serve a malformed certificate plus the genuine upstream chain to bypass certificate validation on vulnerable iOS/macOS clients. Breaks certificate validation for other clients; HTTP/3 is unaffected."
+  "boringfailDescribe": "Serve a malformed certificate plus the genuine upstream chain to bypass certificate validation on vulnerable iOS/macOS clients. Breaks certificate validation for other clients; HTTP/3 is unaffected.",
+  "repeatStopStatus": "Auto stop on status",
+  "repeatStoppedByStatus": "Stopped early: received {code}",
+  "@repeatStoppedByStatus": {
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "openInBrowser": "Open in browser",
+  "openInBrowserFailed": "Unable to open browser",
+  "@openInBrowser": {
+    "description": "Text selection menu: open the selected link in the system browser"
+  },
+  "@openInBrowserFailed": {
+    "description": "Toast shown when launching the browser fails"
+  }
 }

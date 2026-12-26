@@ -24,6 +24,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/components/repeat_task_manager.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/native/wakelock.dart';
+import 'package:proxypin/utils/repeat_status.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 ///高级重放
@@ -51,6 +52,8 @@ class _CustomRepeatState extends State<MobileCustomRepeat> {
   TextEditingController minInterval = TextEditingController(text: '0');
   TextEditingController maxInterval = TextEditingController(text: '1000');
   TextEditingController delay = TextEditingController(text: '0');
+  // 收到指定状态码自动停止（upstream #1071），空 = 不启用
+  TextEditingController stopStatus = TextEditingController();
 
   bool fixed = true;
   bool keepSetting = true;
@@ -95,6 +98,7 @@ class _CustomRepeatState extends State<MobileCustomRepeat> {
           minInterval.text = s(data['minInterval']);
           maxInterval.text = s(data['maxInterval']);
           delay.text = s(data['delay']);
+          stopStatus.text = s(data['stopStatus']);
           fixed = data['fixed'] == true;
           keepSetting = true;
         }
@@ -111,6 +115,7 @@ class _CustomRepeatState extends State<MobileCustomRepeat> {
     delay.dispose();
     minInterval.dispose();
     maxInterval.dispose();
+    stopStatus.dispose();
     super.dispose();
   }
 
@@ -137,6 +142,7 @@ class _CustomRepeatState extends State<MobileCustomRepeat> {
                         'minInterval': minInterval.text,
                         'maxInterval': maxInterval.text,
                         'delay': delay.text,
+                        'stopStatus': stopStatus.text,
                         'fixed': fixed
                       }));
                 } else {
@@ -184,6 +190,8 @@ class _CustomRepeatState extends State<MobileCustomRepeat> {
                   intervalWidget(), //间隔
                   const SizedBox(height: 6),
                   field(localizations.repeatDelay, textField(delay)), //延时
+                  const SizedBox(height: 6),
+                  field(localizations.repeatStopStatus, textField(stopStatus)), //收到状态码自动停止
                   const SizedBox(height: 6),
                   field(
                       localizations.scheduleTime,
@@ -260,10 +268,18 @@ class _CustomRepeatState extends State<MobileCustomRepeat> {
   // 带重试机制的执行 (#892) - 增强：指数退避策略
   Future<void> _executeWithRetry(int counter, {int attempt = 1}) async {
     try {
-      await widget.onRepeat.call();
+      final result = await widget.onRepeat.call();
       successCount++;
       lastError = null; // 清除错误记录
       if (_task != null) RepeatTaskManager.instance.record(_task!, ok: true);
+      // 收到指定状态码就提前结束（upstream #1071）；回调没返回响应时取不到，按原逻辑继续。
+      final statusCode = repeatStatusCodeOf(result);
+      if (statusCode != null && repeatStopStatusMatches(stopStatus.text, statusCode)) {
+        if (_task != null) RepeatTaskManager.instance.markCompleted(_task!);
+        unawaited(TaskWakeLock.release());
+        if (mounted) _showRepeatResult(note: localizations.repeatStoppedByStatus(statusCode));
+        return;
+      }
       _scheduleNext(counter - 1);
     } catch (e) {
       failCount++;
@@ -307,11 +323,12 @@ class _CustomRepeatState extends State<MobileCustomRepeat> {
   }
 
   // 显示重放结果统计 (#892) - 增强：显示最后错误信息
-  void _showRepeatResult() {
+  void _showRepeatResult({String? note}) {
     if (successCount > 0 || failCount > 0) {
       String message = '${localizations.repeatResultSuccess(successCount)}\n'
           '${localizations.repeatResultFail(failCount)}\n'
           '${localizations.repeatResultRetry(retryCount)}';
+      if (note != null && note.isNotEmpty) message = '$note\n$message';
       if (lastError != null && failCount > 0) {
         // 增强：截断错误信息避免过长 (#892)
         String errorPreview = lastError!.length > 50 ? '${lastError!.substring(0, 50)}...' : lastError!;
