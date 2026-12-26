@@ -1,3 +1,19 @@
+## v1.69.165 (1.4.2+686)
+
+### Rust 内核第三段：文本对比「行级 Patience Diff」交给 Rust（`pp_diff_lines`）
+- `rust/src/lib.rs` 新增 `pp_diff_lines`：行归一化（忽略大小写/空白/行尾空白/空白行/注释/数字，规则与 Dart `_normKey` 逐条对应）+ 公共前后缀剥离 + 唯一行锚点（哈希表 + 去重）+ LIS + lookahead 兜底（`_lookahead=4`）+ 显式栈（避免深递归），与 Dart `diffLines` 算法主体逐条等价；输出三元组 `[type, aIdx, bIdx]`（type 0=equal 1=insert 2=delete）
+- `lib/native/rust_diff.dart` 新增 `RustDiff.diffLines`；`text_diff.dart` 的 `diffLines` 在 `ignoreLinePattern` / 忽略区域以外的场景直接走 Rust（归一化也在 Rust 里做，省掉 Dart 侧一整轮 `_normKey`），不可用时回退 Dart
+- Rust 单测新增 `diff_lines_identical_and_basic_edits` / `diff_lines_flags_normalize_keys` / `diff_lines_random_invariants`（500 组随机：每行恰好出现一次、equal 行真的相同）
+- 新增 `test/rust_diff_lines_test.dart`：固定用例 × 6 种开关、120 组随机对拍、`ignoreLinePattern` 回退一致性、基准（1500 行 × 3 次，打印 Dart / Rust 耗时与加速比）
+
+### 整合 upstream c0e2b479（API URL 白名单/黑名单）——本 fork 已有等价且更强的统一实现
+- 上游新增的 `ApiFilter`（按完整 URL 匹配、解密后生效、命中即不记录但照常转发）在本 fork 早已由 `HostFilter.filter(host, path: pathAndQuery)`（`host+path?query` 通配，规则可混写域名与接口路径）覆盖，且白名单空列表保护、非法正则降级更稳；**不再新增第二份列表**，保持「一份列表」不重复
+- 吸收其有效增量：
+  - `UrlPattern.toWildcard`（`.*`→`*`、`\?`→`?`，`re:` 原样）并用于桌面/移动过滤页与添加对话框的规则显示（原来改过的 `?` 规则显示成 `\?`）
+  - `CombinedEventListener.onMessage` 补上过滤闸：命中域名/URL 过滤的会话，其 WebSocket / SSE / MQTT 帧不再分发给记录型监听（与 onRequest/onResponse 口径一致）
+  - `domainFilter` 文案按上游更新为「域名过滤 / Domain Filter」（本 fork 规则本就同时支持域名与 URL 路径），新增 `urlOrPath` 文案并用于添加对话框标签
+  - 新增 `test/host_filter_wildcard_test.dart`
+
 ## v1.69.164 (1.4.2+685)
 
 ### Rust 字符级 LCS 内循环优化 + 基准放大

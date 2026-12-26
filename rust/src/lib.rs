@@ -16,6 +16,7 @@
 //! - 相似度 DP 用 `u16`（LCS ≤ 2000）并去掉内层循环的边界检查；
 //! - 复用跨行的 scratch（两次 `resize` 只在变长时发生）。
 
+use std::collections::{HashMap, HashSet};
 use std::slice;
 
 /// 与 Dart 侧 `_pairMaxCells` 保持一致：超过它退化为按位置配对。
@@ -437,6 +438,457 @@ fn merge_ranges(mut positions: Vec<i32>) -> Vec<(i32, i32)> {
     ranges
 }
 
+
+// ---------- 行级 Patience Diff（与 Dart `diffLines` 的算法主体逐条等价）----------
+
+/// `pp_diff_lines` 的 flags 位（与 Dart 侧 `_diffFlags` 对应）。
+const DIFF_FLAG_IGNORE_CASE: i32 = 1;
+const DIFF_FLAG_IGNORE_WS: i32 = 2;
+const DIFF_FLAG_IGNORE_TRAILING_WS: i32 = 4;
+const DIFF_FLAG_IGNORE_BLANK: i32 = 8;
+const DIFF_FLAG_IGNORE_COMMENTS: i32 = 16;
+const DIFF_FLAG_IGNORE_NUMBERS: i32 = 32;
+/// 与 Dart 侧 `_lookahead` 一致。
+const LOOKAHEAD: usize = 4;
+
+/// Dart `String.trim()` / RegExp `\s` 认的空白（ECMAScript WhiteSpace + LineTerminator + BOM）。
+#[inline]
+fn is_dart_ws(c: char) -> bool {
+    c.is_whitespace() || c == '\u{FEFF}'
+}
+
+/// 与 Dart `_stripCommentForCompare` 一致（粗略剥注释）。
+fn strip_comment_for_compare(s: &str) -> &str {
+    let t = s.trim_start_matches(is_dart_ws);
+    if t.starts_with("//") || t.starts_with('*') || t.starts_with('#') {
+        return "";
+    }
+    match s.find(" //") {
+        Some(i) => &s[..i],
+        None => s,
+    }
+}
+
+/// 归一化比较键（与 Dart `_normKey` 逐条对应），把结果字节追加到 `buf`。
+fn push_key(raw: &str, flags: i32, buf: &mut Vec<u8>) {
+    // 快速路径：所有忽略开关都关着。Dart 这里只去尾 \r 与行首 BOM。
+    if flags & 0x3F == 0 {
+        let mut k = raw;
+        if k.ends_with('\r') {
+            k = &k[..k.len() - 1];
+        }
+        if let Some(rest) = k.strip_prefix('\u{FEFF}') {
+            k = rest;
+        }
+        buf.extend_from_slice(k.as_bytes());
+        return;
+    }
+
+    let mut k = raw;
+    if k.ends_with('\r') {
+        k = &k[..k.len() - 1];
+    }
+
+    // 所有 BOM 都去掉（Dart 慢路径里的 replaceAll('\uFEFF', '')）。
+    let cleaned;
+    if k.contains('\u{FEFF}') {
+        cleaned = k.replace('\u{FEFF}', "");
+        k = &cleaned;
+    }
+
+    // 忽略注释（整行注释当空行；行尾 ` //` 之后丢掉）。
+    if flags & DIFF_FLAG_IGNORE_COMMENTS != 0 {
+        k = strip_comment_for_compare(k);
+        if k.trim_matches(is_dart_ws).is_empty() {
+            return;
+        }
+    }
+
+    // 忽略空白行。
+    if flags & DIFF_FLAG_IGNORE_BLANK != 0 && k.trim_matches(is_dart_ws).is_empty() {
+        return;
+    }
+
+    // 忽略数字：连续数字归一成单个 `#`。
+    let numbered;
+    if flags & DIFF_FLAG_IGNORE_NUMBERS != 0 {
+        let mut out = String::with_capacity(k.len());
+        let mut in_digits = false;
+        for c in k.chars() {
+            if c.is_ascii_digit() {
+                if !in_digits {
+                    out.push('#');
+                    in_digits = true;
+                }
+            } else {
+                in_digits = false;
+                out.push(c);
+            }
+        }
+        numbered = out;
+        k = &numbered;
+    }
+
+    // 忽略空白 / 行尾空白。
+    let ws_stripped;
+    if flags & DIFF_FLAG_IGNORE_WS != 0 {
+        let mut out = String::with_capacity(k.len());
+        for c in k.chars() {
+            if !is_dart_ws(c) {
+                out.push(c);
+            }
+        }
+        ws_stripped = out;
+        k = &ws_stripped;
+    } else if flags & DIFF_FLAG_IGNORE_TRAILING_WS != 0 {
+        ws_stripped = k.trim_end_matches(is_dart_ws).to_string();
+        k = &ws_stripped;
+    }
+
+    // 忽略大小写。
+    if flags & DIFF_FLAG_IGNORE_CASE != 0 {
+        for c in k.chars() {
+            for lc in c.to_lowercase() {
+                let mut tmp = [0u8; 4];
+                buf.extend_from_slice(lc.encode_utf8(&mut tmp).as_bytes());
+            }
+        }
+    } else {
+        buf.extend_from_slice(k.as_bytes());
+    }
+}
+
+/// 归一化后的行键集合（扁平字节缓冲 + 偏移表）。
+struct Keys {
+    buf: Vec<u8>,
+    off: Vec<u32>,
+}
+
+impl Keys {
+    fn build(lines: &[&str], flags: i32) -> Keys {
+        let mut buf: Vec<u8> = Vec::new();
+        let mut off: Vec<u32> = Vec::with_capacity(lines.len() + 1);
+        for s in lines {
+            off.push(buf.len() as u32);
+            push_key(s, flags, &mut buf);
+        }
+        off.push(buf.len() as u32);
+        Keys { buf, off }
+    }
+
+    #[inline]
+    fn get(&self, i: usize) -> &[u8] {
+        let s = self.off[i] as usize;
+        let e = self.off[i + 1] as usize;
+        &self.buf[s..e]
+    }
+
+    #[inline]
+    fn eq(&self, i: usize, other: &Keys, j: usize) -> bool {
+        self.get(i) == other.get(j)
+    }
+}
+
+#[inline]
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+fn longest_increasing_subsequence(cand: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    let n = cand.len();
+    if n == 0 {
+        return cand;
+    }
+    let mut tail: Vec<usize> = Vec::new();
+    let mut prev: Vec<i32> = vec![-1; n];
+    for i in 0..n {
+        let bv = cand[i].1;
+        let mut lo = 0usize;
+        let mut hi = tail.len();
+        while lo < hi {
+            let mid = (lo + hi) >> 1;
+            if cand[tail[mid]].1 < bv {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        if lo > 0 {
+            prev[i] = tail[lo - 1] as i32;
+        }
+        if lo == tail.len() {
+            tail.push(i);
+        } else {
+            tail[lo] = i;
+        }
+    }
+    let mut res: Vec<(usize, usize)> = Vec::with_capacity(tail.len());
+    let mut k = *tail.last().unwrap() as i32;
+    while k >= 0 {
+        res.push(cand[k as usize]);
+        k = prev[k as usize];
+    }
+    res.reverse();
+    res
+}
+
+/// 在 [alo,ahi) × [blo,bhi) 里找「两边各自唯一且都出现」的锚点，按 aIdx 升序返回（bIdx 由 LIS 保证单调递增）。
+fn find_anchors(
+    ak: &Keys,
+    ah: &[u64],
+    alo: usize,
+    ahi: usize,
+    bk: &Keys,
+    bh: &[u64],
+    blo: usize,
+    bhi: usize,
+) -> Vec<(usize, usize)> {
+    if alo >= ahi || blo >= bhi {
+        return Vec::new();
+    }
+    let mut a_single: HashMap<u64, u32> = HashMap::with_capacity(ahi - alo);
+    let mut a_multi: HashSet<u64> = HashSet::new();
+    for i in alo..ahi {
+        let h = ah[i];
+        if a_multi.contains(&h) {
+            continue;
+        }
+        if a_single.remove(&h).is_some() {
+            a_multi.insert(h);
+        } else {
+            a_single.insert(h, i as u32);
+        }
+    }
+    let mut b_single: HashMap<u64, u32> = HashMap::with_capacity(bhi - blo);
+    let mut b_multi: HashSet<u64> = HashSet::new();
+    for i in blo..bhi {
+        let h = bh[i];
+        if b_multi.contains(&h) {
+            continue;
+        }
+        if b_single.remove(&h).is_some() {
+            b_multi.insert(h);
+        } else {
+            b_single.insert(h, i as u32);
+        }
+    }
+
+    let from_a = a_single.len() <= b_single.len();
+    let (small, large) = if from_a { (&a_single, &b_single) } else { (&b_single, &a_single) };
+    let mut cand: Vec<(usize, usize)> = Vec::new();
+    for (&h, &idx) in small.iter() {
+        if let Some(&lidx) = large.get(&h) {
+            let (ai, bi) = if from_a {
+                (idx as usize, lidx as usize)
+            } else {
+                (lidx as usize, idx as usize)
+            };
+            // 哈希撞车时内容可能不同：确认一次（这才是「同一行」的最终判据）。
+            if !ak.eq(ai, bk, bi) {
+                continue;
+            }
+            cand.push((ai, bi));
+        }
+    }
+    if cand.is_empty() {
+        return cand;
+    }
+    cand.sort_unstable_by_key(|c| c.0);
+    longest_increasing_subsequence(cand)
+}
+
+fn emit_equal(out: &mut Vec<i32>, ai: usize, bi: usize) {
+    out.push(0);
+    out.push(ai as i32);
+    out.push(bi as i32);
+}
+
+fn lookahead_diff(
+    ak: &Keys,
+    bk: &Keys,
+    mut i: usize,
+    ahi: usize,
+    mut j: usize,
+    bhi: usize,
+    out: &mut Vec<i32>,
+) {
+    const INF: i32 = 1 << 30;
+    while i < ahi && j < bhi {
+        if ak.eq(i, bk, j) {
+            emit_equal(out, i, j);
+            i += 1;
+            j += 1;
+            continue;
+        }
+        let mut best_di: i32 = -1;
+        let mut best_dj: i32 = -1;
+        let mut best_sum: i32 = INF;
+        let mut sum = 1usize;
+        while sum <= LOOKAHEAD * 2 && (sum as i32) < best_sum {
+            let mut di = 0usize;
+            while di <= sum {
+                let dj = sum - di;
+                if di <= LOOKAHEAD && dj <= LOOKAHEAD {
+                    let ii = i + di;
+                    let jj = j + dj;
+                    if ii < ahi && jj < bhi && ak.eq(ii, bk, jj) {
+                        best_di = di as i32;
+                        best_dj = dj as i32;
+                        best_sum = sum as i32;
+                        break;
+                    }
+                }
+                di += 1;
+            }
+            sum += 1;
+        }
+        if best_di >= 0 {
+            for _ in 0..best_di {
+                out.extend_from_slice(&[2, i as i32, -1]);
+                i += 1;
+            }
+            for _ in 0..best_dj {
+                out.extend_from_slice(&[1, -1, j as i32]);
+                j += 1;
+            }
+        } else {
+            out.extend_from_slice(&[2, i as i32, -1]);
+            out.extend_from_slice(&[1, -1, j as i32]);
+            i += 1;
+            j += 1;
+        }
+    }
+    while i < ahi {
+        out.extend_from_slice(&[2, i as i32, -1]);
+        i += 1;
+    }
+    while j < bhi {
+        out.extend_from_slice(&[1, -1, j as i32]);
+        j += 1;
+    }
+}
+
+enum Task {
+    Range(usize, usize, usize, usize),
+    Equal(usize, usize),
+}
+
+fn diff_range_range(ak: &Keys, ah: &[u64], bk: &Keys, bh: &[u64], out: &mut Vec<i32>) {
+    let mut stack: Vec<Task> = vec![Task::Range(0, ak.off.len() - 1, 0, bk.off.len() - 1)];
+    while let Some(task) = stack.pop() {
+        match task {
+            Task::Equal(ai, bi) => emit_equal(out, ai, bi),
+            Task::Range(mut alo, ahi, mut blo, bhi) => {
+                // 1. 公共前缀
+                while alo < ahi && blo < bhi && ak.eq(alo, bk, blo) {
+                    emit_equal(out, alo, blo);
+                    alo += 1;
+                    blo += 1;
+                }
+                // 2. 公共后缀（先记长度，最后 emit）
+                let mut suffix = 0usize;
+                while alo < ahi - suffix && blo < bhi - suffix && ak.eq(ahi - 1 - suffix, bk, bhi - 1 - suffix) {
+                    suffix += 1;
+                }
+                let aend = ahi - suffix;
+                let bend = bhi - suffix;
+
+                // 后缀要在中间段之后 emit：先压栈（LIFO 最后处理）
+                for k in (0..suffix).rev() {
+                    stack.push(Task::Equal(aend + k, bend + k));
+                }
+
+                // 3. 中间段：找锚点切分
+                if alo < aend || blo < bend {
+                    let anchors = find_anchors(ak, ah, alo, aend, bk, bh, blo, bend);
+                    if anchors.is_empty() {
+                        lookahead_diff(ak, bk, alo, aend, blo, bend, out);
+                    } else {
+                        let mut tasks: Vec<Task> = Vec::with_capacity(anchors.len() * 2 + 1);
+                        let mut pa = alo;
+                        let mut pb = blo;
+                        for &(ai, bi) in anchors.iter() {
+                            if pa < ai || pb < bi {
+                                tasks.push(Task::Range(pa, ai, pb, bi));
+                            }
+                            tasks.push(Task::Equal(ai, bi));
+                            pa = ai + 1;
+                            pb = bi + 1;
+                        }
+                        if pa < aend || pb < bend {
+                            tasks.push(Task::Range(pa, aend, pb, bend));
+                        }
+                        for t in tasks.into_iter().rev() {
+                            stack.push(t);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 行级 diff（Patience Diff + lookahead 兜底，与 Dart `diffLines` 的算法主体等价）。
+///
+/// 输出为三元组 `[type, aIdx, bIdx]`：type 0 = equal、1 = insert、2 = delete；
+/// 缺失的一侧为 -1。返回写入的三元组个数；-1 = 输入非法；-2 = 输出容量不足。
+/// `flags` 见 `DIFF_FLAG_*`（`ignoreLinePattern` / 忽略区域由调用方回退 Dart）。
+#[no_mangle]
+pub extern "C" fn pp_diff_lines(
+    left_ptr: *const u8,
+    left_len: usize,
+    right_ptr: *const u8,
+    right_len: usize,
+    flags: i32,
+    out_ptr: *mut i32,
+    out_capacity: usize,
+) -> i32 {
+    if (left_ptr.is_null() && left_len > 0) || (right_ptr.is_null() && right_len > 0) {
+        return -1;
+    }
+    let left_buf: &[u8] = if left_len == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(left_ptr, left_len) }
+    };
+    let right_buf: &[u8] = if right_len == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(right_ptr, right_len) }
+    };
+    let a = match parse_lines(left_buf) {
+        Some(v) => v,
+        None => return -1,
+    };
+    let b = match parse_lines(right_buf) {
+        Some(v) => v,
+        None => return -1,
+    };
+
+    let ak = Keys::build(&a, flags);
+    let bk = Keys::build(&b, flags);
+    let ah: Vec<u64> = (0..a.len()).map(|i| fnv1a(ak.get(i))).collect();
+    let bh: Vec<u64> = (0..b.len()).map(|i| fnv1a(bk.get(i))).collect();
+
+    let mut out: Vec<i32> = Vec::with_capacity((a.len() + b.len()) * 3);
+    diff_range_range(&ak, &ah, &bk, &bh, &mut out);
+
+    let triples = out.len() / 3;
+    if triples > out_capacity || out_ptr.is_null() {
+        return -2;
+    }
+    unsafe {
+        let dst = slice::from_raw_parts_mut(out_ptr, out.len());
+        dst.copy_from_slice(&out);
+    }
+    triples as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -627,6 +1079,116 @@ mod tests {
                 }
             }
             assert_eq!(kept(&a, &left), kept(&b, &right), "a={a:?} b={b:?}");
+        }
+    }
+    // ---- pp_diff_lines（行级 Patience Diff）----
+
+    fn diff_lines(a: &[&str], b: &[&str], flags: i32) -> Vec<(i32, i32, i32)> {
+        let lb = encode_lines(a);
+        let rb = encode_lines(b);
+        let cap = a.len() + b.len() + 2;
+        let mut out = vec![0i32; cap * 3];
+        let n = pp_diff_lines(lb.as_ptr(), lb.len(), rb.as_ptr(), rb.len(), flags, out.as_mut_ptr(), cap);
+        assert!(n >= 0, "pp_diff_lines failed {n}");
+        (0..n as usize).map(|i| (out[i * 3], out[i * 3 + 1], out[i * 3 + 2])).collect()
+    }
+
+    #[test]
+    fn diff_lines_identical_and_basic_edits() {
+        let same = diff_lines(&["a", "b", "c"], &["a", "b", "c"], 0);
+        assert_eq!(same, vec![(0, 0, 0), (0, 1, 1), (0, 2, 2)]);
+
+        // 中间改一行：前缀 + 后缀剥离后中段只剩 1×1，无锚点 → lookahead 一删一增
+        let mid = diff_lines(&["a", "b", "c"], &["a", "x", "c"], 0);
+        assert_eq!(mid, vec![(0, 0, 0), (2, 1, -1), (1, -1, 1), (0, 2, 2)]);
+
+        // 末尾追加 / 开头删除
+        assert_eq!(diff_lines(&["a"], &["a", "b"], 0), vec![(0, 0, 0), (1, -1, 1)]);
+        assert_eq!(diff_lines(&["a", "b"], &["b"], 0), vec![(2, 0, -1), (0, 1, 0)]);
+
+        // 空输入
+        assert_eq!(diff_lines(&[], &[], 0), vec![]);
+        assert_eq!(diff_lines(&[], &["x"], 0), vec![(1, -1, 0)]);
+        assert_eq!(diff_lines(&["x"], &[], 0), vec![(2, 0, -1)]);
+    }
+
+    #[test]
+    fn diff_lines_flags_normalize_keys() {
+        // 忽略大小写 / 空白 / 行尾空白 / 数字 / 注释 / 空行
+        assert_eq!(diff_lines(&["Hello"], &["hello"], DIFF_FLAG_IGNORE_CASE), vec![(0, 0, 0)]);
+        assert_eq!(diff_lines(&["a b"], &["ab"], DIFF_FLAG_IGNORE_WS), vec![(0, 0, 0)]);
+        assert_eq!(diff_lines(&["a  "], &["a"], DIFF_FLAG_IGNORE_TRAILING_WS), vec![(0, 0, 0)]);
+        assert_eq!(diff_lines(&["id=123"], &["id=456"], DIFF_FLAG_IGNORE_NUMBERS), vec![(0, 0, 0)]);
+        assert_eq!(diff_lines(&["x // c1"], &["x // c2"], DIFF_FLAG_IGNORE_COMMENTS), vec![(0, 0, 0)]);
+        // 都是空行 → 归一化成同一个 key，配成 equal（与 Dart 的 equal 保留语义一致）
+        assert_eq!(diff_lines(&[""], &["  "], DIFF_FLAG_IGNORE_BLANK), vec![(0, 0, 0)]);
+        // 有内容的行仍不相等（空行归一化不影响它）
+        assert_eq!(diff_lines(&["a"], &["b"], DIFF_FLAG_IGNORE_BLANK), vec![(2, 0, -1), (1, -1, 0)]);
+        // 连续数字折叠成单个 #
+        assert_eq!(diff_lines(&["a12b34"], &["a#b#"], DIFF_FLAG_IGNORE_NUMBERS), vec![(0, 0, 0)]);
+    }
+
+    #[test]
+    fn diff_lines_random_invariants() {
+        let mut seed: u64 = 0xD1B5_4A32_D192_ED03;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        // 小字母表造出重复行，触发「锚点 / LIS / lookahead」多条分支
+        for _ in 0..500 {
+            let na = (next() % 30) as usize;
+            let nb = (next() % 30) as usize;
+            let alpha = 3 + (next() % 6) as usize;
+            let mk = |n: usize, next: &mut dyn FnMut() -> u64| -> Vec<String> {
+                (0..n)
+                    .map(|_| {
+                        let len = 1 + (next() % 4) as usize;
+                        (0..len).map(|_| (b'a' + (next() % alpha as u64) as u8) as char).collect()
+                    })
+                    .collect()
+            };
+            let a = mk(na, &mut next);
+            let b = mk(nb, &mut next);
+            let aref: Vec<&str> = a.iter().map(|s| s.as_str()).collect();
+            let bref: Vec<&str> = b.iter().map(|s| s.as_str()).collect();
+            let flags = if next() % 4 == 0 { DIFF_FLAG_IGNORE_CASE } else { 0 };
+            let t = diff_lines(&aref, &bref, flags);
+            // 1) 每个 a/b 行恰好按顺序出现一次（equal 或 delete / insert）
+            let mut ai = 0i32;
+            let mut bi = 0i32;
+            for &(ty, x, y) in &t {
+                match ty {
+                    0 => {
+                        assert_eq!(x, ai);
+                        assert_eq!(y, bi);
+                        ai += 1;
+                        bi += 1;
+                    }
+                    2 => {
+                        assert_eq!(x, ai);
+                        assert_eq!(y, -1);
+                        ai += 1;
+                    }
+                    1 => {
+                        assert_eq!(x, -1);
+                        assert_eq!(y, bi);
+                        bi += 1;
+                    }
+                    _ => panic!("bad type {ty}"),
+                }
+            }
+            assert_eq!(ai as usize, a.len(), "a={a:?} b={b:?} t={t:?}");
+            assert_eq!(bi as usize, b.len(), "a={a:?} b={b:?} t={t:?}");
+            // 2) equal 对的行归一化后确实相同
+            for &(ty, x, y) in &t {
+                if ty == 0 {
+                    let match_case = flags & DIFF_FLAG_IGNORE_CASE != 0 || a[x as usize] == b[y as usize];
+                    assert!(match_case, "a={:?} b={:?}", a[x as usize], b[y as usize]);
+                }
+            }
         }
     }
 }

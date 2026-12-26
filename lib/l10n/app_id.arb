@@ -4090,5 +4090,6 @@
   "repeatStopStatus": "Berhenti otomatis pada status",
   "repeatStoppedByStatus": "Dihentikan lebih awal: menerima {code}",
   "openInBrowser": "Buka di browser",
-  "openInBrowserFailed": "Tidak dapat membuka browser"
+  "openInBrowserFailed": "Tidak dapat membuka browser",
+  "urlOrPath": "URL / Jalur"
 }

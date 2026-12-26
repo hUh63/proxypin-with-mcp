@@ -4090,5 +4090,6 @@
   "repeatStopStatus": "หยุดอัตโนมัติเมื่อได้สถานะ",
   "repeatStoppedByStatus": "หยุดก่อนกำหนด: ได้รับ {code}",
   "openInBrowser": "เปิดในเบราว์เซอร์",
-  "openInBrowserFailed": "ไม่สามารถเปิดเบราว์เซอร์ได้"
+  "openInBrowserFailed": "ไม่สามารถเปิดเบราว์เซอร์ได้",
+  "urlOrPath": "URL / เส้นทาง"
 }

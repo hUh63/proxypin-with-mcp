@@ -45,6 +45,13 @@ class UrlPattern {
     return pattern.replaceAll("*", ".*").replaceAll('?', '\\?');
   }
 
+  /// [toRegExpString] 的逆运算（显示用，上游 c0e2b479）：把存下来的正则源码还原成
+  /// 用户写的通配符文本（`.*` → `*`、`\?` → `?`）。`re:` 正则规则原样返回。
+  static String toWildcard(String source) {
+    if (isRegexPattern(source)) return source;
+    return source.replaceAll('.*', '*').replaceAll(r'\?', '?');
+  }
+
   /// Simpler variant used by host / domain matching where only
   /// `*` → `.*` expansion is needed (no `?` escaping).
   static RegExp toHostRegExp(String pattern) {

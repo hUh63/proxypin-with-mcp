@@ -628,7 +628,7 @@
   "domainList": "Lista de domínios",
   "domainWhitelist": "Lista de permissões de domínios do proxy",
   "domainBlacklist": "Lista de bloqueio de domínios do proxy",
-  "domainFilter": "Lista de domínios do proxy",
+  "domainFilter": "Filtro de domínios",
   "appWhitelist": "Lista de permissões de apps",
   "appBlacklist": "Lista de bloqueio de apps",
   "scanCode": "Conectar por QR Code",
@@ -4091,5 +4091,6 @@
   "repeatStopStatus": "Parar automaticamente no status",
   "repeatStoppedByStatus": "Parado antecipadamente: recebido {code}",
   "openInBrowser": "Abrir no navegador",
-  "openInBrowserFailed": "Não foi possível abrir o navegador"
+  "openInBrowserFailed": "Não foi possível abrir o navegador",
+  "urlOrPath": "URL / Caminho"
 }

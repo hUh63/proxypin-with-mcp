@@ -23,6 +23,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/components/host_filter.dart';
+import 'package:proxypin/network/util/url_pattern.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/ui/component/domain_add_dialog.dart';
 import 'package:proxypin/ui/component/utils.dart';
@@ -312,7 +313,7 @@ class _DomainListState extends State<DomainList> {
                 children: [
                   const SizedBox(width: 15),
                   Expanded(
-                      child: Text(list[index].pattern.replaceAll(".*", "*"), style: const TextStyle(fontSize: 14))),
+                      child: Text(UrlPattern.toWildcard(list[index].pattern), style: const TextStyle(fontSize: 14))),
                 ],
               )));
     });
@@ -325,7 +326,7 @@ class _DomainListState extends State<DomainList> {
     String fileName = 'host-filters.config';
     var list = [];
     for (var index in indexes) {
-      String rule = widget.hostList.list[index].pattern.replaceAll(".*", "*");
+      String rule = UrlPattern.toWildcard(widget.hostList.list[index].pattern);
       list.add(rule);
     }
     Uri? saveLocation = (await FilePicker.saveFile(fileName: fileName, bytes: utf8.encode(jsonEncode(list))));
@@ -405,7 +406,7 @@ class _DomainListState extends State<DomainList> {
           height: 35,
           child: Text(localizations.copy),
           onTap: () {
-            Clipboard.setData(ClipboardData(text: widget.hostList.list[index].pattern.replaceAll(".*", "*")));
+            Clipboard.setData(ClipboardData(text: UrlPattern.toWildcard(widget.hostList.list[index].pattern)));
             FlutterToastr.show(localizations.copied, context);
           }),
       PopupMenuItem(height: 35, child: Text(localizations.edit), onTap: () => showEdit(index)),

@@ -209,6 +209,39 @@ List<LineDiff> diffLines(String left, String right,
             ignoreComments, ignoreLinePattern, ignoreNumbers));
   }
   final out = <LineDiff>[];
+  // Rust 内核快路径（lib/native/rust_diff.dart）：行级 Patience Diff 主体（含归一化），
+  // 语义与下面的 Dart 实现逐条等价；带「忽略行正则 / 忽略区域」的场景回退 Dart。
+  if (!hasRegion && ignoreLinePattern == null) {
+    final rust = RustDiff.diffLines(
+        a,
+        b,
+        (ignoreCase ? 1 : 0) |
+            (ignoreWhitespace ? 2 : 0) |
+            (ignoreTrailingWhitespace ? 4 : 0) |
+            (ignoreBlankLines ? 8 : 0) |
+            (ignoreComments ? 16 : 0) |
+            (ignoreNumbers ? 32 : 0));
+    if (rust != null) {
+      final t = rust.triples;
+      for (var i = 0; i + 2 < t.length; i += 3) {
+        final type = t[i];
+        if (type == 0) {
+          final ai = t[i + 1];
+          final bi = t[i + 2];
+          out.add(LineDiff(LineDiffType.equal, a[ai], leftLine: ai + 1, rightLine: bi + 1));
+        } else if (type == 1) {
+          final bi = t[i + 2];
+          out.add(LineDiff(LineDiffType.insert, b[bi], rightLine: bi + 1));
+        } else {
+          final ai = t[i + 1];
+          out.add(LineDiff(LineDiffType.delete, a[ai], leftLine: ai + 1));
+        }
+      }
+      if (!ignoreBlankLines) return out;
+      return _dropBlankOnlyDiffs(out, a, b, ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace,
+          ignoreComments, ignoreLinePattern, ignoreNumbers);
+    }
+  }
   // 归一化后逐行相同 → 全 equal，不必进算法。
   //
   // 这一条不只是省时间：它让「只差大小写 / 空白 / 数字 / 注释」的两份文件**瞬间**

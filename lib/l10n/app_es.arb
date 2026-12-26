@@ -4090,5 +4090,6 @@
   "repeatStopStatus": "Detener al recibir estado",
   "repeatStoppedByStatus": "Detenido antes: se recibió {code}",
   "openInBrowser": "Abrir en el navegador",
-  "openInBrowserFailed": "No se pudo abrir el navegador"
+  "openInBrowserFailed": "No se pudo abrir el navegador",
+  "urlOrPath": "URL / Ruta"
 }

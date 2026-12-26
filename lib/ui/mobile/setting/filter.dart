@@ -30,6 +30,7 @@ import 'package:proxypin/utils/platform.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../network/components/host_filter.dart';
+import '../../../network/util/url_pattern.dart';
 
 class MobileFilterWidget extends StatefulWidget {
   final Configuration configuration;
@@ -296,7 +297,7 @@ class _DomainListState extends State<DomainList> {
                 children: [
                   const SizedBox(width: 15),
                   Expanded(
-                      child: Text(list[index].pattern.replaceAll(".*", "*"), style: const TextStyle(fontSize: 14))),
+                      child: Text(UrlPattern.toWildcard(list[index].pattern), style: const TextStyle(fontSize: 14))),
                 ],
               )));
     });
@@ -337,7 +338,7 @@ class _DomainListState extends State<DomainList> {
                     }),
                 CupertinoActionSheetAction(
                     onPressed: () {
-                      Clipboard.setData(ClipboardData(text: widget.hostList.list[index].pattern.replaceAll(".*", "*")));
+                      Clipboard.setData(ClipboardData(text: UrlPattern.toWildcard(widget.hostList.list[index].pattern)));
                       FlutterToastr.show(localizations.copied, context);
                       Navigator.of(context).pop();
                     },

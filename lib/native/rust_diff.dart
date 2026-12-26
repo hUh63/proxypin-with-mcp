@@ -37,6 +37,27 @@ external int _ppDiffChars(
   int outCapacity,
 );
 
+@ffi.Native<
+    ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Int32,
+        ffi.Pointer<ffi.Int32>, ffi.Size)>(symbol: 'pp_diff_lines')
+external int _ppDiffLines(
+  ffi.Pointer<ffi.Uint8> left,
+  int leftLen,
+  ffi.Pointer<ffi.Uint8> right,
+  int rightLen,
+  int flags,
+  ffi.Pointer<ffi.Int32> out,
+  int outCapacity,
+);
+
+/// 行级 diff（Patience Diff）结果：三元组 `[type, aIdx, bIdx]` 平铺在 [triples] 里。
+/// type：0 = equal，1 = insert，2 = delete；缺失的一侧为 -1。
+class RustLineDiff {
+  final Int32List triples;
+
+  const RustLineDiff(this.triples);
+}
+
 /// 字符级 LCS 差异（与 `text_diff.dart` 的 `diffChars` 返回值同形）。
 class RustCharDiff {
   /// 左侧被删除/改动的半开区间 `[start, end)`。
@@ -106,6 +127,49 @@ class RustDiff {
         pairs.add((left: out[i * 2], right: out[i * 2 + 1]));
       }
       return pairs;
+    } finally {
+      malloc.free(leftPtr);
+      malloc.free(rightPtr);
+      malloc.free(outPtr);
+    }
+  }
+
+  /// 行级 Patience Diff（含归一化，与 Dart `diffLines` 算法主体逐条等价）。
+  ///
+  /// [flags] 位：1=忽略大小写、2=忽略空白、4=忽略行尾空白、8=忽略空白行、
+  /// 16=忽略注释、32=忽略数字（与 `rust/src/lib.rs` 的 `DIFF_FLAG_*` 对应）。
+  /// 返回 null 表示不可用/失败，调用方应回退 Dart 实现。
+  static RustLineDiff? diffLines(List<String> left, List<String> right, int flags) {
+    if (!available) return null;
+    try {
+      return _callLines(left, right, flags);
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  static RustLineDiff _callLines(List<String> left, List<String> right, int flags) {
+    final m = left.length;
+    final n = right.length;
+    if (m == 0 && n == 0) return RustLineDiff(Int32List(0));
+    final leftBytes = _encodeLines(left);
+    final rightBytes = _encodeLines(right);
+    // 最多 m + n 个三元组（每行恰好出现一次）。
+    final outCap = m + n;
+    final leftPtr = malloc.allocate<ffi.Uint8>(leftBytes.isEmpty ? 1 : leftBytes.length);
+    final rightPtr = malloc.allocate<ffi.Uint8>(rightBytes.isEmpty ? 1 : rightBytes.length);
+    final outPtr = malloc.allocate<ffi.Int32>(outCap * 3 * ffi.sizeOf<ffi.Int32>());
+    try {
+      if (leftBytes.isNotEmpty) leftPtr.asTypedList(leftBytes.length).setAll(0, leftBytes);
+      if (rightBytes.isNotEmpty) rightPtr.asTypedList(rightBytes.length).setAll(0, rightBytes);
+      final written =
+          _ppDiffLines(leftPtr, leftBytes.length, rightPtr, rightBytes.length, flags, outPtr, outCap);
+      if (written < 0) {
+        throw StateError('pp_diff_lines returned $written');
+      }
+      final view = outPtr.asTypedList(written * 3);
+      return RustLineDiff(Int32List.fromList(view));
     } finally {
       malloc.free(leftPtr);
       malloc.free(rightPtr);

@@ -18,7 +18,7 @@ class DomainAddDialog extends StatelessWidget {
     AppLocalizations localizations = AppLocalizations.of(context)!;
 
     GlobalKey formKey = GlobalKey<FormState>();
-    String? host = index == null ? null : hostList.list.elementAt(index!).pattern.replaceAll(".*", "*");
+    String? host = index == null ? null : UrlPattern.toWildcard(hostList.list.elementAt(index!).pattern);
     return AlertDialog(
         scrollable: true,
         content: Padding(
@@ -33,7 +33,7 @@ class DomainAddDialog extends StatelessWidget {
                       //   *.example.com            整个域名
                       //   api.example.com/v1/*     只抓某个接口
                       decoration: InputDecoration(
-                          labelText: 'Host / URL',
+                          labelText: localizations.urlOrPath,
                           hintText: '*.example.com  ·  api.example.com/v1/*',
                           helperText: localizations.domainAddHelper),
                       validator: (val) => val == null || val.trim().isEmpty ? localizations.cannotBeEmpty : null,

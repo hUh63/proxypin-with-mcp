@@ -4090,5 +4090,6 @@
   "repeatStopStatus": "Tự dừng khi nhận mã trạng thái",
   "repeatStoppedByStatus": "Đã dừng sớm: nhận được {code}",
   "openInBrowser": "Mở trong trình duyệt",
-  "openInBrowserFailed": "Không thể mở trình duyệt"
+  "openInBrowserFailed": "Không thể mở trình duyệt",
+  "urlOrPath": "URL / Đường dẫn"
 }

@@ -133,7 +133,7 @@
   "appWhitelist": "應用程式白名單",
   "appWhitelistDescribe": "只代理白名單中的應用程式，啟用後黑名單失效。",
   "appBlacklist": "應用程式黑名單",
-  "domainFilter": "網域名稱代理列表",
+  "domainFilter": "網域過濾",
   "scanCode": "掃碼連接",
   "addBlacklist": "新增代理黑名單",
   "addWhitelist": "新增代理白名單",
@@ -5794,5 +5794,6 @@
   "repeatStopStatus": "達到狀態碼自動停止",
   "repeatStoppedByStatus": "已收到 {code}，提前停止",
   "openInBrowser": "在瀏覽器開啟",
-  "openInBrowserFailed": "無法開啟瀏覽器"
+  "openInBrowserFailed": "無法開啟瀏覽器",
+  "urlOrPath": "URL / 路徑"
 }

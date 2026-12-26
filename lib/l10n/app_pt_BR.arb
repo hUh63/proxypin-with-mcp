@@ -4091,5 +4091,6 @@
   "repeatStopStatus": "Parar automaticamente no status",
   "repeatStoppedByStatus": "Parado antecipadamente: recebido {code}",
   "openInBrowser": "Abrir no navegador",
-  "openInBrowserFailed": "Não foi possível abrir o navegador"
+  "openInBrowserFailed": "Não foi possível abrir o navegador",
+  "urlOrPath": "URL / Caminho"
 }

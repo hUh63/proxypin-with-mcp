@@ -132,7 +132,7 @@
   "domainList": "Domain List",
   "domainWhitelist": "Proxy Domain Whitelist",
   "domainBlacklist": "Proxy Domain Blacklist",
-  "domainFilter": "Proxy Domain List",
+  "domainFilter": "Domain Filter",
   "appWhitelist": "App Whitelist",
   "appWhitelistDescribe": "Only proxy Apps on the whitelist. If the whitelist is enabled, the blacklist will be invalid",
   "appBlacklist": "App Blacklist",
@@ -7043,5 +7043,9 @@
   },
   "@openInBrowserFailed": {
     "description": "Toast shown when launching the browser fails"
+  },
+  "urlOrPath": "URL / Path",
+  "@urlOrPath": {
+    "description": "Filter rule input label: a full URL or a path prefix"
   }
 }
