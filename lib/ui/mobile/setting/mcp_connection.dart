@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -32,6 +33,7 @@ class McpConnectionPage extends StatefulWidget {
 class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindingObserver {
   Map<String, dynamic>? _deviceInfo;
   bool _loading = true;
+  bool _hasLoaded = false;
   String? _deviceIp;
 
   // 端口输入控制器
@@ -84,6 +86,12 @@ class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindi
       // 刷新设备状态；同步悬浮球开关（悬浮球面板内"关闭悬浮球"会写偏好）
       _refreshDeviceInfo();
       _syncFloatingBallFromPrefs();
+      // 无障碍防掉线守护：从 QQ/微信等切回来时复查，被系统关掉了就补回
+      if (Platform.isAndroid && McpScreen.isSupported && _deviceInfo?['accessibilityGuardEnabled'] == true) {
+        unawaited(McpScreen.restoreAccessibility().then((_) {
+          if (mounted) unawaited(_refreshDeviceInfo());
+        }));
+      }
     }
   }
 
@@ -362,6 +370,127 @@ class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindi
     _deviceInfo = await McpScreen.getDeviceInfo();
   }
 
+  // ==================== 无障碍防掉线守护 ====================
+  bool _a11yGuardBusy = false;
+
+  /// 无障碍防掉线守护卡片。
+  ///
+  /// 部分系统（典型是 vivo / iQOO 反诈策略）会在 QQ、微信切到前台时把系统无障碍开关
+  /// 直接关掉；原生侧会在服务解绑 / QQ 微信到前台时自动尝试写回，但写回
+  /// `Settings.Secure` 需要一次性授予 WRITE_SECURE_SETTINGS（ADB 或 Shizuku/Root）。
+  List<Widget> _a11yGuardSection(AppLocalizations loc) {
+    if (!McpScreen.isSupported) return const [];
+    final info = _deviceInfo ?? const <String, dynamic>{};
+    final guardEnabled = info['accessibilityGuardEnabled'] == true;
+    final writable = info['accessibilityWritable'] == true;
+    final rawPkg = (info['packageName'] as String?)?.trim() ?? '';
+    final pkg = rawPkg.isEmpty ? 'com.network.proxy' : rawPkg;
+    final adbCmd = 'adb shell pm grant $pkg android.permission.WRITE_SECURE_SETTINGS';
+    return [
+      const SizedBox(height: 8),
+      Card(
+        child: Column(
+          children: [
+            SwitchListTile(
+              secondary: const Icon(Icons.shield_outlined),
+              title: Text(loc.mcpA11yGuard),
+              subtitle: Text(loc.mcpA11yGuardDesc, style: const TextStyle(fontSize: 12)),
+              value: guardEnabled,
+              onChanged: _a11yGuardBusy ? null : _onA11yGuardToggled,
+            ),
+            const Divider(height: 0),
+            ListTile(
+              leading: Icon(writable ? Icons.verified_user_outlined : Icons.gpp_maybe_outlined,
+                  color: writable ? Colors.green : Colors.orange),
+              title: Text(loc.mcpA11yGuardWrite),
+              subtitle: Text(writable ? loc.mcpA11yGuardWriteOk : loc.mcpA11yGuardWriteOff,
+                  style: const TextStyle(fontSize: 12)),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  if (!writable)
+                    FilledButton.tonalIcon(
+                      onPressed: _a11yGuardBusy ? null : _grantA11yWrite,
+                      icon: const Icon(Icons.key, size: 18),
+                      label: Text(loc.mcpA11yGrantBtn),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: _a11yGuardBusy ? null : _restoreA11yNow,
+                    icon: const Icon(Icons.restore, size: 18),
+                    label: Text(loc.mcpA11yRestoreBtn),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => _copyText(adbCmd, loc.mcpA11yAdbCopied),
+                    icon: const Icon(Icons.article_outlined, size: 18),
+                    label: Text(loc.mcpA11yCopyAdb),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+              child: Text(loc.mcpA11yGuardHint, style: const TextStyle(fontSize: 11.5, color: Colors.grey)),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  Future<void> _onA11yGuardToggled(bool enabled) async {
+    if (_a11yGuardBusy) return;
+    setState(() => _a11yGuardBusy = true);
+    final r = await McpScreen.setAccessibilityGuard(enabled);
+    if (!mounted) return;
+    setState(() => _a11yGuardBusy = false);
+    await _refreshDeviceInfo();
+    if (!mounted) return;
+    if (enabled && r['serviceEnabled'] != true) {
+      FlutterToastr.show(AppLocalizations.of(context)!.mcpA11yGuardWriteOff, context,
+          duration: 3, backgroundColor: Colors.orange);
+    }
+  }
+
+  Future<void> _grantA11yWrite() async {
+    if (_a11yGuardBusy) return;
+    setState(() => _a11yGuardBusy = true);
+    final r = await McpScreen.grantAccessibilityWrite();
+    if (!mounted) return;
+    final loc = AppLocalizations.of(context)!;
+    final ok = r['ok'] == true;
+    setState(() => _a11yGuardBusy = false);
+    await _refreshDeviceInfo();
+    if (!mounted) return;
+    FlutterToastr.show(
+      ok ? loc.mcpA11yGrantOk : loc.mcpA11yGrantFail,
+      context,
+      duration: 3,
+      backgroundColor: ok ? Colors.green : Colors.red,
+    );
+  }
+
+  Future<void> _restoreA11yNow() async {
+    if (_a11yGuardBusy) return;
+    setState(() => _a11yGuardBusy = true);
+    final r = await McpScreen.restoreAccessibility();
+    if (!mounted) return;
+    final loc = AppLocalizations.of(context)!;
+    final ok = r['ok'] == true;
+    setState(() => _a11yGuardBusy = false);
+    await _refreshDeviceInfo();
+    if (!mounted) return;
+    FlutterToastr.show(
+      ok ? loc.mcpA11yRestoreOk : loc.mcpA11yRestoreFail,
+      context,
+      duration: 3,
+      backgroundColor: ok ? Colors.green : Colors.red,
+    );
+  }
+
   /// 刷新设备信息（静默刷新，不显示 loading）
   Future<void> _refreshDeviceInfo() async {
     if (!McpScreen.isSupported || !mounted) return;
@@ -373,7 +502,8 @@ class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindi
 
   Future<void> _loadInfo() async {
     if (!mounted) return;
-    setState(() => _loading = true);
+    // 已有内容时不再切到 loading：整页换成转圈会卸载 ListView，点刷新直接跳回顶部。
+    if (!_hasLoaded) setState(() => _loading = true);
     try {
       _deviceIp = await localIp();
       final config = await Configuration.instance;
@@ -390,7 +520,10 @@ class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindi
       // ignore
     }
     if (!mounted) return;
-    setState(() => _loading = false);
+    setState(() {
+      _loading = false;
+      _hasLoaded = true;
+    });
   }
 
   /// 切换 MCP 服务开关
@@ -1130,6 +1263,7 @@ class _McpConnectionPageState extends State<McpConnectionPage> with WidgetsBindi
                     ),
                   ),
                 ],
+                ..._a11yGuardSection(loc),
                 // Shizuku 未安装 -> 只给说明，不显示授权按钮（点了必然失败）
                 if (McpScreen.isSupported && !shizukuInstalled) ...[
                   const SizedBox(height: 8),

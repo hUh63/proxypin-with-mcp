@@ -30,6 +30,7 @@ class _MCPTaskManagerPageState extends State<MCPTaskManagerPage> {
   final _manager = MCPAutomationManager();
   List<MCPAutomationTask> _tasks = [];
   bool _isLoading = true;
+  bool _hasLoaded = false;
 
   @override
   void initState() {
@@ -38,12 +39,14 @@ class _MCPTaskManagerPageState extends State<MCPTaskManagerPage> {
   }
 
   Future<void> _loadTasks() async {
-    setState(() => _isLoading = true);
+    // 首次加载才显示整页 loading；刷新时保留列表和滚动位置。
+    if (!_hasLoaded) setState(() => _isLoading = true);
     await _manager.init();
     if (!mounted) return;
     setState(() {
       _tasks = _manager.tasks;
       _isLoading = false;
+      _hasLoaded = true;
     });
   }
 

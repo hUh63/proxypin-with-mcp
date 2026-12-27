@@ -231,7 +231,10 @@ class DomainListState extends State<DomainList> with AutomaticKeepAliveClientMix
 
   Widget title(int index) {
     var value = containerMap[view.elementAt(index)];
-    var time = value == null ? '' : formatDate(value.last.requestTime, [m, '/', d, ' ', HH, ':', nn, ':', ss]);
+    // 时间跟随「12 小时制」设置（formatTimeOfDay 会按设置输出 HH:mm:ss 或 hh:mm:ss AM/PM）
+    var time = value == null
+        ? ''
+        : '${formatDate(value.last.requestTime, [m, '/', d, ' '])}${formatTimeOfDay(value.last.requestTime)}';
 
     final firstRequest = value == null || value.isEmpty ? null : value.first;
     return ListTile(

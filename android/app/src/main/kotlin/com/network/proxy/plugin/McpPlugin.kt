@@ -310,6 +310,27 @@ class McpPlugin : FlutterPlugin {
             "requestShizukuAuthorization" -> requestShizukuAuthorization()
             "requestDhizukuAuthorization" -> requestDhizukuAuthorization()
             "requestRootAuthorization" -> requestRootAuthorization()
+            // 无障碍防掉线守护：部分厂商（vivo/iQOO 等）在 QQ/微信到前台时会关掉无障碍开关，
+            // 一次性授予 WRITE_SECURE_SETTINGS（ADB / Shizuku / Root）后可以自动补回。
+            "accessibilityGuardStatus" -> {
+                val ctx = context ?: throw IllegalStateException("context unavailable")
+                AccessibilityGuard.status(ctx)
+            }
+            "setAccessibilityGuard" -> {
+                val ctx = context ?: throw IllegalStateException("context unavailable")
+                val enabled = args["enabled"] as? Boolean ?: false
+                AccessibilityGuard.setGuardEnabled(ctx, enabled)
+                // 开启时立即查一次：如果此刻已经被关掉，顺手补回
+                if (enabled && !AccessibilityGuard.isEnabledInSettings(ctx)) {
+                    AccessibilityGuard.restore(ctx, "enable-guard") { cmd -> shellSuccess(cmd) }
+                }
+                AccessibilityGuard.status(ctx) + mapOf("success" to true)
+            }
+            "restoreAccessibility" -> {
+                val ctx = context ?: throw IllegalStateException("context unavailable")
+                AccessibilityGuard.restore(ctx, "manual") { cmd -> shellSuccess(cmd) }
+            }
+            "grantAccessibilityWrite" -> grantAccessibilityWrite()
             "shell" -> {
                 val command = args["command"] as? String ?: ""
                 val useSu = args["useSu"] as? Boolean ?: false
@@ -461,6 +482,34 @@ class McpPlugin : FlutterPlugin {
         return mapOf("success" to true, "count" to remaining)
     }
 
+    /** 用特权 shell（root > Shizuku > Dhizuku）执行一条命令，返回是否成功。 */
+    private fun shellSuccess(command: String): Boolean {
+        val r = shellWithMode(command, "auto", 6000L)
+        return r["success"] == true
+    }
+
+    /**
+     * 一次性授予本应用 WRITE_SECURE_SETTINGS（无障碍防掉线守护用）。
+     * 走 Shizuku / Root / Dhizuku 的 `pm grant`；没有特权时返回 ok=false，界面会改为提示复制 ADB 命令。
+     */
+    private fun grantAccessibilityWrite(): Map<String, Any> {
+        val ctx = context ?: return mapOf("ok" to false, "error" to "context unavailable")
+        if (AccessibilityGuard.canWriteSecureSettings(ctx)) {
+            return mapOf("ok" to true, "alreadyGranted" to true)
+        }
+        val cmd = "pm grant ${ctx.packageName} android.permission.WRITE_SECURE_SETTINGS"
+        val r = shellWithMode(cmd, "auto", 8000L)
+        val granted = AccessibilityGuard.canWriteSecureSettings(ctx)
+        return mapOf(
+            "ok" to granted,
+            "alreadyGranted" to false,
+            "granted" to granted,
+            "shellSuccess" to (r["success"] == true),
+            "stdout" to (r["stdout"] ?: "").toString().trim(),
+            "stderr" to (r["stderr"] ?: "").toString().trim()
+        )
+    }
+
     private fun getDeviceInfo(): Map<String, Any> {
         val model = Build.MODEL ?: "unknown"
         val brand = Build.BRAND ?: "unknown"
@@ -501,6 +550,10 @@ class McpPlugin : FlutterPlugin {
             "hasDhizuku" to hasDhizuku,
             "dhizukuInstalled" to dhizukuInstalled,
             "accessibilityEnabled" to accessibilityEnabled,
+            "packageName" to (context?.packageName ?: ""),
+            "accessibilityGuardEnabled" to (context?.let { AccessibilityGuard.isGuardEnabled(it) } ?: false),
+            "accessibilityWritable" to (context?.let { AccessibilityGuard.canWriteSecureSettings(it) } ?: false),
+            "accessibilityInSettings" to (context?.let { AccessibilityGuard.isEnabledInSettings(it) } ?: false),
             "mode" to mode
         )
     }

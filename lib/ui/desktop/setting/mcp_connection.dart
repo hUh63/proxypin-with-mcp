@@ -40,6 +40,7 @@ class DesktopMcpConnection extends StatefulWidget {
 
 class _DesktopMcpConnectionState extends State<DesktopMcpConnection> {
   bool _loading = true;
+  bool _hasLoaded = false;
   String? _deviceIp;
   late TextEditingController _portController;
   int _configuredPort = 9010;
@@ -74,7 +75,8 @@ class _DesktopMcpConnectionState extends State<DesktopMcpConnection> {
   }
 
   Future<void> _loadInfo() async {
-    setState(() => _loading = true);
+    // 已有内容时静默刷新，避免刷新卸载 ListView 导致滚动位置回到顶部。
+    if (!_hasLoaded) setState(() => _loading = true);
     try {
       _deviceIp = await _getLocalIp();
       _configuredPort = widget.configuration.mcpPort;
@@ -86,7 +88,10 @@ class _DesktopMcpConnectionState extends State<DesktopMcpConnection> {
       // ignore
     }
     if (!mounted) return;
-    setState(() => _loading = false);
+    setState(() {
+      _loading = false;
+      _hasLoaded = true;
+    });
   }
 
   Future<String> _getLocalIp() async {

@@ -2,6 +2,7 @@ package com.network.proxy.plugin
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.graphics.Path
@@ -49,6 +50,20 @@ class McpAccessibilityService : AccessibilityService() {
         instance = this
     }
 
+    /**
+     * 系统把无障碍服务关掉（被厂商策略 / 用户 / 系统清理）时会回调这里。
+     * 返回 true 表示「以后还能 unbind/rebind」；同时通知守护延迟把开关写回去。
+     */
+    override fun onUnbind(intent: Intent?): Boolean {
+        instance = null
+        runCatching { AccessibilityGuard.onServiceUnbound(applicationContext) }
+        return true
+    }
+
+    override fun onRebind(intent: Intent?) {
+        super.onRebind(intent)
+    }
+
     override fun onDestroy() {
         instance = null
         super.onDestroy()
@@ -56,7 +71,11 @@ class McpAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event != null && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            event.packageName?.let { currentPackage = it.toString() }
+            event.packageName?.let { pkg ->
+                currentPackage = pkg.toString()
+                // vivo/iQOO 等厂商会在 QQ/微信切到前台时关闭无障碍开关：提前预约一次复查。
+                runCatching { AccessibilityGuard.onWatchedAppForeground(applicationContext, currentPackage) }
+            }
             event.className?.let { currentClassName = it.toString() }
         }
     }

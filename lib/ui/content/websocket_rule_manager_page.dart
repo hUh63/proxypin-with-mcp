@@ -31,6 +31,7 @@ class _WebSocketRuleManagerPageState extends State<WebSocketRuleManagerPage> {
   final WebSocketRuleManager _ruleManager = WebSocketRuleManager();
   List<WebSocketRule> _rules = [];
   bool _isLoading = true;
+  bool _hasLoaded = false;
   bool _globalEnabled = false;
 
   @override
@@ -40,17 +41,19 @@ class _WebSocketRuleManagerPageState extends State<WebSocketRuleManagerPage> {
   }
 
   Future<void> _loadRules() async {
-    setState(() => _isLoading = true);
-    
+    // 首次加载才显示整页 loading；刷新时保留列表和滚动位置。
+    if (!_hasLoaded) setState(() => _isLoading = true);
+
     // 确保初始化
     await _ruleManager.init();
-    
+
     if (!mounted) return;
-    
+
     setState(() {
       _rules = _ruleManager.rules;
       _globalEnabled = _ruleManager.globalEnabled;
       _isLoading = false;
+      _hasLoaded = true;
     });
   }
 

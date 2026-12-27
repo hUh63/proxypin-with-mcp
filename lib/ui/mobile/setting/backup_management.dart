@@ -21,6 +21,7 @@ class BackupManagement extends StatefulWidget {
 class _BackupManagementState extends State<BackupManagement> {
   List<BackupFile> _backups = [];
   bool _isLoading = true;
+  bool _hasLoaded = false;
 
   @override
   void initState() {
@@ -94,7 +95,8 @@ class _BackupManagementState extends State<BackupManagement> {
   }
 
   Future<void> _loadBackups() async {
-    setState(() => _isLoading = true);
+    // 已有列表时静默刷新，避免整页 loading 卸载 ListView 把滚动位置清掉。
+    if (!_hasLoaded) setState(() => _isLoading = true);
     try {
       final separator = Platform.pathSeparator;
       final home = await FileRead.homeDir();
@@ -127,7 +129,12 @@ class _BackupManagementState extends State<BackupManagement> {
       logger.e('加载备份列表失败', error: e, stackTrace: StackTrace.current);
       _backups = [];
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _hasLoaded = true;
+        });
+      }
     }
   }
 

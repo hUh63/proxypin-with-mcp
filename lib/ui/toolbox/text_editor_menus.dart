@@ -1365,7 +1365,7 @@ IconData menuIconOf(String id) {
     case 'foldLevel':
       return Icons.format_indent_decrease;
     case 'compareDisk':
-      return Icons.compare_arrows;
+      return Icons.difference_outlined;
     case 'compareClipboard':
       return Icons.content_paste_search;
     case 'autosave':

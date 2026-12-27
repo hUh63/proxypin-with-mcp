@@ -243,10 +243,14 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
               FlutterToastr.show(loc.copied, context, duration: 1);
             },
           ),
-          IconButton(tooltip: loc.refresh, icon: const Icon(Icons.refresh), onPressed: () {
-            setState(() => _loading = true);
-            _load();
-          }),
+          IconButton(
+              tooltip: loc.refresh,
+              icon: const Icon(Icons.refresh),
+              onPressed: () {
+                // 已有数据时静默刷新，避免整页 loading 卸载 ListView 把滚动位置清掉。
+                if (_rows.isEmpty) setState(() => _loading = true);
+                _load();
+              }),
         ],
       ),
       body: _loading

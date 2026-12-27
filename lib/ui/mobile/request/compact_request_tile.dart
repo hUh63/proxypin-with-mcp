@@ -102,8 +102,10 @@ class CompactRequestTile extends StatelessWidget {
                     ),
                     const SizedBox(width: 5),
                   ],
-                  _buildAppBadge(neutralBadgeBg, mutedColor),
-                  const SizedBox(width: 7),
+                  if (!Platform.isIOS) ...[
+                    _buildAppBadge(neutralBadgeBg, mutedColor),
+                    const SizedBox(width: 7),
+                  ],
                   // Method (semantic color) + status code column: plain text, status colored only for 4xx/5xx
                   SizedBox(
                     width: 40,
@@ -172,50 +174,29 @@ class CompactRequestTile extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                           ),
                         const SizedBox(height: 2.5),
-                        Text.rich(
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          TextSpan(
-                            style: TextStyle(fontSize: 11, height: 1.2, color: secondaryTextColor),
-                            children: [
-                              if (displayDomain && host.isNotEmpty) ...[
-                                TextSpan(text: host),
+                        Row(
+                          children: [
+                            // 类型固定在行首，避免长主机名把类型文字挤出可见区域（上游 1a78f77eab）
+                            if (typeLabel.isNotEmpty) ...[
+                              _buildTypeIndicator(typeLabel, isRead ? mutedColor : secondaryTextColor),
+                              Text(' · ', style: TextStyle(fontSize: 11, color: mutedColor)),
+                            ],
+                            Expanded(
+                              child: Text.rich(
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 TextSpan(
-                                  text: ' · ',
-                                  style: TextStyle(color: mutedColor),
-                                ),
-                              ],
-                              if (typeLabel.isNotEmpty) ...[
-                                TextSpan(
-                                  text: typeLabel,
-                                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
-                                ),
-                                TextSpan(
-                                  text: ' · ',
-                                  style: TextStyle(color: mutedColor),
-                                ),
-                              ],
-                              if (packagesSize.isNotEmpty) ...[
-                                TextSpan(
-                                  text: packagesSize,
-                                  style: TextStyle(
-                                    color: mutedColor,
-                                    fontFamily: 'monospace',
-                                    fontSize: 11,
-                                    fontFeatures: const [FontFeature.tabularFigures()],
+                                  style: TextStyle(fontSize: 11, height: 1.2, color: secondaryTextColor),
+                                  children: _buildMetaSpans(
+                                    host: host,
+                                    packagesSize: packagesSize,
+                                    time: time,
+                                    mutedColor: mutedColor,
                                   ),
                                 ),
-                                TextSpan(
-                                  text: ' · ',
-                                  style: TextStyle(color: mutedColor),
-                                ),
-                              ],
-                              TextSpan(
-                                text: time,
-                                style: TextStyle(color: mutedColor, fontFeatures: const [FontFeature.tabularFigures()]),
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -403,6 +384,72 @@ class CompactRequestTile extends StatelessWidget {
       alignment: Alignment.center,
       child: Icon(icon, size: 14, color: mutedColor),
     );
+  }
+
+  Widget _buildTypeIndicator(String label, Color foreground) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(_typeIconData(), size: 12.5, color: foreground),
+        const SizedBox(width: 3),
+        Text(
+          label,
+          maxLines: 1,
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            fontFamily: 'monospace',
+            height: 1.2,
+            color: foreground,
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<InlineSpan> _buildMetaSpans({
+    required String host,
+    required String packagesSize,
+    required String time,
+    required Color mutedColor,
+  }) {
+    final spans = <InlineSpan>[];
+
+    void append(String text, {TextStyle? style}) {
+      if (text.isEmpty) return;
+      if (spans.isNotEmpty) {
+        spans.add(TextSpan(text: ' · ', style: TextStyle(color: mutedColor)));
+      }
+      spans.add(TextSpan(text: text, style: style));
+    }
+
+    if (displayDomain) {
+      append(host);
+    }
+    append(
+      packagesSize,
+      style: TextStyle(
+        color: mutedColor,
+        fontFamily: 'monospace',
+        fontSize: 11,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+    append(
+      time,
+      style: TextStyle(color: mutedColor, fontFeatures: const [FontFeature.tabularFigures()]),
+    );
+    return spans;
+  }
+
+  IconData _typeIconData() {
+    if (request.protocolVersion == 'MQTT') return Icons.hub_outlined;
+    if (request.isWebSocket || response?.isWebSocket == true) return Icons.sync_alt;
+    if (request.graphqlOperationName != null) return Icons.data_object;
+
+    final ct = response == null ? request.contentType : response!.contentType;
+    if (ct == ContentType.formUrl || ct == ContentType.formData) return Icons.list_alt;
+    return contentMap[ct] ?? Icons.http;
   }
 
   IconData _contentIcon() {

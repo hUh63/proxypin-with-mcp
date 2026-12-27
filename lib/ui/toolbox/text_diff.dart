@@ -5017,7 +5017,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
         _iconBtn(Icons.save_outlined, localizations.diffSaveRight, _saveResult),
         // 对齐（并排对比）↔ 编辑：图标跟着当前状态换，点一下切过去。
         _iconBtn(
-            _aligned ? Icons.edit_outlined : Icons.compare_arrows,
+            _aligned ? Icons.edit_outlined : Icons.difference_outlined,
             _aligned ? localizations.diffEditMode : localizations.compare,
             _toggleAligned,
             tint: _aligned ? color : null),

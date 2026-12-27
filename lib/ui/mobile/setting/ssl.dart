@@ -786,6 +786,7 @@ class IosCaInstall extends StatefulWidget {
 
 class _IosCaInstallState extends State<IosCaInstall> {
   bool loading = true;
+  bool _hasLoaded = false;
   bool installed = false;
   bool trusted = false;
   X509CertificateData? certDetails;
@@ -799,7 +800,8 @@ class _IosCaInstallState extends State<IosCaInstall> {
   }
 
   Future<void> _refreshStatus() async {
-    setState(() => loading = true);
+    // 已有内容时静默刷新，避免整页 loading 卸载 ListView 导致滚动位置丢失。
+    if (!_hasLoaded) setState(() => loading = true);
     try {
       certDetails = CertificateManager.caCert ?? await CertificateManager.getCertificateDetails();
       final caPem = await CertificateManager.certificatePem();
@@ -817,7 +819,12 @@ class _IosCaInstallState extends State<IosCaInstall> {
       installed = false;
       trusted = false;
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted) {
+        setState(() {
+          loading = false;
+          _hasLoaded = true;
+        });
+      }
     }
   }
 

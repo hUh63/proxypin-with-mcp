@@ -207,42 +207,62 @@ class RustDiff {
     }
   }
 
+  // diff_chars 复用缓冲：对比页每条修改行都会调一次，省掉每次 malloc/free；
+  // 输入直接用 String.codeUnits 视图写进原生缓冲，不再先 Uint16List.fromList 拷一份。
+  static ffi.Pointer<ffi.Uint16>? _charA;
+  static int _charACap = 0;
+  static ffi.Pointer<ffi.Uint16>? _charB;
+  static int _charBCap = 0;
+  static ffi.Pointer<ffi.Int32>? _charOut;
+  static int _charOutCap = 0;
+
   static RustCharDiff _callChars(String left, String right) {
-    final a = Uint16List.fromList(left.codeUnits);
-    final b = Uint16List.fromList(right.codeUnits);
+    final aUnits = left.codeUnits;
+    final bUnits = right.codeUnits;
+    final aLen = aUnits.length;
+    final bLen = bUnits.length;
     // 输出最多：2 个计数 + 左右各 2 个 i32 / 每字符（区间数 ≤ 字符数）。
-    final outCap = 2 + 2 * (a.length + b.length);
-    final aPtr = a.isEmpty ? ffi.nullptr.cast<ffi.Uint16>() : malloc.allocate<ffi.Uint16>(a.length * ffi.sizeOf<ffi.Uint16>());
-    final bPtr = b.isEmpty ? ffi.nullptr.cast<ffi.Uint16>() : malloc.allocate<ffi.Uint16>(b.length * ffi.sizeOf<ffi.Uint16>());
-    final outPtr = malloc.allocate<ffi.Int32>(outCap * ffi.sizeOf<ffi.Int32>());
-    try {
-      if (a.isNotEmpty) aPtr.asTypedList(a.length).setAll(0, a);
-      if (b.isNotEmpty) bPtr.asTypedList(b.length).setAll(0, b);
-      final written = _ppDiffChars(aPtr, a.length, bPtr, b.length, outPtr, outCap);
-      if (written < 2) {
-        throw StateError('pp_diff_chars returned $written');
-      }
-      final out = outPtr.asTypedList(outCap);
-      final leftCount = out[0];
-      final left = <({int start, int end})>[];
-      var p = 1;
-      for (var i = 0; i < leftCount; i++) {
-        left.add((start: out[p], end: out[p + 1]));
-        p += 2;
-      }
-      final rightCount = out[p];
-      p += 1;
-      final right = <({int start, int end})>[];
-      for (var i = 0; i < rightCount; i++) {
-        right.add((start: out[p], end: out[p + 1]));
-        p += 2;
-      }
-      return RustCharDiff(left, right);
-    } finally {
-      if (a.isNotEmpty) malloc.free(aPtr);
-      if (b.isNotEmpty) malloc.free(bPtr);
-      malloc.free(outPtr);
+    final outCap = 2 + 2 * (aLen + bLen);
+    if (_charA == null || _charACap < aLen) {
+      if (_charA != null) malloc.free(_charA!);
+      final cap = aLen < 16 ? 16 : aLen;
+      _charA = malloc.allocate<ffi.Uint16>(cap * ffi.sizeOf<ffi.Uint16>());
+      _charACap = cap;
     }
+    if (_charB == null || _charBCap < bLen) {
+      if (_charB != null) malloc.free(_charB!);
+      final cap = bLen < 16 ? 16 : bLen;
+      _charB = malloc.allocate<ffi.Uint16>(cap * ffi.sizeOf<ffi.Uint16>());
+      _charBCap = cap;
+    }
+    if (_charOut == null || _charOutCap < outCap) {
+      if (_charOut != null) malloc.free(_charOut!);
+      final cap = outCap + 16;
+      _charOut = malloc.allocate<ffi.Int32>(cap * ffi.sizeOf<ffi.Int32>());
+      _charOutCap = cap;
+    }
+    if (aLen > 0) _charA!.asTypedList(aLen).setAll(0, aUnits);
+    if (bLen > 0) _charB!.asTypedList(bLen).setAll(0, bUnits);
+    final written = _ppDiffChars(_charA!, aLen, _charB!, bLen, _charOut!, outCap);
+    if (written < 2) {
+      throw StateError('pp_diff_chars returned $written');
+    }
+    final out = _charOut!.asTypedList(written);
+    final leftCount = out[0];
+    final left = <({int start, int end})>[];
+    var p = 1;
+    for (var i = 0; i < leftCount; i++) {
+      left.add((start: out[p], end: out[p + 1]));
+      p += 2;
+    }
+    final rightCount = out[p];
+    p += 1;
+    final right = <({int start, int end})>[];
+    for (var i = 0; i < rightCount; i++) {
+      right.add((start: out[p], end: out[p + 1]));
+      p += 2;
+    }
+    return RustCharDiff(left, right);
   }
 
   // 复用缓冲（HPACK 每条 header 都会调用，避免每次都 malloc/free）。

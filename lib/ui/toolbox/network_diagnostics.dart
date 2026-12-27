@@ -35,6 +35,7 @@ class NetworkDiagnosticsPage extends StatefulWidget {
 
 class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
   bool _loading = true;
+  bool _hasLoaded = false;
   bool _proxyRunning = false;
   int _proxyPort = 0;
   List<String> _ips = [];
@@ -50,7 +51,8 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
   }
 
   Future<void> _refresh() async {
-    setState(() => _loading = true);
+    // 已有数据时静默刷新，避免整页 loading 卸载 ListView 导致滚动位置丢失。
+    if (!_hasLoaded) setState(() => _loading = true);
 
     final proxy = ProxyServer.current;
     final proxyRunning = proxy?.isRunning ?? false;
@@ -77,6 +79,7 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
     if (!mounted) return;
     setState(() {
       _loading = false;
+      _hasLoaded = true;
       _proxyRunning = proxyRunning;
       _proxyPort = proxyPort;
       _ips = ips;

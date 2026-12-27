@@ -308,11 +308,14 @@ class _WorkspacePageState extends State<WorkspacePage> {
           IconButton(tooltip: localizations.refresh, onPressed: _busy ? null : _load, icon: const Icon(Icons.refresh)),
         ],
       ),
-      body: _busy
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
+      body: ListView(
               padding: const EdgeInsets.all(12),
               children: [
+                if (_busy)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 8),
+                    child: LinearProgressIndicator(minHeight: 2),
+                  ),
                 _serverCard(),
                 const SizedBox(height: 14),
                 Row(

@@ -70,6 +70,7 @@ class _FileBrowserSheetState extends State<_FileBrowserSheet> {
   List<_Entry> _all = const <_Entry>[];
   List<_Entry> _view = const <_Entry>[];
   bool _loading = true;
+  bool _hasLoaded = false;
   String? _error;
 
   @override
@@ -85,8 +86,9 @@ class _FileBrowserSheetState extends State<_FileBrowserSheet> {
   }
 
   Future<void> _load() async {
+    // 已有内容时静默刷新，避免整页 loading 卸载 ListView 把滚动位置清掉。
     setState(() {
-      _loading = true;
+      if (!_hasLoaded) _loading = true;
       _error = null;
     });
     final dirs = <_Entry>[];
@@ -122,6 +124,7 @@ class _FileBrowserSheetState extends State<_FileBrowserSheet> {
       _all = [...dirs, ...files];
       _view = _all;
       _loading = false;
+      _hasLoaded = true;
     });
   }
 

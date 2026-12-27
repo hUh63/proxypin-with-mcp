@@ -110,12 +110,17 @@ class _CaptureDiagnosePageState extends State<CaptureDiagnosePage> {
             ],
           ),
           const SizedBox(height: 10),
-          if (_loading)
+          if (_loading && result == null)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
               child: Center(child: CircularProgressIndicator()),
             )
           else if (result != null) ...[
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: LinearProgressIndicator(minHeight: 2),
+              ),
             for (final item in result.items) _buildItem(context, item),
             if (!result.healthy) ...[
               const SizedBox(height: 4),

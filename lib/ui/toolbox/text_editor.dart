@@ -8052,7 +8052,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
                           IconButton(
                             tooltip: localizations.editorHistoryCompare,
                             visualDensity: VisualDensity.compact,
-                            icon: const Icon(Icons.compare_arrows, size: 18),
+                            icon: const Icon(Icons.difference_outlined, size: 18),
                             onPressed: () async {
                               final text =
                                   await LocalHistory.read(path, e.epoch);
@@ -14076,7 +14076,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
           _menuItem('browse', Icons.folder_open_outlined, loc.editorBrowser),
           _menuItem('workspace', Icons.workspaces_outlined, loc.editorWorkspace),
           const PopupMenuDivider(),
-          _menuItem('compareDisk', Icons.compare_arrows, loc.editorCompareDisk),
+          _menuItem('compareDisk', Icons.difference_outlined, loc.editorCompareDisk),
           _menuItem('compareClipboard', Icons.content_paste_search,
               loc.editorCompareClipboard),
           _menuItem('diffTab', Icons.compare, loc.editorDiffWithTab),

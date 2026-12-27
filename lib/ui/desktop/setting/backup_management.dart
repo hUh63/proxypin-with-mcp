@@ -53,6 +53,7 @@ class _BackupFile {
 class _DesktopBackupManagementState extends State<DesktopBackupManagement> {
   List<_BackupFile> _backups = [];
   bool _isLoading = true;
+  bool _hasLoaded = false;
 
   @override
   void initState() {
@@ -61,7 +62,8 @@ class _DesktopBackupManagementState extends State<DesktopBackupManagement> {
   }
 
   Future<void> _loadBackups() async {
-    setState(() => _isLoading = true);
+    // 已有列表时静默刷新，避免整页 loading 卸载 ListView 把滚动位置清掉。
+    if (!_hasLoaded) setState(() => _isLoading = true);
     try {
       // 与写入端（Configuration 自动备份）保持一致：备份位于数据目录（~/.proxypin，便携模式下为程序目录）下的 proxypin_backups
       final home = await FileRead.homeDir();
@@ -93,7 +95,12 @@ class _DesktopBackupManagementState extends State<DesktopBackupManagement> {
       logger.e('加载备份列表失败', error: e, stackTrace: StackTrace.current);
       _backups = [];
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _hasLoaded = true;
+        });
+      }
     }
   }
 

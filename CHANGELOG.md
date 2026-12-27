@@ -1,3 +1,28 @@
+## v1.69.181 (1.4.2+702)
+
+### 无障碍防掉线守护（QQ/微信导致无障碍被系统关闭）
+- 新原生 `AccessibilityGuard.kt`：系统把无障碍服务解绑（`onUnbind`）、或无障碍事件看到 QQ / 微信（`com.tencent.mm` / `com.tencent.mobileqq`）到前台时，延迟复查并把本服务写回 `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES`（保留其它已启用服务，不覆盖）
+- 三条写回通路：直写（需要 `WRITE_SECURE_SETTINGS`，ADB 或 Shizuku/Root 一次性 `pm grant` 获得）→ 注入的 Shizuku/Dhizuku/su shell → `su -c settings put`；`AndroidManifest` 已声明 `WRITE_SECURE_SETTINGS`
+- `McpPlugin` 新增 `accessibilityGuardStatus` / `setAccessibilityGuard` / `restoreAccessibility` / `grantAccessibilityWrite`；`getDeviceInfo` 补 `accessibilityGuardEnabled` / `accessibilityWritable` / `accessibilityInSettings` / `packageName`
+- MCP 设置页新增「无障碍防掉线守护」卡片：开关、写权限状态、一键授权、立即恢复、复制 ADB 命令（`adb shell pm grant com.network.proxy android.permission.WRITE_SECURE_SETTINGS`）与电池/后台保活建议；App 回到前台时若守护开启也会自动复查补回
+
+### 图标撞脸排查
+- 文本对比工具栏的「对比模式」按钮 `compare_arrows` 与「交换左右」`swap_horiz` 太像 → 改为 `difference_outlined`；工具箱「十六进制对比」同样换 `memory`；编辑器菜单「与磁盘比较」「与历史版本比较」也换 `difference_outlined`（与「与已打开文档比较」区分）
+
+### 刷新丢滚动位置（同类 bug 一并修）
+- MCP 设置页（移动/桌面）点刷新会把整页换成转圈 → `ListView` 被卸载，滚动位置回到顶部；现在只在首次加载显示 loading，之后的刷新静默进行（列表不重建）
+- 同类修复：MCP 任务管理、WebSocket 规则管理、备份管理（桌面/移动）、网络诊断、编辑器文件浏览器、设备信息、iOS 证书状态页；工作台页把整页转圈改为顶部细进度条；抓包诊断重跑时保留旧结果（只叠一条细进度条）
+
+### 上游整合
+- 移动请求行（上游 1a78f77eab）：类型指示（图标+文字）固定在第二行行首，避免长主机名把类型挤出屏幕；iOS 上隐藏占位应用徽标
+- 移动域名列表（上游 3ef81e2897 之后的 12 小时制）：时间格式跟随「12 小时制」设置
+
+### Rust
+- `pp_diff_chars` 绑定：去掉 `Uint16List.fromList(left.codeUnits)` 的多余整串拷贝，改用 `codeUnits` 视图直接写入复用缓冲（输入/输出缓冲均常驻，不再每条修改行 malloc/free）
+
+### 上游 issues 全量核对（870 条 issue，75 条 open）
+- 逐条核对：已实现/已修复的保持；互补项已完成上文整合；仍未实现且暂不做的在回复里列明（如 #1061 右键自定义动作模块、#1057 iOS 最低版本降到 13.3、#994 F-Droid 分发、#560 arm64 deb 构建等）
+
 ## v1.69.180 (1.4.2+701)
 
 ### 回退：文档统计 Rust 化（实测负收益）

@@ -236,7 +236,7 @@ class _ToolboxState extends State<Toolbox> {
                         Navigator.of(context).push(MaterialPageRoute(
                             builder: (context) => const HexDiffPage()));
                       },
-                      icon: Icons.compare_arrows,
+                      icon: Icons.memory,
                       text: localizations.hexDiffTitle,
                       tooltip: localizations.hexDiffTitle),
                   IconText(

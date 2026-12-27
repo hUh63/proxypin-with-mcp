@@ -228,4 +228,48 @@ class McpScreen {
     if (r is Map) return r['running'] == true;
     return r == true;
   }
+
+  // ==================== 无障碍防掉线守护 ====================
+
+  /// 无障碍守护状态：guardEnabled / serviceEnabled / running / canWriteSecureSettings /
+  /// component / packageName / lastAttemptAt / lastResult / lastError / restoreCount
+  static Future<Map<String, dynamic>> accessibilityGuardStatus() async {
+    try {
+      final r = await _channel.invokeMethod('accessibilityGuardStatus').timeout(const Duration(seconds: 8));
+      return r is Map ? Map<String, dynamic>.from(r) : <String, dynamic>{};
+    } catch (_) {
+      return <String, dynamic>{};
+    }
+  }
+
+  /// 开/关无障碍防掉线守护（原生持久化，服务被系统关闭时可自动补回）
+  static Future<Map<String, dynamic>> setAccessibilityGuard(bool enabled) async {
+    try {
+      final r = await _channel
+          .invokeMethod('setAccessibilityGuard', {'enabled': enabled}).timeout(const Duration(seconds: 15));
+      return r is Map ? Map<String, dynamic>.from(r) : <String, dynamic>{};
+    } catch (e) {
+      return {'success': false, 'error': '$e'};
+    }
+  }
+
+  /// 立即尝试把无障碍服务补回（写回 enabled_accessibility_services）
+  static Future<Map<String, dynamic>> restoreAccessibility() async {
+    try {
+      final r = await _channel.invokeMethod('restoreAccessibility').timeout(const Duration(seconds: 20));
+      return r is Map ? Map<String, dynamic>.from(r) : <String, dynamic>{};
+    } catch (e) {
+      return {'ok': false, 'error': '$e'};
+    }
+  }
+
+  /// 通过 Shizuku / Root / Dhizuku 一次性授予 WRITE_SECURE_SETTINGS（守护自动恢复写设置需要它）
+  static Future<Map<String, dynamic>> grantAccessibilityWrite() async {
+    try {
+      final r = await _channel.invokeMethod('grantAccessibilityWrite').timeout(const Duration(seconds: 20));
+      return r is Map ? Map<String, dynamic>.from(r) : <String, dynamic>{};
+    } catch (e) {
+      return {'ok': false, 'error': '$e'};
+    }
+  }
 }
