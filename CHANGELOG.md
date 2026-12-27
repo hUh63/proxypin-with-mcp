@@ -1,3 +1,10 @@
+## v1.69.172 (1.4.2+693)
+
+### 应用图标加载修复 / 性能（排查发现）
+- `ProcessInfo.hasCacheIcon` / `cacheIcon` 把「空图标（取不到时的 `Uint8List(0)` 占位）」误当缓存命中 → 移动端请求列表一直用空字节喂 `Image.memory`，既不显示图标也不回落默认图标（取不到图标的 App 永远空白/报错）；现在只有非空字节才算命中
+- `ProcessInfo.getIcon()` 同一实例只发一次加载（`_iconFuture`），列表重建/滚动时 `FutureBuilder` 复用同一个 Future，不再重复走平台通道查应用信息
+- `compact_request_tile` 的图标 `Image.memory` 加 `cacheWidth: 64`（27dp 显示不必按 192~512px 解码，省内存）+ `errorBuilder` 回落默认徽标
+
 ## v1.69.171 (1.4.2+692)
 
 ### Material 3 Expressive 视觉适配（issue #1072，第一批）

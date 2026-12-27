@@ -174,13 +174,30 @@ class ProcessInfo {
     return ProcessInfo(json['id'], json['name'], json['path'], os: json['os']);
   }
 
-  bool get hasCacheIcon => icon != null || _iconCache.get(id) != null;
+  /// 只有「非空」图标才算命中缓存：取不到图标时缓存的是空数组，
+  /// 若把空数组当命中，界面会用 `Image.memory(空字节)` 且永远不回落默认图标。
+  bool get hasCacheIcon {
+    final cached = cacheIcon;
+    return cached != null && cached.isNotEmpty;
+  }
 
-  Uint8List? get cacheIcon => icon ?? _iconCache.get(id);
+  Uint8List? get cacheIcon {
+    final value = icon ?? _iconCache.get(id);
+    return (value != null && value.isNotEmpty) ? value : null;
+  }
 
-  Future<Uint8List> getIcon() async {
-    if (icon != null) return icon!;
-    if (_iconCache.get(id) != null) return _iconCache.get(id)!;
+  /// 同一实例只发一次加载（列表重建/滚动时 FutureBuilder 反复取 Future 时复用同一个 Future，
+  /// 否则会重复走平台通道查应用信息，且在解析完成前每帧重启 FutureBuilder）。
+  Future<Uint8List>? _iconFuture;
+
+  Future<Uint8List> getIcon() {
+    if (icon != null) return Future.value(icon!);
+    final cached = _iconCache.get(id);
+    if (cached != null) return Future.value(cached);
+    return _iconFuture ??= _loadIcon();
+  }
+
+  Future<Uint8List> _loadIcon() async {
     try {
       if (Platform.isAndroid) {
         icon = (await InstalledApps.getAppInfo(id)).icon;

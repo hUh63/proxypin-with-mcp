@@ -360,7 +360,13 @@ class CompactRequestTile extends StatelessWidget {
 
     if (proc.hasCacheIcon) {
       final cached = imageCache.putIfAbsent(proc.id, () {
-        return Image.memory(proc.cacheIcon!, width: 27, height: 27, fit: BoxFit.cover, gaplessPlayback: true);
+        return Image.memory(proc.cacheIcon!,
+            width: 27,
+            height: 27,
+            cacheWidth: 64,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            errorBuilder: (_, __, ___) => _fallbackBadge(neutralBadgeBg, mutedColor, Icons.apps_rounded));
       });
       return ClipRRect(
         borderRadius: BorderRadius.circular(6),
@@ -374,7 +380,14 @@ class CompactRequestTile extends StatelessWidget {
         if (snapshot.hasData && snapshot.data!.isNotEmpty) {
           return ClipRRect(
             borderRadius: BorderRadius.circular(6),
-            child: Image.memory(snapshot.data!, width: 27, height: 27, fit: BoxFit.cover, gaplessPlayback: true),
+            child: Image.memory(snapshot.data!,
+                width: 27,
+                height: 27,
+                cacheWidth: 64,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                errorBuilder: (_, __, ___) =>
+                    _fallbackBadge(neutralBadgeBg, mutedColor, Icons.apps_rounded)),
           );
         }
         return _fallbackBadge(neutralBadgeBg, mutedColor, Icons.apps_rounded);
