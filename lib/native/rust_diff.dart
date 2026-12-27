@@ -68,13 +68,6 @@ external int _ppWsUnmask(
   ffi.Pointer<ffi.Uint8> out,
 );
 
-@ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Uint16>, ffi.Size, ffi.Pointer<ffi.Int64>)>(symbol: 'pp_text_stats')
-external int _ppTextStats(
-  ffi.Pointer<ffi.Uint16> input,
-  int len,
-  ffi.Pointer<ffi.Int64> out,
-);
-
 /// 行级 diff（Patience Diff）结果：三元组 `[type, aIdx, bIdx]` 平铺在 [triples] 里。
 /// type：0 = equal，1 = insert，2 = delete；缺失的一侧为 -1。
 class RustLineDiff {
@@ -340,41 +333,6 @@ class RustDiff {
     final rc = _ppWsUnmask(_maskIn!, len, maskingKey & 0xffffffff, _maskOut!);
     if (rc != 0) throw StateError('pp_ws_unmask returned $rc');
     return Uint8List.fromList(_maskOut!.asTypedList(len));
-  }
-
-  // 文档统计复用缓冲。
-  static ffi.Pointer<ffi.Uint16>? _statsIn;
-  static int _statsInCap = 0;
-  static ffi.Pointer<ffi.Int64>? _statsOut;
-
-  /// 文档统计（与 Dart `TextStats.of` 逐条等价）。
-  ///
-  /// 返回 `[lines, words, charsNoSpace, utf8Bytes, maxLineLength, longestLine, paragraphs]`；
-  /// null 表示内核不可用/失败，调用方应回退 Dart 实现。
-  static List<int>? textStats(String text) {
-    if (!available) return null;
-    try {
-      final len = text.length;
-      if (len == 0) return const <int>[0, 0, 0, 0, 0, 0, 0];
-      // 注意：package:ffi 2.x 的 allocate<T>(byteCount) 参数是**字节数**（不是元素个数）
-      final need = len * ffi.sizeOf<ffi.Uint16>();
-      if (_statsIn == null || _statsInCap < need) {
-        if (_statsIn != null) malloc.free(_statsIn!);
-        _statsIn = malloc.allocate<ffi.Uint16>(need);
-        _statsInCap = need;
-      }
-      if (_statsOut == null) {
-        _statsOut = malloc.allocate<ffi.Int64>(7 * ffi.sizeOf<ffi.Int64>());
-      }
-      _statsIn!.asTypedList(len).setRange(0, len, text.codeUnits);
-      final rc = _ppTextStats(_statsIn!, len, _statsOut!);
-      if (rc != 0) throw StateError('pp_text_stats returned $rc');
-      final out = _statsOut!.asTypedList(7);
-      return <int>[out[0], out[1], out[2], out[3], out[4], out[5], out[6]];
-    } catch (_) {
-      _failed = true;
-      return null;
-    }
   }
 
   /// 行列表编码：每行 `[u32 LE 长度][UTF-8 字节]`（与 Rust `parse_lines` 对应）。

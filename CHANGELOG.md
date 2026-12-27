@@ -1,3 +1,9 @@
+## v1.69.180 (1.4.2+701)
+
+### 回退：文档统计 Rust 化（实测负收益）
+- CI 基准（512K 字符 ×10）：**Dart 33.8ms vs Rust 48.4ms（0.70×）** —— Dart 侧没有「String → 原生内存」的零拷贝路径，`text.codeUnits` 逐元素写进 FFI 缓冲的拷贝成本比原来整段统计循环还高
+- 结论：对 `String` 做单遍扫描的函数在 Dart FFI 下不划算（输入不是现成字节数组时总是要先在 Dart 里走一遍）；撤掉 `TextStats.of` 的 Rust 分支、`RustDiff.textStats` 绑定与 `pp_text_stats` 符号/测试，恢复纯 Dart 实现（功能不变，性能回到 33.8ms 档）
+
 ## v1.69.179 (1.4.2+700)
 
 ### 修复

@@ -1,5 +1,3 @@
-import 'package:proxypin/native/rust_diff.dart';
-
 /// 一段文本的统计结果（Notepad++ 的「文档摘要」、VS Code 的 Word Count）。
 class TextStats {
   const TextStats({
@@ -43,19 +41,6 @@ class TextStats {
   /// 统计整段文本。
   static TextStats of(String text) {
     if (text.isEmpty) return const TextStats();
-    final rust = RustDiff.textStats(text);
-    if (rust != null) {
-      return TextStats(
-        lines: rust[0],
-        words: rust[1],
-        chars: text.length,
-        charsNoSpace: rust[2],
-        bytes: rust[3],
-        maxLineLength: rust[4],
-        longestLine: rust[5],
-        paragraphs: rust[6],
-      );
-    }
     var lines = 1;
     var words = 0;
     var charsNoSpace = 0;

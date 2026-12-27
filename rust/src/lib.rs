@@ -1,8 +1,7 @@
 //! proxypin_core —— Proxypin 的高密度纯计算内核。
 //!
 //! v1：文本对比的「相似度加权行配对」(`pp_pair_lines`)。v1.2：`pp_diff_chars`；v1.3：`pp_diff_lines`；
-//! v1.4：HPACK 静态 Huffman 解码（`pp_hpack_huffman_decode`）；v1.5：WebSocket 解掩码（`pp_ws_unmask`）；
-//! v1.6：文档统计（`pp_text_stats`）。
+//! v1.4：HPACK 静态 Huffman 解码（`pp_hpack_huffman_decode`）；v1.5：WebSocket 解掩码（`pp_ws_unmask`）。
 //!
 //! Dart 侧 `text_diff.dart` 的 `_pairLines` 在 20000 格（`_pairMaxCells`）以内，
 //! 每一格（删除行 × 新增行）都要算一次字符级 LCS 相似度（O(len²)），再做一次
@@ -1112,110 +1111,6 @@ pub extern "C" fn pp_ws_unmask(input_ptr: *const u8, len: usize, masking_key: u3
 }
 
 
-// ---------------------------------------------------------------------------
-// v1.6：文档统计（TextStats.of，逐 UTF-16 码元单遍扫描）
-// ---------------------------------------------------------------------------
-
-/// 统计 UTF-16 文本：`out` 写入 7 个 i64：
-/// `[lines, words, charsNoSpace, utf8Bytes, maxLineLength, longestLine, paragraphs]`。
-/// 语义与 Dart `TextStats.of` 的循环逐条对应（含代理对计 4 字节、CRLF 的 `\r` 不算内容、
-/// 末尾换行不算多一行、段落只在空行处断开）。空输入写入全 0。返回 0 成功 / -1 参数非法。
-#[no_mangle]
-pub extern "C" fn pp_text_stats(input_ptr: *const u16, len: usize, out_ptr: *mut i64) -> i32 {
-    if out_ptr.is_null() || (input_ptr.is_null() && len > 0) {
-        return -1;
-    }
-    let out = unsafe { slice::from_raw_parts_mut(out_ptr, 7) };
-    out.fill(0);
-    if len == 0 {
-        return 0;
-    }
-    let text = unsafe { slice::from_raw_parts(input_ptr, len) };
-
-    let mut lines: i64 = 1;
-    let mut words: i64 = 0;
-    let mut chars_no_space: i64 = 0;
-    let mut max_line_length: i64 = 0;
-    let mut longest_line: i64 = 1;
-    let mut paragraphs: i64 = 0;
-    let mut bytes: i64 = 0;
-    let mut line_length: i64 = 0;
-    let mut line: i64 = 1;
-    let mut in_word = false;
-    let mut in_paragraph = false;
-    let mut line_has_content = false;
-    let last = len - 1;
-
-    for i in 0..len {
-        let c = text[i];
-        if c < 0x80 {
-            bytes += 1;
-        } else if c < 0x800 {
-            bytes += 2;
-        } else if (0xD800..=0xDBFF).contains(&c)
-            && i + 1 < len
-            && (text[i + 1] & 0xFC00) == 0xDC00
-        {
-            bytes += 4;
-        } else if (0xDC00..=0xDFFF).contains(&c)
-            && i > 0
-            && (text[i - 1] & 0xFC00) == 0xD800
-        {
-            // 已随高代理按 4 字节计过
-        } else {
-            bytes += 3;
-        }
-        if c == 10 {
-            if line_length > max_line_length {
-                max_line_length = line_length;
-                longest_line = line;
-            }
-            line += 1;
-            line_length = 0;
-            in_word = false;
-            if !line_has_content {
-                in_paragraph = false;
-            }
-            line_has_content = false;
-            if i != last {
-                lines += 1;
-            }
-            continue;
-        }
-        if c == 13 {
-            continue;
-        }
-        line_length += 1;
-        let space = c == 32 || c == 9;
-        if space {
-            in_word = false;
-        } else {
-            chars_no_space += 1;
-            line_has_content = true;
-            if !in_word {
-                words += 1;
-                in_word = true;
-            }
-            if !in_paragraph {
-                paragraphs += 1;
-                in_paragraph = true;
-            }
-        }
-    }
-    if line_length > max_line_length {
-        max_line_length = line_length;
-        longest_line = line;
-    }
-    out[0] = lines;
-    out[1] = words;
-    out[2] = chars_no_space;
-    out[3] = bytes;
-    out[4] = max_line_length;
-    out[5] = longest_line;
-    out[6] = paragraphs;
-    0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1587,33 +1482,4 @@ mod tests {
         assert_eq!(pp_ws_unmask(std::ptr::null(), 1, key, out.as_mut_ptr()), -1);
     }
 
-    // ---- pp_text_stats（文档统计）----
-
-    fn stats_of(s: &str) -> Vec<i64> {
-        let units: Vec<u16> = s.encode_utf16().collect();
-        let mut out = vec![0i64; 7];
-        assert_eq!(pp_text_stats(units.as_ptr(), units.len(), out.as_mut_ptr()), 0);
-        out
-    }
-
-    #[test]
-    fn text_stats_basic_cases() {
-        // [lines, words, charsNoSpace, bytes, maxLineLength, longestLine, paragraphs]
-        assert_eq!(stats_of(""), vec![0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(stats_of("hello world"), vec![1, 2, 10, 11, 11, 1, 1]);
-        // 末尾换行不算多一行
-        assert_eq!(stats_of("a\nb\n"), vec![2, 2, 2, 4, 1, 1, 1]);
-        // 空行分段
-        assert_eq!(stats_of("a\n\nb"), vec![3, 2, 2, 4, 1, 1, 2]);
-        // CRLF 的 \r 不算内容/长度
-        assert_eq!(stats_of("ab\r\ncd"), vec![2, 2, 4, 6, 2, 1, 1]);
-        // 中文 3 字节/码元，代理对 4 字节
-        let s = "中文😀x";
-        let got = stats_of(s);
-        assert_eq!(got[0], 1);
-        // 按 UTF-16 码元计：中1 + 文1 + 😀2（代理对两个码元）+ x1
-        assert_eq!(got[2], 5);
-        assert_eq!(got[3], s.len() as i64);
-        assert_eq!(got[4], 5);
-    }
 }
