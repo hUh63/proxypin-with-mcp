@@ -1,3 +1,8 @@
+## v1.69.182 (1.4.2+703)
+
+### 修复
+- v1.69.181 的 `RustDiff._callChars` 改写：去掉 `try` 块后局部变量 `left`/`right` 与函数参数同名，Dart 报 `Local variable 'left' can't be referenced before it is declared` → 累积列表改名为 `leftRanges`/`rightRanges`
+
 ## v1.69.181 (1.4.2+702)
 
 ### 无障碍防掉线守护（QQ/微信导致无障碍被系统关闭）

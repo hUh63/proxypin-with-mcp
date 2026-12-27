@@ -249,20 +249,20 @@ class RustDiff {
     }
     final out = _charOut!.asTypedList(written);
     final leftCount = out[0];
-    final left = <({int start, int end})>[];
+    final leftRanges = <({int start, int end})>[];
     var p = 1;
     for (var i = 0; i < leftCount; i++) {
-      left.add((start: out[p], end: out[p + 1]));
+      leftRanges.add((start: out[p], end: out[p + 1]));
       p += 2;
     }
     final rightCount = out[p];
     p += 1;
-    final right = <({int start, int end})>[];
+    final rightRanges = <({int start, int end})>[];
     for (var i = 0; i < rightCount; i++) {
-      right.add((start: out[p], end: out[p + 1]));
+      rightRanges.add((start: out[p], end: out[p + 1]));
       p += 2;
     }
-    return RustCharDiff(left, right);
+    return RustCharDiff(leftRanges, rightRanges);
   }
 
   // 复用缓冲（HPACK 每条 header 都会调用，避免每次都 malloc/free）。
