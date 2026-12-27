@@ -1,3 +1,10 @@
+## v1.69.178 (1.4.2+699)
+
+### Rust 内核第六段：文档统计（TextStats.of）
+- `rust/src/lib.rs` 新增 `pp_text_stats(input,len,out)`：单遍扫描 UTF-16 码元，输出 `[lines, words, charsNoSpace, utf8Bytes, maxLineLength, longestLine, paragraphs]`，语义与 Dart `TextStats.of` 的循环逐条对应（代理对按 4 字节计、CRLF 的 `\r` 不算内容、末尾换行不算多一行、段落只在空行处断开）
+- `RustDiff.textStats`（复用输入/输出缓冲）；`TextStats.of` 优先走 Rust，失败回退原 Dart 循环
+- 测试：`test/rust_text_stats_test.dart`（200+ 组随机字符串 + 边界用例逐字段对拍、约 500KB 文本基准打印）；Rust 单测 `text_stats_basic_cases`
+
 ## v1.69.177 (1.4.2+698)
 
 ### #1065 WebSocket 消息完整性（补齐遗漏点）
