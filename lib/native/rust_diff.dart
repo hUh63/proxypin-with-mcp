@@ -50,6 +50,15 @@ external int _ppDiffLines(
   int outCapacity,
 );
 
+@ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>, ffi.Size)>(
+    symbol: 'pp_hpack_huffman_decode')
+external int _ppHpackHuffmanDecode(
+  ffi.Pointer<ffi.Uint8> input,
+  int inLen,
+  ffi.Pointer<ffi.Uint8> out,
+  int outCapacity,
+);
+
 /// 行级 diff（Patience Diff）结果：三元组 `[type, aIdx, bIdx]` 平铺在 [triples] 里。
 /// type：0 = equal，1 = insert，2 = delete；缺失的一侧为 -1。
 class RustLineDiff {
@@ -225,6 +234,57 @@ class RustDiff {
       if (b.isNotEmpty) malloc.free(bPtr);
       malloc.free(outPtr);
     }
+  }
+
+  // 复用缓冲（HPACK 每条 header 都会调用，避免每次都 malloc/free）。
+  static ffi.Pointer<ffi.Uint8>? _huffIn;
+  static int _huffInCap = 0;
+  static ffi.Pointer<ffi.Uint8>? _huffOut;
+  static int _huffOutCap = 0;
+
+  /// HPACK 静态 Huffman 解码（RFC 7541 附录 B，与 Dart `HuffmanDecoder.decode` 逐条等价）。
+  ///
+  /// 返回 null 表示内核不可用/失败，调用方应回退 Dart 实现；
+  /// 否则 `error == 0` 时 [bytes] 是解码结果，`error < 0` 与 Rust 返回码对应：
+  /// -1 = 出现整个 EOS 编码、-3 = 尾部残留超过 7 位、-4 = 尾部填充不是全 1（或无效编码路径）。
+  static ({Uint8List? bytes, int error})? huffmanDecode(Uint8List input) {
+    if (!available) return null;
+    try {
+      return _callHuffman(input);
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  static ({Uint8List? bytes, int error}) _callHuffman(Uint8List input) {
+    final inCap = input.isEmpty ? 1 : input.length;
+    if (_huffIn == null || _huffInCap < inCap) {
+      if (_huffIn != null) malloc.free(_huffIn!);
+      _huffIn = malloc.allocate<ffi.Uint8>(inCap);
+      _huffInCap = inCap;
+    }
+    if (input.isNotEmpty) _huffIn!.asTypedList(input.length).setAll(0, input);
+    // 最短码 5 位 → 最大膨胀 8/5 = 1.6×，2×+16 一定够；-2 时再翻倍重试一次。
+    var outCap = input.length * 2 + 16;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (_huffOut == null || _huffOutCap < outCap) {
+        if (_huffOut != null) malloc.free(_huffOut!);
+        _huffOut = malloc.allocate<ffi.Uint8>(outCap);
+        _huffOutCap = outCap;
+      }
+      final n = _ppHpackHuffmanDecode(_huffIn!, input.length, _huffOut!, outCap);
+      if (n >= 0) {
+        return (bytes: Uint8List.fromList(_huffOut!.asTypedList(n)), error: 0);
+      }
+      if (n == -2 && attempt == 0) {
+        outCap *= 2;
+        continue;
+      }
+      if (n == -2) throw StateError('pp_hpack_huffman_decode: capacity');
+      return (bytes: null, error: n);
+    }
+    throw StateError('pp_hpack_huffman_decode: retry exhausted');
   }
 
   /// 行列表编码：每行 `[u32 LE 长度][UTF-8 字节]`（与 Rust `parse_lines` 对应）。

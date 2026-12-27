@@ -1,3 +1,12 @@
+## v1.69.169 (1.4.2+690)
+
+### Rust 内核第四段：HPACK 静态 Huffman 解码
+- `rust/src/lib.rs` 新增 `pp_hpack_huffman_decode`：RFC 7541 附录 B 静态 Huffman 表（内嵌 257 条码字）+ 惰性构建的解码树（`OnceLock`），一次解码返回写入字节数，错误码区分「EOS 编码 / 缓冲不足 / 尾部残留超 7 位 / 填充非全 1」
+- Dart `lib/native/rust_diff.dart` 新增 `RustDiff.huffmanDecode`（复用输入/输出缓冲，避免每条 header 一次 malloc/free）；`lib/network/http/h2/hpack/huffman.dart` 的 `HuffmanDecoder.decode` 优先走 Rust，失败/不可用自动回退 Dart（异常消息与 Dart 版逐条对应）
+- HTTP/2 响应的每个 Huffman 编码的 header name/value 都受益（热路径）
+- 测试：`test/rust_hpack_huffman_test.dart` —— 合法编码往返对拍（200 组随机 + 全字节值 + 常见 header）、非法输入判定一致（400 组随机字节）、带基准打印（与 Dart 版对比收益）
+- Rust 单测：RFC 7541 附录 C 样例（www.example.com / no-cache）、空输入、EOS 拒绝、容量不足返回 -2
+
 ## v1.69.168 (1.4.2+689)
 
 ### 修复 v1.69.165 的测试期望

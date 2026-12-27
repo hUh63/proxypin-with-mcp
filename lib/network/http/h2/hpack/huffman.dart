@@ -4,6 +4,8 @@
 
 import 'dart:typed_data';
 
+import 'package:proxypin/native/rust_diff.dart';
+
 import 'huffman_table.dart';
 
 class HuffmanDecodingException implements Exception {
@@ -35,6 +37,16 @@ class HuffmanDecoder {
 
   /// Decodes [bytes] using a huffman tree.
   List<int> decode(List<int> bytes) {
+    final data = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
+    final rust = RustDiff.huffmanDecode(data);
+    if (rust != null) {
+      if (rust.error == 0) return rust.bytes!;
+      throw HuffmanDecodingException(switch (rust.error) {
+        -1 => 'More than 7 bit padding is not allowed. Found entire EOS encoding',
+        -3 => 'Incomplete encoding of a byte or more than 7 bit padding.',
+        _ => 'Incomplete encoding of a byte.',
+      });
+    }
     var buffer = BytesBuilder();
 
     var currentByteOffset = 0;
