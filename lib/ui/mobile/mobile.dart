@@ -329,7 +329,7 @@ class MobileHomeState extends State<MobileHomePage> implements EventListener, Li
                     ? (widget.appConfiguration.expressiveUi && widget.appConfiguration.useMaterial3
                         ? NavigationBar(
                             height: 68,
-                            labelBehavior: NavigationBarLabelBehavior.alwaysShow,
+                            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
                             selectedIndex: index,
                             onDestinationSelected: (i) => _selectIndex.value = i,
                             destinations: [

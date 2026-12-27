@@ -1,3 +1,8 @@
+## v1.69.176 (1.4.2+697)
+
+### 修复
+- v1.69.175 编译错误：NavigationBar 的标签行为枚举是 `NavigationDestinationLabelBehavior`（不是 `NavigationBarLabelBehavior`）
+
 ## v1.69.175 (1.4.2+696)
 
 ### Material 3 Expressive 第二批（issue #1072）
