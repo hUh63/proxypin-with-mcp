@@ -59,6 +59,15 @@ external int _ppHpackHuffmanDecode(
   int outCapacity,
 );
 
+@ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Uint32, ffi.Pointer<ffi.Uint8>)>(
+    symbol: 'pp_ws_unmask')
+external int _ppWsUnmask(
+  ffi.Pointer<ffi.Uint8> input,
+  int len,
+  int maskingKey,
+  ffi.Pointer<ffi.Uint8> out,
+);
+
 /// 行级 diff（Patience Diff）结果：三元组 `[type, aIdx, bIdx]` 平铺在 [triples] 里。
 /// type：0 = equal，1 = insert，2 = delete；缺失的一侧为 -1。
 class RustLineDiff {
@@ -285,6 +294,45 @@ class RustDiff {
       return (bytes: null, error: n);
     }
     throw StateError('pp_hpack_huffman_decode: retry exhausted');
+  }
+
+  // WebSocket 解掩码复用缓冲（帧大小可能到几 MB，避免每次 malloc/free）。
+  static ffi.Pointer<ffi.Uint8>? _maskIn;
+  static int _maskInCap = 0;
+  static ffi.Pointer<ffi.Uint8>? _maskOut;
+  static int _maskOutCap = 0;
+
+  /// WebSocket 客户端帧解掩码（RFC 6455 §5.3，与 Dart `unmaskPayload` 逐字节等价）。
+  ///
+  /// [maskingKey] 为按大端读出的 32 位掩码键（与 `ByteData.getUint32` 默认大端一致）。
+  /// 返回 null 表示内核不可用/失败，调用方应回退 Dart 实现。
+  static Uint8List? wsUnmask(Uint8List input, int maskingKey) {
+    if (!available) return null;
+    try {
+      return _callUnmask(input, maskingKey);
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  static Uint8List _callUnmask(Uint8List input, int maskingKey) {
+    final len = input.length;
+    if (len == 0) return Uint8List(0);
+    if (_maskIn == null || _maskInCap < len) {
+      if (_maskIn != null) malloc.free(_maskIn!);
+      _maskIn = malloc.allocate<ffi.Uint8>(len);
+      _maskInCap = len;
+    }
+    if (_maskOut == null || _maskOutCap < len) {
+      if (_maskOut != null) malloc.free(_maskOut!);
+      _maskOut = malloc.allocate<ffi.Uint8>(len);
+      _maskOutCap = len;
+    }
+    _maskIn!.asTypedList(len).setAll(0, input);
+    final rc = _ppWsUnmask(_maskIn!, len, maskingKey & 0xffffffff, _maskOut!);
+    if (rc != 0) throw StateError('pp_ws_unmask returned $rc');
+    return Uint8List.fromList(_maskOut!.asTypedList(len));
   }
 
   /// 行列表编码：每行 `[u32 LE 长度][UTF-8 字节]`（与 Rust `parse_lines` 对应）。

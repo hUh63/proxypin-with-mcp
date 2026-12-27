@@ -18,6 +18,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:proxypin/native/rust_diff.dart';
 import 'package:proxypin/network/util/logger.dart';
 
 class WebSocketFrame {
@@ -261,9 +262,25 @@ class WebSocketDecoder {
   }
 
   Uint8List unmaskPayload(Uint8List payloadData, int maskingKey) {
-    var unmaskedData = Uint8List(payloadData.length);
-    for (var i = 0; i < payloadData.length; i++) {
-      var keyByte = (maskingKey >> ((3 - (i % 4)) * 8)) & 0xff;
+    // 热路径：客户端帧都要解掩码，大帧逐字节在 Dart 里循环很慢 → 优先走 Rust 内核。
+    final rust = RustDiff.wsUnmask(payloadData, maskingKey);
+    if (rust != null) return rust;
+    final n = payloadData.length;
+    final unmaskedData = Uint8List(n);
+    final k0 = (maskingKey >> 24) & 0xff;
+    final k1 = (maskingKey >> 16) & 0xff;
+    final k2 = (maskingKey >> 8) & 0xff;
+    final k3 = maskingKey & 0xff;
+    var i = 0;
+    final n4 = n - (n & 3);
+    for (; i < n4; i += 4) {
+      unmaskedData[i] = payloadData[i] ^ k0;
+      unmaskedData[i + 1] = payloadData[i + 1] ^ k1;
+      unmaskedData[i + 2] = payloadData[i + 2] ^ k2;
+      unmaskedData[i + 3] = payloadData[i + 3] ^ k3;
+    }
+    for (; i < n; i++) {
+      final keyByte = switch (i & 3) { 0 => k0, 1 => k1, 2 => k2, _ => k3 };
       unmaskedData[i] = payloadData[i] ^ keyByte;
     }
     return unmaskedData;

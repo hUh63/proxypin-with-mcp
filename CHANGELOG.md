@@ -1,3 +1,12 @@
+## v1.69.173 (1.4.2+694)
+
+### Rust 内核第五段：WebSocket 解掩码 + Dart 回退优化
+- `rust/src/lib.rs` 新增 `pp_ws_unmask(input,len,key,out)`：按 RFC 6455 §5.3 做掩码 XOR（4 字节展开便于向量化），返回 0/-1
+- `lib/native/rust_diff.dart` 新增 `RustDiff.wsUnmask`（复用输入/输出缓冲）；`lib/network/http/websocket.dart` 的 `unmaskPayload` 优先走 Rust，失败回退 Dart
+- Dart 回退版也做了优化：不再逐字节取模 + 移位，改成 4 字节一组展开 + 尾部 switch（即使内核不可用也比原来快）
+- 客户端发往服务端的每个 WebSocket 帧都要解掩码（大帧时原逐字节循环是热点）
+- 测试：`test/rust_ws_unmask_test.dart`（100+ 随机载荷 × 4 种键逐字节对拍 + XOR 自反 + 512KB 基准打印）；Rust 侧单测 `ws_unmask_matches_reference`（含非 4 倍数长度/空输入/非法参数）
+
 ## v1.69.172 (1.4.2+693)
 
 ### 应用图标加载修复 / 性能（排查发现）

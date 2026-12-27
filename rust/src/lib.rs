@@ -1,7 +1,7 @@
 //! proxypin_core —— Proxypin 的高密度纯计算内核。
 //!
 //! v1：文本对比的「相似度加权行配对」(`pp_pair_lines`)。v1.2：`pp_diff_chars`；v1.3：`pp_diff_lines`；
-//! v1.4：HPACK 静态 Huffman 解码（`pp_hpack_huffman_decode`）。
+//! v1.4：HPACK 静态 Huffman 解码（`pp_hpack_huffman_decode`）；v1.5：WebSocket 解掩码（`pp_ws_unmask`）。
 //!
 //! Dart 侧 `text_diff.dart` 的 `_pairLines` 在 20000 格（`_pairMaxCells`）以内，
 //! 每一格（删除行 × 新增行）都要算一次字符级 LCS 相似度（O(len²)），再做一次
@@ -1068,6 +1068,48 @@ pub extern "C" fn pp_hpack_huffman_decode(
     w as i32
 }
 
+
+// ---------------------------------------------------------------------------
+// v1.5：WebSocket 客户端帧解掩码（RFC 6455 §5.3）
+// ---------------------------------------------------------------------------
+
+/// 对 WebSocket 载荷做掩码 XOR：`out[i] = input[i] ^ key_bytes[i & 3]`。
+///
+/// `masking_key` 按网络字节序（大端）拆成 4 个密钥字节——与 Dart 侧
+/// `(maskingKey >> ((3 - i % 4) * 8)) & 0xff` 一致。`out` 不能与 `input` 重叠。
+/// 返回 0 表示成功；-1 = 参数非法。
+#[no_mangle]
+pub extern "C" fn pp_ws_unmask(input_ptr: *const u8, len: usize, masking_key: u32, out_ptr: *mut u8) -> i32 {
+    if (input_ptr.is_null() && len > 0) || (out_ptr.is_null() && len > 0) {
+        return -1;
+    }
+    if len == 0 {
+        return 0;
+    }
+    let input = unsafe { slice::from_raw_parts(input_ptr, len) };
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
+    let k = [
+        (masking_key >> 24) as u8,
+        (masking_key >> 16) as u8,
+        (masking_key >> 8) as u8,
+        masking_key as u8,
+    ];
+    let mut i = 0usize;
+    let n4 = len - (len & 3);
+    while i < n4 {
+        out[i] = input[i] ^ k[0];
+        out[i + 1] = input[i + 1] ^ k[1];
+        out[i + 2] = input[i + 2] ^ k[2];
+        out[i + 3] = input[i + 3] ^ k[3];
+        i += 4;
+    }
+    while i < len {
+        out[i] = input[i] ^ k[i & 3];
+        i += 1;
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1408,5 +1450,34 @@ mod tests {
         // 容量不足
         let (n, _) = huff_decode(&[0xf1, 0xe3, 0xc2, 0xe5, 0xf2, 0x3a, 0x6b, 0xa0, 0xab, 0x90, 0xf4, 0xff], 5);
         assert_eq!(n, -2);
+    }
+
+    // ---- pp_ws_unmask（WebSocket 解掩码）----
+
+    #[test]
+    fn ws_unmask_matches_reference() {
+        let key: u32 = 0x37fa213d;
+        let kb = [0x37u8, 0xfa, 0x21, 0x3d];
+        let input: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
+        let mut out = vec![0u8; input.len()];
+        let rc = pp_ws_unmask(input.as_ptr(), input.len(), key, out.as_mut_ptr());
+        assert_eq!(rc, 0);
+        for i in 0..input.len() {
+            assert_eq!(out[i], input[i] ^ kb[i % 4], "i={i}");
+        }
+        // 非 4 倍数长度
+        for len in [0usize, 1, 2, 3, 5, 7] {
+            let mut o = vec![0u8; len];
+            assert_eq!(pp_ws_unmask(input.as_ptr(), len, key, o.as_mut_ptr()), 0);
+            for i in 0..len {
+                assert_eq!(o[i], input[i] ^ kb[i % 4]);
+            }
+        }
+        // 两次解掩码还原原文
+        let mut back = vec![0u8; input.len()];
+        assert_eq!(pp_ws_unmask(out.as_ptr(), out.len(), key, back.as_mut_ptr()), 0);
+        assert_eq!(back, input);
+        // 非法参数
+        assert_eq!(pp_ws_unmask(std::ptr::null(), 1, key, out.as_mut_ptr()), -1);
     }
 }
