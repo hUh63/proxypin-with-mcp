@@ -1,3 +1,8 @@
+## v1.69.179 (1.4.2+700)
+
+### 修复
+- v1.69.178 的 `RustDiff.textStats` 分配缓冲区时按「元素个数」传参导致越界写（package:ffi 2.x 的 `malloc.allocate<T>(byteCount)` 参数是**字节数**：`Int64` 只分配了 7 字节却写 56 字节，CI 单测 `corrupted size vs. prev_size` / SIGABRT）→ 改为 `len * sizeOf<Uint16>()` 与 `7 * sizeOf<Int64>()`
+
 ## v1.69.178 (1.4.2+699)
 
 ### Rust 内核第六段：文档统计（TextStats.of）

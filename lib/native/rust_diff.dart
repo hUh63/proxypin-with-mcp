@@ -356,13 +356,15 @@ class RustDiff {
     try {
       final len = text.length;
       if (len == 0) return const <int>[0, 0, 0, 0, 0, 0, 0];
-      if (_statsIn == null || _statsInCap < len) {
+      // 注意：package:ffi 2.x 的 allocate<T>(byteCount) 参数是**字节数**（不是元素个数）
+      final need = len * ffi.sizeOf<ffi.Uint16>();
+      if (_statsIn == null || _statsInCap < need) {
         if (_statsIn != null) malloc.free(_statsIn!);
-        _statsIn = malloc.allocate<ffi.Uint16>(len);
-        _statsInCap = len;
+        _statsIn = malloc.allocate<ffi.Uint16>(need);
+        _statsInCap = need;
       }
       if (_statsOut == null) {
-        _statsOut = malloc.allocate<ffi.Int64>(7);
+        _statsOut = malloc.allocate<ffi.Int64>(7 * ffi.sizeOf<ffi.Int64>());
       }
       _statsIn!.asTypedList(len).setRange(0, len, text.codeUnits);
       final rc = _ppTextStats(_statsIn!, len, _statsOut!);
