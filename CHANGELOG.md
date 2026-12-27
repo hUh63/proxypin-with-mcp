@@ -1,3 +1,9 @@
+## v1.69.175 (1.4.2+696)
+
+### Material 3 Expressive 第二批（issue #1072）
+- 移动端底部导航：`expressiveUi && useMaterial3` 时改用 `NavigationBar`（胶囊选中指示器 + 选中/未选图标切换 + 常显标签，高度 68），关闭开关自动回到原 `BottomNavigationBar`
+- 全局 `tabBarTheme`：胶囊式选中指示器（secondaryContainer 圆角 12 + 透明分隔线 + onSecondaryContainer/onSurfaceVariant 文字色），替代默认下划线
+
 ## v1.69.174 (1.4.2+695)
 
 ### Rust 绑定拷贝路径优化

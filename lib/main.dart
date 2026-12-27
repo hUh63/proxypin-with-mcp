@@ -510,6 +510,16 @@ class FluentApp extends StatelessWidget {
                 RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(20)))),
           ),
         ),
+        // 胶囊式 Tab 指示器（M3E 风格，替代默认下划线）
+        tabBarTheme: themeData.tabBarTheme.copyWith(
+          indicator: BoxDecoration(
+            color: themeData.colorScheme.secondaryContainer,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          dividerColor: Colors.transparent,
+          labelColor: themeData.colorScheme.onSecondaryContainer,
+          unselectedLabelColor: themeData.colorScheme.onSurfaceVariant,
+        ),
       );
     }
 

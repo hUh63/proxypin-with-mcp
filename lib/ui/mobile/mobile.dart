@@ -326,43 +326,72 @@ class MobileHomeState extends State<MobileHomePage> implements EventListener, Li
             builder: (context, index, child) => Scaffold(
                 body: IndexedStack(index: index, children: navigationView),
                 bottomNavigationBar: widget.appConfiguration.bottomNavigation
-                    ? Container(
-                        constraints: const BoxConstraints(maxHeight: 85),
-                        // padding: const EdgeInsets.fromLTRB(12, 0, 12, 0),
-                        child: ClipRRect(
-                            // borderRadius: BorderRadius.circular(16),
-                            child: Theme(
-                          data: Theme.of(context).copyWith(splashColor: Colors.transparent),
-                          child: BottomNavigationBar(
-                            type: BottomNavigationBarType.fixed,
-                            iconSize: 23,
-                            showSelectedLabels: false,
-                            showUnselectedLabels: false,
-                            selectedFontSize: 2,
-                            unselectedFontSize: 2,
-                            elevation: 0,
-                            items: [
-                              BottomNavigationBarItem(
-                                  tooltip: localizations.requests,
+                    ? (widget.appConfiguration.expressiveUi && widget.appConfiguration.useMaterial3
+                        ? NavigationBar(
+                            height: 68,
+                            labelBehavior: NavigationBarLabelBehavior.alwaysShow,
+                            selectedIndex: index,
+                            onDestinationSelected: (i) => _selectIndex.value = i,
+                            destinations: [
+                              NavigationDestination(
                                   icon: const Icon(Icons.workspaces_outlined),
-                                  label: localizations.requests),
-                              BottomNavigationBarItem(
-                                  tooltip: localizations.toolbox,
+                                  selectedIcon: const Icon(Icons.workspaces),
+                                  label: localizations.requests,
+                                  tooltip: localizations.requests),
+                              NavigationDestination(
                                   icon: const Icon(Icons.hardware_outlined),
-                                  label: localizations.toolbox),
-                              BottomNavigationBarItem(
-                                  tooltip: localizations.config,
+                                  selectedIcon: const Icon(Icons.hardware),
+                                  label: localizations.toolbox,
+                                  tooltip: localizations.toolbox),
+                              NavigationDestination(
                                   icon: const Icon(Icons.description_outlined),
-                                  label: localizations.config),
-                              BottomNavigationBarItem(
-                                  tooltip: localizations.setting,
+                                  selectedIcon: const Icon(Icons.description),
+                                  label: localizations.config,
+                                  tooltip: localizations.config),
+                              NavigationDestination(
                                   icon: const Icon(Icons.settings_outlined),
-                                  label: localizations.setting),
+                                  selectedIcon: const Icon(Icons.settings),
+                                  label: localizations.setting,
+                                  tooltip: localizations.setting),
                             ],
-                            currentIndex: _selectIndex.value,
-                            onTap: (index) => _selectIndex.value = index,
-                          ),
-                        )))
+                          )
+                        : Container(
+                            constraints: const BoxConstraints(maxHeight: 85),
+                            // padding: const EdgeInsets.fromLTRB(12, 0, 12, 0),
+                            child: ClipRRect(
+                                // borderRadius: BorderRadius.circular(16),
+                                child: Theme(
+                              data: Theme.of(context).copyWith(splashColor: Colors.transparent),
+                              child: BottomNavigationBar(
+                                type: BottomNavigationBarType.fixed,
+                                iconSize: 23,
+                                showSelectedLabels: false,
+                                showUnselectedLabels: false,
+                                selectedFontSize: 2,
+                                unselectedFontSize: 2,
+                                elevation: 0,
+                                items: [
+                                  BottomNavigationBarItem(
+                                      tooltip: localizations.requests,
+                                      icon: const Icon(Icons.workspaces_outlined),
+                                      label: localizations.requests),
+                                  BottomNavigationBarItem(
+                                      tooltip: localizations.toolbox,
+                                      icon: const Icon(Icons.hardware_outlined),
+                                      label: localizations.toolbox),
+                                  BottomNavigationBarItem(
+                                      tooltip: localizations.config,
+                                      icon: const Icon(Icons.description_outlined),
+                                      label: localizations.config),
+                                  BottomNavigationBarItem(
+                                      tooltip: localizations.setting,
+                                      icon: const Icon(Icons.settings_outlined),
+                                      label: localizations.setting),
+                                ],
+                                currentIndex: _selectIndex.value,
+                                onTap: (index) => _selectIndex.value = index,
+                              ),
+                            ))))
                     : null)));
   }
 
