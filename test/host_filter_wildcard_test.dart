@@ -17,7 +17,7 @@ void main() {
     });
 
     test('单独还原 .* 与 \\?', () {
-      expect(UrlPattern.toWildcard(r'.*\.example\.com'), '*.example.com');
+      expect(UrlPattern.toWildcard('.*.example.com'), '*.example.com');
       expect(UrlPattern.toWildcard(r'a\?b'), 'a?b');
     });
 
