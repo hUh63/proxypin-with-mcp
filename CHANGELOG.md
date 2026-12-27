@@ -1,3 +1,16 @@
+## v1.69.177 (1.4.2+698)
+
+### #1065 WebSocket 消息完整性（补齐遗漏点）
+- `FlowView` 的 `websocket.frameCount` 之前只统计 `request.messages`（客户端方向），服务端推送的帧在 `response.messages` 里 → 现在用 `request.allMessages.length`（与 HAR 导出 / 历史 / 统计一致的合并视图）。其余导出/历史/收藏/搜索/导出 zip/HAR 逐条核对均已走合并视图
+
+### #1069 macOS 子窗口引擎泄漏（停抓包后高 CPU / FD 泄漏）
+- 根因：desktop_multi_window 0.3.1 的 macOS 端 `CustomWindow.isReleasedWhenClosed = false`，窗口关闭时只从插件字典移除，`NSWindow` / `FlutterViewController`（及其 `FlutterEngine`）仍被强引用 → 每开关一个子窗口泄漏一对 `io.flutter.io` / `io.flutter.raster` 线程 + 一个 CVDisplayLink，长期运行线程/FD 越积越多，停止抓包后仍持续重绘（报告里约 60% CPU、6 对线程）
+- 修复：`macos/Runner/MainFlutterWindow.swift` 监听 `NSWindow.willCloseNotification`，非主窗口关闭后下一拍把 `contentViewController` 置 nil，释放 FlutterViewController 与引擎
+- FD 软限制：`AppDelegate.raiseOpenFileLimit()` 已把 macOS 默认 256 抬到 8192（#1069 的 errno 24 部分此前已处理）
+
+### WebSocket 解掩码：Dart 4 字节字 XOR 回退
+- `unmaskPayload` 的 Dart 路径改为 `Uint32List` 整字异或（先多分配 4 字节 padding 让输出与输入按 4 字节同余对齐，再把 4 个密钥字节拼成一个 32 位掩码字），比逐字节循环少 4 倍迭代；测试基准同时对比 Rust FFI 路径与字 XOR 路径
+
 ## v1.69.176 (1.4.2+697)
 
 ### 修复

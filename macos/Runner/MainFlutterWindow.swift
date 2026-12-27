@@ -41,6 +41,21 @@ class MainFlutterWindow: NSWindow {
             RegisterGeneratedPlugins(registry: controller)
         }
 
+        // 子窗口关闭时释放它的 Flutter 引擎（上游 #1069）：desktop_multi_window 的
+        // CustomWindow `isReleasedWhenClosed = false`，关闭时只从插件字典里移除，
+        // NSWindow / FlutterViewController 仍被强引用 → 每次开关子窗口泄漏一对
+        // io.flutter.io / io.flutter.raster 线程 + CVDisplayLink（停抓包后仍持续重绘 ~60% CPU）
+        // 以及 socketpair 等 FD。关闭后下一拍把 contentViewController 置 nil，释放引擎。
+        _ = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let window = note.object as? NSWindow else { return }
+            if let main = self, window === main { return }
+            DispatchQueue.main.async {
+                window.contentViewController = nil
+            }
+        }
+
         super.awakeFromNib()
 
         // Apply custom positions for traffic-light buttons and observe changes

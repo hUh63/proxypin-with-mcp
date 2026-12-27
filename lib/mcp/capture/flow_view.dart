@@ -126,7 +126,8 @@ class FlowView {
               'body': await _bodyPreview(response, previewBytes),
             },
       if (request.isWebSocket || (response?.isWebSocket ?? false))
-        'websocket': {'frameCount': request.messages.length},
+        // 客户端帧在 request.messages、服务端帧在 response.messages，统计必须用完整合并视图（#1065）
+        'websocket': {'frameCount': request.allMessages.length},
     };
   }
 

@@ -261,27 +261,58 @@ class WebSocketDecoder {
     }
   }
 
+  /// 当前主机字节序（字 XOR 路径只在小端生效；所有主流 Dart 目标都是小端）。
+  static final bool _littleEndian = () {
+    final probe = Uint8List(4);
+    probe[0] = 1;
+    return Uint32List.view(probe.buffer)[0] == 1;
+  }();
+
   Uint8List unmaskPayload(Uint8List payloadData, int maskingKey) {
     // 热路径：客户端帧都要解掩码，大帧逐字节在 Dart 里循环很慢 → 优先走 Rust 内核。
     final rust = RustDiff.wsUnmask(payloadData, maskingKey);
     if (rust != null) return rust;
     final n = payloadData.length;
-    final unmaskedData = Uint8List(n);
-    final k0 = (maskingKey >> 24) & 0xff;
-    final k1 = (maskingKey >> 16) & 0xff;
-    final k2 = (maskingKey >> 8) & 0xff;
-    final k3 = maskingKey & 0xff;
-    var i = 0;
-    final n4 = n - (n & 3);
-    for (; i < n4; i += 4) {
-      unmaskedData[i] = payloadData[i] ^ k0;
-      unmaskedData[i + 1] = payloadData[i + 1] ^ k1;
-      unmaskedData[i + 2] = payloadData[i + 2] ^ k2;
-      unmaskedData[i + 3] = payloadData[i + 3] ^ k3;
+    if (n == 0) return Uint8List(0);
+    final ks = [
+      (maskingKey >> 24) & 0xff,
+      (maskingKey >> 16) & 0xff,
+      (maskingKey >> 8) & 0xff,
+      maskingKey & 0xff,
+    ];
+    if (_littleEndian && n >= 8) {
+      // 4 字节字 XOR：先让 out 视图与输入的内存偏移按 4 字节同余（多分配 4 字节做前导 padding），
+      // 再对整字做 `Uint32List` 异或——比逐字节循环少 4 倍迭代，且不经过 FFI 拷贝。
+      final pad = payloadData.offsetInBytes & 3;
+      final backing = Uint8List(n + 4);
+      final out = Uint8List.view(backing.buffer, backing.offsetInBytes + pad, n);
+      final head = (4 - pad) & 3;
+      var i = 0;
+      for (; i < head && i < n; i++) {
+        out[i] = payloadData[i] ^ ks[i & 3];
+      }
+      if (n - i >= 4) {
+        final start = i;
+        final words = (n - start) >> 2;
+        final kw = ks[start & 3] |
+            (ks[(start + 1) & 3] << 8) |
+            (ks[(start + 2) & 3] << 16) |
+            (ks[(start + 3) & 3] << 24);
+        final pw = Uint32List.view(payloadData.buffer, payloadData.offsetInBytes + start, words);
+        final ow = Uint32List.view(backing.buffer, backing.offsetInBytes + pad + start, words);
+        for (var j = 0; j < words; j++) {
+          ow[j] = pw[j] ^ kw;
+        }
+        i = start + words * 4;
+      }
+      for (; i < n; i++) {
+        out[i] = payloadData[i] ^ ks[i & 3];
+      }
+      return out;
     }
-    for (; i < n; i++) {
-      final keyByte = switch (i & 3) { 0 => k0, 1 => k1, 2 => k2, _ => k3 };
-      unmaskedData[i] = payloadData[i] ^ keyByte;
+    final unmaskedData = Uint8List(n);
+    for (var i = 0; i < n; i++) {
+      unmaskedData[i] = payloadData[i] ^ ks[i & 3];
     }
     return unmaskedData;
   }
