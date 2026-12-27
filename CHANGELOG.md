@@ -1,3 +1,9 @@
+## v1.69.170 (1.4.2+691)
+
+### 整合上游 PR #1074（巴西葡萄牙语翻译补全）
+- 采用社区母语译者的 109 条 pt-BR 修正（占位符集合逐个校验一致后才替换；跳过 PR 里仍等于英文的 2 条与 23 个本仓不存在的上游专属 key）
+- 覆盖 mcp*/tray*/minimizeToTray*/remoteAddress/requestTime 等条目
+
 ## v1.69.169 (1.4.2+690)
 
 ### Rust 内核第四段：HPACK 静态 Huffman 解码
