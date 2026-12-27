@@ -22,7 +22,7 @@ void main() {
     });
 
     test('re: 正则规则原样返回', () {
-      expect(UrlPattern.toWildcard('re:^https://a\\.com/api/$'), 're:^https://a\\.com/api/$');
+      expect(UrlPattern.toWildcard(r're:^https://a\.com/api/$'), r're:^https://a\.com/api/$');
     });
   });
 }

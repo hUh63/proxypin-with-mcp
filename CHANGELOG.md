@@ -1,3 +1,8 @@
+## v1.69.167 (1.4.2+688)
+
+### 修复 v1.69.165 的测试文件语法
+- `test/host_filter_wildcard_test.dart`：`'$'` 在普通 Dart 字符串末尾需改写 raw string（否则 `missing_identifier`）
+
 ## v1.69.166 (1.4.2+687)
 
 ### 修复 v1.69.165 的编译错误
