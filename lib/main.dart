@@ -483,12 +483,43 @@ class FluentApp extends StatelessWidget {
       );
     }
 
+    // Material 3 Expressive（#1072）：更大的圆角形状 + 悬浮 SnackBar。
+    // 只改组件级主题（形状/行为），不动配色 token，避免影响既有配色与信息密度。
+    final expressive = useMaterial3 && appConfiguration.expressiveUi;
+    if (expressive) {
+      themeData = themeData.copyWith(
+        bottomSheetTheme: themeData.bottomSheetTheme.copyWith(
+          shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+          clipBehavior: Clip.antiAlias,
+        ),
+        cardTheme: themeData.cardTheme.copyWith(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          clipBehavior: Clip.antiAlias,
+        ),
+        snackBarTheme: themeData.snackBarTheme.copyWith(
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        ),
+        floatingActionButtonTheme: themeData.floatingActionButtonTheme.copyWith(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        ),
+        segmentedButtonTheme: const SegmentedButtonThemeData(
+          style: ButtonStyle(
+            shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(20)))),
+          ),
+        ),
+      );
+    }
+
     if (Platform.isWindows) {
       themeData = themeData.useSystemChineseFont();
     }
 
     return themeData.copyWith(
-        dialogTheme:
-            themeData.dialogTheme.copyWith(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))));
+        dialogTheme: themeData.dialogTheme.copyWith(
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(expressive ? 28 : 10))));
   }
 }

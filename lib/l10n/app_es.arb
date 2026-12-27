@@ -4091,5 +4091,7 @@
   "repeatStoppedByStatus": "Detenido antes: se recibió {code}",
   "openInBrowser": "Abrir en el navegador",
   "openInBrowserFailed": "No se pudo abrir el navegador",
-  "urlOrPath": "URL / Ruta"
+  "urlOrPath": "URL / Ruta",
+  "prefExpressiveUi": "Material 3 Expressive style",
+  "prefExpressiveUiDesc": "Larger rounded corners (dialogs, sheets, cards) and floating SnackBar"
 }

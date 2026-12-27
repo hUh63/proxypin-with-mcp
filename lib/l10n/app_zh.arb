@@ -5795,5 +5795,7 @@
   "repeatStoppedByStatus": "已收到 {code}，提前停止",
   "openInBrowser": "在浏览器打开",
   "openInBrowserFailed": "无法打开浏览器",
-  "urlOrPath": "URL / 路径"
+  "urlOrPath": "URL / 路径",
+  "prefExpressiveUi": "Material 3 Expressive 风格",
+  "prefExpressiveUiDesc": "更大的圆角（弹窗、底部面板、卡片）与悬浮 SnackBar"
 }

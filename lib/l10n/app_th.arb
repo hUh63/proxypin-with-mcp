@@ -4091,5 +4091,7 @@
   "repeatStoppedByStatus": "หยุดก่อนกำหนด: ได้รับ {code}",
   "openInBrowser": "เปิดในเบราว์เซอร์",
   "openInBrowserFailed": "ไม่สามารถเปิดเบราว์เซอร์ได้",
-  "urlOrPath": "URL / เส้นทาง"
+  "urlOrPath": "URL / เส้นทาง",
+  "prefExpressiveUi": "Material 3 Expressive style",
+  "prefExpressiveUiDesc": "Larger rounded corners (dialogs, sheets, cards) and floating SnackBar"
 }

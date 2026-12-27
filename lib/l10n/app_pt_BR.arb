@@ -4092,5 +4092,7 @@
   "repeatStoppedByStatus": "Parado antecipadamente: recebido {code}",
   "openInBrowser": "Abrir no navegador",
   "openInBrowserFailed": "Não foi possível abrir o navegador",
-  "urlOrPath": "URL / Caminho"
+  "urlOrPath": "URL / Caminho",
+  "prefExpressiveUi": "Material 3 Expressive style",
+  "prefExpressiveUiDesc": "Larger rounded corners (dialogs, sheets, cards) and floating SnackBar"
 }

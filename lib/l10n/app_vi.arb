@@ -4091,5 +4091,7 @@
   "repeatStoppedByStatus": "Đã dừng sớm: nhận được {code}",
   "openInBrowser": "Mở trong trình duyệt",
   "openInBrowserFailed": "Không thể mở trình duyệt",
-  "urlOrPath": "URL / Đường dẫn"
+  "urlOrPath": "URL / Đường dẫn",
+  "prefExpressiveUi": "Material 3 Expressive style",
+  "prefExpressiveUiDesc": "Larger rounded corners (dialogs, sheets, cards) and floating SnackBar"
 }

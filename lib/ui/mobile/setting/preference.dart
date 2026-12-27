@@ -501,6 +501,23 @@ class _PreferenceState extends State<Preference> {
                 },
               ),
             ),
+            Divider(height: 0, thickness: 0.3, color: dividerColor),
+            ListTile(
+              title: Text(localizations.prefExpressiveUi),
+              subtitle: Text(
+                localizations.prefExpressiveUiDesc,
+                style: const TextStyle(fontSize: 12),
+              ),
+              trailing: SwitchWidget(
+                value: appConfiguration.expressiveUi,
+                scale: 0.8,
+                onChanged: (value) {
+                  setState(() => appConfiguration.expressiveUi = value);
+                  appConfiguration.flushConfig();
+                  appConfiguration.globalChange.value = !appConfiguration.globalChange.value;
+                },
+              ),
+            ),
           ]),
           const SizedBox(height: 12),
           _buildSplashSection(dividerColor),

@@ -7047,5 +7047,7 @@
   "urlOrPath": "URL / Path",
   "@urlOrPath": {
     "description": "Filter rule input label: a full URL or a path prefix"
-  }
+  },
+  "prefExpressiveUi": "Material 3 Expressive style",
+  "prefExpressiveUiDesc": "Larger rounded corners (dialogs, sheets, cards) and floating SnackBar"
 }

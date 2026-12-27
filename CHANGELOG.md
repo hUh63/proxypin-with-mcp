@@ -1,3 +1,10 @@
+## v1.69.171 (1.4.2+692)
+
+### Material 3 Expressive 视觉适配（issue #1072，第一批）
+- 新增配置 `expressiveUi`（默认开启）：对话框 28dp 圆角、底部面板顶部 28dp 圆角、卡片 16dp 圆角、SnackBar 悬浮 + 16dp 圆角、FAB 16dp 圆角、SegmentedButton 20dp 圆角（仅 `useMaterial3` 开启时生效）
+- 设置入口：移动端「设置 → 偏好 → 预测性返回」下方的「Material 3 Expressive 风格」开关；桌面端主题菜单新增同名勾选项（切换立即生效并落盘）
+- 新增文案 `prefExpressiveUi` / `prefExpressiveUiDesc`（9 语言）
+
 ## v1.69.170 (1.4.2+691)
 
 ### 整合上游 PR #1074（巴西葡萄牙语翻译补全）

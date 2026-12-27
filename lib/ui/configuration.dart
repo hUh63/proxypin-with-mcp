@@ -169,6 +169,9 @@ class AppConfiguration {
   /// 预测性返回（Android 14+ 预测返回手势动画，Material 3 页面转场）
   bool predictiveBackEnabled = false;
 
+  /// Material 3 Expressive 风格（更大的圆角形状 + 悬浮 SnackBar 等；#1072）
+  bool expressiveUi = true;
+
   //桌面window大小
   Size? windowSize;
 
@@ -367,6 +370,7 @@ class AppConfiguration {
       splashSubtitle = config['splashSubtitle'];
       monetEnabled = config['monetEnabled'] ?? true;
       predictiveBackEnabled = config['predictiveBackEnabled'] ?? false;
+      expressiveUi = config['expressiveUi'] ?? true;
 
       windowSize = config['windowSize'] == null
           ? null
@@ -448,6 +452,7 @@ class AppConfiguration {
       "splashBackground": splashBackground,
       "monetEnabled": monetEnabled,
       "predictiveBackEnabled": predictiveBackEnabled,
+      "expressiveUi": expressiveUi,
       if (splashBackgroundPath != null) "splashBackgroundPath": splashBackgroundPath,
       if (splashSubtitle != null) "splashSubtitle": splashSubtitle,
       if (memoryCleanupThreshold != null)

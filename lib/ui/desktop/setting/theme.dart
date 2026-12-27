@@ -51,6 +51,16 @@ class DesktopThemeSetting extends StatelessWidget {
           },
           child: const Text('Material 3'),
         ),
+        // Material 3 Expressive 开关（#1072）
+        CheckboxMenuButton(
+          value: appConfiguration.expressiveUi,
+          onChanged: (bool? value) {
+            appConfiguration.expressiveUi = value ?? true;
+            appConfiguration.flushConfig();
+            appConfiguration.globalChange.value = !appConfiguration.globalChange.value;
+          },
+          child: Text(localizations.prefExpressiveUi),
+        ),
         const Divider(),
         // 跟随系统
         MenuItemButton(
