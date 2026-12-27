@@ -1,3 +1,9 @@
+## v1.69.174 (1.4.2+695)
+
+### Rust 绑定拷贝路径优化
+- `RustDiff.wsUnmask` / `RustDiff.huffmanDecode` 往复用缓冲写输入时 `setAll` → `setRange`（Uint8List←Uint8List 走内存拷贝快路径；`setAll` 是泛型逐元素赋值，512KB 帧下这部分拷贝反而比 Dart XOR 还慢，导致上一版解掩码基准只有 1.09×）
+- 期望把解掩码/HPACK 解码的 FFI 拷贝开销压到 memcpy 级别
+
 ## v1.69.173 (1.4.2+694)
 
 ### Rust 内核第五段：WebSocket 解掩码 + Dart 回退优化

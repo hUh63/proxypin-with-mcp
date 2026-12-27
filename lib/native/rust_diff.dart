@@ -273,7 +273,7 @@ class RustDiff {
       _huffIn = malloc.allocate<ffi.Uint8>(inCap);
       _huffInCap = inCap;
     }
-    if (input.isNotEmpty) _huffIn!.asTypedList(input.length).setAll(0, input);
+    if (input.isNotEmpty) _huffIn!.asTypedList(input.length).setRange(0, input.length, input);
     // 最短码 5 位 → 最大膨胀 8/5 = 1.6×，2×+16 一定够；-2 时再翻倍重试一次。
     var outCap = input.length * 2 + 16;
     for (var attempt = 0; attempt < 2; attempt++) {
@@ -329,7 +329,7 @@ class RustDiff {
       _maskOut = malloc.allocate<ffi.Uint8>(len);
       _maskOutCap = len;
     }
-    _maskIn!.asTypedList(len).setAll(0, input);
+    _maskIn!.asTypedList(len).setRange(0, len, input);
     final rc = _ppWsUnmask(_maskIn!, len, maskingKey & 0xffffffff, _maskOut!);
     if (rc != 0) throw StateError('pp_ws_unmask returned $rc');
     return Uint8List.fromList(_maskOut!.asTypedList(len));
