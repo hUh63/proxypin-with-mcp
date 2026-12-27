@@ -322,13 +322,13 @@ class McpPlugin : FlutterPlugin {
                 AccessibilityGuard.setGuardEnabled(ctx, enabled)
                 // 开启时立即查一次：如果此刻已经被关掉，顺手补回
                 if (enabled && !AccessibilityGuard.isEnabledInSettings(ctx)) {
-                    AccessibilityGuard.restore(ctx, "enable-guard") { cmd -> shellSuccess(cmd) }
+                    AccessibilityGuard.restore(ctx, "enable-guard", { cmd -> shellSuccess(cmd) })
                 }
                 AccessibilityGuard.status(ctx) + mapOf("success" to true)
             }
             "restoreAccessibility" -> {
                 val ctx = context ?: throw IllegalStateException("context unavailable")
-                AccessibilityGuard.restore(ctx, "manual") { cmd -> shellSuccess(cmd) }
+                AccessibilityGuard.restore(ctx, "manual", { cmd -> shellSuccess(cmd) })
             }
             "grantAccessibilityWrite" -> grantAccessibilityWrite()
             "shell" -> {
