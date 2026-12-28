@@ -142,6 +142,16 @@ class FlowStore extends EventListener {
     _evictIfNeeded();
   }
 
+  /// 裁到最近 [retain] 条实时流量（内存清理用，上游 #899）。
+  void trimTo(int retain) {
+    final keep = retain < 0 ? 0 : retain;
+    while (_byId.length > keep) {
+      _byId.remove(_byId.keys.first);
+    }
+    final alive = _byId.keys.toSet();
+    _wsFrames.removeWhere((k, _) => !alive.contains(k));
+  }
+
   void clear() {
     _byId.clear();
     _wsFrames.clear();

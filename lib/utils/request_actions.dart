@@ -2,26 +2,55 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 自定义动作类型（issue #1061）：
+///  - script      ：内嵌 JS 脚本（onAction(context, request)）
+///  - webhook     ：把请求摘要 / 模板推送到指定 URL（飞书/钉钉/企业微信…）
+///  - replayProxy ：通过指定的上游代理重放这条请求（不动全局外部代理设置）
+enum RequestActionType { script, webhook, replayProxy }
+
 /// 请求列表「自定义动作」（issue #1061）：
-/// 用户配置一段 JS 脚本，长按/右键任意抓到的请求即可手动触发，
-/// 脚本里能拿到 `request` 对象（url/method/headers/body）与 `context`，
-/// 可用内置 fetch / console / clearRequests 等 API 做二次处理（推 Webhook、导出、签名…）。
+/// 用户配置一个动作，长按/右键任意抓到的请求即可手动触发。
 class RequestAction {
   final String id;
   String name;
+  RequestActionType type;
   String script;
+  String endpoint;
+  String method;
+  String headersText;
+  String bodyTemplate;
   bool enabled;
 
-  RequestAction({String? id, required this.name, required this.script, this.enabled = true})
-      : id = id ?? newId();
+  RequestAction({
+    String? id,
+    required this.name,
+    this.type = RequestActionType.script,
+    this.script = '',
+    this.endpoint = '',
+    this.method = 'POST',
+    this.headersText = '',
+    this.bodyTemplate = '',
+    this.enabled = true,
+  }) : id = id ?? newId();
 
   static String newId() => '${DateTime.now().microsecondsSinceEpoch}';
 
   factory RequestAction.fromJson(Map json) {
+    final typeName = '${json['type'] ?? ''}'.trim();
+    final type = RequestActionType.values.firstWhere(
+      (e) => e.name == typeName,
+      orElse: () => RequestActionType.script,
+    );
+    final method = '${json['method'] ?? 'POST'}'.trim();
     return RequestAction(
       id: json['id']?.toString(),
       name: json['name']?.toString() ?? '',
+      type: type,
       script: json['script']?.toString() ?? '',
+      endpoint: json['endpoint']?.toString() ?? '',
+      method: method.isEmpty ? 'POST' : method,
+      headersText: json['headersText']?.toString() ?? '',
+      bodyTemplate: json['bodyTemplate']?.toString() ?? '',
       enabled: json['enabled'] != false,
     );
   }
@@ -30,16 +59,35 @@ class RequestAction {
     return {
       'id': id,
       'name': name,
+      'type': type.name,
       'script': script,
+      'endpoint': endpoint,
+      'method': method,
+      'headersText': headersText,
+      'bodyTemplate': bodyTemplate,
       'enabled': enabled,
     };
   }
 
-  RequestAction copyWith({String? name, String? script, bool? enabled}) {
+  RequestAction copyWith({
+    String? name,
+    RequestActionType? type,
+    String? script,
+    String? endpoint,
+    String? method,
+    String? headersText,
+    String? bodyTemplate,
+    bool? enabled,
+  }) {
     return RequestAction(
       id: id,
       name: name ?? this.name,
+      type: type ?? this.type,
       script: script ?? this.script,
+      endpoint: endpoint ?? this.endpoint,
+      method: method ?? this.method,
+      headersText: headersText ?? this.headersText,
+      bodyTemplate: bodyTemplate ?? this.bodyTemplate,
       enabled: enabled ?? this.enabled,
     );
   }

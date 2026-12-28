@@ -143,6 +143,11 @@ abstract class HttpMessage {
   void releaseBody() {
     _body = null;
     _bodyString = null;
+    // 帧序列同样挂在消息上（WS/SSE 单条连接最多 2 万帧），不一起清掉的话
+    // 列表清理后这些帧仍在内存里（上游 #899）。
+    if (messages.isNotEmpty) messages.clear();
+    trailers = null;
+    bodyDecodeTruncated = false;
   }
 
   ///获取消息体编码
@@ -365,6 +370,8 @@ class HttpRequest extends HttpMessage {
   void release() {
     releaseBody();
     response?.releaseBody();
+    // 脚本上下文/会话可能挂着大块数据，请求已从列表移除就不再需要。
+    attributes.remove('scriptContext');
   }
 
   String? remoteDomain() {

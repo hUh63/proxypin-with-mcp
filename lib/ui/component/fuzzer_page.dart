@@ -251,27 +251,27 @@ class _FuzzerPageState extends State<FuzzerPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
               children: [
+                _sectionTitle(cs, Icons.touch_app_outlined, localizations.fuzzerTemplateTitle),
+                const SizedBox(height: 6),
                 _buildTemplatePicker(cs),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
+                _sectionTitle(cs, Icons.tune, localizations.fuzzerInjectionTitle),
+                const SizedBox(height: 2),
                 Row(
                   children: [
-                    Flexible(
-                      child: Text(localizations.fuzzerInjection,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    Expanded(
+                      child: combinationCount > 0
+                          ? Text(
+                              '${localizations.fuzzerCombinations}: $combinationCount',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  color: combinationCount > RequestFuzzer.maxCombinations
+                                      ? cs.error
+                                      : cs.onSurfaceVariant),
+                            )
+                          : const SizedBox.shrink(),
                     ),
-                    const SizedBox(width: 8),
-                    if (combinationCount > 0)
-                      Flexible(
-                        child: Text(
-                          '${localizations.fuzzerCombinations}: $combinationCount',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 12,
-                              color: combinationCount > RequestFuzzer.maxCombinations ? cs.error : cs.onSurfaceVariant),
-                        ),
-                      ),
-                    const Spacer(),
                     TextButton.icon(
                       onPressed: _running ? null : () => setState(() => _injections.add(_InjectionEditor(field: ''))),
                       icon: const Icon(Icons.add, size: 17),
@@ -293,35 +293,58 @@ class _FuzzerPageState extends State<FuzzerPage> {
     );
   }
 
-  Widget _buildTemplatePicker(ColorScheme cs) {
+  Widget _sectionTitle(ColorScheme cs, IconData icon, String text) {
     return Row(
       children: [
-        SizedBox(
-          width: 96,
-          child: Text(localizations.fuzzerTemplate, style: const TextStyle(fontSize: 13)),
-        ),
+        Icon(icon, size: 16, color: cs.primary),
+        const SizedBox(width: 6),
         Expanded(
-          child: _templates.isEmpty
-              ? Text(localizations.fuzzerNoTemplate, style: TextStyle(fontSize: 12, color: cs.error))
-              : DropdownButtonFormField<int>(
-                  initialValue: _templateIndex,
-                  isExpanded: true,
-                  decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
-                  items: [
-                    for (var i = 0; i < _templates.length; i++)
-                      DropdownMenuItem(
-                        value: i,
-                        child: Text(
-                          '${_templates[i].methodLabel.toUpperCase()} ${_templates[i].pathAndQuery}',
-                          style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                  onChanged: _running ? null : (value) => setState(() => _templateIndex = value ?? 0),
-                ),
+          child: Text(text, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
         ),
       ],
+    );
+  }
+
+  Widget _buildTemplatePicker(ColorScheme cs) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.http, size: 18, color: cs.onSurfaceVariant),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _templates.isEmpty
+                ? Text(localizations.fuzzerNoTemplate,
+                    style: TextStyle(fontSize: 12, color: cs.error))
+                : DropdownButtonFormField<int>(
+                    initialValue: _templateIndex,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(vertical: 8),
+                    ),
+                    items: [
+                      for (var i = 0; i < _templates.length; i++)
+                        DropdownMenuItem(
+                          value: i,
+                          child: Text(
+                            '${_templates[i].methodLabel.toUpperCase()} ${_templates[i].pathAndQuery}',
+                            style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: _running ? null : (value) => setState(() => _templateIndex = value ?? 0),
+                  ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -446,150 +469,175 @@ class _FuzzerPageState extends State<FuzzerPage> {
   /// 手动 Fuzz 最常做的动作却被藏在滚动区里。
   Widget _buildStickyBar(ColorScheme cs) {
     final combinationCount = RequestFuzzer.combinationCount(_activeInjections);
-    return Material(
-      color: cs.surface,
-      elevation: 6,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                FilledButton.icon(
+    return Container(
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        border: Border(top: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.5))),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
                   onPressed: _running ? null : _start,
-                  icon: Icon(_running ? Icons.hourglass_top : Icons.play_arrow, size: 18),
+                  icon: Icon(_running ? Icons.hourglass_top : Icons.play_arrow_rounded, size: 20),
                   label: Text(localizations.fuzzerStart),
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
                 ),
+              ),
+              if (_running) ...[
                 const SizedBox(width: 8),
-                if (_running)
-                  OutlinedButton.icon(
-                    onPressed: _stop,
-                    icon: const Icon(Icons.stop, size: 18),
-                    label: Text(localizations.fuzzerStop),
-                  ),
-                const Spacer(),
-                if (combinationCount > 0)
-                  Flexible(
-                    child: Text(
-                      '${localizations.fuzzerCombinations}: $combinationCount',
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 11.5,
-                          color: combinationCount > RequestFuzzer.maxCombinations
-                              ? cs.error
-                              : cs.onSurfaceVariant),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Row(
-              children: [
-                Text(localizations.fuzzerInterval, style: const TextStyle(fontSize: 12)),
-                const SizedBox(width: 6),
-                SizedBox(
-                  width: 68,
-                  child: TextField(
-                    controller: _intervalController,
-                    enabled: !_running,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                        border: OutlineInputBorder(), isDense: true, suffixText: 'ms'),
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: InkWell(
-                    onTap: _running
-                        ? null
-                        : () => setState(() => _sendBaseline = !_sendBaseline),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _sendBaseline ? Icons.check_box : Icons.check_box_outline_blank,
-                          size: 18,
-                          color: _sendBaseline ? cs.primary : cs.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            localizations.fuzzerSendBaseline,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                OutlinedButton.icon(
+                  onPressed: _stop,
+                  icon: const Icon(Icons.stop, size: 18),
+                  label: Text(localizations.fuzzerStop),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
                 ),
               ],
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Tooltip(
+                message: localizations.fuzzerIntervalHint,
+                child: Text(localizations.fuzzerInterval, style: const TextStyle(fontSize: 12.5)),
+              ),
+              const SizedBox(width: 8),
+              // 宽度给足：默认 68 时「200 ms」在数字字体下会被裁掉一截（用户反馈数字显示不全）。
+              SizedBox(
+                width: 108,
+                child: TextField(
+                  controller: _intervalController,
+                  enabled: !_running,
+                  keyboardType: TextInputType.number,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                    suffixText: 'ms',
+                  ),
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FilterChip(
+                    selected: _sendBaseline,
+                    showCheckmark: false,
+                    onSelected: _running ? null : (v) => setState(() => _sendBaseline = v),
+                    avatar: Icon(_sendBaseline ? Icons.check_circle : Icons.radio_button_unchecked,
+                        size: 17, color: _sendBaseline ? cs.primary : cs.onSurfaceVariant),
+                    label: Text(localizations.fuzzerSendBaseline,
+                        overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (combinationCount > 0) ...[
+            const SizedBox(height: 6),
+            Text(
+              '${localizations.fuzzerCombinations}: $combinationCount',
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                  fontSize: 11.5,
+                  color: combinationCount > RequestFuzzer.maxCombinations
+                      ? cs.error
+                      : cs.onSurfaceVariant),
             ),
           ],
-        ),
+        ],
       ),
     );
   }
 
   /// 三步引导条：第一次用的人不需要读说明书，照着 1→2→3 点就行。
+  ///
+  /// 旧版把 ①②③ 写进了文案里（又套了一个圆圈数字），页面上会看到
+  /// 「① ① 选一条…」的重复编号；现在文案只写动作，编号只由圆圈徽标负责。
+  /// 当前步骤整块高亮（不是只给文字上色），完成后变对勾。
   Widget _buildSteps(ColorScheme cs) {
     final hasRequest = _templates.isNotEmpty;
     final hasValues = _activeInjections.any((i) => i.values.isNotEmpty);
     final hasResult = _results.isNotEmpty;
     Widget step(int n, String text, bool done, bool active) {
-      final color = done ? cs.primary : (active ? cs.primary : cs.outline);
+      final Color bg;
+      final Color fg;
+      if (active) {
+        bg = cs.primary;
+        fg = cs.onPrimary;
+      } else if (done) {
+        bg = cs.primaryContainer;
+        fg = cs.onPrimaryContainer;
+      } else {
+        bg = cs.surfaceContainerHighest.withValues(alpha: 0.55);
+        fg = cs.onSurfaceVariant;
+      }
       return Expanded(
-        child: Row(
-          children: [
-            Container(
-              width: 18,
-              height: 18,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: done ? cs.primary : Colors.transparent,
-                border: Border.all(color: color, width: 1.2),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
+          child: Row(
+            children: [
+              Container(
+                width: 20,
+                height: 20,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: done && !active ? cs.primary : Colors.transparent,
+                  border: Border.all(color: active ? fg : (done ? cs.primary : cs.outline), width: 1.2),
+                ),
+                child: done
+                    ? Icon(Icons.check, size: 13, color: active ? fg : cs.onPrimary)
+                    : Text(
+                        '$n',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: fg),
+                      ),
               ),
-              child: Text(
-                done ? '✓' : '$n',
-                style: TextStyle(fontSize: 10, color: done ? cs.onPrimary : color),
-              ),
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Text(
-                text,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  height: 1.2,
-                  color: active || done ? cs.onSurface : cs.onSurfaceVariant,
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  text,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    height: 1.2,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+                    color: fg,
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     }
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-      color: cs.primary.withValues(alpha: 0.05),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          step(1, localizations.fuzzerStepPick, hasRequest, !hasRequest),
-          Icon(Icons.chevron_right, size: 14, color: cs.outline),
-          step(2, localizations.fuzzerStepValues, hasValues, hasRequest && !hasValues),
-          Icon(Icons.chevron_right, size: 14, color: cs.outline),
-          step(3, localizations.fuzzerStepRun, hasResult, hasValues && !hasResult),
-        ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            step(1, localizations.fuzzerStepPick, hasRequest, !hasRequest),
+            const SizedBox(width: 6),
+            step(2, localizations.fuzzerStepValues, hasValues, hasRequest && !hasValues),
+            const SizedBox(width: 6),
+            step(3, localizations.fuzzerStepRun, hasResult, hasValues && !hasResult),
+          ],
+        ),
       ),
     );
   }

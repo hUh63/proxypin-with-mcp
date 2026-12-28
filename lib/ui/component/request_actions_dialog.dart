@@ -5,6 +5,40 @@ import 'package:proxypin/network/util/request_action_runner.dart';
 import 'package:proxypin/utils/request_actions.dart';
 import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
+bool _isUsableAction(RequestAction a) {
+  if (!a.enabled) return false;
+  switch (a.type) {
+    case RequestActionType.script:
+      return a.script.trim().isNotEmpty;
+    case RequestActionType.webhook:
+      return a.endpoint.trim().isNotEmpty;
+    case RequestActionType.replayProxy:
+      return a.endpoint.trim().contains(':');
+  }
+}
+
+String _actionTypeLabel(AppLocalizations loc, RequestActionType type) {
+  switch (type) {
+    case RequestActionType.script:
+      return loc.requestActionTypeScript;
+    case RequestActionType.webhook:
+      return loc.requestActionTypeWebhook;
+    case RequestActionType.replayProxy:
+      return loc.requestActionTypeReplayProxy;
+  }
+}
+
+IconData _actionTypeIcon(RequestActionType type) {
+  switch (type) {
+    case RequestActionType.script:
+      return Icons.code;
+    case RequestActionType.webhook:
+      return Icons.webhook_outlined;
+    case RequestActionType.replayProxy:
+      return Icons.swap_calls;
+  }
+}
+
 /// 请求列表「自定义动作」：选一个用户配置的动作对这条请求执行（issue #1061）。
 Future<void> showRequestActionPicker(BuildContext context, HttpRequest request) async {
   final actions = await RequestActionStore.load();
@@ -13,7 +47,7 @@ Future<void> showRequestActionPicker(BuildContext context, HttpRequest request) 
     context: context,
     builder: (dialogContext) {
       final loc = AppLocalizations.of(dialogContext)!;
-      final usable = actions.where((a) => a.enabled && a.script.trim().isNotEmpty).toList();
+      final usable = actions.where(_isUsableAction).toList();
       return SimpleDialog(
         title: Text(loc.requestAction),
         children: [
@@ -25,7 +59,7 @@ Future<void> showRequestActionPicker(BuildContext context, HttpRequest request) 
           ...usable.map((a) => SimpleDialogOption(
                 onPressed: () => Navigator.pop(dialogContext, a),
                 child: Row(children: [
-                  const Icon(Icons.play_arrow_rounded, size: 20),
+                  Icon(_actionTypeIcon(a.type), size: 20),
                   const SizedBox(width: 8),
                   Expanded(child: Text(a.name.isEmpty ? a.id : a.name, overflow: TextOverflow.ellipsis)),
                 ]),
@@ -209,11 +243,15 @@ class _RequestActionsManagerDialogState extends State<_RequestActionsManagerDial
                     itemCount: _actions.length,
                     itemBuilder: (_, i) {
                       final a = _actions[i];
-                      final preview = a.script.trim().replaceAll(RegExp(r'\s+'), ' ');
+                      final preview = a.type == RequestActionType.script
+                          ? a.script.trim().replaceAll(RegExp(r'\s+'), ' ')
+                          : '${a.method} ${a.endpoint}'.trim();
                       return ListTile(
                         dense: true,
+                        leading: Icon(_actionTypeIcon(a.type), size: 20),
                         title: Text(a.name.isEmpty ? a.id : a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text('${_actionTypeLabel(loc, a.type)} · $preview',
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
                         onTap: () => _edit(a),
                         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                           Switch(
@@ -252,60 +290,171 @@ class _RequestActionEditorDialog extends StatefulWidget {
 class _RequestActionEditorDialogState extends State<_RequestActionEditorDialog> {
   late final TextEditingController _name;
   late final TextEditingController _script;
+  late final TextEditingController _endpoint;
+  late final TextEditingController _headers;
+  late final TextEditingController _body;
+  late RequestActionType _type;
+  late String _method;
 
   @override
   void initState() {
     super.initState();
-    _name = TextEditingController(text: widget.action?.name ?? '');
-    _script = TextEditingController(text: widget.action?.script ?? RequestActionStore.defaultScript);
+    final a = widget.action;
+    _name = TextEditingController(text: a?.name ?? '');
+    _type = a?.type ?? RequestActionType.script;
+    _script = TextEditingController(
+        text: a != null && a.script.isNotEmpty ? a.script : RequestActionStore.defaultScript);
+    _endpoint = TextEditingController(text: a?.endpoint ?? '');
+    _headers = TextEditingController(text: a?.headersText ?? '');
+    _body = TextEditingController(text: a?.bodyTemplate ?? '');
+    _method = (a?.method ?? 'POST').trim().isEmpty ? 'POST' : a!.method.trim();
   }
 
   @override
   void dispose() {
     _name.dispose();
     _script.dispose();
+    _endpoint.dispose();
+    _headers.dispose();
+    _body.dispose();
     super.dispose();
   }
 
   void _save() {
     final name = _name.text.trim();
-    final script = _script.text;
-    final base = widget.action;
-    final result = base == null
-        ? RequestAction(name: name.isEmpty ? 'Action' : name, script: script)
-        : base.copyWith(name: name.isEmpty ? base.name : name, script: script);
-    Navigator.pop(context, result);
+    final draft = RequestAction(
+      id: widget.action?.id,
+      name: name.isEmpty ? (widget.action?.name.isNotEmpty == true ? widget.action!.name : 'Action') : name,
+      type: _type,
+      script: _script.text,
+      endpoint: _endpoint.text.trim(),
+      method: _method,
+      headersText: _headers.text,
+      bodyTemplate: _body.text,
+      enabled: widget.action?.enabled ?? true,
+    );
+    Navigator.pop(context, draft);
   }
 
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
+    final methods = ['POST', 'PUT', 'PATCH', 'GET', 'DELETE'];
     return AlertDialog(
       title: Text(widget.action == null ? loc.add : loc.edit),
       content: SizedBox(
         width: 560,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: _name,
-              decoration: InputDecoration(labelText: loc.name, isDense: true),
-            ),
-            const SizedBox(height: 12),
-            Text(loc.requestActionScript, style: Theme.of(context).textTheme.labelMedium),
-            const SizedBox(height: 6),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 340),
-              child: TextField(
-                controller: _script,
-                maxLines: null,
-                minLines: 12,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
-                decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _name,
+                decoration: InputDecoration(labelText: loc.name, isDense: true),
               ),
-            ),
-          ],
+              const SizedBox(height: 12),
+              DropdownButtonFormField<RequestActionType>(
+                initialValue: _type,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: loc.requestActionType,
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: [
+                  for (final t in RequestActionType.values)
+                    DropdownMenuItem(
+                      value: t,
+                      child: Row(children: [
+                        Icon(_actionTypeIcon(t), size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(_actionTypeLabel(loc, t), overflow: TextOverflow.ellipsis)),
+                      ]),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _type = v ?? _type),
+              ),
+              const SizedBox(height: 12),
+              if (_type == RequestActionType.script) ...[
+                Text(loc.requestActionScript, style: Theme.of(context).textTheme.labelMedium),
+                const SizedBox(height: 6),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 340),
+                  child: TextField(
+                    controller: _script,
+                    maxLines: null,
+                    minLines: 12,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+                    decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                  ),
+                ),
+              ],
+              if (_type == RequestActionType.webhook) ...[
+                TextField(
+                  controller: _endpoint,
+                  decoration: InputDecoration(
+                    labelText: loc.requestActionWebhookUrl,
+                    hintText: 'https://open.feishu.cn/open-apis/bot/v2/hook/...',
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: methods.contains(_method) ? _method : 'POST',
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: loc.requestActionMethod,
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: [
+                    for (final m in methods) DropdownMenuItem(value: m, child: Text(m)),
+                  ],
+                  onChanged: (v) => setState(() => _method = v ?? 'POST'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _headers,
+                  maxLines: 3,
+                  minLines: 2,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  decoration: InputDecoration(
+                    labelText: loc.requestActionHeaders,
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _body,
+                  maxLines: 5,
+                  minLines: 3,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  decoration: InputDecoration(
+                    labelText: loc.requestActionBodyTemplate,
+                    helperText: loc.requestActionTemplateHint,
+                    helperMaxLines: 2,
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ],
+              if (_type == RequestActionType.replayProxy) ...[
+                TextField(
+                  controller: _endpoint,
+                  style: const TextStyle(fontFamily: 'monospace'),
+                  decoration: InputDecoration(
+                    labelText: loc.requestActionProxyAddr,
+                    hintText: '127.0.0.1:7890',
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
       actions: [

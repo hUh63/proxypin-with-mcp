@@ -2081,6 +2081,13 @@ class McpServer {
 
   FlowStore? _historyStore;
 
+  /// 内存清理：把 MCP 侧的流量缓存裁到最近 [retain] 条（上游 #899）。
+  /// 这些缓存默认最多存 1000 条含 body 的请求，与界面列表独立，界面清理时必须一起裁。
+  void trimFlowStore(int retain) {
+    _historyStore?.trimTo(retain);
+    _officialFlowStore?.trimTo(retain);
+  }
+
   /// 带历史数据源的 FlowStore（官方工具与历史分析工具共用）。
   FlowStore _getHistoryStore() =>
       _historyStore ??= FlowStore(historyProvider: _McpHistoryBridge());

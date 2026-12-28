@@ -189,16 +189,22 @@ class ProxyServer {
       );
     });
 
-    return server.bind(port).then((serverSocket) async {
+    return server.bind(port).timeout(const Duration(seconds: 8)).then((serverSocket) async {
       logger.i("listen on $port");
       this.server = server;
       // 反向代理（可选）：独立端口，按路径规则转发到配置的上游。
-      await _startReverseProxy();
+      // 启动链路里任何一步都不能无限等待：否则 start 的 future 不完成，
+      // 生命周期串行链被堵死，随后的 stop 永远排不上（上游 #931 停止卡死）。
+      try {
+        await _startReverseProxy().timeout(const Duration(seconds: 3));
+      } catch (e, s) {
+        logger.w('启动反向代理失败或超时（已跳过）', error: e, stackTrace: s);
+      }
       if (configuration.enableSystemProxy) {
         try {
           // 注意：这里是 _serialize 链内，必须调私有的 `_setSystemProxyNow`，
           // 调公共 setSystemProxyEnable 会等同一把锁 → 自锁。
-          await _setSystemProxyNow(true);
+          await _setSystemProxyNow(true).timeout(const Duration(seconds: 4));
         } catch (e, s) {
           logger.w('启用系统代理失败（代理仍继续运行）', error: e, stackTrace: s);
         }
@@ -209,13 +215,13 @@ class ProxyServer {
 
       // 预热客户端证书（mTLS）管理器，避免首个请求命中时才做磁盘 IO（上游 v1.4.0）
       try {
-        await ClientCertManager.preload();
+        await ClientCertManager.preload().timeout(const Duration(seconds: 3));
       } catch (e, s) {
         logger.e('预加载客户端证书失败', error: e, stackTrace: s);
       }
       // 加载已持久化的 MCP 规则 + 触发代理启动事件
       try {
-        await McpRuleEngine().loadRules();
+        await McpRuleEngine().loadRules().timeout(const Duration(seconds: 3));
       } catch (e, s) {
         logger.e('加载 MCP 规则失败', error: e, stackTrace: s);
       }
@@ -299,59 +305,50 @@ class ProxyServer {
   /// 停止代理服务（串行化；并发调用排队，不会与启动交错）
   Future<Server?> stop() => _serialize(_stopNow);
 
+  /// 停止流程里的单步保护：任何一步超时/异常都只记日志，不阻塞整体停止。
+  Future<void> _safeStop(String label, FutureOr<void> Function() action, Duration limit) async {
+    try {
+      await Future<void>.sync(action).timeout(limit);
+    } catch (e) {
+      logger.w('$label 停止超时或失败（已跳过）', error: e);
+    }
+  }
+
   Future<Server?> _stopNow() async {
     _stopQuicProbeListener();
-    // 停止反向代理服务（独立端口）
-    try {
-      await ReverseProxyServer.current?.stop().timeout(const Duration(seconds: 5));
-    } catch (e) {
-      logger.w('反向代理服务停止异常（已跳过）', error: e);
-    }
     // 闸住事件回调：停止后到达的残留读事件不再更新界面（上游 #674）
     _combinedListener?.stopped = true;
     _combinedListener = null;
-    // 停止 WebSocket 流量推送服务（上游 #756）
-    try {
-      // 上游 #931：给停止流程加超时保护，避免某一步永久阻塞导致"停止抓包"卡死、
-      // 状态无法复位（需强杀进程）的情况
-      await WsTrafficServer.instance.stop().timeout(const Duration(seconds: 5));
-    } catch (e) {
-      logger.w('WebSocket 流量推送服务停止异常（已跳过）', error: e);
-    }
-    if (!isRunning) {
-      return server;
-    }
+    final wasRunning = isRunning;
+    final current = server;
 
+    // 上游 #931：以前这些步骤逐个 await（5s+5s+5s+5s+10s 串起来最长 30 秒），
+    // 任一上游连接不收尾就会让「停止抓包」看起来彻底卡死、按钮无法复位。
+    // 现在彼此独立的步骤并发执行、各自限时，整体最坏也在几秒内结束。
+    final steps = <Future<void>>[];
+    steps.add(_safeStop('反向代理服务', () async { await ReverseProxyServer.current?.stop(); }, const Duration(seconds: 3)));
+    steps.add(_safeStop('WebSocket 流量推送服务', () async { await WsTrafficServer.instance.stop(); }, const Duration(seconds: 3)));
     if (configuration.enableSystemProxy || _systemProxyActive) {
-      try {
-        await _setSystemProxyNow(false).timeout(const Duration(seconds: 5));
-      } catch (e) {
-        logger.w('关闭系统代理超时或失败（继续停止流程）', error: e);
-      }
+      steps.add(_safeStop('关闭系统代理', () async { await _setSystemProxyNow(false); }, const Duration(seconds: 4)));
     }
     _systemProxyActive = false;
-    // 上游 #577：还原 Windows 分层增强接管（WinHTTP + 环境变量）
     if (Platform.isWindows && configuration.winTakeoverEnabled) {
-      try {
-        await WindowsTakeover.disableLayered();
-      } catch (e) {
-        logger.w('还原 Windows 增强接管失败', error: e);
-      }
+      steps.add(_safeStop('还原 Windows 增强接管', () async { await WindowsTakeover.disableLayered(); }, const Duration(seconds: 3)));
+    }
+    if (current != null) {
+      steps.add(_safeStop('关闭代理服务器', () async { await current.stop(); }, const Duration(seconds: 5)));
+    }
+    await Future.wait(steps);
+
+    if (!wasRunning) {
+      return server;
     }
     logger.i("stop on $port");
-    final current = server;
-    if (current != null) {
-      try {
-        await current.stop().timeout(const Duration(seconds: 5));
-      } catch (e) {
-        logger.w('关闭代理服务器超时或失败（继续停止流程）', error: e);
-      }
-    }
     // 上游 #839 FR2：关掉代理时同步撤掉 root 模式的 iptables 重定向。
     // 否则重定向还在、监听没了，设备会表现为“连着网但所有 App 上不了网”。
     try {
       if (await RootProxy.wasActive()) {
-        await RootProxy.stop().timeout(const Duration(seconds: 10));
+        await RootProxy.stop().timeout(const Duration(seconds: 5));
       }
     } catch (e) {
       logger.w('撤销 root 模式重定向失败（继续停止流程）', error: e);

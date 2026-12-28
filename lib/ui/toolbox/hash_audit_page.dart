@@ -261,23 +261,72 @@ class _HashAuditPageState extends State<HashAuditPage> {
     return '${r.toStringAsFixed(0)}/s';
   }
 
+  void _addPreset(String mask) {
+    if (_running) return;
+    final cur = _mask.text.trim();
+    _mask.text = cur.isEmpty ? mask : '$cur\n$mask';
+    _mask.selection = TextSelection.collapsed(offset: _mask.text.length);
+    setState(() {});
+  }
+
+  void _insertMask(String token) {
+    if (_running) return;
+    final cur = _mask.text;
+    _mask.text = '$cur$token';
+    _mask.selection = TextSelection.collapsed(offset: _mask.text.length);
+    setState(() {});
+  }
+
+  Widget _sectionTitle(ColorScheme cs, String title) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8, top: 2),
+      child: Text(title,
+          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: cs.onSurface)),
+    );
+  }
+
+  Widget _groupCard(ColorScheme cs, Widget child, {EdgeInsetsGeometry? padding}) {
+    return Container(
+      padding: padding ?? const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.45)),
+      ),
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final tokens = <({String token, String label})>[
+      (token: '?l', label: loc.hashAuditTokenLower),
+      (token: '?u', label: loc.hashAuditTokenUpper),
+      (token: '?d', label: loc.hashAuditTokenDigit),
+      (token: '?s', label: loc.hashAuditTokenSymbol),
+      (token: '?a', label: loc.hashAuditTokenAny),
+    ];
+    final presets = <({String mask, String label})>[
+      (mask: '?d?d?d?d', label: loc.hashAuditPresetDigits4),
+      (mask: '?l?l?l?l', label: loc.hashAuditPresetLower4),
+      (mask: '?u?l?l?l?d?d', label: loc.hashAuditPresetMixed),
+      (mask: '?l?l?l?l?l?l', label: loc.hashAuditPresetLower6),
+    ];
     return Scaffold(
       appBar: AppBar(
         title: Text(loc.hashAudit, style: const TextStyle(fontSize: 15)),
         centerTitle: true,
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 28),
         children: [
           // 用途声明：这类工具最容易被误会，写在最上面
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
               color: cs.tertiaryContainer.withValues(alpha: 0.45),
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(10),
             ),
             child: Row(children: [
               Icon(Icons.verified_user_outlined, size: 16, color: cs.onTertiaryContainer),
@@ -290,45 +339,58 @@ class _HashAuditPageState extends State<HashAuditPage> {
               ),
             ]),
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _input,
-            maxLines: 7,
-            minLines: 4,
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
-            decoration: InputDecoration(
-              labelText: loc.hashAuditInput,
-              hintText: loc.hashAuditInputHint,
-              border: const OutlineInputBorder(),
-              isDense: true,
-              alignLabelWithHint: true,
+          const SizedBox(height: 14),
+          _sectionTitle(cs, loc.hashAuditInputTitle),
+          _groupCard(
+            cs,
+            padding: EdgeInsets.zero,
+            child: TextField(
+              controller: _input,
+              maxLines: 7,
+              minLines: 4,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+              decoration: InputDecoration(
+                hintText: loc.hashAuditInputHint,
+                border: InputBorder.none,
+                contentPadding: const EdgeInsets.all(12),
+              ),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Row(children: [
-            FilledButton.tonalIcon(
-              onPressed: _running ? null : _recognize,
-              icon: const Icon(Icons.search, size: 18),
-              label: Text(loc.hashAuditRecognize),
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: _running ? null : _recognize,
+                icon: const Icon(Icons.search, size: 18),
+                label: Text(loc.hashAuditRecognize),
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+              ),
             ),
             const SizedBox(width: 8),
-            if (_running)
-              OutlinedButton.icon(
-                onPressed: _stop,
-                icon: const Icon(Icons.stop, size: 18),
-                label: Text(loc.hashAuditStop),
-              )
-            else
-              FilledButton.icon(
-                onPressed: _start,
-                icon: const Icon(Icons.play_arrow, size: 18),
-                label: Text(loc.hashAuditStart),
-              ),
+            Expanded(
+              child: _running
+                  ? OutlinedButton.icon(
+                      onPressed: _stop,
+                      icon: const Icon(Icons.stop, size: 18),
+                      label: Text(loc.hashAuditStop),
+                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                    )
+                  : FilledButton.icon(
+                      onPressed: _start,
+                      icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                      label: Text(loc.hashAuditStart),
+                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                    ),
+            ),
           ]),
           if (_targets.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text('${loc.hashAuditRecognized(_targets.length)}'
-                '${_unsupportedCount > 0 ? ' · ${loc.hashAuditUnsupported(_unsupportedCount)}' : ''}'),
+            const SizedBox(height: 16),
+            _sectionTitle(cs, loc.hashAuditResultTitle),
+            Text(
+              '${loc.hashAuditRecognized(_targets.length)}'
+              '${_unsupportedCount > 0 ? ' · ${loc.hashAuditUnsupported(_unsupportedCount)}' : ''}',
+              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+            ),
             const SizedBox(height: 6),
             ..._targets.map((t) {
               final plain = _results[t.raw];
@@ -369,112 +431,149 @@ class _HashAuditPageState extends State<HashAuditPage> {
               );
             }),
           ],
-          const SizedBox(height: 14),
-          const Divider(height: 20),
-          Text(loc.hashAuditAttack, style: const TextStyle(fontWeight: FontWeight.w600)),
-          CheckboxListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            value: _useCommon,
-            onChanged: _running ? null : (v) => setState(() => _useCommon = v ?? false),
-            title: Text(loc.hashAuditDictCommon, style: const TextStyle(fontSize: 13)),
-            subtitle: Text(loc.hashAuditDictCommonHint,
-                style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
-          ),
-          CheckboxListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            value: _useWords,
-            onChanged: _running ? null : (v) => setState(() => _useWords = v ?? false),
-            title: Text(loc.hashAuditDictWords, style: const TextStyle(fontSize: 13)),
-            subtitle: Text(loc.hashAuditDictWordsHint,
-                style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
-          ),
-          Row(children: [
-            Expanded(
-              child: Text(
-                _localWords.isEmpty
-                    ? loc.hashAuditDictNone
-                    : loc.hashAuditDictLoaded(_localWords.length),
-                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-              ),
-            ),
-            TextButton.icon(
-              onPressed: _running ? null : _pickDict,
-              icon: const Icon(Icons.file_open, size: 16),
-              label: Text(loc.hashAuditImportDict, style: const TextStyle(fontSize: 12)),
-            ),
-          ]),
-          const SizedBox(height: 6),
-          TextField(
-            controller: _mask,
-            maxLines: 3,
-            minLines: 1,
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
-            decoration: InputDecoration(
-              labelText: loc.hashAuditMask,
-              hintText: '?l?l?l?l   ?u?l?l?l?d?d   ?d?d?d?d?d?d',
-              helperText: loc.hashAuditMaskHint,
-              border: const OutlineInputBorder(),
-              isDense: true,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            children: [
-              for (final m in const ['?d?d?d?d', '?l?l?l?l', '?u?l?l?l?d?d', '?l?l?l?l?l?l'])
-                ActionChip(
-                  label: Text(m, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
-                  onPressed: _running
-                      ? null
-                      : () {
-                          _mask.text = _mask.text.trim().isEmpty ? m : '${_mask.text.trim()}\n$m';
-                          setState(() {});
-                        },
+          const SizedBox(height: 16),
+          _sectionTitle(cs, loc.hashAuditMethodTitle),
+          _groupCard(
+            cs,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _useCommon,
+                  onChanged: _running ? null : (v) => setState(() => _useCommon = v ?? false),
+                  title: Text(loc.hashAuditDictCommon, style: const TextStyle(fontSize: 13)),
+                  subtitle: Text(loc.hashAuditDictCommonHint,
+                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
                 ),
-            ],
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _useWords,
+                  onChanged: _running ? null : (v) => setState(() => _useWords = v ?? false),
+                  title: Text(loc.hashAuditDictWords, style: const TextStyle(fontSize: 13)),
+                  subtitle: Text(loc.hashAuditDictWordsHint,
+                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+                ),
+                Row(children: [
+                  Expanded(
+                    child: Text(
+                      _localWords.isEmpty
+                          ? loc.hashAuditDictNone
+                          : loc.hashAuditDictLoaded(_localWords.length),
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: _running ? null : _pickDict,
+                    icon: const Icon(Icons.file_open, size: 16),
+                    label: Text(loc.hashAuditImportDict, style: const TextStyle(fontSize: 12)),
+                  ),
+                ]),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
-          DropdownButtonFormField<int>(
-            initialValue: _ruleLevel,
-            isExpanded: true,
-            isDense: true,
-            decoration: InputDecoration(
-              labelText: loc.hashAuditRules,
-              border: const OutlineInputBorder(),
-              isDense: true,
+          _groupCard(
+            cs,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final p in presets)
+                      ActionChip(
+                        label: Text(p.label, style: const TextStyle(fontSize: 12)),
+                        onPressed: _running ? null : () => _addPreset(p.mask),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _mask,
+                  enabled: !_running,
+                  maxLines: 3,
+                  minLines: 1,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(loc.hashAuditTapToInsert,
+                    style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final t in tokens)
+                      ActionChip(
+                        label: Text(t.label, style: const TextStyle(fontSize: 12)),
+                        tooltip: t.token,
+                        onPressed: _running ? null : () => _insertMask(t.token),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<int>(
+                  initialValue: _ruleLevel,
+                  isExpanded: true,
+                  isDense: true,
+                  decoration: InputDecoration(
+                    labelText: loc.hashAuditRules,
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: [
+                    DropdownMenuItem(value: 0, child: Text(loc.hashAuditRulesOff)),
+                    DropdownMenuItem(value: 1, child: Text(loc.hashAuditRulesBasic)),
+                    DropdownMenuItem(value: 2, child: Text(loc.hashAuditRulesLeet)),
+                  ],
+                  onChanged: _running ? null : (v) => setState(() => _ruleLevel = v ?? 0),
+                ),
+              ],
             ),
-            items: [
-              DropdownMenuItem(value: 0, child: Text(loc.hashAuditRulesOff)),
-              DropdownMenuItem(value: 1, child: Text(loc.hashAuditRulesBasic)),
-              DropdownMenuItem(value: 2, child: Text(loc.hashAuditRulesLeet)),
-            ],
-            onChanged: _running ? null : (v) => setState(() => _ruleLevel = v ?? 0),
           ),
           if (_running || _tried > 0) ...[
             const SizedBox(height: 14),
-            LinearProgressIndicator(
-              value: null,
-              minHeight: 3,
-              backgroundColor: cs.surfaceContainerHighest,
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${loc.hashAuditTried(_tried)} · ${_rate()} · ${_elapsed()}',
-                    style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+            _groupCard(
+              cs,
+              child: Column(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: null,
+                      minHeight: 4,
+                      backgroundColor: cs.surfaceContainerHighest,
+                    ),
                   ),
-                ),
-                Text(
-                  loc.hashAuditFoundCount(_foundCount),
-                  style: TextStyle(
-                      fontSize: 11.5,
-                      color: _foundCount > 0 ? Colors.green : cs.onSurfaceVariant),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${loc.hashAuditTried(_tried)} · ${_rate()} · ${_elapsed()}',
+                          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                      Text(
+                        loc.hashAuditFoundCount(_foundCount),
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: _foundCount > 0 ? Colors.green : cs.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         ],

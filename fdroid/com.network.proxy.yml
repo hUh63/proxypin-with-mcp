@@ -1,0 +1,46 @@
+Categories:
+  - Internet
+  - Security
+License: Apache-2.0
+AuthorName: Hongen Wang
+AuthorEmail: wanghongenpin@gmail.com
+AuthorWebSite: https://github.com/wanghongenpin/proxypin
+WebSite: https://github.com/wanghongenpin/proxypin
+SourceCode: https://github.com/hUh63/proxypin-with-mcp
+IssueTracker: https://github.com/wanghongenpin/proxypin/issues
+Translation: https://github.com/hUh63/proxypin-with-mcp/tree/main/lib/l10n
+Changelog: https://github.com/hUh63/proxypin-with-mcp/blob/main/CHANGELOG.md
+
+AutoName: ProxyPin
+Summary: HTTP/HTTPS capture, rewrite, MCP toolkit
+Description: |-
+  Open-source cross-platform HTTP/HTTPS packet capture and debugging tool.
+  Local VPN / system proxy, HTTPS decryption, request rewrite & JS scripts,
+  WebSocket/SSE/MQTT capture, built-in toolbox, and an MCP server for AI
+  assistants. No ads, no proprietary SDKs.
+
+RepoType: git
+Repo: https://github.com/hUh63/proxypin-with-mcp.git
+
+Builds:
+  - versionName: 1.4.2
+    versionCode: 705
+    commit: v1.69.184
+    subdir: android
+    sudo:
+      - apt-get update
+      - apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+    init:
+      - cd ..
+      - flutter pub get
+    build:
+      - cd ..
+      - flutter build apk --release --target-platform android-arm,android-arm64,android-x64
+    output: build/app/outputs/flutter-apk/app-release.apk
+    srclibs:
+      - flutter@3.47.6
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 1.4.2
+CurrentVersionCode: 705

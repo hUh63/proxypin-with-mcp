@@ -160,7 +160,8 @@ class Server extends Network {
     //关闭监听
     serverSubscription?.cancel();
     serverSubscription = null;
-    await serverSocket.close();
+    // 有些平台在仍有半开连接时 close() 会一直等，加超时避免「停止抓包」卡死（#931）
+    await serverSocket.close().timeout(const Duration(seconds: 2), onTimeout: () => serverSocket);
     _connectionCleanupTimer?.cancel();
     _connectionCleanupTimer = null;
     return serverSocket;

@@ -1,0 +1,12 @@
+ProxyPin is an open-source, cross-platform HTTP/HTTPS packet capture and debugging tool.
+
+Features:
+- Local VPN mode (no root) and system proxy mode
+- HTTPS decryption with built-in certificate management
+- Request interruption, rewriting, mapping and JS scripting
+- WebSocket / SSE / MQTT capture and analysis
+- Built-in toolbox: text editor, diff, encoding, crypto, QR code, etc.
+- MCP server for AI assistants (tools, automation, scheduled tasks)
+- Virtual display and accessibility-based automation (Android)
+
+No ads, no proprietary SDKs. All traffic stays on your device.

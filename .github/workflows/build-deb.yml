@@ -3,16 +3,13 @@ name: Build Linux DEB
 # 上游 #560：提供 Linux 安装包（.deb），覆盖 amd64 与 arm64。
 # 独立于 APK 构建流程：即使 Linux 桌面构建失败，也不会影响 Android Release。
 #
-# 架构说明：只构建 amd64。arm64 目前**无法产出**，原因是外部的（2026-09 核实）：
-#   1) Flutter 官方没有 Linux arm64 的 SDK 产物（releases_linux.json 里只有 stable/linux/，
-#      也不存在 releases_linux_arm64.json），arm64 runner 上 flutter-action 必然报
-#      "Unable to determine Flutter version for channel: stable architecture: arm64"；
-#   2) Flutter 也不允许从 x64 交叉编译过去 —— 试过 --target-platform linux-arm64 +
-#      arm64 sysroot，工具链直接拒绝："Cross-build from Linux x64 host to Linux arm64
-#      target is not currently supported."；
-#   3) engine artifacts 也没有 linux-arm64（对应路径 404）。
-# 所以这里不再挂一个注定失败的 job（会让整个 workflow 长期标红）。等 Flutter 官方
-# 发布 Linux arm64 SDK 后，把 matrix 里的 arm64 项加回来即可（runner: ubuntu-24.04-arm）。
+# 架构说明：
+#  - amd64：subosito/flutter-action 直接装 Flutter 3.47.6 工具链构建。
+#  - arm64（上游 #560）：Flutter 官方的 SDK 压缩包只提供 x64，但引擎
+#    artifacts（linux-arm64/artifacts.zip）与 dart-sdk-linux-arm64.zip 是
+#    存在的。因此 arm64 任务跑在 GitHub 的 ubuntu-24.04-arm 原生 runner 上，
+#    用 git clone 取同一版本 Flutter 源码，由 Flutter 工具按宿主架构自行下载
+#    arm64 引擎/Dart SDK，再原生编译（不走交叉编译）。
 on:
   push:
     tags: [ 'v*' ]
@@ -123,4 +120,78 @@ jobs:
         with:
           name: proxypin-linux-${{ matrix.arch }}-deb
           path: proxypin-*-linux-*.deb
+          retention-days: 30
+
+  build-deb-arm64:
+    name: Build DEB (arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v5
+
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libstdc++-12-dev libsecret-1-dev \
+            libayatana-appindicator3-dev
+
+      - name: Set up Flutter (arm64 native)
+        run: |
+          set -e
+          git config --global --add safe.directory '*'
+          git clone --depth 1 --branch 3.47.6 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/flutter/bin:$PATH"
+          flutter --version
+          flutter config --no-analytics
+          flutter config --enable-linux-desktop
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Build Linux release
+        run: flutter build linux --release
+
+      - name: Package DEB (arm64)
+        run: |
+          set -e
+          VER=$(grep '^version:' pubspec.yaml | head -1 | sed 's/version: //' | tr -d ' ')
+          ARCH="arm64"
+          cd build/linux/*/release
+          rm -rf package
+          mkdir -p package/DEBIAN package/usr/share/applications package/opt
+          {
+            echo "Package: proxypin"
+            echo "Version: ${VER}"
+            echo "Priority: optional"
+            echo "Architecture: ${ARCH}"
+            echo "Depends: ca-certificates, libgtk-3-0"
+            echo "Section: utils"
+            echo "Maintainer: hUh63"
+            echo "Homepage: https://github.com/hUh63/proxypin-with-mcp"
+            echo "Description: HTTP/HTTPS packet capture tool (ProxyPin fork)"
+          } > package/DEBIAN/control
+          if [ -f ../../../../linux/proxy-pin.desktop ]; then
+            cp ../../../../linux/proxy-pin.desktop package/usr/share/applications/
+          fi
+          cp -r bundle package/opt/proxypin
+          dpkg-deb --build package "proxypin-${VER}-linux-${ARCH}.deb"
+          mv "proxypin-${VER}-linux-${ARCH}.deb" "$GITHUB_WORKSPACE/"
+
+      - name: Upload DEB to Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v3
+        continue-on-error: true
+        with:
+          files: proxypin-*-linux-arm64.deb
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload DEB as artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: proxypin-linux-arm64-deb
+          path: proxypin-*-linux-arm64.deb
           retention-days: 30

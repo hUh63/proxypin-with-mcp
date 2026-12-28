@@ -1,3 +1,21 @@
+## v1.69.184 (1.4.2+705)
+
+### 上游 issues 补齐
+- **#1061 请求列表右键/长按「自定义动作」扩展**：原有 JS 脚本动作保留，新增两类动作——**Webhook 推送**（URL/方法/请求头/请求体模板，模板变量 url、method、curl、request、response，留空发送 JSON 摘要）与**指定代理重放**（走单独的 host:port 上游代理，不动全局外部代理）；动作数据向后兼容旧配置
+- **#1057 iOS 最低版本**：`Podfile` 与 `Runner.xcodeproj` 的 `IPHONEOS_DEPLOYMENT_TARGET` 15.0 → 13.0（Flutter 3.47 工具链允许的下限，覆盖 iOS 13.3）
+- **#560 Linux arm64 deb**：`build-deb.yml` 新增 `build-deb-arm64` 任务，在 `ubuntu-24.04-arm` 原生 runner 上用同版本 Flutter 源码按宿主架构拉取 arm64 引擎/Dart SDK 并原生构建
+- **#994 F-Droid / IzzyOnDroid**：新增 `fastlane/metadata/android/{en-US,zh-CN}`（标题/简介/完整描述/changelog）与 `fdroid/com.network.proxy.yml` recipe 模板、`docs/fdroid.md` 提交说明
+- **#899 / #1015 内存清理**：`releaseBody()` 一并清掉 WS/SSE 帧序列与 trailers；`FlowStore.trimTo` 在界面清理时也把 MCP 流量缓存裁到保留条数；超过内存阈值时清 Flutter 图片缓存
+- **#931 停止抓包卡死**：`ProxyServer.stop()` 的独立步骤改为并发执行并各自限时（最坏几秒内结束）；启动链路的反向代理/系统代理/证书预加载/规则加载/监听绑定全部加超时，避免 start future 卡住把生命周期串行链堵死；`Server.stop` 关监听加 2s 超时
+
+### UI 修复与重做
+- Tab 胶囊指示器 `indicatorSize: tab`（整块标签上色，不再只有中间文字变色）+ 按下反馈，覆盖文件拆分/编码工具等全部 TabBar 页面
+- 手动 Fuzz：去掉 l10n 文案里重复的 ①②③（圆圈徽标已有编号）；间隔输入框加宽到 108dp（200 ms 不再被裁）；「先发基线」改 FilterChip 整块上色；三步引导与底部操作条重做
+- 哈希审计：去掉原始 `?l 小写…` 占位符提示（易被当成乱码），改为可读的预设/占位符按钮（点一下写入掩码）、分步卡片布局
+
+### Rust
+- `pp_diff_lines` 与 `pp_pair_lines` 绑定改为复用常驻原生缓冲（不再每次 malloc/free），与 `pp_diff_chars` 的「鱼和熊掌」方案一致
+
 ## v1.69.183 (1.4.2+704)
 
 ### 调整

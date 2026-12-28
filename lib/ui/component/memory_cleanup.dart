@@ -16,7 +16,9 @@
 
 import 'dart:io';
 
+import 'package:flutter/painting.dart';
 import 'package:proxypin/network/http/http.dart';
+import 'package:proxypin/network/mcp/mcp_server.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/ui/configuration.dart';
 
@@ -43,6 +45,18 @@ class MemoryCleanupMonitor {
     }
   }
 
+  /// 清理所有与抓包列表无关、但同样长期驻留的缓存（上游 #899 / #1015）：
+  /// MCP FlowStore（默认 1000 条含 body）、Flutter 图片缓存、已解码预览。
+  static void trimCaches({int retain = 32}) {
+    try {
+      McpServer().trimFlowStore(retain);
+    } catch (_) {}
+    try {
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+    } catch (_) {}
+  }
+
   static void onMonitor({Function? onCleanup}) {
     var threshold = AppConfiguration.current?.memoryCleanupThreshold;
     if (threshold == null || threshold <= 0) {
@@ -62,6 +76,7 @@ class MemoryCleanupMonitor {
     logger.d('Memory cleanup, current memory: ${memory.toInt()}M, threshold: ${threshold}M');
     if (memory > threshold) {
       onCleanup?.call();
+      trimCaches();
       logger.i('Memory cleanup, current memory: ${memory.toInt()}M, threshold: ${threshold}M, cleanup');
     }
   }

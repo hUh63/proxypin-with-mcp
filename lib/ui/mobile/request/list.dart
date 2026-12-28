@@ -21,6 +21,7 @@ import 'package:proxypin/network/channel/channel.dart';
 import 'package:proxypin/network/channel/channel_context.dart';
 import 'package:proxypin/network/http/http.dart';
 import 'package:proxypin/ui/component/memory_cleanup.dart';
+import 'package:proxypin/network/mcp/mcp_server.dart';
 import 'package:proxypin/ui/component/multi_select_controller.dart';
 import 'package:proxypin/ui/configuration.dart';
 import 'package:proxypin/ui/mobile/request/domians.dart';
@@ -234,8 +235,12 @@ class RequestListState extends State<RequestListWidget> {
     RequestRowState.removeAutoReadByIds(
       removeRange.map((request) => request.requestId),
     );
-    // 上游 #899：被清理的请求立刻释放字节数据
+    // 上游 #899：被清理的请求立刻释放字节数据；MCP 侧的 FlowStore（默认 1000 条含 body）
+    // 与界面列表是两份缓存，也要一起裁到 retain，否则内存不会真正降下来。
     MemoryCleanupMonitor.releaseAll(removeRange);
+    try {
+      McpServer().trimFlowStore(retain);
+    } catch (_) {}
     widget.selectionController.prune(container.map((request) => request.requestId));
   }
 

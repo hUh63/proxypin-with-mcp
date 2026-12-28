@@ -116,6 +116,12 @@ class RustDiff {
     }
   }
 
+  // 行级 diff / 行配对复用缓冲：与 diffChars 同样的「鱼和熊掌」思路——
+  // 输入本来就是 Dart 的字符串列表，跨 FFI 只差拷贝，把 malloc/free 摊销掉。
+  static final _ReusableByteBuf _pairLeftBuf = _ReusableByteBuf();
+  static final _ReusableByteBuf _pairRightBuf = _ReusableByteBuf();
+  static final _ReusableInt32Buf _pairOutBuf = _ReusableInt32Buf();
+
   static List<({int left, int right})>? _call(
     List<String> left,
     List<String> right,
@@ -130,26 +136,20 @@ class RustDiff {
     // 注意：package:ffi 的 Allocator.allocate<T>(byteCount) 参数是**字节数**，
     // Int32 输出缓冲要按 outCap * sizeof(Int32) 申请，少算会让 Rust 写穿堆。
     final outCap = (m < n ? m : n) * 2;
-    final leftPtr = malloc.allocate<ffi.Uint8>(leftBytes.length);
-    final rightPtr = malloc.allocate<ffi.Uint8>(rightBytes.length);
-    final outPtr = malloc.allocate<ffi.Int32>(outCap * ffi.sizeOf<ffi.Int32>());
-    try {
-      leftPtr.asTypedList(leftBytes.length).setAll(0, leftBytes);
-      rightPtr.asTypedList(rightBytes.length).setAll(0, rightBytes);
-      final written = _ppPairLines(
-          leftPtr, leftBytes.length, rightPtr, rightBytes.length, similarity, outPtr, outCap);
-      if (written < 0) return null;
-      final out = outPtr.asTypedList(outCap);
-      final pairs = <({int left, int right})>[];
-      for (var i = 0; i < written; i++) {
-        pairs.add((left: out[i * 2], right: out[i * 2 + 1]));
-      }
-      return pairs;
-    } finally {
-      malloc.free(leftPtr);
-      malloc.free(rightPtr);
-      malloc.free(outPtr);
+    final leftPtr = _pairLeftBuf.ensure(leftBytes.length);
+    final rightPtr = _pairRightBuf.ensure(rightBytes.length);
+    final outPtr = _pairOutBuf.ensure(outCap);
+    leftPtr.asTypedList(leftBytes.length).setAll(0, leftBytes);
+    rightPtr.asTypedList(rightBytes.length).setAll(0, rightBytes);
+    final written = _ppPairLines(
+        leftPtr, leftBytes.length, rightPtr, rightBytes.length, similarity, outPtr, outCap);
+    if (written < 0) return null;
+    final out = outPtr.asTypedList(outCap);
+    final pairs = <({int left, int right})>[];
+    for (var i = 0; i < written; i++) {
+      pairs.add((left: out[i * 2], right: out[i * 2 + 1]));
     }
+    return pairs;
   }
 
   /// 行级 Patience Diff（含归一化，与 Dart `diffLines` 算法主体逐条等价）。
@@ -167,6 +167,10 @@ class RustDiff {
     }
   }
 
+  static final _ReusableByteBuf _diffLeftBuf = _ReusableByteBuf();
+  static final _ReusableByteBuf _diffRightBuf = _ReusableByteBuf();
+  static final _ReusableInt32Buf _diffOutBuf = _ReusableInt32Buf();
+
   static RustLineDiff _callLines(List<String> left, List<String> right, int flags) {
     final m = left.length;
     final n = right.length;
@@ -175,24 +179,18 @@ class RustDiff {
     final rightBytes = _encodeLines(right);
     // 最多 m + n 个三元组（每行恰好出现一次）。
     final outCap = m + n;
-    final leftPtr = malloc.allocate<ffi.Uint8>(leftBytes.isEmpty ? 1 : leftBytes.length);
-    final rightPtr = malloc.allocate<ffi.Uint8>(rightBytes.isEmpty ? 1 : rightBytes.length);
-    final outPtr = malloc.allocate<ffi.Int32>(outCap * 3 * ffi.sizeOf<ffi.Int32>());
-    try {
-      if (leftBytes.isNotEmpty) leftPtr.asTypedList(leftBytes.length).setAll(0, leftBytes);
-      if (rightBytes.isNotEmpty) rightPtr.asTypedList(rightBytes.length).setAll(0, rightBytes);
-      final written =
-          _ppDiffLines(leftPtr, leftBytes.length, rightPtr, rightBytes.length, flags, outPtr, outCap);
-      if (written < 0) {
-        throw StateError('pp_diff_lines returned $written');
-      }
-      final view = outPtr.asTypedList(written * 3);
-      return RustLineDiff(Int32List.fromList(view));
-    } finally {
-      malloc.free(leftPtr);
-      malloc.free(rightPtr);
-      malloc.free(outPtr);
+    final leftPtr = _diffLeftBuf.ensure(leftBytes.isEmpty ? 1 : leftBytes.length);
+    final rightPtr = _diffRightBuf.ensure(rightBytes.isEmpty ? 1 : rightBytes.length);
+    final outPtr = _diffOutBuf.ensure(outCap * 3);
+    if (leftBytes.isNotEmpty) leftPtr.asTypedList(leftBytes.length).setAll(0, leftBytes);
+    if (rightBytes.isNotEmpty) rightPtr.asTypedList(rightBytes.length).setAll(0, rightBytes);
+    final written =
+        _ppDiffLines(leftPtr, leftBytes.length, rightPtr, rightBytes.length, flags, outPtr, outCap);
+    if (written < 0) {
+      throw StateError('pp_diff_lines returned $written');
     }
+    final view = outPtr.asTypedList(written * 3);
+    return RustLineDiff(Int32List.fromList(view));
   }
 
   /// 字符级 LCS（UTF-16 code unit 级，与 Dart `diffChars` 逐条等价）。
@@ -372,5 +370,36 @@ class RustDiff {
       pos += b.length;
     }
     return out;
+  }
+}
+
+/// 复用原生缓冲：只增不减（上限随最大输入走），避免每次调用都 malloc/free。
+class _ReusableByteBuf {
+  ffi.Pointer<ffi.Uint8>? _ptr;
+  int _cap = 0;
+
+  ffi.Pointer<ffi.Uint8> ensure(int n) {
+    final need = n < 16 ? 16 : n;
+    if (_ptr == null || _cap < need) {
+      if (_ptr != null) malloc.free(_ptr!);
+      _ptr = malloc.allocate<ffi.Uint8>(need);
+      _cap = need;
+    }
+    return _ptr!;
+  }
+}
+
+class _ReusableInt32Buf {
+  ffi.Pointer<ffi.Int32>? _ptr;
+  int _cap = 0;
+
+  ffi.Pointer<ffi.Int32> ensure(int count) {
+    final need = count < 16 ? 16 : count;
+    if (_ptr == null || _cap < need) {
+      if (_ptr != null) malloc.free(_ptr!);
+      _ptr = malloc.allocate<ffi.Int32>(need * ffi.sizeOf<ffi.Int32>());
+      _cap = need;
+    }
+    return _ptr!;
   }
 }

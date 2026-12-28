@@ -510,12 +510,21 @@ class FluentApp extends StatelessWidget {
                 RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(20)))),
           ),
         ),
-        // 胶囊式 Tab 指示器（M3E 风格，替代默认下划线）
+        // 胶囊式 Tab 指示器（M3E 风格，替代默认下划线）。
+        // indicatorSize 必须是 tab：默认的 label 只给文字那一小块上色，
+        // 用户点整段标签区域时看起来「只有中间文字变色」（文件拆分、编码工具等页都踩到）。
         tabBarTheme: themeData.tabBarTheme.copyWith(
           indicator: BoxDecoration(
             color: themeData.colorScheme.secondaryContainer,
             borderRadius: BorderRadius.circular(12),
           ),
+          indicatorSize: TabBarIndicatorSize.tab,
+          indicatorPadding: const EdgeInsets.all(4),
+          splashBorderRadius: BorderRadius.circular(12),
+          overlayColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.pressed)
+                  ? themeData.colorScheme.primary.withValues(alpha: 0.08)
+                  : null),
           dividerColor: Colors.transparent,
           labelColor: themeData.colorScheme.onSecondaryContainer,
           unselectedLabelColor: themeData.colorScheme.onSurfaceVariant,
