@@ -285,7 +285,7 @@ class _HashAuditPageState extends State<HashAuditPage> {
     );
   }
 
-  Widget _groupCard(ColorScheme cs, Widget child, {EdgeInsetsGeometry? padding}) {
+  Widget _groupCard(ColorScheme cs, {required Widget child, EdgeInsetsGeometry? padding}) {
     return Container(
       padding: padding ?? const EdgeInsets.all(12),
       decoration: BoxDecoration(

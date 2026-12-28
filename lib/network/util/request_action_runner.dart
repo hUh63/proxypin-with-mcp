@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_js/flutter_js.dart';
 import 'package:proxypin/network/components/js/script_engine.dart';
 import 'package:proxypin/network/http/http.dart';
+import 'package:proxypin/network/http/http_headers.dart' as http_headers;
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/utils/curl.dart';
 import 'package:proxypin/utils/request_actions.dart';
@@ -179,7 +180,7 @@ class RequestActionRunner {
     return result;
   }
 
-  static Map<String, dynamic> _headersToMap(HttpHeaders headers) {
+  static Map<String, dynamic> _headersToMap(http_headers.HttpHeaders headers) {
     final map = <String, dynamic>{};
     headers.forEach((name, values) {
       map[name] = values.length == 1 ? values.first : List<String>.of(values);

@@ -519,7 +519,6 @@ class FluentApp extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
           ),
           indicatorSize: TabBarIndicatorSize.tab,
-          indicatorPadding: const EdgeInsets.all(4),
           splashBorderRadius: BorderRadius.circular(12),
           overlayColor: WidgetStateProperty.resolveWith((states) =>
               states.contains(WidgetState.pressed)

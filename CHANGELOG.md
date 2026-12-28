@@ -1,3 +1,10 @@
+## v1.69.185 (1.4.2+706)
+
+### 修复 v1.69.184 的编译错误
+- `TabBarThemeData` 没有 `indicatorPadding` 参数 → 移除（`indicatorSize: tab` 已能让整块标签上色）
+- `request_action_runner.dart` 的 `_headersToMap` 参数类型被解析成 `dart:io` 的 `HttpHeaders` → 显式用 `http_headers.HttpHeaders`
+- 哈希审计页 `_groupCard` 改为命名参数 `child:`，与调用点一致
+
 ## v1.69.184 (1.4.2+705)
 
 ### 上游 issues 补齐
