@@ -102,7 +102,9 @@ class Server extends Network {
   Server(this.configuration, {this.listener});
 
   Future<ServerSocket> bind(int port) async {
-    serverSocket = await ServerSocket.bind(InternetAddress.anyIPv4, port);
+    // #1076：仅本机模式绑定 127.0.0.1，从网络层阻断局域网设备访问代理端口。
+    final bindAddress = configuration.proxyBindLocalOnly ? InternetAddress.loopbackIPv4 : InternetAddress.anyIPv4;
+    serverSocket = await ServerSocket.bind(bindAddress, port);
     serverSubscription = serverSocket.listen((socket) {
       var channel = Channel(socket);
       _connections.add(channel);
@@ -258,6 +260,10 @@ class Server extends Network {
 
   /// ssl握手
   void ssl(ChannelContext channelContext, Channel channel, Uint8List data) async {
+    // 等待上游 TLS 和证书期间，socket 读订阅必须先暂停：否则客户端后续的
+    // 握手分片（ChangeCipherSpec/Finished）会再次进入 onEvent → 走 isSsl 分支
+    // 再调一次 ssl()，并发发起第二次握手导致连接挂死。
+    channel.pauseRead();
     var hostAndPort = channelContext.host;
     // 上游 #1066：SOCKS5 CONNECT 已经记下目标 host:port；没有 SNI（或没有显式 CONNECT）时
     // 必须沿用 SOCKS5 目标，否则非 443 端口的 HTTPS 会被转发到 443。
@@ -318,6 +324,7 @@ class Server extends Network {
         remoteChannel = remoteChannel ?? await channelContext.connectServerChannel(connectTarget, RelayHandler(channel));
         relay(channel, remoteChannel);
         channel.dispatcher.channelRead(channelContext, channel, data);
+        channel.resumeRead();
         return;
       }
 

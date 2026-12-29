@@ -5852,5 +5852,7 @@
   "requestActionHeaders": "请求头（每行一条 Key: Value）",
   "requestActionBodyTemplate": "请求体模板（留空则发送 JSON 摘要）",
   "requestActionTemplateHint": "可用变量：url、method、curl、request、response",
-  "requestActionProxyAddr": "代理地址（host:port）"
+  "requestActionProxyAddr": "代理地址（host:port）",
+  "proxyLocalOnly": "仅允许本机连接",
+  "proxyLocalOnlyDesc": "仅监听 127.0.0.1，拒绝局域网其他设备连接代理端口（公共 Wi-Fi 更安全）；需要用手机/其他设备连本机代理时再关闭。"
 }

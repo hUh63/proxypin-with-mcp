@@ -1,0 +1,1 @@
+Rust hash/CRC32 kernel + speedups; TLS ClientHello pauseRead fix; Android 15 VPN underlying network fix; local-only proxy binding option (#1075/#1076/#1067)

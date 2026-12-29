@@ -111,6 +111,22 @@ class Channel {
     _socketSubscription = subscription;
   }
 
+  /// 暂停读订阅：TLS 握手等待上游/签发证书期间，后续分片不能继续送进 [Network.ssl]
+  /// （否则 ClientHello 之后的 CKE/Finished 会被当成新的握手包，并发起第二次握手）。
+  void pauseRead() {
+    try {
+      _socketSubscription?.pause();
+    } catch (_) {}
+  }
+
+  /// 恢复读订阅：仅「不解密、直接转发」与握手失败退回原样转发时需要调用。
+  /// 正常解密路径由 [SecureSocket.secureServer] 接管旧订阅，新订阅由 dispatcher 重新注册。
+  void resumeRead() {
+    try {
+      _socketSubscription?.resume();
+    } catch (_) {}
+  }
+
   Channel(this._socket)
     : _id = DateTime.now().millisecondsSinceEpoch + Random().nextInt(999999),
       remoteSocketAddress = InetSocketAddress(

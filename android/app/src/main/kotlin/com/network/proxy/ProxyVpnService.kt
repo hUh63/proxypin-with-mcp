@@ -16,6 +16,8 @@ import android.net.NetworkRequest
 import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.annotation.RequiresApi
@@ -428,25 +430,60 @@ class ProxyVpnService : VpnService(), ProtectSocket {
                 onNetworkStateChanged(this, network, propertiesOnly = false)
             }
 
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                // 只有具备 INTERNET 且明确不是 VPN 的上游才能当成底层网络（#1075）。
+                if (!isUsableUnderlying(network)) return
+                if (activeNetwork != network) onNetworkStateChanged(this, network, propertiesOnly = false)
+            }
+
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
                 onNetworkStateChanged(this, network, propertiesOnly = true)
             }
-            // 不覆写 onLost：清空 activeNetwork 会在 break-before-make（先 onLost 再 onAvailable）
-            // 的回调顺序下把 previous 置 null，导致该次切网被误判为首次注册而跳过重置。
+
+            override fun onLost(network: Network) {
+                synchronized(lifecycleLock) {
+                    if (callback !== networkCallback || !isRunning) return@synchronized
+                    // 只清理失效的上游（交还系统自动选择），不清空 activeNetwork：
+                    // break-before-make（先 onLost 再 onAvailable）时若把 previous 置 null，
+                    // 这次切网会被误判为「首次注册」而跳过残留连接重置。
+                    if (activeNetwork == network) {
+                        activeNetwork = null
+                        updateUnderlyingNetwork(null)
+                    }
+                }
+            }
         }
         networkCallback = callback
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                cm.registerDefaultNetworkCallback(callback)
+            // #1075：Android 15 上 registerDefaultNetworkCallback 可能把 VPN 自身回调进来，
+            // 直接 setUnderlyingNetworks 会让 VPN 把自己登记成底层网络（441 -> 441），
+            // 系统侧网络状态自相矛盾。改为显式要求 INTERNET + NOT_VPN 的网络请求。
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                cm.registerBestMatchingNetworkCallback(request, callback, Handler(Looper.getMainLooper()))
             } else {
-                val request = NetworkRequest.Builder()
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    .build()
                 cm.registerNetworkCallback(request, callback)
             }
         } catch (e: Exception) {
             Log.w("ProxyVpnService", "registerNetworkCallback failed", e)
             networkCallback = null
+        }
+    }
+
+    /** 是否是可用作 VPN 上游的真实网络：有 INTERNET、不是 VPN、且未声明 TRANSPORT_VPN。 */
+    private fun isUsableUnderlying(network: Network): Boolean {
+        val cm = connectivityManager ?: return true
+        return try {
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        } catch (e: Exception) {
+            Log.w("ProxyVpnService", "getNetworkCapabilities failed", e)
+            true
         }
     }
 
@@ -458,6 +495,12 @@ class ProxyVpnService : VpnService(), ProtectSocket {
         synchronized(lifecycleLock) {
             // 注销后迟到的旧回调不能作用于快速重启后的新会话。
             if (callback !== networkCallback || !isRunning || vpnThread == null) return@synchronized
+
+            // #1075：系统若把 VPN 自身回调进来，直接忽略（不能把自己设成底层网络）。
+            if (!isUsableUnderlying(network)) {
+                Log.w("ProxyVpnService", "ignore non-upstream network callback (vpn/self?)")
+                return@synchronized
+            }
 
             val previous = activeNetwork
             // 同一默认网络的地址/DNS/网关变化也要重查；旧网络的迟到属性事件则忽略。
@@ -520,10 +563,16 @@ class ProxyVpnService : VpnService(), ProtectSocket {
         return true
     }
 
-    private fun updateUnderlyingNetwork(network: Network) {
+    private fun updateUnderlyingNetwork(network: Network?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
             try {
-                setUnderlyingNetworks(arrayOf(network))
+                // 传入前再次校验网络能力（#1075）：宁可交还系统自动选择（null），
+                // 也不能把 VPN 自己登记成底层网络。
+                val safe = network?.takeIf { isUsableUnderlying(it) }
+                if (network != null && safe == null) {
+                    Log.w("ProxyVpnService", "skip setUnderlyingNetworks: not a physical upstream")
+                }
+                setUnderlyingNetworks(if (safe == null) null else arrayOf(safe))
             } catch (e: Exception) {
                 Log.w("ProxyVpnService", "setUnderlyingNetworks failed", e)
             }

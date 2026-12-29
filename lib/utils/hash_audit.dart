@@ -39,6 +39,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:pointycastle/digests/md4.dart';
+import 'package:proxypin/native/rust_diff.dart';
 
 /// 哈希种类。
 enum HashKind {
@@ -234,6 +235,45 @@ class HashAudit {
 
   static bool _isHex(String s) => s.isNotEmpty && _hex.hasMatch(s);
 
+  /// 把 [kind] 映射成 Rust 内核的算法编号（只有「纯 hex 摘要」的算法有映射）。
+  static int _fastHashAlg(HashKind kind) {
+    switch (kind) {
+      case HashKind.md5:
+        return RustDiff.hashAlgMd5;
+      case HashKind.sha1:
+        return RustDiff.hashAlgSha1;
+      case HashKind.sha256:
+        return RustDiff.hashAlgSha256;
+      case HashKind.sha512:
+      case HashKind.sha512Raw:
+        return RustDiff.hashAlgSha512;
+      default:
+        return 0;
+    }
+  }
+
+  /// 计算[候选 -> 小写 hex 摘要]。优先 Rust（无第三方 crypto 的对象分配），失败回退 crypto 包。
+  static String _hexDigest(HashKind kind, List<int> bytes) {
+    final alg = _fastHashAlg(kind);
+    if (alg > 0) {
+      final fast = RustDiff.hashHex(alg, bytes);
+      if (fast != null) return fast;
+    }
+    switch (kind) {
+      case HashKind.md5:
+        return md5.convert(bytes).toString();
+      case HashKind.sha1:
+        return sha1.convert(bytes).toString();
+      case HashKind.sha256:
+        return sha256.convert(bytes).toString();
+      case HashKind.sha512:
+      case HashKind.sha512Raw:
+        return sha512.convert(bytes).toString();
+      default:
+        return '';
+    }
+  }
+
   // ---------- 校验 ----------
 
   /// 候选口令是否与 [target] 匹配。
@@ -242,14 +282,11 @@ class HashAudit {
       case HashKind.plain:
         return t.raw == candidate;
       case HashKind.md5:
-        return md5.convert(utf8.encode(candidate)).toString() == t.digest;
       case HashKind.sha1:
-        return sha1.convert(utf8.encode(candidate)).toString() == t.digest;
       case HashKind.sha256:
-        return sha256.convert(utf8.encode(candidate)).toString() == t.digest;
       case HashKind.sha512:
       case HashKind.sha512Raw:
-        return sha512.convert(utf8.encode(candidate)).toString() == t.digest;
+        return _hexDigest(t.kind, utf8.encode(candidate)) == t.digest;
       case HashKind.ntlm:
         return ntlm(candidate) == t.digest;
       case HashKind.sha1Base64:
@@ -553,20 +590,18 @@ Future<void> _crackEntry(List<dynamic> args) async {
       final list = entry.value;
       if (list.every((t) => solved.contains(t.raw))) continue;
       String? digest;
+      final candBytes = utf8.encode(cand);
       switch (kind) {
         case HashKind.md5:
-          digest = md5.convert(utf8.encode(cand)).toString();
         case HashKind.sha1:
-          digest = sha1.convert(utf8.encode(cand)).toString();
         case HashKind.sha256:
-          digest = sha256.convert(utf8.encode(cand)).toString();
         case HashKind.sha512:
         case HashKind.sha512Raw:
-          digest = sha512.convert(utf8.encode(cand)).toString();
+          digest = HashAudit._hexDigest(kind, candBytes);
         case HashKind.ntlm:
           digest = HashAudit.ntlm(cand);
         case HashKind.sha1Base64:
-          digest = base64Encode(sha1.convert(utf8.encode(cand)).bytes);
+          digest = base64Encode(sha1.convert(candBytes).bytes);
         default:
           digest = null;
       }

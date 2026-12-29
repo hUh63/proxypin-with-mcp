@@ -4148,5 +4148,7 @@
   "requestActionHeaders": "Headers (one per line, Key: Value)",
   "requestActionBodyTemplate": "Body template (empty = JSON summary)",
   "requestActionTemplateHint": "Variables: url, method, curl, request, response",
-  "requestActionProxyAddr": "Proxy address (host:port)"
+  "requestActionProxyAddr": "Proxy address (host:port)",
+  "proxyLocalOnly": "Local connections only",
+  "proxyLocalOnlyDesc": "Listen on 127.0.0.1 only, rejecting proxy connections from other LAN devices. Safer on public Wi-Fi; turn off when another device needs to use this proxy."
 }

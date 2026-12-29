@@ -1,3 +1,18 @@
+## v1.69.187 (1.4.2+708)
+
+### Rust 内核继续扩容（测试验证收益）
+- 新增 `pp_hash_hex` / `pp_hash_raw`（MD5 / SHA-1 / SHA-256 / SHA-512，纯 Rust 无第三方 crate，常量高精度生成后写死）与 `pp_crc32`（IEEE 802.3 查表实现）两个 C ABI 导出，Dart 绑定 `RustDiff.hashHex` / `RustDiff.crc32` 全部使用静态复用缓冲（不再每次 malloc/free），失败自动回退 Dart
+- 接入点：哈希审计 `HashAudit.verify` 与字典/掩码恢复 isolate 的 `checkOne` 热循环（每个候选原本都新建 `crypto` 包对象算 hex 摘要，现改一次 FFI 出 hex）；CRC32 工具 `Crc32Tool.compute` 接入 Rust（zip/固件整块校验）
+- 新增 `test/rust_hash_test.dart`：MD5/SHA-1/SHA-256/SHA-512 全长度边界与随机对拍 `crypto` 包、CRC32 标准向量与 offset/length 对拍、以及字典候选与 4MB CRC32 的 Dart vs Rust 基准打印（CI Unit tests 日志可见）
+
+### 上游最新 4 个 commit 整合（源码级）
+- **#1067 TLS ClientHello 分片重组补全**：`ssl()` 等待上游握手/签发证书期间 `Channel.pauseRead()` 暂停 socket 读订阅，非解密直接转发路径 `resumeRead()`，避免后续握手分片（CKE/Finished）再次进入 `onEvent` → 并发发起第二次握手
+- CVE-2026-114015 畸形叶子证书（boringfail）与测试、eMudhra 兼容链已在仓内（本轮核对一致）
+
+### 上游 issues
+- **#1075（Android 15 VPN 将自身登记为底层网络）**：`ProxyVpnService` 改用 `NetworkRequest(INTERNET + NOT_VPN)`，Android 12+ 走 `registerBestMatchingNetworkCallback`；回调与 `setUnderlyingNetworks` 前二次校验能力（排除 `TRANSPORT_VPN`），非法时交还系统自动选择（null）；`onLost` 清理失效上游但不置空 `activeNetwork`（保留切网重连判定）
+- **#1076 仅允许本机连接**：新增配置 `proxyBindLocalOnly`（移动端默认开、桌面端默认关），`Server.bind` 依此绑定 `127.0.0.1` 或 `0.0.0.0`；移动端「设置 → 偏好」与桌面端代理菜单都加了开关，修改后若代理在跑自动重启生效（l10n 9 语言）
+
 ## v1.69.186 (1.4.2+707)
 
 ### 修复 arm64 deb 构建（#560）

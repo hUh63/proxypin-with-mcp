@@ -523,6 +523,26 @@ class _PreferenceState extends State<Preference> {
           _buildSplashSection(dividerColor),
           const SizedBox(height: 12),
           section([
+            Divider(height: 0, thickness: 0.3, color: dividerColor),
+            ListTile(
+              title: Text(localizations.proxyLocalOnly),
+              subtitle: Text(
+                localizations.proxyLocalOnlyDesc,
+                style: const TextStyle(fontSize: 12),
+              ),
+              trailing: SwitchWidget(
+                value: configuration.proxyBindLocalOnly,
+                scale: 0.8,
+                onChanged: (value) async {
+                  setState(() => configuration.proxyBindLocalOnly = value);
+                  await configuration.flushConfig();
+                  if (proxyServer.isRunning) {
+                    await proxyServer.restart();
+                    if (mounted) setState(() {});
+                  }
+                },
+              ),
+            ),
             ListTile(
               title: Text(localizations.autoStartup),
               subtitle: Text(

@@ -1,0 +1,1 @@
+Rust 哈希/CRC32 内核提速；TLS ClientHello 分片握手修复；Android 15 VPN 底层网络修复；仅本机代理开关（#1075/#1076/#1067）

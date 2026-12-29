@@ -22,6 +22,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:proxypin/native/rust_diff.dart';
+
 class SmaliTool {
   SmaliTool._();
 
@@ -170,10 +172,18 @@ class Crc32Tool {
   }
 
   /// 计算 CRC32（返回值范围 0..0xFFFFFFFF）。
+  ///
+  /// 优先走 Rust 内核（`pp_crc32`，整块字节一次算完，几 MB 的 zip/固件校验快一个量级）；
+  /// 内核不可用时回退 Dart 查表实现，结果逐位一致。
   static int compute(List<int> bytes, {int offset = 0, int? length}) {
-    var crc = 0xFFFFFFFF;
     final end = offset + (length ?? (bytes.length - offset));
-    for (var i = offset; i < end && i < bytes.length; i++) {
+    final effEnd = end < bytes.length ? end : bytes.length;
+    if (offset >= 0 && offset <= effEnd) {
+      final fast = RustDiff.crc32(bytes, offset: offset, length: effEnd - offset);
+      if (fast != null) return fast;
+    }
+    var crc = 0xFFFFFFFF;
+    for (var i = offset; i < effEnd; i++) {
       crc = _table[(crc ^ bytes[i]) & 0xFF] ^ (crc >> 8);
     }
     return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;

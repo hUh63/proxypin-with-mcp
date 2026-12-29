@@ -68,6 +68,24 @@ external int _ppWsUnmask(
   ffi.Pointer<ffi.Uint8> out,
 );
 
+@ffi.Native<
+    ffi.Int32 Function(ffi.Int32, ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>)>(
+    symbol: 'pp_hash_hex')
+external int _ppHashHex(
+  int alg,
+  ffi.Pointer<ffi.Uint8> input,
+  int len,
+  ffi.Pointer<ffi.Uint8> out,
+);
+
+@ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint32>)>(
+    symbol: 'pp_crc32')
+external int _ppCrc32(
+  ffi.Pointer<ffi.Uint8> input,
+  int len,
+  ffi.Pointer<ffi.Uint32> out,
+);
+
 /// 行级 diff（Patience Diff）结果：三元组 `[type, aIdx, bIdx]` 平铺在 [triples] 里。
 /// type：0 = equal，1 = insert，2 = delete；缺失的一侧为 -1。
 class RustLineDiff {
@@ -351,6 +369,83 @@ class RustDiff {
     final rc = _ppWsUnmask(_maskIn!, len, maskingKey & 0xffffffff, _maskOut!);
     if (rc != 0) throw StateError('pp_ws_unmask returned $rc');
     return Uint8List.fromList(_maskOut!.asTypedList(len));
+  }
+
+  // 哈希 / CRC32 复用缓冲（文件哈希、字典破解每个候选都调，绝不能每次 malloc/free）。
+  static final _ReusableByteBuf _hashInBuf = _ReusableByteBuf();
+  static ffi.Pointer<ffi.Uint8>? _hashOut;
+  static final _ReusableByteBuf _crcInBuf = _ReusableByteBuf();
+  static ffi.Pointer<ffi.Uint32>? _crcOut;
+
+  /// 算法编号：1 = MD5，2 = SHA-1，3 = SHA-256，4 = SHA-512。
+  static const int hashAlgMd5 = 1;
+  static const int hashAlgSha1 = 2;
+  static const int hashAlgSha256 = 3;
+  static const int hashAlgSha512 = 4;
+
+  /// 计算哈希并返回小写十六进制字符串；内核不可用/失败返回 null（调用方回退 Dart）。
+  static String? hashHex(int alg, List<int> input) {
+    if (!available) return null;
+    try {
+      return _callHashHex(alg, input);
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  static String _callHashHex(int alg, List<int> input) {
+    final len = input.length;
+    final ptr = _hashInBuf.ensure(len);
+    if (len > 0) {
+      final dst = ptr.asTypedList(len);
+      if (input is Uint8List) {
+        dst.setRange(0, len, input);
+      } else {
+        for (var i = 0; i < len; i++) {
+          dst[i] = input[i] & 0xff;
+        }
+      }
+    }
+    final out = _hashOut ??= malloc.allocate<ffi.Uint8>(129);
+    final n = _ppHashHex(alg, ptr, len, out);
+    if (n <= 0) throw StateError('pp_hash_hex returned $n');
+    // hex 输出全是 ASCII，直接按字节构造字符串（避免 utf8.decode 的校验开销）。
+    return String.fromCharCodes(out.asTypedList(n));
+  }
+
+  /// 标准 CRC-32（IEEE 802.3）。建议直接传 `Uint8List`（零拷贝进复用缓冲）。
+  /// 返回 null 表示内核不可用/失败，调用方回退 Dart 实现。
+  static int? crc32(List<int> bytes, {int offset = 0, int? length}) {
+    if (!available) return null;
+    try {
+      return _callCrc32(bytes, offset, length);
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  static int _callCrc32(List<int> bytes, int offset, int? length) {
+    if (offset < 0 || offset > bytes.length) throw RangeError.range(offset, 0, bytes.length);
+    final end = length == null ? bytes.length : offset + length;
+    if (end < offset || end > bytes.length) throw RangeError.range(end, offset, bytes.length);
+    final count = end - offset;
+    final ptr = _crcInBuf.ensure(count);
+    if (count > 0) {
+      final dst = ptr.asTypedList(count);
+      if (bytes is Uint8List) {
+        dst.setRange(0, count, bytes, offset);
+      } else {
+        for (var i = 0; i < count; i++) {
+          dst[i] = bytes[offset + i] & 0xff;
+        }
+      }
+    }
+    final out = _crcOut ??= malloc.allocate<ffi.Uint32>(ffi.sizeOf<ffi.Uint32>());
+    final rc = _ppCrc32(ptr, count, out);
+    if (rc != 0) throw StateError('pp_crc32 returned $rc');
+    return out.value & 0xffffffff;
   }
 
   /// 行列表编码：每行 `[u32 LE 长度][UTF-8 字节]`（与 Rust `parse_lines` 对应）。

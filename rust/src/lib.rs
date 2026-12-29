@@ -1111,6 +1111,433 @@ pub extern "C" fn pp_ws_unmask(input_ptr: *const u8, len: usize, masking_key: u3
 }
 
 
+
+// ---- v1.6：纯 Rust 哈希（MD5/SHA-1/SHA-256/SHA-512）与 CRC32 ----
+// 不引入任何第三方 crate（保持离线可构建），常量由高精度生成后写死，Dart 单测用 crypto 包对拍。
+
+const MD5_K: [u32; 64] = [
+    0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee,
+    0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+    0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be,
+    0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+    0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa,
+    0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+    0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
+    0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+    0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c,
+    0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+    0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05,
+    0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+    0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039,
+    0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+    0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
+    0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+];
+const MD5_S: [u32; 64] = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+];
+
+fn md5_digest(data: &[u8]) -> [u8; 16] {
+    let mut h: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = Vec::with_capacity(data.len() + 72);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_le_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut m = [0u32; 16];
+        for i in 0..16 {
+            m[i] = u32::from_le_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        let (mut a, mut b, mut c, mut d) = (h[0], h[1], h[2], h[3]);
+        for i in 0..64 {
+            let (f, g) = match i {
+                0..=15 => ((b & c) | (!b & d), i),
+                16..=31 => ((d & b) | (!d & c), (5 * i + 1) % 16),
+                32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | !d), (7 * i) % 16),
+            };
+            let t = f.wrapping_add(a).wrapping_add(MD5_K[i]).wrapping_add(m[g]);
+            a = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(t.rotate_left(MD5_S[i]));
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+    }
+    let mut out = [0u8; 16];
+    for i in 0..4 {
+        out[i * 4..i * 4 + 4].copy_from_slice(&h[i].to_le_bytes());
+    }
+    out
+}
+
+fn sha1_digest(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476, 0xc3d2_e1f0];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = Vec::with_capacity(data.len() + 72);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
+        for i in 0..80 {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5a82_7999u32),
+                20..=39 => (b ^ c ^ d, 0x6ed9_eba1u32),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1b_bcdcu32),
+                _ => (b ^ c ^ d, 0xca62_c1d6u32),
+            };
+            let temp = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(w[i]);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    let mut out = [0u8; 20];
+    for i in 0..5 {
+        out[i * 4..i * 4 + 4].copy_from_slice(&h[i].to_be_bytes());
+    }
+    out
+}
+
+const SHA256_K: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
+    0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
+    0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+    0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
+    0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5,
+    0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+fn sha256_digest(data: &[u8]) -> [u8; 32] {
+    let mut h: [u32; 8] = [
+        0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a,
+        0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19,
+    ];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = Vec::with_capacity(data.len() + 72);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
+            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ (!e & g);
+            let temp1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(SHA256_K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+    let mut out = [0u8; 32];
+    for i in 0..8 {
+        out[i * 4..i * 4 + 4].copy_from_slice(&h[i].to_be_bytes());
+    }
+    out
+}
+
+const SHA512_K: [u64; 80] = [
+    0x00428a2f98d728ae22, 0x007137449123ef65cd,
+    0x00b5c0fbcfec4d3b2f, 0x00e9b5dba58189dbbc,
+    0x003956c25bf348b538, 0x0059f111f1b605d019,
+    0x00923f82a4af194f9b, 0x00ab1c5ed5da6d8118,
+    0x00d807aa98a3030242, 0x0012835b0145706fbe,
+    0x00243185be4ee4b28c, 0x00550c7dc3d5ffb4e2,
+    0x0072be5d74f27b896f, 0x0080deb1fe3b1696b1,
+    0x009bdc06a725c71235, 0x00c19bf174cf692694,
+    0x00e49b69c19ef14ad2, 0x00efbe4786384f25e3,
+    0x000fc19dc68b8cd5b5, 0x00240ca1cc77ac9c65,
+    0x002de92c6f592b0275, 0x004a7484aa6ea6e483,
+    0x005cb0a9dcbd41fbd4, 0x0076f988da831153b5,
+    0x00983e5152ee66dfab, 0x00a831c66d2db43210,
+    0x00b00327c898fb213f, 0x00bf597fc7beef0ee4,
+    0x00c6e00bf33da88fc2, 0x00d5a79147930aa725,
+    0x0006ca6351e003826f, 0x00142929670a0e6e70,
+    0x0027b70a8546d22ffc, 0x002e1b21385c26c926,
+    0x004d2c6dfc5ac42aed, 0x0053380d139d95b3df,
+    0x00650a73548baf63de, 0x00766a0abb3c77b2a8,
+    0x0081c2c92e47edaee6, 0x0092722c851482353b,
+    0x00a2bfe8a14cf10364, 0x00a81a664bbc423001,
+    0x00c24b8b70d0f89791, 0x00c76c51a30654be30,
+    0x00d192e819d6ef5218, 0x00d69906245565a910,
+    0x00f40e35855771202a, 0x00106aa07032bbd1b8,
+    0x0019a4c116b8d2d0c8, 0x001e376c085141ab53,
+    0x002748774cdf8eeb99, 0x0034b0bcb5e19b48a8,
+    0x00391c0cb3c5c95a63, 0x004ed8aa4ae3418acb,
+    0x005b9cca4f7763e373, 0x00682e6ff3d6b2b8a3,
+    0x00748f82ee5defb2fc, 0x0078a5636f43172f60,
+    0x0084c87814a1f0ab72, 0x008cc702081a6439ec,
+    0x0090befffa23631e28, 0x00a4506cebde82bde9,
+    0x00bef9a3f7b2c67915, 0x00c67178f2e372532b,
+    0x00ca273eceea26619c, 0x00d186b8c721c0c207,
+    0x00eada7dd6cde0eb1e, 0x00f57d4f7fee6ed178,
+    0x0006f067aa72176fba, 0x000a637dc5a2c898a6,
+    0x00113f9804bef90dae, 0x001b710b35131c471b,
+    0x0028db77f523047d84, 0x0032caab7b40c72493,
+    0x003c9ebe0a15c9bebc, 0x00431d67c49c100d4c,
+    0x004cc5d4becb3e42b6, 0x00597f299cfc657e2a,
+    0x005fcb6fab3ad6faec, 0x006c44198c4a475817,
+];
+
+fn sha512_digest(data: &[u8]) -> [u8; 64] {
+    let mut h: [u64; 8] = [
+        0x6a09_e667_f3bc_c908, 0xbb67_ae85_84ca_a73b, 0x3c6e_f372_fe94_f82b, 0xa54f_f53a_5f1d_36f1,
+        0x510e_527f_ade6_82d1, 0x9b05_688c_2b3e_6c1f, 0x1f83_d9ab_fb41_bd6b, 0x5be0_cd19_137e_2179,
+    ];
+    let bit_len = (data.len() as u128).wrapping_mul(8);
+    let mut msg = Vec::with_capacity(data.len() + 144);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while msg.len() % 128 != 112 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks_exact(128) {
+        let mut w = [0u64; 80];
+        for i in 0..16 {
+            w[i] = u64::from_be_bytes([
+                chunk[i * 8], chunk[i * 8 + 1], chunk[i * 8 + 2], chunk[i * 8 + 3],
+                chunk[i * 8 + 4], chunk[i * 8 + 5], chunk[i * 8 + 6], chunk[i * 8 + 7],
+            ]);
+        }
+        for i in 16..80 {
+            let s0 = w[i - 15].rotate_right(1) ^ w[i - 15].rotate_right(8) ^ (w[i - 15] >> 7);
+            let s1 = w[i - 2].rotate_right(19) ^ w[i - 2].rotate_right(61) ^ (w[i - 2] >> 6);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
+            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        for i in 0..80 {
+            let s1 = e.rotate_right(14) ^ e.rotate_right(18) ^ e.rotate_right(41);
+            let ch = (e & f) ^ (!e & g);
+            let temp1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(SHA512_K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(28) ^ a.rotate_right(34) ^ a.rotate_right(39);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+    let mut out = [0u8; 64];
+    for i in 0..8 {
+        out[i * 8..i * 8 + 8].copy_from_slice(&h[i].to_be_bytes());
+    }
+    out
+}
+
+fn write_hex(bytes: &[u8], out_ptr: *mut u8) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, bytes.len() * 2) };
+    for (i, &b) in bytes.iter().enumerate() {
+        out[i * 2] = HEX[(b >> 4) as usize];
+        out[i * 2 + 1] = HEX[(b & 0x0f) as usize];
+    }
+}
+
+/// 哈希并输出小写十六进制。alg: 1=MD5 2=SHA-1 3=SHA-2564=SHA-512。
+/// 返回写入的 hex 字符数（32/40/64/128）；-1 参数非法，-2 未知算法。
+#[no_mangle]
+pub extern "C" fn pp_hash_hex(alg: i32, input_ptr: *const u8, len: usize, out_ptr: *mut u8) -> i32 {
+    if out_ptr.is_null() || (len > 0 && input_ptr.is_null()) {
+        return -1;
+    }
+    let data: &[u8] = if len == 0 { &[] } else { unsafe { slice::from_raw_parts(input_ptr, len) } };
+    match alg {
+        1 => {
+            write_hex(&md5_digest(data), out_ptr);
+            32
+        }
+        2 => {
+            write_hex(&sha1_digest(data), out_ptr);
+            40
+        }
+        3 => {
+            write_hex(&sha256_digest(data), out_ptr);
+            64
+        }
+        4 => {
+            write_hex(&sha512_digest(data), out_ptr);
+            128
+        }
+        _ => -2,
+    }
+}
+
+/// 原始摘要字节（非 hex），写入 out_ptr。alg 同上；返回摘要字节数，错误同上。
+#[no_mangle]
+pub extern "C" fn pp_hash_raw(alg: i32, input_ptr: *const u8, len: usize, out_ptr: *mut u8) -> i32 {
+    if out_ptr.is_null() || (len > 0 && input_ptr.is_null()) {
+        return -1;
+    }
+    let data: &[u8] = if len == 0 { &[] } else { unsafe { slice::from_raw_parts(input_ptr, len) } };
+    let digest: Vec<u8> = match alg {
+        1 => md5_digest(data).to_vec(),
+        2 => sha1_digest(data).to_vec(),
+        3 => sha256_digest(data).to_vec(),
+        4 => sha512_digest(data).to_vec(),
+        _ => return -2,
+    };
+    unsafe {
+        std::ptr::copy_nonoverlapping(digest.as_ptr(), out_ptr, digest.len());
+    }
+    digest.len() as i32
+}
+
+const CRC32_TABLE: [u32; 256] = make_crc32_table();
+
+const fn make_crc32_table() -> [u32; 256] {
+    let mut table = [0u32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut k = 0;
+        while k < 8 {
+            c = if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 };
+            k += 1;
+        }
+        table[i] = c;
+        i += 1;
+    }
+    table
+}
+
+/// 标准 CRC-32（IEEE 802.3，多项式 0xEDB88320，初值/异或 0xFFFFFFFF）。
+/// 写入 out_ptr（u32），返回 0；-1 参数非法。
+#[no_mangle]
+pub extern "C" fn pp_crc32(input_ptr: *const u8, len: usize, out_ptr: *mut u32) -> i32 {
+    if out_ptr.is_null() || (len > 0 && input_ptr.is_null()) {
+        return -1;
+    }
+    let data: &[u8] = if len == 0 { &[] } else { unsafe { slice::from_raw_parts(input_ptr, len) } };
+    let mut crc: u32 = 0xffff_ffff;
+    for &b in data {
+        crc = CRC32_TABLE[((crc ^ b as u32) & 0xff) as usize] ^ (crc >> 8);
+    }
+    unsafe {
+        *out_ptr = crc ^ 0xffff_ffff;
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests_v16 {
+    use super::*;
+
+    fn hex(bytes: &[u8]) -> String {
+        let mut s = String::new();
+        for b in bytes {
+            s.push_str(&format!("{:02x}", b));
+        }
+        s
+    }
+
+    #[test]
+    fn hash_vectors() {
+        assert_eq!(hex(&md5_digest(b"")), "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(hex(&md5_digest(b"abc")), "900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(hex(&sha1_digest(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(hex(&sha256_digest(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            hex(&sha512_digest(b"abc")),
+            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+        );
+    }
+
+    #[test]
+    fn hash_ffi_and_crc() {
+        let data = b"123456789";
+        let mut out = [0u8; 128];
+        assert_eq!(pp_hash_hex(1, data.as_ptr(), data.len(), out.as_mut_ptr()), 32);
+        assert_eq!(&out[..32], b"25f9e794323b453885f5181f1b624d0b");
+        let mut crc = 0u32;
+        assert_eq!(pp_crc32(data.as_ptr(), data.len(), &mut crc), 0);
+        assert_eq!(crc, 0xcbf43926);
+        assert_eq!(pp_crc32(std::ptr::null(), 0, &mut crc), 0);
+        assert_eq!(crc, 0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
