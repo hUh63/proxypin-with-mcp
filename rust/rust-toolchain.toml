@@ -15,4 +15,6 @@ targets = [
   "x86_64-pc-windows-msvc",
   # Linux
   "x86_64-unknown-linux-gnu",
+  # Linux arm64（#560 arm64 deb，ubuntu-24.04-arm runner 原生构建）
+  "aarch64-unknown-linux-gnu",
 ]

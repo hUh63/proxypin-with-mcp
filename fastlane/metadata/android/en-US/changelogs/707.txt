@@ -1,0 +1,8 @@
+- Custom request actions: JS script, Webhook push and replay via a preset proxy
+- Request list: compact request tile (type indicator) and 12/24h time format
+- New pages: request / diff icons distinguish compare from swap; tab indicators fill the whole tab
+- Accessibility guard restores the accessibility service after QQ/WeChat take focus (needs one-time ADB WRITE_SECURE_SETTINGS grant)
+- Refreshing pages keeps the scroll position
+- Memory cleanup also trims MCP flow cache
+- Stop capture no longer hangs when an upstream connection is stuck
+- Hash audit and manual fuzz pages redesigned

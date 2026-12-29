@@ -1,3 +1,8 @@
+## v1.69.186 (1.4.2+707)
+
+### 修复 arm64 deb 构建（#560）
+- `rust/rust-toolchain.toml` 的 targets 缺少 `aarch64-unknown-linux-gnu`，arm64 runner 上 Rust 内核（native assets）找不到 host target 的 core 库导致构建失败 → 补上该 target，并在 workflow 里显式 `rustup target add`
+
 ## v1.69.185 (1.4.2+706)
 
 ### 修复 v1.69.184 的编译错误
