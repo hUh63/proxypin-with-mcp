@@ -1,3 +1,8 @@
+## v1.69.188 (1.4.2+709)
+
+### 修复 v1.69.187 的 Kotlin 编译错误
+- `ProxyVpnService.kt` 的 `onLost` 里引用了匿名对象自身的外部变量 `callback`（Kotlin 报 `Unresolved reference 'callback'`）→ 改为 `this !== networkCallback`
+
 ## v1.69.187 (1.4.2+708)
 
 ### Rust 内核继续扩容（测试验证收益）

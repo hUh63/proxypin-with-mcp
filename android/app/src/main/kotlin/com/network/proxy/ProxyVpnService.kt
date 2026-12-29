@@ -442,7 +442,7 @@ class ProxyVpnService : VpnService(), ProtectSocket {
 
             override fun onLost(network: Network) {
                 synchronized(lifecycleLock) {
-                    if (callback !== networkCallback || !isRunning) return@synchronized
+                    if (this !== networkCallback || !isRunning) return@synchronized
                     // 只清理失效的上游（交还系统自动选择），不清空 activeNetwork：
                     // break-before-make（先 onLost 再 onAvailable）时若把 previous 置 null，
                     // 这次切网会被误判为「首次注册」而跳过残留连接重置。
