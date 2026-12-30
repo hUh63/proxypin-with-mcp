@@ -24,8 +24,8 @@ Repo: https://github.com/hUh63/proxypin-with-mcp.git
 
 Builds:
   - versionName: 1.4.2
-    versionCode: 710
-    commit: v1.69.189
+    versionCode: 711
+    commit: v1.69.190
     subdir: android
     sudo:
       - apt-get update
@@ -43,4 +43,4 @@ Builds:
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
 CurrentVersion: 1.4.2
-CurrentVersionCode: 710
+CurrentVersionCode: 711
