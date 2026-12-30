@@ -311,7 +311,7 @@ class HashAudit {
     }
   }
 
-  /// NTLM = MD4(UTF-16LE(password))，32 位小写 hex。
+  /// NTLM = MD4(UTF-16LE(password))，32 位小写 hex。优先 Rust 内核（字典/掩码每候选一次）。
   static String ntlm(String pw) {
     final units = <int>[];
     for (final rune in pw.runes) {
@@ -325,7 +325,10 @@ class HashAudit {
         units.addAll([hi & 0xFF, (hi >> 8) & 0xFF, lo & 0xFF, (lo >> 8) & 0xFF]);
       }
     }
-    final out = MD4Digest().process(Uint8List.fromList(units));
+    final bytes = Uint8List.fromList(units);
+    final fast = RustDiff.ntlmHex(bytes);
+    if (fast != null) return fast;
+    final out = MD4Digest().process(bytes);
     return out.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
 

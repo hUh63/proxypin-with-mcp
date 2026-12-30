@@ -1,0 +1,1 @@
+#1077 stop confirmation fix; #843 search order verified; JS page problem bar + format/minify/check/save; full hash hint; Rust NTLM kernel

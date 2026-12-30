@@ -1538,6 +1538,80 @@ mod tests_v16 {
     }
 }
 
+
+// ---- v1.7：NTLM（MD4 over UTF-16LE）----
+fn md4_digest(data: &[u8]) -> [u8; 16] {
+    let mut h: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = Vec::with_capacity(data.len() + 72);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_le_bytes());
+    const S1: [u32; 4] = [3, 7, 11, 19];
+    const S2: [u32; 4] = [3, 5, 9, 13];
+    const S3: [u32; 4] = [3, 9, 11, 15];
+    const K2: [usize; 16] = [0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15];
+    const K3: [usize; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
+    for chunk in msg.chunks_exact(64) {
+        let mut x = [0u32; 16];
+        for i in 0..16 {
+            x[i] = u32::from_le_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        let (mut a, mut b, mut c, mut d) = (h[0], h[1], h[2], h[3]);
+        for i in 0..16 {
+            let f = (b & c) | (!b & d);
+            a = a.wrapping_add(f).wrapping_add(x[i]).rotate_left(S1[i % 4]);
+            let t = a;
+            a = d;
+            d = c;
+            c = b;
+            b = t;
+        }
+        for i in 0..16 {
+            let g = (b & c) | (b & d) | (c & d);
+            a = a.wrapping_add(g).wrapping_add(x[K2[i]]).wrapping_add(0x5a82_7999).rotate_left(S2[i % 4]);
+            let t = a;
+            a = d;
+            d = c;
+            c = b;
+            b = t;
+        }
+        for i in 0..16 {
+            let hh = b ^ c ^ d;
+            a = a.wrapping_add(hh).wrapping_add(x[K3[i]]).wrapping_add(0x6ed9_eba1).rotate_left(S3[i % 4]);
+            let t = a;
+            a = d;
+            d = c;
+            c = b;
+            b = t;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+    }
+    let mut out = [0u8; 16];
+    for i in 0..4 {
+        out[i * 4..i * 4 + 4].copy_from_slice(&h[i].to_le_bytes());
+    }
+    out
+}
+
+/// NTLM 摘要：MD4(UTF-16LE 字节) 的小写 hex（32 字符）。
+/// 输入为 UTF-16LE 编码后的字节（Dart 侧构造，长度必须是偶数）。返回 32；-1 参数非法。
+#[no_mangle]
+pub extern "C" fn pp_ntlm_hex(input_ptr: *const u8, len: usize, out_ptr: *mut u8) -> i32 {
+    if out_ptr.is_null() || (len > 0 && input_ptr.is_null()) || len % 2 != 0 {
+        return -1;
+    }
+    let data: &[u8] = if len == 0 { &[] } else { unsafe { slice::from_raw_parts(input_ptr, len) } };
+    write_hex(&md4_digest(data), out_ptr);
+    32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1909,4 +1983,16 @@ mod tests {
         assert_eq!(pp_ws_unmask(std::ptr::null(), 1, key, out.as_mut_ptr()), -1);
     }
 
+
+    #[test]
+    fn ntlm_vectors() {
+        let mut out = [0u8; 32];
+        assert_eq!(pp_ntlm_hex(std::ptr::null(), 0, out.as_mut_ptr()), 32);
+        assert_eq!(&out[..32], b"31d6cfe0d16ae931b73c59d7e0c089c0");
+        let pw: Vec<u8> = "password".bytes().flat_map(|b| [b, 0u8]).collect();
+        assert_eq!(pp_ntlm_hex(pw.as_ptr(), pw.len(), out.as_mut_ptr()), 32);
+        assert_eq!(&out[..32], b"8846f7eaee8fb117ad06bdd830b7586c");
+        // 奇数长度输入非法
+        assert_eq!(pp_ntlm_hex(pw.as_ptr(), 3, out.as_mut_ptr()), -1);
+    }
 }

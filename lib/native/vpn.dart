@@ -13,11 +13,13 @@ class Vpn {
   ///
   /// VPN 的真实状态由后续的 `isRunning()` / 生命周期回调反映，所以这里不做状态推断；
   /// 但异常必须处理掉，否则会变成 unhandled async error。
-  static Future<void> _invokeVpn(String method, [Map<String, dynamic>? args]) async {
+  static Future<bool> _invokeVpn(String method, [Map<String, dynamic>? args]) async {
     try {
       await proxyVpnChannel.invokeMethod(method, args);
+      return true;
     } catch (e, t) {
       logger.e("vpn method $method failed", error: e, stackTrace: t);
+      return false;
     }
   }
 
@@ -61,9 +63,35 @@ class Vpn {
     isVpnStarted = true;
   }
 
-  static void stopVpn() {
-    unawaited(_invokeVpn("stopVpn"));
-    isVpnStarted = false;
+  /// 停止 VPN 并确认原生侧真的停下（#1077：以前只看调用是否发出、UI 立刻变「已停止」，
+  /// 原生停止失败/延迟时会「界面已暂停但 VPN 还在抓」）。返回 true 表示确认已停止。
+  static Future<bool> stopVpn() async {
+    final invoked = await _invokeVpn("stopVpn");
+    if (!invoked) {
+      // 平台通道不可用（非 Android/iOS 或插件异常）：按原语义直接置为停止
+      isVpnStarted = false;
+      return true;
+    }
+    for (var i = 0; i < 8; i++) {
+      try {
+        final running = await proxyVpnChannel
+            .invokeMethod<bool>("isRunning")
+            .timeout(const Duration(milliseconds: 800));
+        if (running == false) {
+          isVpnStarted = false;
+          return true;
+        }
+      } catch (_) {
+        // 查询失败不等于停止成功，继续重试
+      }
+      await Future.delayed(const Duration(milliseconds: 150));
+    }
+    bool running = true;
+    try {
+      running = await isRunning();
+    } catch (_) {}
+    isVpnStarted = running;
+    return !running;
   }
 
   //重启vpn

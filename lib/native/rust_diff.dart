@@ -86,6 +86,14 @@ external int _ppCrc32(
   ffi.Pointer<ffi.Uint32> out,
 );
 
+@ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>)>(
+    symbol: 'pp_ntlm_hex')
+external int _ppNtlmHex(
+  ffi.Pointer<ffi.Uint8> input,
+  int len,
+  ffi.Pointer<ffi.Uint8> out,
+);
+
 /// 行级 diff（Patience Diff）结果：三元组 `[type, aIdx, bIdx]` 平铺在 [triples] 里。
 /// type：0 = equal，1 = insert，2 = delete；缺失的一侧为 -1。
 class RustLineDiff {
@@ -446,6 +454,33 @@ class RustDiff {
     final rc = _ppCrc32(ptr, count, out);
     if (rc != 0) throw StateError('pp_crc32 returned $rc');
     return out.value & 0xffffffff;
+  }
+
+  /// NTLM 摘要：输入是 UTF-16LE 字节（偶数长度），返回 32 位小写 hex；
+  /// 内核不可用/失败返回 null（调用方回退 pointycastle MD4）。
+  static String? ntlmHex(List<int> utf16le) {
+    if (!available) return null;
+    try {
+      final len = utf16le.length;
+      final ptr = _hashInBuf.ensure(len);
+      if (len > 0) {
+        final dst = ptr.asTypedList(len);
+        if (utf16le is Uint8List) {
+          dst.setRange(0, len, utf16le);
+        } else {
+          for (var i = 0; i < len; i++) {
+            dst[i] = utf16le[i] & 0xff;
+          }
+        }
+      }
+      final out = _hashOut ??= malloc.allocate<ffi.Uint8>(129);
+      final n = _ppNtlmHex(ptr, len, out);
+      if (n <= 0) throw StateError('pp_ntlm_hex returned $n');
+      return String.fromCharCodes(out.asTypedList(n));
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
   }
 
   /// 行列表编码：每行 `[u32 LE 长度][UTF-8 字节]`（与 Rust `parse_lines` 对应）。

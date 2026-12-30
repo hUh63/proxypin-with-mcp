@@ -248,8 +248,23 @@ class _SocketLaunchState extends State<SocketLaunch> with WindowListener, Widget
   Future<void> onToggle() async {
     if (started) {
       if (!widget.serverLaunch) {
-        widget.onStop?.call();
-        _updateStarted(false);
+        // 移动端停止 = 停 VPN。等原生确认真的停了再翻状态：
+        // 停止失败时保持「运行中」并提示，避免界面说已停、后台还在抓（#1077）。
+        bool ok = true;
+        try {
+          final result = await widget.onStop?.call();
+          if (result is bool) ok = result;
+        } catch (e) {
+          logger.e("stop vpn failed", error: e);
+          ok = false;
+        }
+        if (!mounted) return;
+        if (ok) {
+          _updateStarted(false);
+        } else {
+          FlutterToastr.show(localizations.fail, context, duration: 3);
+          _updateStarted(true);
+        }
         return;
       }
 

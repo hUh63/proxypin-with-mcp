@@ -141,6 +141,16 @@ class VpnServicePlugin : AndroidFlutterPlugin() {
      * 停止vpn服务
      */
     private fun stopVpn() {
-        activity.startService(ProxyVpnService.stopVpnIntent(activity))
+        try {
+            activity.startService(ProxyVpnService.stopVpnIntent(activity))
+        } catch (e: Exception) {
+            // 后台 / 画中画等受限场景 startService 可能被拒：退回 stopService（触发 onDestroy → disconnect）
+            Log.w("VpnServicePlugin", "stopVpn startService failed, fallback stopService", e)
+            try {
+                activity.stopService(android.content.Intent(activity, ProxyVpnService::class.java))
+            } catch (e2: Exception) {
+                Log.w("VpnServicePlugin", "stopVpn stopService failed", e2)
+            }
+        }
     }
 }

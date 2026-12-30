@@ -266,6 +266,13 @@ class ProxyVpnService : VpnService(), ProtectSocket {
         isRunning = false
         unregisterNetworkCallback()
         stopTunnelLocked()
+        // 停止后把已建立的上游 socket 一并关掉：否则旧连接仍占着 fd/线程，
+        // 表现为「点了暂停仍在收发请求」（#1077）并可能拖住进程回收。
+        try {
+            ConnectionManager.instance.closeAll()
+        } catch (e: Exception) {
+            Log.w("ProxyVpnService", "closeAll on disconnect failed", e)
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         vpnConfig = null
     }

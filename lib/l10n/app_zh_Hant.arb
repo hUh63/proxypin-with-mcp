@@ -5253,7 +5253,7 @@
   "hashAudit": "雜湊稽核",
   "hashAuditDesc": "用於稽核你自己的資料（自家資料庫匯出、自己的取證映像、自己架的靶機）：辨識演算法、看密碼有多弱。請勿用於他人資料。",
   "hashAuditInput": "雜湊（每行一筆）",
-  "hashAuditInputHint": "支援 user:hash、pwdump 行、SHA-base64、$2b$…",
+  "hashAuditInputHint": "支援每行一條：user:hash、pwdump 行（user:rid:LM:NTLM:::）、SHA-base64、bcrypt（$2b$ / $2y$ / $2a$）、crypt（$1$ md5、$5$ sha256、$6$ sha512）、NTLM / LM、SSHA",
   "hashAuditRecognize": "辨識",
   "hashAuditRecognized": "辨識出 {n} 筆",
   "hashAuditUnsupported": "{n} 筆僅辨識",
@@ -5854,5 +5854,6 @@
   "requestActionTemplateHint": "可用變數：url、method、curl、request、response",
   "requestActionProxyAddr": "代理位址（host:port）",
   "proxyLocalOnly": "僅允許本機連線",
-  "proxyLocalOnlyDesc": "僅監聽 127.0.0.1，拒絕區域網其他裝置連線代理埠（公共 Wi-Fi 更安全）；需要用手機/其他裝置連本機代理時再關閉。"
+  "proxyLocalOnlyDesc": "僅監聽 127.0.0.1，拒絕區域網其他裝置連線代理埠（公共 Wi-Fi 更安全）；需要用手機/其他裝置連本機代理時再關閉。",
+  "jsRunTimeout": "執行逾時（10 秒），腳本可能進入無限迴圈"
 }

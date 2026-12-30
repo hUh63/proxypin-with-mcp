@@ -44,7 +44,16 @@ class PictureInPicturePlugin : AndroidFlutterPlugin() {
             val isRunning = ProxyVpnService.isRunning
 
             if (isRunning) {
-                activity.startService(ProxyVpnService.stopVpnIntent(activity))
+                try {
+                    activity.startService(ProxyVpnService.stopVpnIntent(activity))
+                } catch (e: Exception) {
+                    Log.w("PictureInPicturePlugin", "stopVpn from PiP failed, fallback stopService", e)
+                    try {
+                        activity.stopService(Intent(activity, ProxyVpnService::class.java))
+                    } catch (e2: Exception) {
+                        Log.w("PictureInPicturePlugin", "stopVpn fallback failed", e2)
+                    }
+                }
             } else {
                 val prepareVpn = ProxyVpnService.prepareVpn(
                     activity,
@@ -55,16 +64,20 @@ class PictureInPicturePlugin : AndroidFlutterPlugin() {
                     setSystemProxy
                 )
                 if (prepareVpn) {
-                    activity.startService(
-                        ProxyVpnService.startVpnIntent(
-                            activity,
-                            proxyHost,
-                            proxyPort,
-                            allowApps,
-                            disallowApps,
-                            setSystemProxy
+                    try {
+                        activity.startService(
+                            ProxyVpnService.startVpnIntent(
+                                activity,
+                                proxyHost,
+                                proxyPort,
+                                allowApps,
+                                disallowApps,
+                                setSystemProxy
+                            )
                         )
-                    )
+                    } catch (e: Exception) {
+                        Log.w("PictureInPicturePlugin", "startVpn from PiP failed", e)
+                    }
                 }
             }
 

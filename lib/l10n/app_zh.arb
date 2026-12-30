@@ -5253,7 +5253,7 @@
   "hashAudit": "哈希审计",
   "hashAuditDesc": "用于审计你自己的数据（自家库导出、自己的取证镜像、自己搭的靶机）：识别算法、看口令有多弱。请勿用于他人数据。",
   "hashAuditInput": "哈希（每行一条）",
-  "hashAuditInputHint": "支持 user:hash、pwdump 行、SHA-base64、$2b$…",
+  "hashAuditInputHint": "支持每行一条：user:hash、pwdump 行（user:rid:LM:NTLM:::）、SHA-base64、bcrypt（$2b$ / $2y$ / $2a$）、crypt（$1$ md5、$5$ sha256、$6$ sha512）、NTLM / LM、SSHA",
   "hashAuditRecognize": "识别",
   "hashAuditRecognized": "识别出 {n} 条",
   "hashAuditUnsupported": "{n} 条仅识别",
@@ -5854,5 +5854,6 @@
   "requestActionTemplateHint": "可用变量：url、method、curl、request、response",
   "requestActionProxyAddr": "代理地址（host:port）",
   "proxyLocalOnly": "仅允许本机连接",
-  "proxyLocalOnlyDesc": "仅监听 127.0.0.1，拒绝局域网其他设备连接代理端口（公共 Wi-Fi 更安全）；需要用手机/其他设备连本机代理时再关闭。"
+  "proxyLocalOnlyDesc": "仅监听 127.0.0.1，拒绝局域网其他设备连接代理端口（公共 Wi-Fi 更安全）；需要用手机/其他设备连本机代理时再关闭。",
+  "jsRunTimeout": "执行超时（10 秒），脚本可能进入死循环"
 }

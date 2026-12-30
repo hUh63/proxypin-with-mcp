@@ -91,6 +91,65 @@ void main() {
     expect(RustDiff.failed, isFalse);
   });
 
+
+  test('Rust NTLM(MD4) 与 Dart pointycastle 实现一致', () {
+    expect(HashAudit.ntlm(''), '31d6cfe0d16ae931b73c59d7e0c089c0');
+    expect(HashAudit.ntlm('password'), '8846f7eaee8fb117ad06bdd830b7586c');
+
+    List<int> utf16le(String pw) {
+      final units = <int>[];
+      for (final rune in pw.runes) {
+        if (rune <= 0xFFFF) {
+          units.add(rune & 0xFF);
+          units.add((rune >> 8) & 0xFF);
+        } else {
+          final v = rune - 0x10000;
+          final hi = 0xD800 + (v >> 10);
+          final lo = 0xDC00 + (v & 0x3FF);
+          units.addAll([hi & 0xFF, (hi >> 8) & 0xFF, lo & 0xFF, (lo >> 8) & 0xFF]);
+        }
+      }
+      return units;
+    }
+
+    final cases = ['', 'a', 'password', 'Passw0rd!', '中文口令', '🔐emoji', 'x' * 64, 'y' * 100];
+    for (final cand in cases) {
+      RustDiff.enabled = false;
+      final dart = HashAudit.ntlm(cand);
+      RustDiff.enabled = true;
+      final rust = HashAudit.ntlm(cand);
+      expect(rust, dart, reason: 'ntlm "$cand"');
+      expect(RustDiff.ntlmHex(Uint8List.fromList(utf16le(cand))), dart);
+    }
+    expect(RustDiff.failed, isFalse);
+  });
+
+  test('基准：Rust vs Dart NTLM(MD4) 候选', () {
+    const iters = 10000;
+    const cand = 'password123';
+
+    RustDiff.enabled = false;
+    var sw = Stopwatch()..start();
+    var sink = 0;
+    for (var i = 0; i < iters; i++) {
+      sink += HashAudit.ntlm(cand).length;
+    }
+    sw.stop();
+    final dartMs = sw.elapsedMicroseconds / 1000.0;
+
+    RustDiff.enabled = true;
+    sw = Stopwatch()..start();
+    for (var i = 0; i < iters; i++) {
+      sink += HashAudit.ntlm(cand).length;
+    }
+    sw.stop();
+    final rustMs = sw.elapsedMicroseconds / 1000.0;
+    // ignore: avoid_print
+    print('[bench][ntlm] $iters x ntlm("$cand"): Dart=${dartMs.toStringAsFixed(1)}ms '
+        'Rust=${rustMs.toStringAsFixed(1)}ms speedup=${(dartMs / rustMs).toStringAsFixed(2)}x sink=$sink');
+    expect(RustDiff.failed, isFalse);
+  });
+
   test('基准：Rust vs Dart 哈希与 CRC32', () {
     final rnd = Random(31);
     // 1) 字典破解常见的短候选（"password123"）：MD5 + SHA-256 各 20000 次

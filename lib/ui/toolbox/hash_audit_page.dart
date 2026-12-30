@@ -351,6 +351,9 @@ class _HashAuditPageState extends State<HashAuditPage> {
               style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
               decoration: InputDecoration(
                 hintText: loc.hashAuditInputHint,
+                // 完整提示不省略、不裁剪：允许换行显示所有支持格式
+                hintMaxLines: 8,
+                hintStyle: const TextStyle(fontSize: 11.5, height: 1.35),
                 border: InputBorder.none,
                 contentPadding: const EdgeInsets.all(12),
               ),

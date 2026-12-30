@@ -3564,7 +3564,7 @@
   "hashAudit": "Auditoria de hash",
   "hashAuditDesc": "Para auditar seus próprios dados: identifica o algoritmo e testa a fragilidade das senhas.",
   "hashAuditInput": "Hashes (um por linha)",
-  "hashAuditInputHint": "user:hash, linhas pwdump, SHA-base64, $2b$…",
+  "hashAuditInputHint": "Supported per line: user:hash, pwdump lines (user:rid:LM:NTLM:::), SHA-base64, bcrypt ($2b$ / $2y$ / $2a$), crypt ($1$ md5, $5$ sha256, $6$ sha512), NTLM / LM, SSHA",
   "hashAuditRecognize": "Identificar",
   "hashAuditRecognized": "Identificados {n}",
   "hashAuditUnsupported": "{n} apenas identificação",
@@ -4151,5 +4151,6 @@
   "requestActionTemplateHint": "Variables: url, method, curl, request, response",
   "requestActionProxyAddr": "Proxy address (host:port)",
   "proxyLocalOnly": "Local connections only",
-  "proxyLocalOnlyDesc": "Listen on 127.0.0.1 only, rejecting proxy connections from other LAN devices. Safer on public Wi-Fi; turn off when another device needs to use this proxy."
+  "proxyLocalOnlyDesc": "Listen on 127.0.0.1 only, rejecting proxy connections from other LAN devices. Safer on public Wi-Fi; turn off when another device needs to use this proxy.",
+  "jsRunTimeout": "Execution timed out (10s) — the script may be in an infinite loop"
 }
