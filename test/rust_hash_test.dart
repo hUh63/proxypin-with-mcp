@@ -150,6 +150,101 @@ void main() {
     expect(RustDiff.failed, isFalse);
   });
 
+
+  test('Rust JSON 美化/压缩与 dart:convert 语义一致', () {
+    final samples = <String>[
+      '{}',
+      '[]',
+      '{"a":1,"b":[true,false,null,"中文\\n\\u0041"],"c":{"d":-0.5e2}}',
+      ' { "x" : [ 1 , 2 , { "y" : "z" } ] } ',
+      '[[[[1]]]]',
+      '"just a string"',
+      '123',
+    ];
+    for (final src in samples) {
+      final pretty = RustDiff.jsonFormat(src, pretty: true);
+      final compact = RustDiff.jsonFormat(src, pretty: false);
+      expect(pretty, isNotNull, reason: src);
+      expect(compact, isNotNull, reason: src);
+      expect(jsonDecode(pretty!), jsonDecode(src), reason: 'pretty $src');
+      expect(jsonDecode(compact!), jsonDecode(src), reason: 'compact $src');
+      expect(compact.contains('\n'), isFalse, reason: 'compact has newline: $src');
+    }
+    // 与 Dart 的格式化结果保持一致（同一数据结构）
+    final obj = {
+      'name': 'proxy',
+      'list': [1, 2, 3],
+      'nested': {'ok': true, 'nil': null},
+      'empty': {},
+    };
+    final src = jsonEncode(obj);
+    final dartPretty = const JsonEncoder.withIndent('  ').convert(obj);
+    expect(RustDiff.jsonFormat(src, pretty: true), dartPretty);
+    expect(RustDiff.jsonFormat(dartPretty, pretty: false), src);
+
+    // 非法 JSON 返回 null（由调用方回退原有逻辑）
+    for (final bad in ['', '{', '{"a":1} x', '[1,]', '"\\q"', '{"a":01}']) {
+      expect(RustDiff.jsonFormat(bad, pretty: true), isNull, reason: 'bad: $bad');
+    }
+    expect(RustDiff.failed, isFalse);
+  });
+
+  test('基准：Rust vs Dart JSON 美化（约 300KB）', () {
+    final big = <String, dynamic>{
+      'items': List.generate(2000, (i) => {
+            'id': i,
+            'name': 'item-$i-中文',
+            'tags': ['a', 'b', 'c'],
+            'enabled': i.isEven,
+            'score': i * 0.5,
+            'meta': {'nested': i % 7, 'note': null},
+          }),
+      'total': 2000,
+    };
+    final src = jsonEncode(big);
+    // ignore: avoid_print
+    print('[bench][json] input=${src.length} chars');
+    const iters = 5;
+
+    var sw = Stopwatch()..start();
+    String out = '';
+    for (var i = 0; i < iters; i++) {
+      out = const JsonEncoder.withIndent('  ').convert(jsonDecode(src));
+    }
+    sw.stop();
+    final dartMs = sw.elapsedMicroseconds / 1000.0;
+
+    sw = Stopwatch()..start();
+    String out2 = '';
+    for (var i = 0; i < iters; i++) {
+      out2 = RustDiff.jsonFormat(src, pretty: true)!;
+    }
+    sw.stop();
+    final rustMs = sw.elapsedMicroseconds / 1000.0;
+    expect(out2.length, out.length);
+    // ignore: avoid_print
+    print('[bench][json] 5 x pretty(${src.length} chars): Dart=${dartMs.toStringAsFixed(1)}ms '
+        'Rust=${rustMs.toStringAsFixed(1)}ms speedup=${(dartMs / rustMs).toStringAsFixed(2)}x');
+    expect(RustDiff.failed, isFalse);
+
+    // compact 基准
+    sw = Stopwatch()..start();
+    for (var i = 0; i < iters; i++) {
+      out = jsonEncode(jsonDecode(out));
+    }
+    sw.stop();
+    final dartCMs = sw.elapsedMicroseconds / 1000.0;
+    sw = Stopwatch()..start();
+    for (var i = 0; i < iters; i++) {
+      out2 = RustDiff.jsonFormat(out, pretty: false)!;
+    }
+    sw.stop();
+    final rustCMs = sw.elapsedMicroseconds / 1000.0;
+    // ignore: avoid_print
+    print('[bench][json] 5 x compact: Dart=${dartCMs.toStringAsFixed(1)}ms '
+        'Rust=${rustCMs.toStringAsFixed(1)}ms speedup=${(dartCMs / rustCMs).toStringAsFixed(2)}x');
+  });
+
   test('基准：Rust vs Dart 哈希与 CRC32', () {
     final rnd = Random(31);
     // 1) 字典破解常见的短候选（"password123"）：MD5 + SHA-256 各 20000 次

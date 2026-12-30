@@ -19,6 +19,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:code_forge/code_forge.dart';
+import 'package:proxypin/native/rust_diff.dart';
 import 'package:proxypin/ui/component/multi_window_compat.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show compute;
@@ -249,7 +250,8 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
       return;
     }
     try {
-      final pretty = const JsonEncoder.withIndent('  ').convert(jsonDecode(stripLeadingBom(text)));
+      final s = stripLeadingBom(text);
+      final pretty = RustDiff.jsonFormat(s, pretty: true) ?? const JsonEncoder.withIndent('  ').convert(jsonDecode(s));
       if (pretty != text) _controller.text = pretty;
     } on FormatException catch (e) {
       _toast('${localizations.fail}: $e');
@@ -269,7 +271,8 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
       return;
     }
     try {
-      final compact = jsonEncode(jsonDecode(stripLeadingBom(text)));
+      final s = stripLeadingBom(text);
+      final compact = RustDiff.jsonFormat(s, pretty: false) ?? jsonEncode(jsonDecode(s));
       if (compact != text) _controller.text = compact;
     } on FormatException catch (e) {
       _toast('${localizations.fail}: $e');
@@ -592,8 +595,10 @@ int _jsonNodeCount(Object? root, {int limit = 200001}) {
 
 /// isolate 入口：美化 JSON。解析失败返回 null（异常不能跨 isolate 传）。
 String? _prettyJsonIsolate(String text) {
+  final s = stripLeadingBom(text);
+  final fast = RustDiff.jsonFormat(s, pretty: true);
+  if (fast != null) return fast;
   try {
-    final s = text.isNotEmpty && text.codeUnitAt(0) == 0xFEFF ? text.substring(1) : text;
     return const JsonEncoder.withIndent('  ').convert(jsonDecode(s));
   } catch (_) {
     return null;
@@ -602,8 +607,10 @@ String? _prettyJsonIsolate(String text) {
 
 /// isolate 入口：压缩 JSON。
 String? _compactJsonIsolate(String text) {
+  final s = stripLeadingBom(text);
+  final fast = RustDiff.jsonFormat(s, pretty: false);
+  if (fast != null) return fast;
   try {
-    final s = text.isNotEmpty && text.codeUnitAt(0) == 0xFEFF ? text.substring(1) : text;
     return jsonEncode(jsonDecode(s));
   } catch (_) {
     return null;

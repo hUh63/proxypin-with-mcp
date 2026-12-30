@@ -1,3 +1,23 @@
+## v1.69.191 (1.4.2+712)
+
+### 提示文字完整显示（续）
+- 修复两处残余 `maxLines: 1` 截断：移动端域名分组副标题（时间/次数，`domians.dart`）与 QUIC 会话页 host 标题（`quic_sessions_page.dart`）均改为最多 2 行，长文案不再被省略号裁掉
+- 全库复查：长中文文案 + `maxLines: 1` + ellipsis 残留 0 处
+
+### 上游整合（#1076 local-only 连接开关，fa9068b4a0）
+- 配置字段统一为 `bindLocalOnly`（兼容旧键 `proxyBindLocalOnly`，缺省跟随平台：移动端 true / 桌面 false），`network.dart` 绑定地址按它选 `127.0.0.1` / `0.0.0.0`
+- `proxy_port_setting.dart` 新增 `localProxyHost` / `updateBindLocalOnly` / `showBindLocalOnlyError`：桌面与移动设置页共用同一开关；切换后 flushConfig + 重启监听（Android 开 VPN 时同步重启 VPN）
+- 移动端 3 处 localIp（预热/画中画/悬浮球连接）与画中画页地址改用 `localProxyHost`，仅当绑定非本地时才使用局域网地址
+- Android `ProxyVpnService.updateLocalProxyAddress` 遇到回环代理地址直接返回，不再误替换
+- l10n 9 语言：新增 `localOnly` / `localOnlyTip`，删除旧 `proxyLocalOnly*`
+- 新增 `test/server_bind_test.dart`（配置往返/旧键兼容/绑定地址断言）
+
+### Rust 内核：JSON 美化 / 压缩（第 9 个符号 `pp_json_format`）
+- 纯 Rust 递归下降 JSON 校验 + 2 空格美化/压缩，保留原始 number/string token 文本，UTF-8 校验，非法 JSON 返回 -1，输出不足返回 -2 由调用方翻倍重试
+- Dart 绑定 `RustDiff.jsonFormat`（复用输入缓冲 + 可增长输出缓冲，非法 JSON 返回 null 不标记内核失败）
+- 接入 `JSON.pretty` / `JSON.compact`（BOM 剥离后优先 Rust，失败回退 Dart）、`json_viewer` 同步与 isolate 格式化、抓包响应体 JSON 预览（`body.dart`）
+- 新增单测与基准（`test/rust_hash_test.dart`）：语义与 dart:convert 对拍、非法输入返回 null、约 300KB JSON 美化/压缩耗时对比
+
 ## v1.69.190 (1.4.2+711)
 
 ### 修复 CHANGELOG 被截断

@@ -5853,7 +5853,7 @@
   "requestActionBodyTemplate": "請求主體模板（留空則傳送 JSON 摘要）",
   "requestActionTemplateHint": "可用變數：url、method、curl、request、response",
   "requestActionProxyAddr": "代理位址（host:port）",
-  "proxyLocalOnly": "僅允許本機連線",
-  "proxyLocalOnlyDesc": "僅監聽 127.0.0.1，拒絕區域網其他裝置連線代理埠（公共 Wi-Fi 更安全）；需要用手機/其他裝置連本機代理時再關閉。",
-  "jsRunTimeout": "執行逾時（10 秒），腳本可能進入無限迴圈"
+  "jsRunTimeout": "執行逾時（10 秒），腳本可能進入無限迴圈",
+  "localOnly": "僅允許本機連線",
+  "localOnlyTip": "開啟後代理只監聽 127.0.0.1，區域網其他裝置無法連線；公共 Wi-Fi 下更安全，需要用其他裝置連本機代理時再關閉。"
 }

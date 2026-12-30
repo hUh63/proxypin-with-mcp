@@ -43,6 +43,7 @@ import 'package:proxypin/storage/histories.dart';
 import 'package:proxypin/ui/component/app_dialog.dart';
 import 'package:proxypin/ui/component/memory_cleanup.dart';
 import 'package:proxypin/ui/component/multi_select_controller.dart';
+import 'package:proxypin/ui/component/proxy_port_setting.dart';
 import 'package:proxypin/ui/component/utils.dart';
 import 'package:proxypin/ui/toolbox/toolbox.dart';
 import 'package:proxypin/ui/configuration.dart';
@@ -56,7 +57,6 @@ import 'package:proxypin/ui/mobile/request/list.dart';
 import 'package:proxypin/ui/mobile/request/search.dart';
 import 'package:proxypin/ui/mobile/widgets/pip.dart';
 import 'package:proxypin/ui/mobile/widgets/remote_device.dart';
-import 'package:proxypin/utils/ip.dart';
 import 'package:proxypin/utils/lang.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:proxypin/utils/listenable_list.dart';
@@ -163,7 +163,7 @@ class MobileHomeState extends State<MobileHomePage> implements EventListener, Li
     // 直接用这份配置进入小窗，不再等 Dart 往返（上游 #703 / #812 的根因）。
     if (Platform.isAndroid) {
       PictureInPicture.updateAutoEnter(AppConfiguration.current?.pipEnabled.value ?? true);
-      unawaited(localIp().then((value) {
+      unawaited(localProxyHost(proxyServer.configuration).then((value) {
         PictureInPicture.updateProxy(value, proxyServer.port);
       }).catchError((Object _) {}));
     }
@@ -422,7 +422,7 @@ class MobileHomeState extends State<MobileHomePage> implements EventListener, Li
 
       // 优先用启动时缓存的地址（同步，零等待）；缓存缺失时（例如应用重启而 VPN 仍由
       // 系统保留、启动回调没再走过）回退到异步取本机地址，保证行为不退化。
-      final host = PictureInPicture.proxyHost ?? await localIp();
+      final host = await localProxyHost(proxyServer.configuration);
       final port = PictureInPicture.proxyPort ?? proxyServer.port;
 
       List<String> appList =
@@ -594,7 +594,7 @@ class RequestPageState extends State<RequestPage> {
               startup: proxyServer.configuration.startup,
               serverLaunch: false,
               onStart: () async {
-                String host = Platform.isAndroid ? await localIp(readCache: false) : "127.0.0.1";
+                String host = await localProxyHost(proxyServer.configuration, readCache: false);
                 int port = proxyServer.port;
                 if (Platform.isIOS) {
                   await proxyServer.retryBind();

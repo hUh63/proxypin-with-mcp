@@ -103,8 +103,8 @@ class Server extends Network {
 
   Future<ServerSocket> bind(int port) async {
     // #1076：仅本机模式绑定 127.0.0.1，从网络层阻断局域网设备访问代理端口。
-    final bindAddress = configuration.proxyBindLocalOnly ? InternetAddress.loopbackIPv4 : InternetAddress.anyIPv4;
-    serverSocket = await ServerSocket.bind(bindAddress, port);
+    final address = configuration.bindLocalOnly ? InternetAddress.loopbackIPv4 : InternetAddress.anyIPv4;
+    serverSocket = await ServerSocket.bind(address, port);
     serverSubscription = serverSocket.listen((socket) {
       var channel = Channel(socket);
       _connections.add(channel);

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:date_format/date_format.dart';
+import 'package:proxypin/native/rust_diff.dart';
 import 'package:flutter/material.dart';
 
 /// @author wanghongen
@@ -48,10 +49,13 @@ String stripLeadingBom(String s) =>
     s.isNotEmpty && s.codeUnitAt(0) == 0xFEFF ? s.substring(1) : s;
 
 class JSON {
-  ///  格式化json
+  ///  格式化json。优先 Rust 内核（大 JSON 快数倍），不可用/非法时回退 Dart。
   static String pretty(String jsonString) {
+    final text = stripLeadingBom(jsonString);
+    final fast = RustDiff.jsonFormat(text, pretty: true);
+    if (fast != null) return fast;
     try {
-      var jsonObject = jsonDecode(stripLeadingBom(jsonString));
+      var jsonObject = jsonDecode(text);
       var encoder = JsonEncoder.withIndent('  ');
       return encoder.convert(jsonObject);
     } catch (e) {
@@ -59,10 +63,13 @@ class JSON {
     }
   }
 
-  /// 压缩json
+  /// 压缩json。优先 Rust 内核，不可用/非法时回退 Dart。
   static String compact(String jsonString) {
+    final text = stripLeadingBom(jsonString);
+    final fast = RustDiff.jsonFormat(text, pretty: false);
+    if (fast != null) return fast;
     try {
-      var jsonObject = jsonDecode(stripLeadingBom(jsonString));
+      var jsonObject = jsonDecode(text);
       return jsonEncode(jsonObject);
     } catch (e) {
       return jsonString;

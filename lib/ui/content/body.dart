@@ -17,6 +17,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:proxypin/native/rust_diff.dart';
 import 'package:proxypin/ui/component/html_preview.dart';
 import 'package:proxypin/ui/content/hex_viewer.dart';
 import 'package:proxypin/ui/component/svg_icon.dart';
@@ -769,7 +770,10 @@ String _formatTextBodyIsolate(Map<String, String> args) {
     if (type == ViewType.css) return CSS.pretty(body);
     if (type == ViewType.js) return JS.pretty(body);
     if (type == ViewType.jsonText || type == ViewType.json) {
-      final jsonObject = json.decode(body);
+      final s = stripLeadingBom(body);
+      final fast = RustDiff.jsonFormat(s, pretty: true);
+      if (fast != null) return fast;
+      final jsonObject = json.decode(s);
       return const JsonEncoder.withIndent("  ").convert(jsonObject);
     }
   } catch (_) {}

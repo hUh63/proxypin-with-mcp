@@ -94,6 +94,17 @@ external int _ppNtlmHex(
   ffi.Pointer<ffi.Uint8> out,
 );
 
+@ffi.Native<
+    ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Int32, ffi.Pointer<ffi.Uint8>, ffi.Size)>(
+    symbol: 'pp_json_format')
+external int _ppJsonFormat(
+  ffi.Pointer<ffi.Uint8> input,
+  int len,
+  int pretty,
+  ffi.Pointer<ffi.Uint8> out,
+  int outCap,
+);
+
 /// 行级 diff（Patience Diff）结果：三元组 `[type, aIdx, bIdx]` 平铺在 [triples] 里。
 /// type：0 = equal，1 = insert，2 = delete；缺失的一侧为 -1。
 class RustLineDiff {
@@ -454,6 +465,43 @@ class RustDiff {
     final rc = _ppCrc32(ptr, count, out);
     if (rc != 0) throw StateError('pp_crc32 returned $rc');
     return out.value & 0xffffffff;
+  }
+
+  static final _ReusableByteBuf _jsonInBuf = _ReusableByteBuf();
+  static ffi.Pointer<ffi.Uint8>? _jsonOut;
+  static int _jsonOutCap = 0;
+
+  /// JSON 美化/压缩（保留 number/string 原始 token 文本）。
+  /// 非法 JSON 或内核不可用返回 null（调用方回退 JSON.pretty/compact）。
+  /// 注意：仅在非热路径/一次处理大文本时用，内部会 utf8.encode 一次。
+  static String? jsonFormat(String input, {bool pretty = false}) {
+    if (!available || input.isEmpty) return null;
+    try {
+      final bytes = utf8.encode(input);
+      if (bytes.isEmpty) return null;
+      final inPtr = _jsonInBuf.ensure(bytes.length);
+      inPtr.asTypedList(bytes.length).setRange(0, bytes.length, bytes);
+      var cap = bytes.length * 2 + 1024;
+      for (var attempt = 0; attempt < 6; attempt++) {
+        if (_jsonOut == null || _jsonOutCap < cap) {
+          if (_jsonOut != null) malloc.free(_jsonOut!);
+          _jsonOut = malloc.allocate<ffi.Uint8>(cap);
+          _jsonOutCap = cap;
+        }
+        final n = _ppJsonFormat(inPtr, bytes.length, pretty ? 1 : 0, _jsonOut!, cap);
+        if (n >= 0) return utf8.decode(_jsonOut!.asTypedList(n));
+        if (n == -2) {
+          cap *= 2;
+          continue;
+        }
+        // -1：非法 JSON，不标记内核失败
+        return null;
+      }
+      return null;
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
   }
 
   /// NTLM 摘要：输入是 UTF-16LE 字节（偶数长度），返回 32 位小写 hex；

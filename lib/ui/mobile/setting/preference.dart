@@ -17,6 +17,7 @@ import 'package:proxypin/network/components/ws_traffic_server.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/storage/path.dart';
 import 'package:proxypin/ui/component/capture_body_limit.dart';
+import 'package:proxypin/ui/component/proxy_port_setting.dart';
 import 'package:proxypin/ui/component/widgets.dart';
 import 'package:proxypin/ui/component/ws_traffic_port_dialog.dart';
 import 'package:proxypin/ui/configuration.dart';
@@ -525,20 +526,21 @@ class _PreferenceState extends State<Preference> {
           section([
             Divider(height: 0, thickness: 0.3, color: dividerColor),
             ListTile(
-              title: Text(localizations.proxyLocalOnly),
+              title: Text(localizations.localOnly),
               subtitle: Text(
-                localizations.proxyLocalOnlyDesc,
+                localizations.localOnlyTip,
                 style: const TextStyle(fontSize: 12),
               ),
               trailing: SwitchWidget(
-                value: configuration.proxyBindLocalOnly,
+                value: configuration.bindLocalOnly,
                 scale: 0.8,
                 onChanged: (value) async {
-                  setState(() => configuration.proxyBindLocalOnly = value);
-                  await configuration.flushConfig();
-                  if (proxyServer.isRunning) {
-                    await proxyServer.restart();
+                  try {
+                    await updateBindLocalOnly(proxyServer, value);
                     if (mounted) setState(() {});
+                  } catch (error) {
+                    if (!mounted) return;
+                    showBindLocalOnlyError(context, error);
                   }
                 },
               ),

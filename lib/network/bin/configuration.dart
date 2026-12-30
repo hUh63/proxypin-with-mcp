@@ -40,10 +40,10 @@ class Configuration {
   //是否启用https抓包
   bool enableSsl = Platforms.isMobile();
 
-  /// 代理端口是否只监听 127.0.0.1（#1076）。
+  /// 是否仅允许本机连接（#1076，上游 v1.4.3）：代理端口只监听 127.0.0.1。
   /// 移动端默认开：本机 VPN / 系统代理都连回环，公共 Wi-Fi 下不会被同网段设备蹭代理；
   /// 桌面端默认关，保留「手机连电脑抓包」等局域网工作流。
-  bool proxyBindLocalOnly = Platforms.isMobile();
+  bool bindLocalOnly = Platforms.isMobile();
 
   //是否设置系统代理
   bool enableSystemProxy = true;
@@ -292,7 +292,9 @@ class Configuration {
     // 旧写法 `== true` 会把字段默认值（移动端 true）覆盖成 false：
     // 首次启动 config 为 {}，移动端新装后 HTTPS 只能看到 CONNECT 隧道。
     enableSsl = config['enableSsl'] ?? Platforms.isMobile();
-    proxyBindLocalOnly = config['proxyBindLocalOnly'] ?? Platforms.isMobile();
+    // 兼容上一版写出的旧键 proxyBindLocalOnly
+    final bindRaw = config['bindLocalOnly'] ?? config['proxyBindLocalOnly'];
+    bindLocalOnly = bindRaw is bool ? bindRaw : Platforms.isMobile();
     startup = config['startup'] ?? Platforms.isDesktop();
     aiEnabled = config['aiEnabled'] ?? false;
     aiBaseUrl = config['aiBaseUrl'] ?? "https://api.openai.com/v1";
@@ -511,7 +513,7 @@ class Configuration {
       'antiCacheEnabled': antiCacheEnabled,
       'mcpToolsEnabled': mcpToolsEnabled,
       'enabledHttp2': enabledHttp2,
-      'proxyBindLocalOnly': proxyBindLocalOnly,
+      'bindLocalOnly': bindLocalOnly,
       'boringfail': boringfail,
       'emudhraChain': _emudhraChain,
       'reverseProxyEnabled': reverseProxyEnabled,

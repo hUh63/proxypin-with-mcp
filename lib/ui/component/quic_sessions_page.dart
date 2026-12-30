@@ -127,7 +127,7 @@ class QuicSessionsPage extends StatelessWidget {
                             ? cs.onSurface
                             : cs.onSurfaceVariant,
                       ),
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                     subtitle: Text(

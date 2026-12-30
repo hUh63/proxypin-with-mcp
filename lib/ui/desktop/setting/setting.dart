@@ -337,21 +337,21 @@ class _ProxyMenuState extends State<_ProxyMenu> {
           Expanded(
               child: Padding(
                   padding: const EdgeInsets.only(left: 15),
-                  child: Text(localizations.proxyLocalOnly, style: const TextStyle(fontSize: 14)))),
+                  child: Text(localizations.localOnly, style: const TextStyle(fontSize: 14)))),
           Tooltip(
-            message: localizations.proxyLocalOnlyDesc,
-            child: SwitchWidget(
-                value: configuration.proxyBindLocalOnly,
-                scale: 0.75,
-                onChanged: (val) async {
-                  configuration.proxyBindLocalOnly = val;
-                  changed = true;
-                  await configuration.flushConfig();
-                  if (widget.proxyServer.isRunning) {
-                    await widget.proxyServer.restart();
-                  }
-                }),
-          ),
+              message: localizations.localOnlyTip,
+              child: SwitchWidget(
+                  value: configuration.bindLocalOnly,
+                  scale: 0.75,
+                  onChanged: (val) async {
+                    try {
+                      await updateBindLocalOnly(widget.proxyServer, val);
+                      setState(() {});
+                    } catch (error) {
+                      if (!mounted) return;
+                      showBindLocalOnlyError(context, error);
+                    }
+                  })),
           SizedBox(width: 10)
         ]),
         const Divider(thickness: 0.3, height: 8),

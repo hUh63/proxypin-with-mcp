@@ -240,10 +240,10 @@ class DomainListState extends State<DomainList> with AutomaticKeepAliveClientMix
     return ListTile(
         visualDensity: const VisualDensity(vertical: -4),
         leading: _buildAppBadge(firstRequest?.processInfo),
-        title: Text(view.elementAt(index).domain, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(view.elementAt(index).domain, maxLines: 2, overflow: TextOverflow.ellipsis),
         trailing: const Icon(Icons.chevron_right),
         subtitle: Text(localizations.domainListSubtitle(value?.length ?? '', time),
-            maxLines: 1, overflow: TextOverflow.ellipsis),
+            maxLines: 2, overflow: TextOverflow.ellipsis),
         onLongPress: () => menu(index),
         // show menus
         contentPadding: const EdgeInsets.only(left: 10),

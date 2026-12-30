@@ -4150,7 +4150,7 @@
   "requestActionBodyTemplate": "Body template (empty = JSON summary)",
   "requestActionTemplateHint": "Variables: url, method, curl, request, response",
   "requestActionProxyAddr": "Proxy address (host:port)",
-  "proxyLocalOnly": "Local connections only",
-  "proxyLocalOnlyDesc": "Listen on 127.0.0.1 only, rejecting proxy connections from other LAN devices. Safer on public Wi-Fi; turn off when another device needs to use this proxy.",
-  "jsRunTimeout": "Execution timed out (10s) — the script may be in an infinite loop"
+  "jsRunTimeout": "Execution timed out (10s) — the script may be in an infinite loop",
+  "localOnly": "Local-only connections",
+  "localOnlyTip": "When enabled, the proxy listens only on 127.0.0.1 and other devices on the LAN cannot connect. Safer on public Wi-Fi; disable only when another device needs to use this proxy."
 }

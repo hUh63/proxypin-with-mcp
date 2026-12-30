@@ -1612,6 +1612,294 @@ pub extern "C" fn pp_ntlm_hex(input_ptr: *const u8, len: usize, out_ptr: *mut u8
     32
 }
 
+
+// ---- v1.8：JSON 美化 / 压缩（保留原始 number/string token 文本）----
+struct JsonFmt<'a> {
+    inb: &'a [u8],
+    i: usize,
+    out: Vec<u8>,
+    pretty: bool,
+    depth: usize,
+}
+
+fn format_json(data: &[u8], pretty: bool) -> Option<Vec<u8>> {
+    if std::str::from_utf8(data).is_err() {
+        return None;
+    }
+    if data.is_empty() {
+        return None;
+    }
+    let mut p = JsonFmt {
+        inb: data,
+        i: 0,
+        out: Vec::with_capacity(data.len() + data.len() / 2 + 64),
+        pretty,
+        depth: 0,
+    };
+    p.skip_ws();
+    p.value()?;
+    p.skip_ws();
+    if p.i != data.len() {
+        return None;
+    }
+    Some(p.out)
+}
+
+impl<'a> JsonFmt<'a> {
+    fn skip_ws(&mut self) {
+        while self.i < self.inb.len() {
+            match self.inb[self.i] {
+                b' ' | b'\n' | b'\t' | b'\r' => self.i += 1,
+                _ => break,
+            }
+        }
+    }
+
+    fn newline_indent(&mut self) {
+        self.out.push(b'\n');
+        for _ in 0..self.depth {
+            self.out.extend_from_slice(b"  ");
+        }
+    }
+
+    fn value(&mut self) -> Option<()> {
+        if self.i >= self.inb.len() {
+            return None;
+        }
+        match self.inb[self.i] {
+            b'{' => self.object(),
+            b'[' => self.array(),
+            b'"' => self.string(),
+            b't' => self.literal(b"true"),
+            b'f' => self.literal(b"false"),
+            b'n' => self.literal(b"null"),
+            b'-' | b'0'..=b'9' => self.number(),
+            _ => None,
+        }
+    }
+
+    fn literal(&mut self, s: &[u8]) -> Option<()> {
+        if self.inb[self.i..].starts_with(s) {
+            self.out.extend_from_slice(s);
+            self.i += s.len();
+            Some(())
+        } else {
+            None
+        }
+    }
+
+    fn string(&mut self) -> Option<()> {
+        let start = self.i;
+        self.i += 1;
+        while self.i < self.inb.len() {
+            let b = self.inb[self.i];
+            match b {
+                b'"' => {
+                    self.i += 1;
+                    let tok = &self.inb[start..self.i];
+                    self.out.extend_from_slice(tok);
+                    return Some(());
+                }
+                b'\\' => {
+                    self.i += 1;
+                    if self.i >= self.inb.len() {
+                        return None;
+                    }
+                    match self.inb[self.i] {
+                        b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => self.i += 1,
+                        b'u' => {
+                            self.i += 1;
+                            for _ in 0..4 {
+                                if self.i >= self.inb.len() || !self.inb[self.i].is_ascii_hexdigit() {
+                                    return None;
+                                }
+                                self.i += 1;
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+                c if c < 0x20 => return None,
+                _ => self.i += 1,
+            }
+        }
+        None
+    }
+
+    fn number(&mut self) -> Option<()> {
+        let start = self.i;
+        if self.i < self.inb.len() && self.inb[self.i] == b'-' {
+            self.i += 1;
+        }
+        if self.i >= self.inb.len() {
+            return None;
+        }
+        match self.inb[self.i] {
+            b'0' => self.i += 1,
+            b'1'..=b'9' => {
+                self.i += 1;
+                while self.i < self.inb.len() && self.inb[self.i].is_ascii_digit() {
+                    self.i += 1;
+                }
+            }
+            _ => return None,
+        }
+        if self.i < self.inb.len() && self.inb[self.i] == b'.' {
+            self.i += 1;
+            if self.i >= self.inb.len() || !self.inb[self.i].is_ascii_digit() {
+                return None;
+            }
+            while self.i < self.inb.len() && self.inb[self.i].is_ascii_digit() {
+                self.i += 1;
+            }
+        }
+        if self.i < self.inb.len() && (self.inb[self.i] == b'e' || self.inb[self.i] == b'E') {
+            self.i += 1;
+            if self.i < self.inb.len() && (self.inb[self.i] == b'+' || self.inb[self.i] == b'-') {
+                self.i += 1;
+            }
+            if self.i >= self.inb.len() || !self.inb[self.i].is_ascii_digit() {
+                return None;
+            }
+            while self.i < self.inb.len() && self.inb[self.i].is_ascii_digit() {
+                self.i += 1;
+            }
+        }
+        let tok = &self.inb[start..self.i];
+        self.out.extend_from_slice(tok);
+        Some(())
+    }
+
+    fn object(&mut self) -> Option<()> {
+        if self.depth > 512 {
+            return None;
+        }
+        self.i += 1;
+        self.out.push(b'{');
+        self.depth += 1;
+        self.skip_ws();
+        if self.i < self.inb.len() && self.inb[self.i] == b'}' {
+            self.i += 1;
+            self.depth -= 1;
+            self.out.push(b'}');
+            return Some(());
+        }
+        loop {
+            self.skip_ws();
+            if self.i >= self.inb.len() || self.inb[self.i] != b'"' {
+                return None;
+            }
+            if self.pretty {
+                self.newline_indent();
+            }
+            self.string()?;
+            self.skip_ws();
+            if self.i >= self.inb.len() || self.inb[self.i] != b':' {
+                return None;
+            }
+            self.i += 1;
+            self.out.push(b':');
+            if self.pretty {
+                self.out.push(b' ');
+            }
+            self.skip_ws();
+            self.value()?;
+            self.skip_ws();
+            if self.i >= self.inb.len() {
+                return None;
+            }
+            match self.inb[self.i] {
+                b',' => {
+                    self.i += 1;
+                    self.out.push(b',');
+                }
+                b'}' => {
+                    self.i += 1;
+                    self.depth -= 1;
+                    if self.pretty {
+                        self.newline_indent();
+                    }
+                    self.out.push(b'}');
+                    return Some(());
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn array(&mut self) -> Option<()> {
+        if self.depth > 512 {
+            return None;
+        }
+        self.i += 1;
+        self.out.push(b'[');
+        self.depth += 1;
+        self.skip_ws();
+        if self.i < self.inb.len() && self.inb[self.i] == b']' {
+            self.i += 1;
+            self.depth -= 1;
+            self.out.push(b']');
+            return Some(());
+        }
+        loop {
+            self.skip_ws();
+            if self.pretty {
+                self.newline_indent();
+            }
+            self.value()?;
+            self.skip_ws();
+            if self.i >= self.inb.len() {
+                return None;
+            }
+            match self.inb[self.i] {
+                b',' => {
+                    self.i += 1;
+                    self.out.push(b',');
+                }
+                b']' => {
+                    self.i += 1;
+                    self.depth -= 1;
+                    if self.pretty {
+                        self.newline_indent();
+                    }
+                    self.out.push(b']');
+                    return Some(());
+                }
+                _ => return None,
+            }
+        }
+    }
+}
+
+/// 美化/压缩 JSON。pretty != 0 时按 2 空格缩进美化。
+/// 返回写入字节数；-1 = 非法 JSON；-2 = out_cap 不够（调用方翻倍重试）。
+#[no_mangle]
+pub extern "C" fn pp_json_format(
+    input_ptr: *const u8,
+    len: usize,
+    pretty: i32,
+    out_ptr: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    if (len > 0 && input_ptr.is_null()) || out_ptr.is_null() {
+        return -1;
+    }
+    let data: &[u8] = if len == 0 { &[] } else { unsafe { slice::from_raw_parts(input_ptr, len) } };
+    let res = match format_json(data, pretty != 0) {
+        Some(v) => v,
+        None => return -1,
+    };
+    if res.len() > out_cap {
+        return -2;
+    }
+    if !res.is_empty() {
+        unsafe {
+            std::ptr::copy_nonoverlapping(res.as_ptr(), out_ptr, res.len());
+        }
+    }
+    res.len() as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1994,5 +2282,28 @@ mod tests {
         assert_eq!(&out[..32], b"8846f7eaee8fb117ad06bdd830b7586c");
         // 奇数长度输入非法
         assert_eq!(pp_ntlm_hex(pw.as_ptr(), 3, out.as_mut_ptr()), -1);
+    }
+
+    #[test]
+    fn json_format_vectors() {
+        fn fmt(src: &str, pretty: bool) -> Option<String> {
+            let mut out = vec![0u8; 4096];
+            let rc = pp_json_format(src.as_ptr(), src.len(), if pretty { 1 } else { 0 }, out.as_mut_ptr(), out.len());
+            if rc < 0 { return None; }
+            Some(String::from_utf8(out[..rc as usize].to_vec()).unwrap())
+        }
+        assert_eq!(fmt(" { \"a\" : 1 , \"b\" : [ true , null , \"x\\u0041\\n\" ] , \"c\": {} } ", false).as_deref(),
+            Some("{\"a\":1,\"b\":[true,null,\"x\\u0041\\n\"],\"c\":{}}"));
+        assert_eq!(fmt("{\"a\":[1,2]}", true).as_deref(),
+            Some("{\n  \"a\": [\n    1,\n    2\n  ]\n}"));
+        assert_eq!(fmt("[]", true).as_deref(), Some("[]"));
+        assert_eq!(fmt("{}", true).as_deref(), Some("{}"));
+        assert_eq!(fmt("1e3", false).as_deref(), Some("1e3"));
+        assert_eq!(fmt("-0.5E-2", false).as_deref(), Some("-0.5E-2"));
+        assert!(fmt("", false).is_none());
+        assert!(fmt("{", false).is_none());
+        assert!(fmt("{\"a\":1} x", false).is_none());
+        assert!(fmt("[1,]", false).is_none());
+        assert!(fmt("\"\\q\"", false).is_none());
     }
 }
