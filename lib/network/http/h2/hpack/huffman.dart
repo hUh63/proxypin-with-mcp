@@ -105,6 +105,10 @@ class HuffmanEncoder {
 
   /// Encodes [bytes] using a list of codewords.
   List<int> encode(List<int> bytes) {
+    // Rust 内核（u64 位累加器一次出 8 位）比 Dart 逐位循环快一个量级；
+    // 内核不可用时自动回退下面的 Dart 实现。
+    final fast = RustDiff.huffmanEncode(bytes);
+    if (fast != null) return fast;
     var buffer = BytesBuilder();
 
     var currentByte = 0;

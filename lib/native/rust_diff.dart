@@ -50,6 +50,16 @@ external int _ppDiffLines(
   int outCapacity,
 );
 
+@ffi.Native<
+    ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>, ffi.Size)>(
+    symbol: 'pp_hpack_huffman_encode')
+external int _ppHpackHuffmanEncode(
+  ffi.Pointer<ffi.Uint8> input,
+  int inLen,
+  ffi.Pointer<ffi.Uint8> out,
+  int outCapacity,
+);
+
 @ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>, ffi.Size)>(
     symbol: 'pp_hpack_huffman_decode')
 external int _ppHpackHuffmanDecode(
@@ -349,6 +359,52 @@ class RustDiff {
       return (bytes: null, error: n);
     }
     throw StateError('pp_hpack_huffman_decode: retry exhausted');
+  }
+
+  /// HPACK / QPACK 静态 Huffman 编码（RFC 7541 附录 B，与 Dart `HuffmanEncoder.encode` 逐字节等价）。
+  ///
+  /// 返回 null 表示内核不可用/失败，调用方回退 Dart 实现。
+  static Uint8List? huffmanEncode(List<int> input) {
+    if (!available) return null;
+    try {
+      final data = input is Uint8List ? input : Uint8List.fromList(input);
+      return _callHuffmanEncode(data);
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  static ffi.Pointer<ffi.Uint8>? _huffEncIn;
+  static int _huffEncInCap = 0;
+  static ffi.Pointer<ffi.Uint8>? _huffEncOut;
+  static int _huffEncOutCap = 0;
+
+  static Uint8List _callHuffmanEncode(Uint8List input) {
+    if (input.isEmpty) return Uint8List(0);
+    if (_huffEncIn == null || _huffEncInCap < input.length) {
+      if (_huffEncIn != null) malloc.free(_huffEncIn!);
+      _huffEncIn = malloc.allocate<ffi.Uint8>(input.length);
+      _huffEncInCap = input.length;
+    }
+    _huffEncIn!.asTypedList(input.length).setRange(0, input.length, input);
+    // 常见头部文本编码后比原文更短；冷门字节最多 30 位/字节（3.75×），先给 2×+16，-2 再翻倍。
+    var outCap = input.length * 2 + 16;
+    for (var attempt = 0; attempt < 4; attempt++) {
+      if (_huffEncOut == null || _huffEncOutCap < outCap) {
+        if (_huffEncOut != null) malloc.free(_huffEncOut!);
+        _huffEncOut = malloc.allocate<ffi.Uint8>(outCap);
+        _huffEncOutCap = outCap;
+      }
+      final n = _ppHpackHuffmanEncode(_huffEncIn!, input.length, _huffEncOut!, outCap);
+      if (n >= 0) return Uint8List.fromList(_huffEncOut!.asTypedList(n));
+      if (n == -2 && attempt < 3) {
+        outCap *= 2;
+        continue;
+      }
+      throw StateError('pp_hpack_huffman_encode: rc=$n');
+    }
+    throw StateError('pp_hpack_huffman_encode: retry exhausted');
   }
 
   // WebSocket 解掩码复用缓冲（帧大小可能到几 MB，避免每次 malloc/free）。

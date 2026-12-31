@@ -112,4 +112,70 @@ void main() {
         'Rust ${rustMs.toStringAsFixed(1)}ms (${speedup.toStringAsFixed(2)}x)');
     expect(swRust.elapsed, lessThan(const Duration(seconds: 20)));
   });
+
+  test('Rust HPACK Huffman 编码与 Dart 实现逐字节一致', () {
+    final samples = <List<int>>[
+      <int>[],
+      'www.example.com'.codeUnits,
+      'no-cache'.codeUnits,
+      'custom-key'.codeUnits,
+      'custom-value'.codeUnits,
+      'gzip, deflate, br'.codeUnits,
+      'text/html; charset=utf-8'.codeUnits,
+      List<int>.generate(256, (i) => i),
+      List<int>.generate(1000, (i) => (i * 37) & 0xff),
+    ];
+    final rnd = Random(5);
+    for (var i = 0; i < 300; i++) {
+      samples.add(List<int>.generate(rnd.nextInt(64), (_) => rnd.nextInt(256)));
+    }
+    for (final raw in samples) {
+      RustDiff.enabled = true;
+      final rust = RustDiff.huffmanEncode(raw);
+      expect(rust, isNotNull, reason: 'Rust Huffman 编码不可用');
+      expect(RustDiff.failed, isFalse);
+      RustDiff.enabled = false;
+      final dart = http2HuffmanCodec.encode(raw).cast<int>();
+      RustDiff.enabled = true;
+      expect(rust, dart, reason: 'raw.length=${raw.length}');
+      // 编码 → 解码往返
+      expect(http2HuffmanCodec.decode(rust!), raw, reason: '往返不一致 raw.length=${raw.length}');
+    }
+  });
+
+  test('基准：Rust vs Dart HPACK Huffman 编码', () {
+    final rnd = Random(9);
+    final headers = List<List<int>>.generate(48, (i) => [
+      ...('x-custom-header-${i % 7}: ').codeUnits,
+      ...List<int>.generate(28, (_) => 32 + rnd.nextInt(95)),
+    ]);
+    const iters = 300;
+    for (final h in headers) {
+      http2HuffmanCodec.encode(h);
+    }
+    RustDiff.enabled = false;
+    final swDart = Stopwatch()..start();
+    for (var r = 0; r < iters; r++) {
+      for (final h in headers) {
+        http2HuffmanCodec.encode(h);
+      }
+    }
+    swDart.stop();
+    RustDiff.enabled = true;
+    final swRust = Stopwatch()..start();
+    for (var r = 0; r < iters; r++) {
+      for (final h in headers) {
+        http2HuffmanCodec.encode(h);
+      }
+    }
+    swRust.stop();
+    expect(RustDiff.failed, isFalse);
+    final dartMs = swDart.elapsedMicroseconds / 1000.0;
+    final rustMs = swRust.elapsedMicroseconds / 1000.0;
+    final speedup = rustMs > 0 ? dartMs / rustMs : 0.0;
+    // ignore: avoid_print
+    print('hpack huffman encode x${iters * headers.length}: Dart ${dartMs.toStringAsFixed(1)}ms, '
+        'Rust ${rustMs.toStringAsFixed(1)}ms (${speedup.toStringAsFixed(2)}x)');
+    expect(swRust.elapsed, lessThan(const Duration(seconds: 20)));
+  });
 }
