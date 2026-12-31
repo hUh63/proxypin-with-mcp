@@ -8246,17 +8246,56 @@ class _TextDiffPageState extends State<TextDiffPage> {
           const SizedBox(width: 5),
           // 不裁剪：横向滚动由外层负责，长行能一直往右看。
           Expanded(
-            child: selBg == null
-                ? _alignedTextWidget(tokenLine, hasDiff, diffRanges, diffBg, text, textStyle, rowIndex)
-                : ColoredBox(
-                    color: selBg,
-                    child: _alignedTextWidget(
-                        tokenLine, hasDiff, diffRanges, diffBg, text, textStyle, rowIndex),
-                  ),
+            child: _withSelectionHandles(
+              selBg: selBg,
+              showStart: selected && rowIndex == _alignedSelStart,
+              showEnd: selected && rowIndex == _alignedSelEnd,
+              raw: raw,
+              textStyle: textStyle,
+              child: _alignedTextWidget(tokenLine, hasDiff, diffRanges, diffBg, text, textStyle, rowIndex),
+            ),
           ),
         ],
       ),
     );
+  }
+
+  /// 对齐视图选区两端的「水滴」手柄（整块蓝色水滴 + 一根定位竖线，和
+  /// 图片里的光标手柄同形）：贴着选区首行左端 / 末行右端，指明选区范围。
+  Widget _withSelectionHandles({
+    required Color? selBg,
+    required bool showStart,
+    required bool showEnd,
+    required String raw,
+    required TextStyle textStyle,
+    required Widget child,
+  }) {
+    final body = selBg == null ? child : ColoredBox(color: selBg, child: child);
+    if (!showStart && !showEnd) return body;
+    final color = Theme.of(context).colorScheme.primary;
+    return LayoutBuilder(builder: (context, constraints) {
+      var endX = constraints.maxWidth - 14;
+      if (showEnd) {
+        final tp = TextPainter(
+          text: TextSpan(text: raw.isEmpty ? ' ' : raw, style: textStyle),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout();
+        endX = tp.width;
+        if (endX > constraints.maxWidth - 14) endX = constraints.maxWidth - 14;
+        tp.dispose();
+      }
+      return Stack(clipBehavior: Clip.none, children: [
+        body,
+        if (showStart)
+          Positioned(left: 0, bottom: 0, child: CustomPaint(size: const Size(12, 13), painter: _DropHandlePainter(color))),
+        if (showEnd)
+          Positioned(
+              left: endX + 2,
+              bottom: 0,
+              child: CustomPaint(size: const Size(12, 13), painter: _DropHandlePainter(color))),
+      ]);
+    });
   }
 
   /// 对齐视图单元格里的文本渲染（语法高亮优先，其次差异逐字高亮 / 查找高亮 / 纯文本）。
@@ -8679,4 +8718,37 @@ class _DiffTab {
     final r = rightName.isEmpty ? '—' : rightName;
     return '$l ↔ $r';
   }
+}
+
+/// 选区手柄：上方一根定位竖线 + 下方一颗尖朝上的蓝色水滴（对齐视图选区两端）。
+class _DropHandlePainter extends CustomPainter {
+  final Color color;
+  const _DropHandlePainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..isAntiAlias = true;
+    final cx = size.width / 2;
+    // 定位竖线（对应光标的那根线）
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromLTWH(cx - 1, 0, 2, size.height * 0.45), const Radius.circular(1)),
+      paint,
+    );
+    // 水滴：尖朝上、圆朝下
+    final r = size.width * 0.40;
+    final cy = size.height - r - 0.5;
+    final tipY = size.height * 0.30;
+    final path = Path()
+      ..moveTo(cx, tipY)
+      ..quadraticBezierTo(cx + r * 0.9, cy - r * 0.7, cx + r, cy)
+      ..arcToPoint(Offset(cx - r, cy), radius: Radius.circular(r), clockwise: true)
+      ..quadraticBezierTo(cx - r * 0.9, cy - r * 0.7, cx, tipY)
+      ..close();
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _DropHandlePainter oldDelegate) => oldDelegate.color != color;
 }
