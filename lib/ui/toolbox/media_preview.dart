@@ -125,18 +125,18 @@ class _MediaPreviewPageState extends State<MediaPreviewPage> {
           if (_kind == MediaKind.image)
             IconButton(
               tooltip: _fitWidth ? localizations.mediaActualSize : localizations.mediaFitWidth,
-              icon: Icon(_fitWidth ? Icons.fit_screen : Icons.crop_original, size: 18),
+              icon: Icon(_fitWidth ? Icons.fit_screen : Icons.crop_original, size: 20),
               onPressed: () => setState(() => _fitWidth = !_fitWidth),
             ),
           if (_kind == MediaKind.video || _kind == MediaKind.audio)
             IconButton(
               tooltip: localizations.mediaOpenExternal,
-              icon: const Icon(Icons.open_in_new, size: 18),
+              icon: const Icon(Icons.open_in_new, size: 20),
               onPressed: _openExternal,
             ),
           IconButton(
             tooltip: localizations.copy,
-            icon: const Icon(Icons.link, size: 18),
+            icon: const Icon(Icons.link, size: 20),
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: widget.file.path));
               if (!context.mounted) return;

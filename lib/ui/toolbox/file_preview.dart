@@ -456,13 +456,13 @@ class _TextViewerPageState extends State<TextViewerPage> {
           if (hasText)
             IconButton(
               tooltip: localizations.diffGotoLine,
-              icon: const Icon(Icons.pin_outlined, size: 18),
+              icon: const Icon(Icons.pin_outlined, size: 20),
               onPressed: _jumpToLine,
             ),
           if (hasText)
             IconButton(
               tooltip: localizations.textEditor,
-              icon: const Icon(Icons.edit_outlined, size: 18),
+              icon: const Icon(Icons.edit_outlined, size: 20),
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => TextEditorPage(initialText: _text),
               )),
@@ -470,7 +470,7 @@ class _TextViewerPageState extends State<TextViewerPage> {
           if (hasText)
             IconButton(
               tooltip: localizations.copy,
-              icon: const Icon(Icons.copy_all_outlined, size: 18),
+              icon: const Icon(Icons.copy_all_outlined, size: 20),
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: _text));
                 if (!context.mounted) return;

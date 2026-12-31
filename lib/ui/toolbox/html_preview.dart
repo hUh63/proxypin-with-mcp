@@ -82,7 +82,7 @@ class HtmlPreviewPage extends StatelessWidget {
         actions: [
           IconButton(
             tooltip: localizations.editorPreviewHint,
-            icon: const Icon(Icons.info_outline, size: 18),
+            icon: const Icon(Icons.info_outline, size: 20),
             onPressed: () => showDialog<void>(
               context: context,
               builder: (ctx) => AlertDialog(

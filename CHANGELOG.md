@@ -1,3 +1,29 @@
+## v1.69.192 (1.4.2+713)
+
+### JSON / XML / JS 还原页界面重构
+- 新增共享控件 `lib/ui/component/tool_action_bar.dart`：`ToolActionBar`（44dp 高、窄屏横向滚动不折行、底部分隔线）、`ToolActionButton`（40×40 命中区 / 20dp 图标 / 10dp 圆角 / 选中整块 `secondaryContainer` 胶囊 + 数量角标）、`ToolIcons`（同一语义跨页面同一图标）
+- JSON 查看器：工具条换成 `ToolActionBar`，语法检查按钮同尺寸 + 问题数角标；「文本 / Tree」换成 `ToolPillTabs`（整块胶囊上色）；编辑区与树视图改 12dp 圆角卡片容器（`surfaceContainerLow` + `outlineVariant` 细描边）；解析错误改成错误图标 + 文本行
+- XML 查看器：同样换 `ToolActionBar` + 圆角卡片容器，按钮顺序与 JSON 页一致
+- JS 还原页：AppBar 动作按钮移到统一工具条（无输出时禁用），动作条图标统一到 `ToolIcons`，容器圆角 8 → 12
+- 文本对比 / 文本编辑器：`_iconBtn` 统一委托给 `ToolActionButton`（原为 17/18dp 图标 + 各自不同的命中区）
+- 预览类页面（文件 / 媒体 / 压缩包 / HTML）AppBar 动作图标尺寸统一为 20
+- 片段栏分类标签改整块胶囊上色（原为下划线 + 文字变色）
+
+### 修复「切换按钮只有文字部分变色」
+- 根因：`json_viewer.dart` 与移动端 `request_editor.dart` 各自写死 `indicatorSize: TabBarIndicatorSize.label`，覆盖了全局 `tabBarTheme` 的整块胶囊指示器（v1.69.184 已统一为 `tab`）→ 删除这两处覆盖，全 App TabBar 一致整块上色
+- 全仓复查 `indicatorSize`：仅剩全局主题一处（`tab`）
+
+### 文本对比：长按选择水滴手柄
+- 对齐视图长按选行后，选区首行左端 / 末行右端绘制与参考图一致的水滴手柄（定位竖线 + 尖朝上的蓝色水滴，`_DropHandlePainter`），端点位置按行内文本实际宽度测量
+
+### Rust 内核：HPACK / QPACK Huffman 编码（`pp_hpack_huffman_encode`）
+- 纯 Rust（`u64` 位累加器一次写出整字节）替换 Dart 逐位循环，接入 `HuffmanEncoder.encode`（HTTP/2 响应头编码与 QPACK 共用同一套 Huffman 表），内核不可用时自动回退 Dart
+- 测试：RFC 7541 附录 C.4 向量、300 组随机输入与参考实现逐字节对拍、非法参数；Dart 侧对拍 + 基准（打印 Dart / Rust 耗时与加速比）
+
+### 提示截断复核
+- 复核 v1.69.191 修复的两处（移动端域名分组副标题、QUIC 会话页 host 标题）均已为 `maxLines: 2`
+- 重新全库扫描：长文案（中文或 l10n 文案 ≥ 12 字）与 `maxLines: 1` 组合残留 0 处
+
 ## v1.69.191 (1.4.2+712)
 
 ### 提示文字完整显示（续）

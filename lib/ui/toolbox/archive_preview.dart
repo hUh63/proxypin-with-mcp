@@ -187,7 +187,7 @@ class _ArchivePreviewPageState extends State<ArchivePreviewPage> {
         actions: [
           IconButton(
             tooltip: localizations.copy,
-            icon: const Icon(Icons.link, size: 18),
+            icon: const Icon(Icons.link, size: 20),
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: widget.file.path));
               if (!context.mounted) return;
