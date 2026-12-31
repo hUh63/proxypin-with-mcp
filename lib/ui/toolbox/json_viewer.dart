@@ -34,12 +34,14 @@ import 'package:proxypin/ui/component/json/json_viewer.dart' as proxy_json;
 import 'package:proxypin/ui/component/json/theme.dart';
 import 'package:proxypin/ui/component/invisible_char_highlighter.dart';
 import 'package:proxypin/ui/component/search/finder.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import 'package:proxypin/ui/component/lint_binding.dart';
 import 'package:proxypin/ui/component/snippet_bar.dart';
 import 'package:proxypin/utils/lang.dart' show stripLeadingBom;
 import 'package:proxypin/utils/highlight_languages.dart';
 import 'package:proxypin/utils/tool_snippets.dart';
 import 'package:proxypin/utils/code_keywords.dart';
+import 'package:proxypin/utils/code_lint.dart';
 import 'package:proxypin/utils/smart_completion.dart';
 import 'package:proxypin/utils/smart_suggestions.dart';
 import 'package:proxypin/utils/platform.dart';
@@ -348,18 +350,17 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
   @override
   Widget build(BuildContext context) {
     final body = Column(children: [
-      Align(alignment: Alignment.centerRight, child: _toolbar()),
-      const Divider(height: 1, thickness: 0.3),
-      TabBar(
-        controller: _tabs,
-        isScrollable: false,
-        labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-        unselectedLabelStyle: const TextStyle(fontSize: 13),
-        indicatorSize: TabBarIndicatorSize.label,
-        tabs: [
-          Tab(text: localizations.text, height: 36),
-          const Tab(text: 'Tree', height: 36),
-        ],
+      _toolbar(),
+      AnimatedBuilder(
+        animation: _tabs,
+        builder: (_, __) => ToolPillTabs(
+          labels: [localizations.text, 'Tree'],
+          icons: const [Icons.article_outlined, Icons.account_tree_outlined],
+          index: _tabs.index,
+          onChanged: (i) {
+            if (i != _tabs.index) _tabs.animateTo(i);
+          },
+        ),
       ),
       Expanded(
         // 用 IndexedStack 让两个视图同时挂载，切回 Text 时编辑器不会丢光标 / 滚动位置
@@ -399,43 +400,52 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
   }
 
   Widget _toolbar() {
-    final color = Theme.of(context).colorScheme.primary;
-
-    return Container(
-      padding: const EdgeInsets.only(top: 2, bottom: 2, right: 12),
-      child: Wrap(
-        spacing: 0,
-        runSpacing: 0,
-        children: [
-          _iconBtn(Icons.folder_open, localizations.selectFile, _openFile),
-          _iconBtn(Icons.auto_fix_high, localizations.format, _format),
-          _iconBtn(Icons.compress, localizations.compact, _compact),
-          _iconBtn(
-            Icons.wrap_text,
-            localizations.wordWrap,
-            () => setState(() => _wrap = !_wrap),
-            tint: _wrap ? color : null,
-          ),
-          AnimatedBuilder(
-            animation: _find,
-            builder: (_, __) => _iconBtn(Icons.search, localizations.search, _toggleFind,
-                tint: _find.isActive ? color : null),
-          ),
-          LintBadge(listenable: _lintBinding.report),
-          _iconBtn(Icons.copy, localizations.copy, _copy),
-          _iconBtn(Icons.delete_outline, localizations.clear, _clear),
-          _iconBtn(Icons.file_download_outlined, localizations.download, _download),
-          _invisibleMenu(),
-        ],
+    return ToolActionBar(children: [
+      _iconBtn(ToolIcons.openFile, localizations.selectFile, _openFile),
+      _iconBtn(ToolIcons.format, localizations.format, _format),
+      _iconBtn(ToolIcons.compact, localizations.compact, _compact),
+      _iconBtn(ToolIcons.wrap, localizations.wordWrap, () => setState(() => _wrap = !_wrap), selected: _wrap),
+      AnimatedBuilder(
+        animation: _find,
+        builder: (_, __) => _iconBtn(ToolIcons.search, localizations.search, _toggleFind, selected: _find.isActive),
       ),
+      _lintButton(),
+      _iconBtn(ToolIcons.copy, localizations.copy, _copy),
+      _iconBtn(ToolIcons.clear, localizations.clear, _clear),
+      _iconBtn(ToolIcons.download, localizations.download, _download),
+      _invisibleMenu(),
+    ]);
+  }
+
+  /// 语法检查结果按钮：与其它工具按钮同尺寸，问题数以角标呈现。
+  Widget _lintButton() {
+    return ValueListenableBuilder<LintReport?>(
+      valueListenable: _lintBinding.report,
+      builder: (context, report, _) {
+        final count = report?.diagnostics.length ?? 0;
+        final Color accent = switch (report?.worst) {
+          LintSeverity.error => Theme.of(context).colorScheme.error,
+          LintSeverity.warning => Colors.orange,
+          LintSeverity.info => Colors.blueGrey,
+          null => Theme.of(context).colorScheme.primary,
+        };
+        return ToolActionButton(
+          icon: count > 0 ? Icons.report_problem_outlined : Icons.check_circle_outline,
+          tooltip: count > 0 ? '${localizations.editorLintIssues}: $count' : localizations.editorLintClean,
+          onPressed: () => _lintBinding.schedule(_controller, langLabel: 'JSON', langKey: 'json'),
+          badge: count > 0 ? count : null,
+          accent: accent,
+        );
+      },
     );
   }
 
   /// 不可见字符可视化开关。
   Widget _invisibleMenu() {
     return PopupMenuButton<String>(
-      icon: const Icon(Icons.visibility_off_outlined, size: 18),
       tooltip: localizations.editorShowAsciiControl,
+      padding: EdgeInsets.zero,
+      position: PopupMenuPosition.under,
       onSelected: (value) {
         setState(() {
           if (value == 'ascii') {
@@ -465,16 +475,22 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
           child: Text(localizations.smartCompletion),
         ),
       ],
+      child: SizedBox(
+        width: 40,
+        height: 40,
+        child: Icon(
+          ToolIcons.invisible,
+          size: 20,
+          color: (_invisible.showAscii || _invisible.showUnicode)
+              ? Theme.of(context).colorScheme.onSecondaryContainer
+              : Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
     );
   }
 
-  Widget _iconBtn(IconData icon, String tooltip, VoidCallback onTap, {Color? tint}) {
-    return IconButton(
-      onPressed: onTap,
-      tooltip: tooltip,
-      icon: Icon(icon, size: 17, color: tint),
-      visualDensity: VisualDensity.compact,
-    );
+  Widget _iconBtn(IconData icon, String tooltip, VoidCallback onTap, {bool selected = false}) {
+    return ToolActionButton(icon: icon, tooltip: tooltip, onPressed: onTap, selected: selected);
   }
 
   /// 可滑动 / 可展开的快捷输入行。
@@ -511,10 +527,16 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
     // 背景/默认文字色跟着配色方案（editorThemeOf 统一处理），语法 token 色仍是 atom-one。
     final editorTheme = editorThemeOf(context);
 
+    final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.all(8),
+      padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
       child: Container(
-        decoration: BoxDecoration(border: Border.all(color: Theme.of(context).dividerColor)),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.6)),
+        ),
         child: CodeForge(
           key: ValueKey('json-editor-${SmartCompletion.enabled.value}-$_wrap'),
           controller: _controller,
@@ -538,10 +560,20 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: Text(
-            '${localizations.fail}: $_parseError',
-            style: const TextStyle(color: Colors.red),
-            textAlign: TextAlign.center,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.error_outline, size: 18, color: Theme.of(context).colorScheme.error),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  '${localizations.fail}: $_parseError',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error, height: 1.4),
+                  textAlign: TextAlign.start,
+                ),
+              ),
+            ],
           ),
         ),
       );
@@ -559,9 +591,19 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
         ),
       );
     }
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(8),
-      child: SelectionArea(child: proxy_json.JsonViewer(_parsed, colorTheme: ColorTheme.of(context))),
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.6)),
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(10),
+        child: SelectionArea(child: proxy_json.JsonViewer(_parsed, colorTheme: ColorTheme.of(context))),
+      ),
     );
   }
 }

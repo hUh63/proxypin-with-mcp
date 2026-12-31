@@ -291,25 +291,25 @@ class _SnippetBarState extends State<SnippetBar> {
 
   // ---------------------------------------------------------------- 部件
 
-  /// 分类标签（选中态用主题色 + 下划线）。
+  /// 分类标签：选中态整块胶囊上色（与工具页的分段切换保持同一视觉）。
   Widget _tab(String label, bool selected, VoidCallback onTap) {
-    final color = selected ? Theme.of(context).colorScheme.primary : Colors.grey;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(4),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(color: color, width: selected ? 2 : 0),
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            color: color,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+    final cs = Theme.of(context).colorScheme;
+    final fg = selected ? cs.onSecondaryContainer : cs.onSurfaceVariant;
+    return Material(
+      color: selected ? cs.secondaryContainer : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              color: fg,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            ),
           ),
         ),
       ),

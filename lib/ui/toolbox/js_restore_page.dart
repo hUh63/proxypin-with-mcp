@@ -24,6 +24,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/js_deobfuscator.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/ui/toolbox/text_editor.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// JS 还原（内置 jsrestore）：把混淆的 JS 反混淆 / 反编译成可读代码。
@@ -174,31 +175,26 @@ class _JsRestorePageState extends State<JsRestorePage> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(localizations.jsRestore),
-        actions: [
-          if (_output.isNotEmpty) ...[
-            IconButton(
-              tooltip: localizations.textEditor,
-              onPressed: _openInEditor,
-              icon: const Icon(Icons.edit_note_outlined, size: 20),
-            ),
-            IconButton(
-              tooltip: localizations.jsRestoreCopy,
-              onPressed: _copyOutput,
-              icon: const Icon(Icons.copy_all_outlined, size: 20),
-            ),
-            IconButton(
-              tooltip: localizations.jsRestoreSave,
-              onPressed: _saveOutput,
-              icon: const Icon(Icons.save_alt_outlined, size: 20),
-            ),
-          ],
-          const SizedBox(width: 6),
-        ],
-      ),
+      appBar: AppBar(title: Text(localizations.jsRestore)),
       body: Column(
         children: [
+          ToolActionBar(children: [
+            ToolActionButton(
+              icon: ToolIcons.editor,
+              tooltip: localizations.textEditor,
+              onPressed: _output.isEmpty ? null : _openInEditor,
+            ),
+            ToolActionButton(
+              icon: ToolIcons.copy,
+              tooltip: localizations.jsRestoreCopy,
+              onPressed: _output.isEmpty ? null : _copyOutput,
+            ),
+            ToolActionButton(
+              icon: ToolIcons.download,
+              tooltip: localizations.jsRestoreSave,
+              onPressed: _output.isEmpty ? null : _saveOutput,
+            ),
+          ]),
           _buildTips(),
           _buildInputArea(cs),
           _buildActionBar(cs),
@@ -255,12 +251,12 @@ class _JsRestorePageState extends State<JsRestorePage> {
             children: [
               TextButton.icon(
                 onPressed: _running ? null : _paste,
-                icon: const Icon(Icons.content_paste_go, size: 16),
+                icon: const Icon(ToolIcons.paste, size: 16),
                 label: Text(localizations.jsRestorePaste, style: const TextStyle(fontSize: 12)),
               ),
               TextButton.icon(
                 onPressed: _running ? null : _pickFile,
-                icon: const Icon(Icons.folder_open, size: 16),
+                icon: const Icon(ToolIcons.openFile, size: 16),
                 label: Text(localizations.jsRestorePickFile, style: const TextStyle(fontSize: 12)),
               ),
               if (_inputController.text.isNotEmpty)
@@ -275,7 +271,7 @@ class _JsRestorePageState extends State<JsRestorePage> {
                             _output = '';
                             _logs = [];
                           }),
-                  icon: const Icon(Icons.backspace_outlined, size: 18),
+                  icon: const Icon(ToolIcons.clear, size: 16),
                 ),
             ],
           ),
@@ -311,22 +307,22 @@ class _JsRestorePageState extends State<JsRestorePage> {
             onPressed: _running ? null : () => _run(localizations.jsRestoreRestore, command: 'restore'),
             icon: _running && _lastAction == localizations.jsRestoreRestore
                 ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.auto_fix_high, size: 17),
+                : const Icon(ToolIcons.restore, size: 17),
             label: Text(localizations.jsRestoreRestore),
           ),
           OutlinedButton.icon(
             onPressed: _running ? null : () => _run(localizations.jsRestoreBeautify, command: 'beautify'),
-            icon: const Icon(Icons.format_align_left, size: 17),
+            icon: const Icon(ToolIcons.format, size: 17),
             label: Text(localizations.jsRestoreBeautify),
           ),
           OutlinedButton.icon(
             onPressed: _running ? null : () => _run(localizations.jsRestoreDetect, command: 'detect'),
-            icon: const Icon(Icons.fingerprint, size: 17),
+            icon: const Icon(ToolIcons.detect, size: 17),
             label: Text(localizations.jsRestoreDetect),
           ),
           OutlinedButton.icon(
             onPressed: _running ? null : () => _run(localizations.jsRestoreVerify, command: 'verify'),
-            icon: const Icon(Icons.fact_check_outlined, size: 17),
+            icon: const Icon(ToolIcons.verify, size: 17),
             label: Text(localizations.jsRestoreVerify),
           ),
           if (_logs.isNotEmpty)
@@ -360,7 +356,7 @@ class _JsRestorePageState extends State<JsRestorePage> {
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
           color: cs.surfaceContainerHighest.withValues(alpha: 0.4),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
         ),
         child: Scrollbar(
@@ -382,7 +378,7 @@ class _JsRestorePageState extends State<JsRestorePage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.auto_fix_high_outlined, size: 48, color: cs.onSurfaceVariant.withValues(alpha: 0.4)),
+            Icon(ToolIcons.restore, size: 48, color: cs.onSurfaceVariant.withValues(alpha: 0.4)),
             const SizedBox(height: 10),
             Text(localizations.jsRestoreNoOutput, style: TextStyle(color: cs.onSurfaceVariant)),
           ],
@@ -393,7 +389,7 @@ class _JsRestorePageState extends State<JsRestorePage> {
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.6)),
       ),
       child: Scrollbar(

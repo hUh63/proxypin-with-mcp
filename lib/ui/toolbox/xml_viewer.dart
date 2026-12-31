@@ -29,6 +29,8 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/http/content_type.dart';
 import 'package:proxypin/ui/component/invisible_char_highlighter.dart';
 import 'package:proxypin/ui/component/search/finder.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
+import 'package:proxypin/utils/code_lint.dart';
 import 'package:proxypin/ui/component/lint_binding.dart';
 import 'package:proxypin/ui/component/snippet_bar.dart';
 import 'package:proxypin/utils/highlight_languages.dart';
@@ -261,8 +263,7 @@ class _XmlViewerPageState extends State<XmlViewerPage> {
               ),
             ),
       body: Column(children: [
-        Align(alignment: Alignment.centerRight, child: _toolbar()),
-        const Divider(height: 1, thickness: 0.3),
+        _toolbar(),
         Expanded(child: _textView()),
         _snippetBar(),
         AnimatedBuilder(
@@ -274,43 +275,63 @@ class _XmlViewerPageState extends State<XmlViewerPage> {
   }
 
   Widget _toolbar() {
-    final color = Theme.of(context).colorScheme.primary;
-
-    return Container(
-      padding: const EdgeInsets.only(top: 2, bottom: 2, right: 12),
-      child: Wrap(
-        spacing: 0,
-        runSpacing: 0,
-        children: [
-          _iconBtn(Icons.folder_open, localizations.selectFile, _openFile),
-          _iconBtn(Icons.delete_outline, localizations.clear, _clear),
-          _iconBtn(Icons.auto_fix_high, localizations.format, _format),
-          _iconBtn(Icons.compress, localizations.compact, _compact),
-          _iconBtn(
-            Icons.wrap_text,
-            localizations.wordWrap,
-            () => setState(() => _wrap = !_wrap),
-            tint: _wrap ? color : null,
-          ),
-          AnimatedBuilder(
-            animation: _find,
-            builder: (_, __) => _iconBtn(Icons.search, localizations.search, _toggleFind,
-                tint: _find.isActive ? color : null),
-          ),
-          LintBadge(listenable: _lintBinding.report),
-          _iconBtn(Icons.copy, localizations.copy, _copy),
-          _iconBtn(Icons.file_download_outlined, localizations.download, _download),
-          _invisibleMenu(),
-        ],
+    return ToolActionBar(children: [
+      _iconBtn(ToolIcons.openFile, localizations.selectFile, _openFile),
+      _iconBtn(ToolIcons.format, localizations.format, _format),
+      _iconBtn(ToolIcons.compact, localizations.compact, _compact),
+      _iconBtn(ToolIcons.wrap, localizations.wordWrap, () => setState(() => _wrap = !_wrap), selected: _wrap),
+      AnimatedBuilder(
+        animation: _find,
+        builder: (_, __) => _iconBtn(ToolIcons.search, localizations.search, _toggleFind, selected: _find.isActive),
       ),
+      _lintButton(),
+      _iconBtn(ToolIcons.copy, localizations.copy, _copy),
+      _iconBtn(ToolIcons.clear, localizations.clear, _clear),
+      _iconBtn(ToolIcons.download, localizations.download, _download),
+      _invisibleMenu(),
+    ]);
+  }
+
+  /// 语法检查结果按钮：与其它工具按钮同尺寸，问题数以角标呈现。
+  Widget _lintButton() {
+    return ValueListenableBuilder<LintReport?>(
+      valueListenable: _lintBinding.report,
+      builder: (context, report, _) {
+        final count = report?.diagnostics.length ?? 0;
+        final Color accent = switch (report?.worst) {
+          LintSeverity.error => Theme.of(context).colorScheme.error,
+          LintSeverity.warning => Colors.orange,
+          LintSeverity.info => Colors.blueGrey,
+          null => Theme.of(context).colorScheme.primary,
+        };
+        return ToolActionButton(
+          icon: count > 0 ? Icons.report_problem_outlined : Icons.check_circle_outline,
+          tooltip: count > 0 ? '${localizations.editorLintIssues}: $count' : localizations.editorLintClean,
+          onPressed: () => _lintBinding.schedule(_controller, langLabel: 'XML', langKey: 'xml'),
+          badge: count > 0 ? count : null,
+          accent: accent,
+        );
+      },
     );
   }
 
   /// 不可见字符可视化开关。
   Widget _invisibleMenu() {
     return PopupMenuButton<String>(
-      icon: const Icon(Icons.visibility_off_outlined, size: 18),
       tooltip: localizations.editorShowAsciiControl,
+      padding: EdgeInsets.zero,
+      position: PopupMenuPosition.under,
+      child: SizedBox(
+        width: 40,
+        height: 40,
+        child: Icon(
+          ToolIcons.invisible,
+          size: 20,
+          color: (_invisible.showAscii || _invisible.showUnicode)
+              ? Theme.of(context).colorScheme.onSecondaryContainer
+              : Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
       onSelected: (value) {
         setState(() {
           if (value == 'ascii') {
@@ -343,13 +364,8 @@ class _XmlViewerPageState extends State<XmlViewerPage> {
     );
   }
 
-  Widget _iconBtn(IconData icon, String tooltip, VoidCallback onTap, {Color? tint}) {
-    return IconButton(
-      onPressed: onTap,
-      tooltip: tooltip,
-      icon: Icon(icon, size: 17, color: tint),
-      visualDensity: VisualDensity.compact,
-    );
+  Widget _iconBtn(IconData icon, String tooltip, VoidCallback onTap, {bool selected = false}) {
+    return ToolActionButton(icon: icon, tooltip: tooltip, onPressed: onTap, selected: selected);
   }
 
   /// 可滑动 / 可展开的快捷输入行。
@@ -386,10 +402,16 @@ class _XmlViewerPageState extends State<XmlViewerPage> {
     // 背景/默认文字色跟着配色方案（editorThemeOf 统一处理），语法 token 色仍是 atom-one。
     final editorTheme = editorThemeOf(context);
 
+    final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.all(8),
+      padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
       child: Container(
-        decoration: BoxDecoration(border: Border.all(color: Theme.of(context).dividerColor)),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.6)),
+        ),
         child: CodeForge(
           // CodeForge 的 lineWrap 是 late final，切换换行靠新 key 重建；
           // controller 在 State 里复用，文本不会丢。

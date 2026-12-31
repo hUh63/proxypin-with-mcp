@@ -618,7 +618,6 @@ class _HttpState extends State<_HttpWidget> with SingleTickerProviderStateMixin,
             labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
             unselectedLabelStyle: const TextStyle(fontSize: 13),
             labelColor: theme.colorScheme.primary,
-            indicatorSize: TabBarIndicatorSize.label,
             tabs: [
               if (_hasParamsTab) Tab(text: 'Params', height: 36),
               const Tab(text: 'Headers', height: 36),

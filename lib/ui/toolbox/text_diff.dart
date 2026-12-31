@@ -22,6 +22,7 @@ import 'dart:io';
 
 import 'package:code_forge/code_forge.dart';
 import 'package:proxypin/ui/component/multi_window_compat.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:proxypin/ui/component/search/highlight_text_document.dart'
@@ -5424,12 +5425,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
   }
 
   Widget _iconBtn(IconData icon, String tooltip, VoidCallback? onTap, {Color? tint}) {
-    return IconButton(
-      onPressed: onTap,
-      tooltip: tooltip,
-      icon: Icon(icon, size: 17, color: onTap == null ? Colors.grey : tint),
-      visualDensity: VisualDensity.compact,
-    );
+    return ToolActionButton(icon: icon, tooltip: tooltip, onPressed: onTap, selected: tint != null);
   }
 
   /// 可滑动 / 可展开的快捷输入行（插入到最近触摸的一侧）。

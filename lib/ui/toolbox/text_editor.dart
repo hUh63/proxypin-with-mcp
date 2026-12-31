@@ -22,6 +22,7 @@ import 'dart:io';
 
 import 'package:code_forge/code_forge.dart';
 import 'package:proxypin/ui/component/multi_window_compat.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
@@ -15242,15 +15243,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
   }
 
   Widget _iconBtn(IconData icon, String tooltip, VoidCallback? onTap, {Color? tint}) {
-    // 固定 38×38：手指按得准，又不像默认 48 那么占地方。
-    return IconButton(
-      onPressed: onTap,
-      tooltip: tooltip,
-      icon: Icon(icon, size: 18, color: onTap == null ? Colors.grey : tint),
-      padding: EdgeInsets.zero,
-      visualDensity: VisualDensity.compact,
-      constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
-    );
+    // 与其它工具页统一：40×40 命中区 / 20dp 图标 / 选中整块胶囊上色。
+    return ToolActionButton(icon: icon, tooltip: tooltip, onPressed: onTap, selected: tint != null);
   }
 
   /// 工具栏分组之间的竖线（VS Code 那套「文件 | 编辑 | 视图」的分隔）。
