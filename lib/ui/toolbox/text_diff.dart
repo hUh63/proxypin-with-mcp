@@ -210,6 +210,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 单条忽略是「临时用一次」，规则是「这套日志以后都这么比」。
   final List<String> _ignoreRules = <String>[];
   RegExp? _ignoreRulesRe;
+  Timer? _ruleTrialTimer;
+  int? _ruleTrialHits;
+  String? _ruleTrialPattern;
 
   /// 单条 + 多条规则合成后的正则（引擎只接受一个 pattern）。
   /// 合并逻辑抽在 [buildIgnorePattern] 里，可单测。
@@ -4678,7 +4681,6 @@ class _TextDiffPageState extends State<TextDiffPage> {
     );
     final value = ctl.text.trim();
     final ctl0 = ctl;
-    trialTimer?.cancel();
     // 对话框退场动画期间 builder 还可能重建，延后释放避免 used after dispose
     Future<void>.delayed(const Duration(milliseconds: 400), ctl0.dispose);
     if (ok != true || !mounted) return;
@@ -4695,34 +4697,32 @@ class _TextDiffPageState extends State<TextDiffPage> {
     final ctl = TextEditingController();
     String? error;
     // 试运行要逐行跑正则：行数组在对话框生命周期内只切一次，
-    // 之后再按每个按键各扫一遍（十几毫秒级，打字不会掉帧）。
-    final leftLines =
-        _linesOfLeft();
-    final rightLines =
-        _linesOfRight();
-    Timer? trialTimer;
-    int? trialHits;
-    String? trialPattern;
+    // 200ms 防抖后交给 isolate 统计，避免每按键阻塞 UI 线程。
+    final leftLines = _linesOfLeft();
+    final rightLines = _linesOfRight();
+    _ruleTrialTimer?.cancel();
+    _ruleTrialHits = null;
+    _ruleTrialPattern = null;
     ctl.addListener(() {
-      trialTimer?.cancel();
+      _ruleTrialTimer?.cancel();
       final t = ctl.text.trim();
-      trialHits = null;
-      trialPattern = t;
+      _ruleTrialHits = null;
+      _ruleTrialPattern = t;
       if (t.isEmpty) {
-        setDlg(() {});
+        if (mounted) setState(() {});
         return;
       }
       try {
         RegExp(t);
       } catch (_) {
-        setDlg(() {});
+        if (mounted) setState(() {});
         return;
       }
-      trialTimer = Timer(const Duration(milliseconds: 200), () async {
+      _ruleTrialTimer = Timer(const Duration(milliseconds: 200), () async {
         final captured = t;
         final hits = await compute(_countIgnoreHits, [t, leftLines, rightLines]);
-        if (!mounted || captured != trialPattern) return;
-        setDlg(() => trialHits = hits);
+        if (!mounted || captured != _ruleTrialPattern) return;
+        setState(() => _ruleTrialHits = hits);
       });
     });
     await showDialog<void>(
@@ -4841,8 +4841,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
                   Builder(
                     builder: (ctx) {
                       final t = ctl.text.trim();
-                      if (t.isEmpty || trialHits == null) return const SizedBox.shrink();
-                      final hit = trialHits!;
+                      final hits = _ruleTrialHits;
+                      if (t.isEmpty || hits == null) return const SizedBox.shrink();
+                      final hit = hits;
                       final cs = Theme.of(ctx).colorScheme;
                       return Padding(
                         padding: const EdgeInsets.only(top: 6),
@@ -4891,6 +4892,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
         },
       ),
     );
+    _ruleTrialTimer?.cancel();
     // 关闭动画期间 builder 还会重建一次：立刻 dispose 会 used after disposed。
     Future<void>.delayed(const Duration(milliseconds: 400), ctl.dispose);
     if (!mounted) return;

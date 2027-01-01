@@ -12,7 +12,7 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             '300ms list_flows / flow polls after triggering a request with a single '
             'wait_for_flow call. Filters (all optional, AND-combined): url_contains '
             '(case-insensitive URL substring), status (e.g. 200 or "2xx"), json_path '
-            '(JSONPath into the response body, e.g. "$.data.token" — must match at least '
+            '(JSONPath into the response body, e.g. "\$.data.token" — must match at least '
             'one value), since_id (only flows captured after this flow id). Returns '
             'matched:true + waited_ms + the same full flow object as `flow`, or '
             'matched:false on timeout.',

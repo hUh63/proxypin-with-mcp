@@ -171,10 +171,7 @@ class _QrDecodeState extends State<_QrDecode> with AutomaticKeepAliveClientMixin
           maxLines: 7,
           minLines: 7,
           readOnly: true,
-          decoration: decoration(context,
-              hintText: localizations.decode,
-              filled: true,
-              fillColor: cs.surfaceContainerLowest),
+          decoration: decoration(context, hintText: localizations.decode),
         ),
       ),
     ]);

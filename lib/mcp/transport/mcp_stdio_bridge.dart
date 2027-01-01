@@ -83,10 +83,11 @@ class McpStdioBridge {
     // 避免高并发批量 RPC 把 stdout/HttpClient 打成乱序或堆爆内存。
     Future<void> chain = Future<void>.value();
     var paused = false;
-    stdin.transform(utf8.decoder).transform(const LineSplitter()).listen(
+    late final StreamSubscription<String> sub;
+    sub = stdin.transform(utf8.decoder).transform(const LineSplitter()).listen(
       (line) {
         if (line.trim().isEmpty) return;
-        stdin.pause();
+        sub.pause();
         paused = true;
         chain = chain
             .then((_) => _forward(line))
@@ -95,7 +96,7 @@ class McpStdioBridge {
         }).whenComplete(() {
           if (paused) {
             paused = false;
-            stdin.resume();
+            sub.resume();
           }
         });
       },
