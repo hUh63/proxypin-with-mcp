@@ -727,7 +727,7 @@ class VdOverlayService : Service() {
                             if (b == '\n'.code) {
                                 val line = lineBuf.toString().trim()
                                 lineBuf.setLength(0)
-                                if (line.isNotEmpty) handleTextLine(line)
+                                if (line.isNotEmpty()) handleTextLine(line)
                             } else if (b != '\r'.code && lineBuf.length < 256) {
                                 lineBuf.append(b.toChar())
                             }
