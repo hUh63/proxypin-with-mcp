@@ -99,7 +99,7 @@ void main() {
       expect(s.contains('ARTEX_TRUST_LOOPBACK=1'), isTrue);
     });
 
-    test('DSN 里的 $ 与 " 会被转义（不被 shell 展开）', () {
+    test('DSN 里的美元符号与引号会被转义（不被 shell 展开）', () {
       final s = ArtexService.startScript(
         addr: '127.0.0.1:8787',
         proxy: '127.0.0.1:8788',
