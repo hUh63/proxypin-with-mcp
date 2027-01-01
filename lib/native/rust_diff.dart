@@ -830,7 +830,8 @@ class RustDiff {
   /// 非重叠查找 [needle] 在 [hay] 中的全部起始位置；null = 不可用/失败（调用方回退）。
   /// 单次 memcpy + 原生扫描，替代 Dart 侧 O(n·m) 的逐字节朴素搜索。
   static List<int>? findAll(Uint8List hay, Uint8List needle) {
-    if (!available || needle.isEmpty || hay.isEmpty) return null;
+    if (!available || needle.isEmpty) return null;
+    if (hay.isEmpty) return const <int>[];
     try {
       final hayPtr = _faHayBuf.ensure(hay.length);
       hayPtr.asTypedList(hay.length).setRange(0, hay.length, hay);

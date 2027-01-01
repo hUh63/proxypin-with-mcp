@@ -145,8 +145,10 @@ class Multipart {
     // 定位所有 boundary delimiter 位置：优先 Rust 非重叠定位（大 body 上快一个数量级），
     // 内核不可用时回退逐字节搜索。
     final positions = <int>[];
-    final rustPositions = RustDiff.findAll(
-        body is Uint8List ? body : Uint8List.fromList(body), Uint8List.fromList(delimiter));
+    // 小 body（<128KB）Dart 朴素搜索更快（免去 FFI 拷贝）；大 body 才交给 Rust 向量化扫描
+    final rustPositions = body.length >= 128 * 1024
+        ? RustDiff.findAll(body is Uint8List ? body : Uint8List.fromList(body), Uint8List.fromList(delimiter))
+        : null;
     if (rustPositions != null) {
       positions.addAll(rustPositions);
     } else {

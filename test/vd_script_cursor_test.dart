@@ -13,7 +13,7 @@ import 'package:proxypin/native/virtual_display.dart';
 
 void main() {
   group('脚本变量与新增步骤', () {
-    test('$name 展开成变量值，未定义的引用原样保留', () {
+    test('\$name 展开成变量值，未定义的引用原样保留', () {
       final vars = {'code': '123456', 'host': 'a.example.com'};
       expect(VdScriptRunner.expandVars(r'text $code', vars), 'text 123456');
       expect(VdScriptRunner.expandVars(r'open_url https://$host/v?c=$code', vars),

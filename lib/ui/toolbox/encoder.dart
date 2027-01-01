@@ -60,7 +60,7 @@ class _EncoderState extends State<EncoderWidget> {
 
   late EncoderType type;
 
-  /// 选中的编码类型下标（用 ToolPillTabs 的整块胶囊切换，不再用 TabBar/TabController）。
+  /// 选中的编码类型下标（用 ToolPillTabs 的整块胶囊切换，不再用老的手写页签）。
   int _index = 0;
 
   AppLocalizations get localizations => AppLocalizations.of(context)!;

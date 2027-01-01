@@ -233,10 +233,11 @@ class GrpcDecoder {
         case 0:
         case 1:
           final v = (lo & 0xffffffff) + ((hi & 0xffffffff) << 32);
-          list.add(ProtoField(number, wire, v, kind: kind == 1 ? 'fixed64' : 'varint'));
+          list.add(ProtoField(number, wire, v));
           break;
         case 2:
-          list.add(ProtoField(number, wire, lo & 0xffffffff, kind: 'fixed32'));
+          // Dart 原实现给 fixed32/fixed64 也用默认 kind（'varint'），这里保持逐字段一致
+          list.add(ProtoField(number, wire, lo & 0xffffffff));
           break;
         case 3:
           final end = lo + hi;

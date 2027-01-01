@@ -232,9 +232,20 @@ void main() {
     }
   });
 
-  test('Rust findAll 收益基准（大 buffer 多次查找）', () {
-    final hay = Uint8List.fromList(List<int>.generate(2 * 1024 * 1024, (i) => i % 251));
-    final needle = Uint8List.fromList(const [7, 8, 9, 10, 11]);
+  test('Rust findAll 收益基准（大 buffer + 真实长度 boundary）', () {
+    // 真实 multipart 场景：2MB body，boundary 40 字节、出现 8 次（其余位置只有前缀假阳性）
+    final hay = Uint8List(2 * 1024 * 1024);
+    for (var i = 0; i < hay.length; i++) {
+      hay[i] = i % 251;
+    }
+    final needle = Uint8List.fromList(utf8.encode('------ProxyPin1780000000000ABCDEFGHIJKLMN'));
+    final places = <int>[];
+    for (var k = 0; k < 8; k++) {
+      final p = 1000 + k * 250000;
+      hay.setRange(p, p + needle.length, needle);
+      places.add(p);
+    }
+    expect(RustDiff.findAll(hay, needle), places);
     // 预热
     RustDiff.findAll(hay, needle);
     final swRust = Stopwatch()..start();
@@ -247,8 +258,8 @@ void main() {
       _refFindAll(hay, needle);
     }
     swDart.stop();
-    // 只记录，不做硬断言（CI 机器抖动）
+    // 只记录，不做硬断言（CI 机器抖动 / flutter test 下 Rust 为 debug 构建）
     // ignore: avoid_print
-    print('findAll 2MB x10: rust=${swRust.elapsedMilliseconds}ms dart=${swDart.elapsedMilliseconds}ms');
+    print('findAll 2MB(boundary 40B) x10: rust=${swRust.elapsedMilliseconds}ms dart=${swDart.elapsedMilliseconds}ms');
   });
 }

@@ -41,8 +41,8 @@ Future<ServerSocket> _fakeHost(
           socket.add(utf8.encode('size 1080 1920\n'));
         }
       }
-    });
-  });
+    }, onError: (Object _) {}, cancelOnError: true);
+  }, onError: (Object _) {});
   return server;
 }
 
