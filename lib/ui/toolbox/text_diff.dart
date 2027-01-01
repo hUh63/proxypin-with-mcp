@@ -2405,6 +2405,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
           ),
         ),
       ),
+      ),
       AnimatedBuilder(
         animation: _selState,
         builder: (_, __) => _selState.menuVisible && _selState.hasSelection

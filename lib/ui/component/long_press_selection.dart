@@ -170,7 +170,7 @@ class LongPressSelectionBar extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: IconButton(
                 tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-                icon: const Icon(Icons.arrow_back, color: iconColor),
+                icon: Icon(Icons.arrow_back, color: iconColor),
                 onPressed: () => Navigator.of(ctx).pop(),
               ),
             ),
@@ -178,7 +178,7 @@ class LongPressSelectionBar extends StatelessWidget {
               ListTile(
                 dense: true,
                 leading: Icon(icon, size: 22, color: iconColor),
-                title: Text(label, style: const TextStyle(color: iconColor, fontSize: 14)),
+                title: Text(label, style: TextStyle(color: iconColor, fontSize: 14)),
                 onTap: () {
                   Navigator.of(ctx).pop();
                   if (action != null) {
