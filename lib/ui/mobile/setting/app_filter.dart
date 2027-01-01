@@ -13,19 +13,54 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:get/get.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/native/installed_apps.dart';
 import 'package:proxypin/native/vpn.dart';
 import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/bin/server.dart';
-import 'package:proxypin/ui/component/utils.dart';
 import 'package:proxypin/ui/component/widgets.dart';
-import 'package:proxypin/utils/task.dart';
 
-///应用白名单 目前只支持安卓 ios没办法获取安装的列表
-///@author wang
+/// 应用过滤模式（白名单 / 黑名单共用同一套开关列表与配置应用逻辑）。
+enum AppFilterKind { whitelist, blacklist }
+
+/// 纯逻辑：打开/关闭某个应用在名单中的开关。
+/// 返回新列表（不修改入参），已经处于目标状态时原样返回。
+List<String> toggleAppInFilter(List<String> current, String packageName, bool enabled) {
+  final has = current.contains(packageName);
+  if (has == enabled) return current;
+  final next = List<String>.from(current);
+  if (enabled) {
+    next.add(packageName);
+  } else {
+    next.remove(packageName);
+  }
+  return next;
+}
+
+/// 纯逻辑：过滤并按「已开启在前、名称升序」排序。
+List<AppInfo> prepareAppFilterList(List<AppInfo> apps, Set<String> selected, String? keyword) {
+  final q = (keyword ?? '').trim().toLowerCase();
+  final list = apps.where((a) {
+    if (q.isEmpty) return true;
+    return (a.name?.toLowerCase().contains(q) ?? false) ||
+        (a.packageName?.toLowerCase().contains(q) ?? false);
+  }).toList();
+  list.sort((a, b) {
+    final sa = selected.contains(a.packageName) ? 0 : 1;
+    final sb = selected.contains(b.packageName) ? 0 : 1;
+    if (sa != sb) return sa.compareTo(sb);
+    final na = (a.name ?? a.packageName ?? '').toLowerCase();
+    final nb = (b.name ?? b.packageName ?? '').toLowerCase();
+    return na.compareTo(nb);
+  });
+  return list;
+}
+
+/// 应用白名单（Android）。每个已安装应用一个独立开关，开启即加入白名单，
+/// 关闭即移除 —— 无需在「添加 / 删除」二级页之间来回跳转（upstream #1078）。
 class AppWhitelist extends StatefulWidget {
   final ProxyServer proxyServer;
 
@@ -36,162 +71,15 @@ class AppWhitelist extends StatefulWidget {
 }
 
 class _AppWhitelistState extends State<AppWhitelist> {
-  late Configuration configuration;
-
-  bool changed = false;
-  bool isLoading = true;
-  bool appsLoaded = false;
-  List<AppInfo> appInfoList = [];
-
-  AppLocalizations get localizations => AppLocalizations.of(context)!;
-
   @override
-  void initState() {
-    super.initState();
-    configuration = widget.proxyServer.configuration;
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!appsLoaded) {
-      appsLoaded = true;
-      _loadApps();
-    }
-  }
-
-  void _loadApps() async {
-    try {
-      var futures = <Future<AppInfo>>[];
-      for (var element in configuration.appWhitelist) {
-        futures.add(InstalledApps.getAppInfo(element).catchError((e) {
-          return AppInfo(name: localizations.appFilterUnknownApp, packageName: element, inValid: true);
-        }));
-      }
-      var list = await Future.wait(futures);
-      if (!mounted) return;
-      setState(() {
-        appInfoList = list;
-        isLoading = false;
-      });
-    } finally {
-      // 无论成功与否都必须结束 loading，否则页面会永远转圈
-      if (mounted && isLoading) {
-        setState(() => isLoading = false);
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    if (changed) {
-      configuration.flushConfig();
-      if (Vpn.isVpnStarted) {
-        Vpn.restartVpn("127.0.0.1", widget.proxyServer.port, configuration);
-      }
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-
-    return Scaffold(
-        appBar: AppBar(
-          title: Text(localizations.appWhitelist, style: const TextStyle(fontSize: 16)),
-          actions: [
-            IconButton(
-              icon: const Icon(Icons.add),
-              onPressed: () async {
-                final packageName = await Navigator.of(context).push(MaterialPageRoute(
-                  builder: (context) => InstalledAppsWidget(addedList: appInfoList),
-                ));
-                if (!context.mounted) return;
-                if (packageName != null && !configuration.appWhitelist.contains(packageName)) {
-                  configuration.appWhitelist.add(packageName);
-                  changed = true;
-                  var newApp = await InstalledApps.getAppInfo(packageName).catchError((e) {
-                    return AppInfo(name: localizations.appFilterUnknownApp, packageName: packageName, inValid: true);
-                  });
-                  if (mounted) {
-                    setState(() => appInfoList.add(newApp));
-                  }
-                }
-              },
-            ),
-            IconButton(
-              tooltip: localizations.appFilterClearInvalid,
-              onPressed: () {
-                if (configuration.appWhitelist.isEmpty) return;
-                setState(() {
-                  appInfoList.removeWhere((appInfo) {
-                    if (appInfo.inValid == true) {
-                      configuration.appWhitelist.remove(appInfo.packageName);
-                      return true;
-                    }
-                    return false;
-                  });
-                  changed = true;
-                });
-              },
-              icon: const Icon(Icons.cleaning_services_outlined),
-            ),
-          ],
-        ),
-        body: Column(children: [
-          const SizedBox(height: 5),
-          SwitchWidget(
-              value: configuration.appWhitelistEnabled,
-              title: localizations.enable,
-              subtitle: localizations.appWhitelistDescribe,
-              onChanged: (val) {
-                changed = true;
-                configuration.appWhitelistEnabled = val;
-                configuration.flushConfig();
-              }),
-          const SizedBox(height: 5),
-          Expanded(
-              child: isLoading
-                  ? const Center(child: CircularProgressIndicator())
-                  : appInfoList.isEmpty
-                      ? Center(
-                          child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 15),
-                              child: Text(
-                                  localizations.appFilterWhitelistHint,
-                                  style: const TextStyle(color: Colors.grey))),
-                        )
-                      : ListView.builder(
-                          itemCount: appInfoList.length,
-                          cacheExtent: 300,
-                          itemBuilder: (BuildContext context, int index) {
-                            AppInfo appInfo = appInfoList[index];
-                            return ListTile(
-                              leading:
-                                  appInfo.icon == null ? const Icon(Icons.question_mark) : Image.memory(appInfo.icon!),
-                              title: Text(appInfo.name ?? ""),
-                              subtitle: Text(appInfo.packageName ?? ""),
-                              trailing: IconButton(tooltip: localizations.delete, 
-                                icon: const Icon(Icons.delete),
-                                onPressed: () {
-                                  showConfirmDialog(context,
-                                      title: localizations.delete,
-                                      content: localizations.appFilterRemoveWhitelistConfirm,
-                                      onConfirm: () {
-                                        setState(() {
-                                          configuration.appWhitelist.remove(appInfo.packageName);
-                                          appInfoList.remove(appInfo);
-                                          changed = true;
-                                        });
-                                      });
-                                },
-                              ),
-                            );
-                          })),
-        ]));
-  }
+  Widget build(BuildContext context) => _AppFilterPage(
+        key: const ValueKey('app-filter-whitelist'),
+        proxyServer: widget.proxyServer,
+        kind: AppFilterKind.whitelist,
+      );
 }
 
+/// 应用黑名单：与白名单共用同一套开关列表实现。
 class AppBlacklist extends StatefulWidget {
   final ProxyServer proxyServer;
 
@@ -202,307 +90,231 @@ class AppBlacklist extends StatefulWidget {
 }
 
 class _AppBlacklistState extends State<AppBlacklist> {
-  late Configuration configuration;
+  @override
+  Widget build(BuildContext context) => _AppFilterPage(
+        key: const ValueKey('app-filter-blacklist'),
+        proxyServer: widget.proxyServer,
+        kind: AppFilterKind.blacklist,
+      );
+}
 
-  bool changed = false;
-  bool isLoading = true;
-  bool appsLoaded = false;
-  List<AppInfo> appInfoList = [];
+class _AppFilterPage extends StatefulWidget {
+  final ProxyServer proxyServer;
+  final AppFilterKind kind;
+
+  const _AppFilterPage({super.key, required this.proxyServer, required this.kind});
+
+  @override
+  State<_AppFilterPage> createState() => _AppFilterPageState();
+}
+
+class _AppFilterPageState extends State<_AppFilterPage> {
+  static final Map<String, Future<AppInfo>> _iconFutureCache = {};
+
+  late final Configuration configuration;
+  bool _loading = true;
+  bool _includeSystemApps = false;
+  String _keyword = '';
+  List<AppInfo> _apps = [];
+  Timer? _applyTimer;
+  bool _pendingApply = false;
 
   AppLocalizations get localizations => AppLocalizations.of(context)!;
+
+  List<String> get selected => widget.kind == AppFilterKind.whitelist
+      ? configuration.appWhitelist
+      : (configuration.appBlacklist ??= []);
 
   @override
   void initState() {
     super.initState();
     configuration = widget.proxyServer.configuration;
+    _loadApps();
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!appsLoaded) {
-      appsLoaded = true;
-      _loadApps();
-    }
-  }
-
-  void _loadApps() async {
+  Future<void> _loadApps() async {
+    setState(() => _loading = true);
+    List<AppInfo> installed;
     try {
-      var futures = <Future<AppInfo>>[];
-      for (var element in configuration.appBlacklist ?? []) {
-        futures.add(InstalledApps.getAppInfo(element).catchError((e) {
-          return AppInfo(name: localizations.appFilterUnknownApp, packageName: element, inValid: true);
-        }));
-      }
-      var list = await Future.wait(futures);
-      if (!mounted) return;
-      setState(() {
-        appInfoList = list;
-        isLoading = false;
-      });
-    } finally {
-      // 无论成功与否都必须结束 loading，否则页面会永远转圈
-      if (mounted && isLoading) {
-        setState(() => isLoading = false);
-      }
+      installed = await InstalledApps.getInstalledApps(false, includeSystemApps: _includeSystemApps)
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      installed = <AppInfo>[];
     }
-  }
-
-  @override
-  void dispose() {
-    if (changed) {
-      configuration.flushConfig();
-      if (Vpn.isVpnStarted) {
-        Vpn.restartVpn("127.0.0.1", widget.proxyServer.port, configuration);
-      }
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(localizations.appBlacklist, style: const TextStyle(fontSize: 16)),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.add),
-            onPressed: () async {
-              final packageName = await Navigator.of(context).push(MaterialPageRoute(
-                builder: (context) => InstalledAppsWidget(addedList: appInfoList),
-              ));
-              if (!context.mounted) return;
-              if (packageName != null && configuration.appBlacklist?.contains(packageName) != true) {
-                configuration.appBlacklist ??= [];
-                configuration.appBlacklist?.add(packageName);
-                changed = true;
-                var newApp = await InstalledApps.getAppInfo(packageName).catchError((e) {
-                  return AppInfo(name: localizations.appFilterUnknownApp, packageName: packageName, inValid: true);
-                });
-                if (mounted) {
-                  setState(() => appInfoList.add(newApp));
-                }
-              }
-            },
-          ),
-          IconButton(
-            tooltip: localizations.appFilterClearInvalid,
-            onPressed: () {
-              if (configuration.appBlacklist?.isEmpty == true) return;
-              setState(() {
-                appInfoList.removeWhere((appInfo) {
-                  if (appInfo.inValid == true) {
-                    configuration.appBlacklist?.remove(appInfo.packageName);
-                    return true;
-                  }
-                  return false;
-                });
-                changed = true;
-              });
-            },
-            icon: const Icon(Icons.cleaning_services_outlined),
-          ),
-        ],
-      ),
-      body: isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : appInfoList.isEmpty
-              ? Center(
-                  child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 15),
-                      child: Text(localizations.emptyData, style: const TextStyle(color: Colors.grey))),
-                )
-              : ListView.builder(
-                  itemCount: appInfoList.length,
-                          cacheExtent: 300,
-                  itemBuilder: (BuildContext context, int index) {
-                    AppInfo appInfo = appInfoList[index];
-                    return ListTile(
-                      leading: appInfo.icon == null ? const Icon(Icons.question_mark) : Image.memory(appInfo.icon!),
-                      title: Text(appInfo.name ?? ""),
-                      subtitle: Text(appInfo.packageName ?? ""),
-                      trailing: IconButton(tooltip: localizations.delete, 
-                        icon: const Icon(Icons.delete),
-                        onPressed: () {
-                          showConfirmDialog(context,
-                              title: localizations.delete,
-                              content: localizations.appFilterRemoveBlacklistConfirm,
-                              onConfirm: () {
-                                setState(() {
-                                  configuration.appBlacklist?.remove(appInfo.packageName);
-                                  appInfoList.remove(appInfo);
-                                  changed = true;
-                                });
-                              });
-                        },
-                      ),
-                    );
-                  }),
-    );
-  }
-}
-
-///已安装的app列表
-class InstalledAppsWidget extends StatefulWidget {
-  const InstalledAppsWidget({
-    super.key,
-    required this.addedList,
-  });
-
-  final List<AppInfo> addedList;
-
-  @override
-  State<InstalledAppsWidget> createState() => _InstalledAppsWidgetState();
-}
-
-class _InstalledAppsWidgetState extends State<InstalledAppsWidget> {
-  static List<AppInfo>? apps;
-  static bool includeSystemApps = false;
-  static final Map<String, Future<AppInfo>> _iconFutureCache = {};
-
-  RxBool loading = false.obs;
-
-  String? keyword;
-
-  @override
-  void initState() {
-    super.initState();
-    DelayedTask().cancel("InstalledAppsWidget_release");
-    if (apps != null) {
-      return;
-    }
-    refreshApps();
-  }
-
-  @override
-  void dispose() {
-    DelayedTask().debounce("InstalledAppsWidget_release", const Duration(seconds: 60), () {
-      apps = null;
-      includeSystemApps = false;
-      _iconFutureCache.clear();
+    if (!mounted) return;
+    // 已卸载但仍留在名单里的包显示为「未知应用」，允许在这里一键关闭移除。
+    final known = installed.map((a) => a.packageName).toSet();
+    final invalid = selected
+        .where((pkg) => !known.contains(pkg))
+        .map((pkg) => AppInfo(name: localizations.appFilterUnknownApp, packageName: pkg, inValid: true));
+    setState(() {
+      _apps = [...installed, ...invalid];
+      _loading = false;
     });
-    super.dispose();
   }
 
-  void refreshApps() async {
-    try {
-      loading.value = true;
-      apps = await InstalledApps.getInstalledApps(false, includeSystemApps: includeSystemApps);
-    } catch (e) {
-      // 取列表失败（超时/原生报错）时不要留下异常的 Future，页面空列表即可重试
-      apps = apps ?? [];
-    } finally {
-      loading.value = false;
+  void _apply() {
+    _pendingApply = false;
+    configuration.flushConfig();
+    if (Vpn.isVpnStarted) {
+      Vpn.restartVpn('127.0.0.1', widget.proxyServer.port, configuration);
     }
+  }
+
+  /// 连续拨动多个开关时合并成一次 VPN 重启，避免每次点击都重建隧道。
+  void _scheduleApply() {
+    _pendingApply = true;
+    _applyTimer?.cancel();
+    _applyTimer = Timer(const Duration(milliseconds: 400), () {
+      _applyTimer = null;
+      if (mounted) _apply();
+    });
+  }
+
+  void _toggle(String? packageName, bool enabled) {
+    if (packageName == null || packageName.isEmpty) return;
+    final next = toggleAppInFilter(selected, packageName, enabled);
+    if (identical(next, selected)) return;
+    setState(() {
+      if (widget.kind == AppFilterKind.whitelist) {
+        configuration.appWhitelist = next;
+      } else {
+        configuration.appBlacklist = next;
+      }
+    });
+    _scheduleApply();
+  }
+
+  void _clearInvalid() {
+    final installed = _apps.where((a) => a.inValid != true).map((a) => a.packageName).toSet();
+    final invalid = selected.where((pkg) => !installed.contains(pkg)).toList();
+    if (invalid.isEmpty) return;
+    final next = List<String>.from(selected)..removeWhere(invalid.contains);
+    setState(() {
+      if (widget.kind == AppFilterKind.whitelist) {
+        configuration.appWhitelist = next;
+      } else {
+        configuration.appBlacklist = next;
+      }
+      _apps.removeWhere((a) => a.inValid == true);
+    });
+    _scheduleApply();
   }
 
   @override
-  Widget build(BuildContext context) {
-
-    return Scaffold(
-      appBar: AppBar(
-        title: TextField(
-          decoration: InputDecoration(
-            hintText: AppLocalizations.of(context)!.appFilterSearchHint,
-            border: InputBorder.none,
-            hintStyle: TextStyle(color: Colors.grey.shade500),
-            suffixIcon: IconButton(
-              color: includeSystemApps ? Theme.of(context).colorScheme.primary : null,
-              icon: const Icon(Icons.visibility_outlined),
-              tooltip: AppLocalizations.of(context)!.appFilterShowSystemApps,
-              onPressed: () {
-                setState(() {
-                  includeSystemApps = !includeSystemApps;
-                });
-                refreshApps();
-              },
-            ),
-          ),
-          onChanged: (String value) {
-            keyword = value.toLowerCase();
-            setState(() {});
-          },
-        ),
-      ),
-      body: RefreshIndicator(
-        onRefresh: () async {
-          refreshApps();
-        },
-        child: Obx(() => loading.value
-            ? const Center(
-                child: CircularProgressIndicator(),
-              )
-            : buildAppListView()),
-      ),
-    );
-  }
-
-  ListView buildAppListView() {
-    if (apps == null) {
-      return ListView();
-    }
-    List<AppInfo> appInfoList = apps!;
-    appInfoList = appInfoList.toSet().difference(widget.addedList.toSet()).toList();
-    if (keyword != null && keyword!.trim().isNotEmpty) {
-      appInfoList = appInfoList
-          .where((element) =>
-              element.name!.toLowerCase().contains(keyword!) || element.packageName!.toLowerCase().contains(keyword!))
-          .toList();
-    }
-
-    return ListView.builder(
-        itemCount: appInfoList.length,
-                          cacheExtent: 300,
-        itemBuilder: (BuildContext context, int index) {
-          AppInfo appInfo = appInfoList[index];
-          return ListTile(
-            leading: _buildAppIcon(appInfo),
-            title: Text(appInfo.name ?? ""),
-            subtitle: Text(appInfo.packageName ?? ""),
-            onTap: () async {
-              Navigator.of(context).pop(appInfo.packageName);
-            },
-          );
-        });
+  void dispose() {
+    _applyTimer?.cancel();
+    _applyTimer = null;
+    if (_pendingApply) _apply();
+    super.dispose();
   }
 
   Widget _buildAppIcon(AppInfo appInfo) {
     final icon = appInfo.icon;
     if (icon != null && icon.isNotEmpty) {
-      return Image.memory(icon);
+      return Image.memory(icon, width: 32, height: 32);
     }
-
     final packageName = appInfo.packageName;
     if (packageName == null || packageName.isEmpty) {
       return const Icon(Icons.question_mark);
     }
-
-    final future = _iconFutureCache.putIfAbsent(
-      packageName,
-      () => InstalledApps.getAppInfo(packageName),
-    );
-
+    final future =
+        _iconFutureCache.putIfAbsent(packageName, () => InstalledApps.getAppInfo(packageName));
     return FutureBuilder<AppInfo>(
       future: future,
-      builder: (BuildContext context, AsyncSnapshot<AppInfo> snapshot) {
+      builder: (context, snapshot) {
         final loadedIcon = snapshot.data?.icon;
         if (loadedIcon != null && loadedIcon.isNotEmpty) {
-          return Image.memory(loadedIcon);
+          return Image.memory(loadedIcon, width: 32, height: 32);
         }
-
-        if (snapshot.hasError) {
-          return const Icon(Icons.question_mark);
-        }
-
+        if (snapshot.hasError) return const Icon(Icons.question_mark);
         return const SizedBox(
-          width: 24,
-          height: 24,
-          child: Center(
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        );
+            width: 24, height: 24, child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
       },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isWhitelist = widget.kind == AppFilterKind.whitelist;
+    final title = isWhitelist ? localizations.appWhitelist : localizations.appBlacklist;
+    final sel = selected.toSet();
+    final visible = prepareAppFilterList(_apps, sel, _keyword);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(title, style: const TextStyle(fontSize: 16)),
+        actions: [
+          IconButton(
+            color: _includeSystemApps ? Theme.of(context).colorScheme.primary : null,
+            icon: const Icon(Icons.visibility_outlined),
+            tooltip: localizations.appFilterShowSystemApps,
+            onPressed: () {
+              setState(() => _includeSystemApps = !_includeSystemApps);
+              _loadApps();
+            },
+          ),
+          IconButton(
+            tooltip: localizations.appFilterClearInvalid,
+            icon: const Icon(Icons.cleaning_services_outlined),
+            onPressed: _clearInvalid,
+          ),
+        ],
+      ),
+      body: Column(children: [
+        const SizedBox(height: 5),
+        if (isWhitelist)
+          SwitchWidget(
+              value: configuration.appWhitelistEnabled,
+              title: localizations.enable,
+              subtitle: localizations.appWhitelistDescribe,
+              onChanged: (val) {
+                configuration.appWhitelistEnabled = val;
+                _scheduleApply();
+              }),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: TextField(
+            decoration: InputDecoration(
+              hintText: localizations.appFilterSearchHint,
+              prefixIcon: const Icon(Icons.search),
+              border: const OutlineInputBorder(),
+              isDense: true,
+            ),
+            onChanged: (value) => setState(() => _keyword = value.toLowerCase()),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : visible.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 15),
+                        child: Text(localizations.appFilterWhitelistHint,
+                            style: const TextStyle(color: Colors.grey)),
+                      ),
+                    )
+                  : ListView.builder(
+                      itemCount: visible.length,
+                      cacheExtent: 300,
+                      itemBuilder: (context, index) {
+                        final app = visible[index];
+                        final pkg = app.packageName;
+                        return SwitchListTile(
+                          value: sel.contains(pkg),
+                          secondary: _buildAppIcon(app),
+                          title: Text(app.name ?? ''),
+                          subtitle: Text(app.inValid == true
+                              ? '${app.packageName ?? ''} · ${localizations.appFilterUnknownApp}'
+                              : (app.packageName ?? '')),
+                          onChanged: (enabled) => _toggle(pkg, enabled),
+                        );
+                      },
+                    ),
+        ),
+      ]),
     );
   }
 }
