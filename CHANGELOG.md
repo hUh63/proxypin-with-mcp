@@ -1,3 +1,22 @@
+## v1.69.197 (1.4.2+718)
+
+### CodeForge 内核统一长按选择 + 胶囊菜单（全页面覆盖）
+- 在自建 `hUh63/code_forge` 内核一次实现统一长按状态机与胶囊菜单，`selectionMenuVisible` 从 `_CodeForgeState` 透传至 `_CodeField` / `_CodeFieldRenderer`
+- 16 个直嵌 CodeForge 的页面（源码视图、脚本/规则编辑器、JSON/XML 查看器等）自动统一：长按选中 → 菜单出现；点击已选中文本 → 菜单重显；滑动或点菜单按钮 → 保持选中仅隐藏菜单；点空白 → 取消选中。彻底消除 app 侧逐页重复封装
+- 回退上一批 app 侧三处重复长按封装，保留对齐视图自绘状态机
+
+### 工具页现代化 UI 重构
+- 新增统一组卡基座 `ToolSectionCard`（20dp 圆角、1dp outlineVariant 描边、elevation 0、surfaceContainerHigh，支持标题/trailing/expand）
+- JS 还原页重构为 `ToolActionBar` + `ToolSectionCard` 现代卡片风格（输入卡 / 动作卡 / 输出卡 / 提示条），替换老式 Wrap + ElevatedButton + 裸 Container
+- 同构老式页面「证书哈希名称」同步现代化，消除同类错误界面风格
+
+### QUIC 标题截断与同类 AppBar 排查
+- QUIC 连接页 `AppBar` 由 5 个 IconButton 收敛为 2 个高频动作 + `PopupMenuButton`（⋮）溢出菜单，移除 title 的 `maxLines: 1 / TextOverflow.ellipsis`，360dp 窄屏标题完整显示
+- 全仓扫描所有 AppBar actions 数量与 title 省略策略，确认仅此一处动作挤压导致标题截断
+
+### 上游同步核对
+- 核对 `wanghongenpin/proxypin` 最新提交 `5027e6f7`、最新 issue #1078、最新 release v1.4.2，无遗漏新增项
+
 ## v1.69.196 (1.4.2+717)
 
 ### 长按选中文本 + 顶部快捷菜单（按参考图统一）
