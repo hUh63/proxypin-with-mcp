@@ -19,7 +19,8 @@
 
 mod extras;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
 use std::slice;
 use std::sync::OnceLock;
 
@@ -291,8 +292,20 @@ pub extern "C" fn pp_pair_lines(
 }
 
 
+/// 块配对 DP 的复用缓冲。
+///
+/// 一个「两边都上万行、没有锚点」的大区间会被 [pair_block_banded] 切成几十个块对，
+/// 每次 `vec![0i32; m*n]` 都是一次几十 KB 的大块分配（还可能触发 mmap/munmap）。
+/// 把 `sim` / `dp` 两块缓冲挂在一次 `pp_pair_lines_v2` 调用之上复用，只做「够不够长」的扩容。
+#[derive(Default)]
+struct PairScratch {
+    sim: Vec<i32>,
+    dp: Vec<i32>,
+}
+
 /// 在两个索引区间内做完整的相似度加权保序配对（局部矩阵 + DP 回溯）。
 /// 只有当 `s >= similarity` 时才允许对角转移，绝不做「按位置硬配」。
+#[allow(clippy::too_many_arguments)]
 fn pair_block_dp(
     lbuf: &[u16],
     loff: &[u32],
@@ -304,13 +317,18 @@ fn pair_block_dp(
     bhi: usize,
     similarity: i32,
     pairs: &mut Vec<(i32, i32)>,
+    sc: &mut PairScratch,
 ) {
     let m = ahi - alo;
     let n = bhi - blo;
     if m == 0 || n == 0 {
         return;
     }
-    let mut sim = vec![0i32; m * n];
+    let need_sim = m * n;
+    if sc.sim.len() < need_sim {
+        sc.sim.resize(need_sim, 0);
+    }
+    let sim: &mut [i32] = &mut sc.sim[..need_sim];
     let mut max_sim = 0i32;
     let mut sprev: Vec<u16> = Vec::new();
     let mut scur: Vec<u16> = Vec::new();
@@ -342,11 +360,19 @@ fn pair_block_dp(
         return;
     }
     let stride = n + 1;
-    let mut dp = vec![0i32; (m + 1) * stride];
+    let need_dp = (m + 1) * stride;
+    if sc.dp.len() < need_dp {
+        sc.dp.resize(need_dp, 0);
+    }
+    let dp: &mut [i32] = &mut sc.dp[..need_dp];
+    // 只有第 0 行与每行首列需要显式清零，其余单元格都会被下面两层循环写满
+    // （复用缓冲里留的是上一块的旧值）。
+    dp[..stride].fill(0);
     for i in 1..=m {
         let row_base = i * stride;
         let prev_base = (i - 1) * stride;
         let sim_base = (i - 1) * n;
+        dp[row_base] = 0;
         for j in 1..=n {
             let up = dp[prev_base + j];
             let left = dp[row_base + j - 1];
@@ -397,6 +423,7 @@ fn pair_block_banded(
     bhi: usize,
     similarity: i32,
     pairs: &mut Vec<(i32, i32)>,
+    sc: &mut PairScratch,
 ) {
     let m = ahi - alo;
     let n = bhi - blo;
@@ -404,7 +431,7 @@ fn pair_block_banded(
         return;
     }
     if m.saturating_mul(n) <= PAIR_MAX_CELLS {
-        pair_block_dp(lbuf, loff, rbuf, roff, alo, ahi, blo, bhi, similarity, pairs);
+        pair_block_dp(lbuf, loff, rbuf, roff, alo, ahi, blo, bhi, similarity, pairs, sc);
         return;
     }
     let cells = (m as u128) * (n as u128);
@@ -420,7 +447,7 @@ fn pair_block_banded(
         for cs in cs_lo..=cs_hi {
             let ca = blo + (cs * n) / steps;
             let cb = blo + ((cs + 1) * n) / steps;
-            pair_block_dp(lbuf, loff, rbuf, roff, ra, rb, ca, cb, similarity, pairs);
+            pair_block_dp(lbuf, loff, rbuf, roff, ra, rb, ca, cb, similarity, pairs, sc);
         }
     }
     pairs.sort_unstable();
@@ -443,6 +470,7 @@ fn pair_range_v2(
     bhi: usize,
     similarity: i32,
     pairs: &mut Vec<(i32, i32)>,
+    sc: &mut PairScratch,
 ) {
     // 1. 归一化键相同的公共前缀
     while alo < ahi && blo < bhi && ak.eq(alo, bk, blo) {
@@ -467,14 +495,14 @@ fn pair_range_v2(
         let mut pb = blo;
         for &(ai, bi) in anchors.iter() {
             if pa < ai || pb < bi {
-                pair_block_banded(lbuf, loff, rbuf, roff, pa, ai, pb, bi, similarity, pairs);
+                pair_block_banded(lbuf, loff, rbuf, roff, pa, ai, pb, bi, similarity, pairs, sc);
             }
             pairs.push((ai as i32, bi as i32));
             pa = ai + 1;
             pb = bi + 1;
         }
         if pa < aend || pb < bend {
-            pair_block_banded(lbuf, loff, rbuf, roff, pa, aend, pb, bend, similarity, pairs);
+            pair_block_banded(lbuf, loff, rbuf, roff, pa, aend, pb, bend, similarity, pairs, sc);
         }
     }
     for k in (0..suffix).rev() {
@@ -554,8 +582,9 @@ pub extern "C" fn pp_pair_lines_v2(
     let (lbuf, loff) = flatten_utf16(&lefts);
     let (rbuf, roff) = flatten_utf16(&rights);
     let mut pairs: Vec<(i32, i32)> = Vec::new();
+    let mut sc = PairScratch::default();
     pair_range_v2(
-        &lbuf, &loff, &rbuf, &roff, &ak, &bk, &ah, &bh, 0, m, 0, n, similarity, &mut pairs,
+        &lbuf, &loff, &rbuf, &roff, &ak, &bk, &ah, &bh, 0, m, 0, n, similarity, &mut pairs, &mut sc,
     );
     // 相邻对角带可能对同一行给出不同候选：按 (left, right) 字典序贪心，
     // 只保留严格递增的配对，保证「一对一 + 保序不交叉」。
@@ -855,7 +884,9 @@ struct Keys {
 
 impl Keys {
     fn build(lines: &[&str], flags: i32) -> Keys {
-        let mut buf: Vec<u8> = Vec::new();
+        // 归一化后每行长度与原文同量级（忽略空白 / 注释只会更短），按原文总字节数一次
+        // 预留够容量：几万行文件少掉十几次「扩容 + memcpy」。
+        let mut buf: Vec<u8> = Vec::with_capacity(lines.iter().map(|s| s.len()).sum());
         let mut off: Vec<u32> = Vec::with_capacity(lines.len() + 1);
         for s in lines {
             off.push(buf.len() as u32);
@@ -926,6 +957,91 @@ fn longest_increasing_subsequence(cand: Vec<(usize, usize)>) -> Vec<(usize, usiz
     res
 }
 
+/// 锚点表里「这个行键在区间内出现了 ≥2 次」的占位值（合法行号不可能取到 u32::MAX）。
+const ANCHOR_MULTI: u32 = u32::MAX;
+/// 区间格数不超过它时改用直接扫描（[find_anchors_small]），省掉建哈希表的固定开销。
+const ANCHOR_SMALL_CELLS: usize = 64;
+
+/// 在区间内统计「两边各自只出现一次的行键」，返回 `(哈希 → 行号)` 表 + 唯一项个数。
+///
+/// 一个哈希在区间里出现 ≥2 次时把值写成 [`ANCHOR_MULTI`]（占位），于是「唯一 / 重复」
+/// 两种状态共用一个 HashMap：原来 `HashMap + HashSet` 两个容器、每行两次哈希查找，
+/// 现在每行只有一次 `entry` 查找，锚点密集的大文件（几十万行）能省下近一半哈希开销。
+#[inline(always)]
+fn collect_unique(hashes: &[u64], lo: usize, hi: usize) -> (HashMap<u64, u32>, usize) {
+    let mut map: HashMap<u64, u32> = HashMap::with_capacity(hi - lo);
+    let mut singles = 0usize;
+    for i in lo..hi {
+        match map.entry(hashes[i]) {
+            Entry::Vacant(e) => {
+                e.insert(i as u32);
+                singles += 1;
+            }
+            Entry::Occupied(mut e) => {
+                let v = e.get_mut();
+                if *v != ANCHOR_MULTI {
+                    *v = ANCHOR_MULTI;
+                    singles -= 1;
+                }
+            }
+        }
+    }
+    (map, singles)
+}
+
+/// 小得离谱的区间（`1×1`、`1×2`…）在行级 diff 里最常见：每个改动块两侧通常只剩一两行，
+/// 于是 `find_anchors` 会被上千次地调用在只有一两个格子的区间上。这时「建两张 HashMap
+/// + 跑一趟 LIS」的固定开销（每次 5~6 次小分配）比直接扫还贵——两万行、每 10 行改 1 行
+/// 的文件，一次 diff 就有 2000 次这种调用。
+///
+/// 判定条件与哈希版逐条等价：**本侧区间内哈希唯一** + 对侧哈希相同且（用 `Keys::eq`
+/// 再确认一次的）内容相同，只在对侧也唯一时才成对。候选天然按 a 升序，只有 0/1 个
+/// 候选时连 LIS 都不用跑。
+fn find_anchors_small(
+    ak: &Keys,
+    ah: &[u64],
+    alo: usize,
+    ahi: usize,
+    bk: &Keys,
+    bh: &[u64],
+    blo: usize,
+    bhi: usize,
+) -> Vec<(usize, usize)> {
+    let mut cand: Vec<(usize, usize)> = Vec::new();
+    for i in alo..ahi {
+        let hi = ah[i];
+        let mut dup_in_a = false;
+        for i2 in alo..ahi {
+            if i2 != i && ah[i2] == hi {
+                dup_in_a = true;
+                break;
+            }
+        }
+        if dup_in_a {
+            continue;
+        }
+        let mut hit: usize = 0;
+        let mut cnt = 0usize;
+        for j in blo..bhi {
+            if bh[j] == hi && ak.eq(i, bk, j) {
+                cnt += 1;
+                hit = j;
+                if cnt > 1 {
+                    break; // 对侧出现两次：不能当锚点
+                }
+            }
+        }
+        if cnt == 1 {
+            cand.push((i, hit));
+        }
+    }
+    if cand.len() <= 1 {
+        return cand;
+    }
+    cand.sort_unstable_by_key(|c| c.0);
+    longest_increasing_subsequence(cand)
+}
+
 /// 在 [alo,ahi) × [blo,bhi) 里找「两边各自唯一且都出现」的锚点，按 aIdx 升序返回（bIdx 由 LIS 保证单调递增）。
 fn find_anchors(
     ak: &Keys,
@@ -940,49 +1056,45 @@ fn find_anchors(
     if alo >= ahi || blo >= bhi {
         return Vec::new();
     }
-    let mut a_single: HashMap<u64, u32> = HashMap::with_capacity(ahi - alo);
-    let mut a_multi: HashSet<u64> = HashSet::new();
-    for i in alo..ahi {
-        let h = ah[i];
-        if a_multi.contains(&h) {
-            continue;
-        }
-        if a_single.remove(&h).is_some() {
-            a_multi.insert(h);
-        } else {
-            a_single.insert(h, i as u32);
-        }
+    if (ahi - alo).saturating_mul(bhi - blo) <= ANCHOR_SMALL_CELLS {
+        return find_anchors_small(ak, ah, alo, ahi, bk, bh, blo, bhi);
     }
-    let mut b_single: HashMap<u64, u32> = HashMap::with_capacity(bhi - blo);
-    let mut b_multi: HashSet<u64> = HashSet::new();
-    for i in blo..bhi {
-        let h = bh[i];
-        if b_multi.contains(&h) {
-            continue;
-        }
-        if b_single.remove(&h).is_some() {
-            b_multi.insert(h);
-        } else {
-            b_single.insert(h, i as u32);
-        }
-    }
+    find_anchors_hash(ak, ah, alo, ahi, bk, bh, blo, bhi)
+}
 
-    let from_a = a_single.len() <= b_single.len();
+/// [find_anchors] 的哈希表实现（区间较大时用）：建两张「唯一行键」表再求 LIS。
+fn find_anchors_hash(
+    ak: &Keys,
+    ah: &[u64],
+    alo: usize,
+    ahi: usize,
+    bk: &Keys,
+    bh: &[u64],
+    blo: usize,
+    bhi: usize,
+) -> Vec<(usize, usize)> {
+    let (a_single, a_cnt) = collect_unique(ah, alo, ahi);
+    let (b_single, b_cnt) = collect_unique(bh, blo, bhi);
+    let from_a = a_cnt <= b_cnt;
     let (small, large) = if from_a { (&a_single, &b_single) } else { (&b_single, &a_single) };
-    let mut cand: Vec<(usize, usize)> = Vec::new();
+    let mut cand: Vec<(usize, usize)> = Vec::with_capacity(small.len().min(64));
     for (&h, &idx) in small.iter() {
-        if let Some(&lidx) = large.get(&h) {
-            let (ai, bi) = if from_a {
-                (idx as usize, lidx as usize)
-            } else {
-                (lidx as usize, idx as usize)
-            };
-            // 哈希撞车时内容可能不同：确认一次（这才是「同一行」的最终判据）。
-            if !ak.eq(ai, bk, bi) {
-                continue;
-            }
-            cand.push((ai, bi));
+        if idx == ANCHOR_MULTI {
+            continue;
         }
+        let Some(&lidx) = large.get(&h) else { continue };
+        if lidx == ANCHOR_MULTI {
+            continue;
+        }
+        let (ai, bi) = if from_a {
+            (idx as usize, lidx as usize)
+        } else {
+            (lidx as usize, idx as usize)
+        };
+        if !ak.eq(ai, bk, bi) {
+            continue;
+        }
+        cand.push((ai, bi));
     }
     if cand.is_empty() {
         return cand;
@@ -3472,3 +3584,151 @@ mod tests_pair_v2 {
     }
 }
 
+
+
+/// v1.7：锚点查找的「小区间直扫」快路径 + 单表去重 + 键缓冲预分配的回归/性能测试。
+#[cfg(test)]
+mod tests_anchor_fast_path {
+    use super::*;
+    use std::time::Instant;
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+    }
+
+    fn keys_of(lines: &[String], flags: i32) -> (Keys, Vec<u64>) {
+        let refs: Vec<&str> = lines.iter().map(|s| s.as_str()).collect();
+        let k = Keys::build(&refs, flags);
+        let h: Vec<u64> = (0..refs.len()).map(|i| fnv1a(k.get(i))).collect();
+        (k, h)
+    }
+
+    /// 快路径（直接扫描）必须与哈希表版逐条给出同样的锚点，且都是严格递增的一对一。
+    #[test]
+    fn small_path_matches_hash_path_on_random_ranges() {
+        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+        let alphabet = ["alpha", "beta", "gamma", "delta", "eps", "zeta"];
+        for _ in 0..300 {
+            let m = 1 + (rng.next() % 12) as usize;
+            let n = 1 + (rng.next() % 12) as usize;
+            // 行内容从很小的词表里取：既有大量重复行，也有跨侧命中，覆盖「唯一/重复」两种分支。
+            let a: Vec<String> = (0..m).map(|_| alphabet[(rng.next() % 6) as usize].to_string()).collect();
+            let b: Vec<String> = (0..n).map(|_| alphabet[(rng.next() % 6) as usize].to_string()).collect();
+            let (ak, ah) = keys_of(&a, 0);
+            let (bk, bh) = keys_of(&b, 0);
+            let small = find_anchors_small(&ak, &ah, 0, m, &bk, &bh, 0, n);
+            let hash = find_anchors_hash(&ak, &ah, 0, m, &bk, &bh, 0, n);
+            assert_eq!(small, hash, "m={} n={} a={:?} b={:?}", m, n, a, b);
+            // 保序：aIdx 与 bIdx 都严格递增（一对一、不交叉）
+            for w in small.windows(2) {
+                assert!(w[0].0 < w[1].0 && w[0].1 < w[1].1, "not increasing: {:?}", small);
+            }
+        }
+    }
+
+    /// 重复行不能当锚点：`dup` 两侧各出现两次，只有 `only` 是唯一的。
+    #[test]
+    fn duplicate_lines_are_not_anchors() {
+        let a: Vec<String> = ["dup", "only", "dup"].iter().map(|s| s.to_string()).collect();
+        let b: Vec<String> = ["dup", "only", "dup"].iter().map(|s| s.to_string()).collect();
+        let (ak, ah) = keys_of(&a, 0);
+        let (bk, bh) = keys_of(&b, 0);
+        assert_eq!(find_anchors(&ak, &ah, 0, 3, &bk, &bh, 0, 3), vec![(1, 1)]);
+        // 大区间（走哈希表版）结论相同
+        assert_eq!(find_anchors_hash(&ak, &ah, 0, 3, &bk, &bh, 0, 3), vec![(1, 1)]);
+    }
+
+    /// 归一化（忽略大小写）后的键参与锚点判定：大小写不同的同名行仍算「同一行」。
+    #[test]
+    fn anchors_respect_normalized_keys() {
+        let a: Vec<String> = vec!["Alpha".to_string(), "x = 1".to_string()];
+        let b: Vec<String> = vec!["alpha".to_string(), "x = 1".to_string()];
+        let (ak, ah) = keys_of(&a, DIFF_FLAG_IGNORE_CASE);
+        let (bk, bh) = keys_of(&b, DIFF_FLAG_IGNORE_CASE);
+        assert_eq!(find_anchors(&ak, &ah, 0, 2, &bk, &bh, 0, 2), vec![(0, 0), (1, 1)]);
+        // 不开忽略大小写时只剩第二行是锚点
+        let (ak2, ah2) = keys_of(&a, 0);
+        let (bk2, bh2) = keys_of(&b, 0);
+        assert_eq!(find_anchors(&ak2, &ah2, 0, 2, &bk2, &bh2, 0, 2), vec![(1, 1)]);
+    }
+
+    fn encode_lines(lines: &[&str]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        for l in lines {
+            buf.extend_from_slice(&(l.len() as u32).to_le_bytes());
+            buf.extend_from_slice(l.as_bytes());
+        }
+        buf
+    }
+
+    /// 两万行、每 10 行改 1 行的行级 diff：改动块两侧几乎全是 1×1 的小间隙，
+    /// 正是「小区间直扫」要覆盖的形态。断言结果形状正确 + 耗时在宽松阈值内。
+    #[test]
+    fn diff_lines_many_tiny_gaps_is_fast() {
+        let la: Vec<String> = (0..20000).map(|i| format!("line {} content payload {}", i, i % 97)).collect();
+        let lb: Vec<String> = la
+            .iter()
+            .enumerate()
+            .map(|(i, s)| if i % 10 == 0 { format!("{}X", s) } else { s.clone() })
+            .collect();
+        let lav: Vec<&str> = la.iter().map(|s| s.as_str()).collect();
+        let lbv: Vec<&str> = lb.iter().map(|s| s.as_str()).collect();
+        let ea = encode_lines(&lav);
+        let eb = encode_lines(&lbv);
+        let mut out = vec![0i32; (la.len() + lb.len()) * 3];
+        let t = Instant::now();
+        let n = pp_diff_lines(
+            ea.as_ptr(),
+            ea.len(),
+            eb.as_ptr(),
+            eb.len(),
+            0,
+            out.as_mut_ptr(),
+            out.len() / 3,
+        );
+        let elapsed = t.elapsed();
+        assert!(n > 0, "pp_diff_lines returned {}", n);
+        // 2000 处改动：每处 = 1 删 + 1 增，其余 18000 行是 equal。
+        let mut deletes = 0;
+        let mut inserts = 0;
+        let mut equals = 0;
+        for k in 0..n as usize {
+            match out[k * 3] {
+                0 => equals += 1,
+                1 => inserts += 1,
+                2 => deletes += 1,
+                other => panic!("bad type {}", other),
+            }
+        }
+        assert_eq!(deletes, 2000, "deletes");
+        assert_eq!(inserts, 2000, "inserts");
+        assert_eq!(equals, 18000, "equals");
+        eprintln!("pp_diff_lines 20k lines / 2000 gaps: {:?}", elapsed);
+        assert!(elapsed.as_millis() < 500, "too slow: {:?}", elapsed);
+    }
+
+    /// `Keys::build` 预分配容量后仍要产出逐行正确的归一化键（含尾部 `\r` / BOM 剥除）。
+    #[test]
+    fn keys_build_with_reserved_capacity_stays_correct() {
+        let lines: Vec<String> = vec![
+            "alpha\r".to_string(),
+            "\u{FEFF}beta".to_string(),
+            "".to_string(),
+            "gamma  ".to_string(),
+        ];
+        let refs: Vec<&str> = lines.iter().map(|s| s.as_str()).collect();
+        let k = Keys::build(&refs, DIFF_FLAG_IGNORE_TRAILING_WS);
+        assert_eq!(k.get(0), b"alpha");
+        assert_eq!(k.get(1), b"beta");
+        assert_eq!(k.get(2), b"");
+        assert_eq!(k.get(3), b"gamma");
+        assert_eq!(k.off.len(), lines.len() + 1);
+    }
+}

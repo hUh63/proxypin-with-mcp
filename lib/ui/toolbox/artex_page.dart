@@ -34,6 +34,8 @@ import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/artex_service.dart';
 import 'package:proxypin/network/util/artex_session.dart';
+import 'package:proxypin/network/util/artex_web_server.dart';
+import 'package:proxypin/ui/toolbox/artex_webview.dart';
 import 'package:proxypin/ui/component/ai_analysis.dart';
 import 'package:proxypin/ui/toolbox/artex_panels.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -357,12 +359,27 @@ class _ArtexPageState extends State<ArtexPage> with SingleTickerProviderStateMix
         ),
         const SizedBox(height: 10),
         Card(
-          child: ListTile(
-            leading: const Icon(Icons.dns, size: 20),
-            title: Text(loc.artexEmbeddedTitle),
-            subtitle: Text(loc.artexEmbeddedBody,
-                style: theme.textTheme.bodySmall?.copyWith(height: 1.5)),
-          ),
+          child: Builder(builder: (context) {
+            final running = ArtexWebServer.instance.running;
+            return ListTile(
+              leading: Icon(
+                running ? Icons.language : Icons.language_outlined,
+                size: 20,
+                color: running ? Colors.green : theme.hintColor,
+              ),
+              title: Text(
+                  '${loc.artexEmbeddedTitle} · ${running ? loc.artexRunningNow : loc.artexStoppedNow}'),
+              subtitle: Text(
+                running ? ArtexWebServer.instance.origin : loc.artexEmbeddedBody,
+                style: theme.textTheme.bodySmall?.copyWith(height: 1.5),
+              ),
+              trailing: IconButton(
+                tooltip: loc.artexNativePanel,
+                icon: const Icon(Icons.open_in_new, size: 20),
+                onPressed: () => ArtexWebPage.show(context),
+              ),
+            );
+          }),
         ),
         if (!ArtexService.supported)
           Card(

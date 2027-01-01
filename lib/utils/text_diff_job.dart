@@ -111,7 +111,8 @@ DiffJobResult runDiffJob(DiffJobArgs a) {
           ignoreTrailingWhitespace: a.ignoreTrailingWhitespace,
           ignoreBlankLines: a.ignoreBlankLines,
           ignoreComments: a.ignoreComments,
-          ignoreLinePattern: lineRe)
+          ignoreLinePattern: lineRe,
+          ignoreNumbers: a.ignoreNumbers)
       : diffLines(a.left, a.right,
           ignoreCase: a.ignoreCase,
           ignoreWhitespace: a.ignoreWhitespace,

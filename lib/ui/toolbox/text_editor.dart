@@ -2019,7 +2019,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final doc = _doc;
     if (doc != null && doc.bookmarks.isNotEmpty) {
       final marks = doc.text;
-      final lines = doc.bookmarks.map((o) => _lineOfOffset(marks, o)).toSet().toList()..sort();
+      final lines = _linesOfOffsets(marks, doc.bookmarks);
       for (final line in lines) {
         decos.add(LineDecoration(
           id: 'bm-$line',
@@ -12201,6 +12201,32 @@ class _TextEditorPageState extends State<TextEditorPage> {
       if (text.codeUnitAt(i) == 10) line++;
     }
     return line;
+  }
+
+  /// 一批偏移 → 行号（0 基，去重升序）。
+  ///
+  /// 之前每个偏移各自调一次 [_lineOfOffset]，代价是 O(偏移)：书签有 k 个、文本长 n 时，
+  /// [_refreshDecorations] 每次（每敲一个字）都要做 O(k·n) 的扫描。这里把偏移排序后
+  /// 只从文件头扫一遍，总代价 O(n)。
+  static List<int> _linesOfOffsets(String text, Iterable<int> offsets) {
+    final sorted = offsets.toList()..sort();
+    final out = <int>[];
+    var scan = 0;
+    var line = 0;
+    var last = -1;
+    for (final o in sorted) {
+      final lim = o < 0 ? 0 : (o > text.length ? text.length : o);
+      while (scan < lim) {
+        if (text.codeUnitAt(scan) == 10) line++;
+        scan++;
+      }
+      // 偏移升序 → 行号单调不减，只需要丢掉与前一个相同的。
+      if (line != last) {
+        out.add(line);
+        last = line;
+      }
+    }
+    return out;
   }
 
   /// 行号（0 基）→ 行首偏移量。

@@ -147,11 +147,21 @@ class ArtexService {
     return '';
   }
 
-  /// 是否已 root（`id -u` 返回 0）。
+  /// 是否已 root（`id -u` 返回 0）。true 会缓存（root 授权不会自己消失），
+  /// false 不缓存（用户刚在管理 App 里点了允许，下一次刷新就能看到）。
   static Future<bool> hasRoot() async {
     if (!supported) return false;
+    final cached = _rootedCache;
+    if (cached == true) return true;
     final (code, out) = await _sh('id -u', timeout: const Duration(seconds: 15));
-    return code == 0 && out.trim() == '0';
+    final ok = code == 0 && out.trim() == '0';
+    if (ok) _rootedCache = true;
+    return ok;
+  }
+
+  /// 清掉 root 探测缓存（自检/重新授权后调用）。
+  static void resetProbeCache() {
+    _rootedCache = null;
   }
 
   static Future<ArtexServiceResult> startPg(String user) {
@@ -170,6 +180,60 @@ class ArtexService {
     return v.isEmpty ? fallback : v;
   }
 
+  /// 双引号内安全：把 shell 元字符转义，避免 DSN 里的 `$`/反引号被展开。
+  static String _dq(String v) => v
+      .replaceAll('\\', '\\\\')
+      .replaceAll('"', '\\"')
+      .replaceAll('\$', '\\\$')
+      .replaceAll('`', '\\`');
+
+  /// 扫 /proc 找 comm=artex 的进程计数片段（Termux 里 pgrep/pkill 属于 procps，
+  /// 默认没装；而且进程 cmdline 是 `./artex ...`，`pgrep -f artex-bin/artex`
+  /// 从来匹配不到 —— 所以状态恒为未运行、停止按钮也杀不掉）。
+  static const String _procCount =
+      r'for d in /proc/[0-9]*; do c=$(cat $d/comm 2>/dev/null); if [ "$c" = "artex" ]; then N=$((N+1)); fi; done';
+
+  /// 状态采集脚本（输出 KEY=VALUE，由 [parseStatus] 解析）。
+  ///
+  /// 进程判定顺序：pid 文件 → `/proc` 的 comm=artex 兜底。PG 用
+  /// `pg_ctl status`（退出码 0 = 在跑），不依赖 pgrep。
+  static String statusScript() => 'P=""; '
+      'if [ -f \$HOME/artex.pid ]; then p=\$(cat \$HOME/artex.pid 2>/dev/null); '
+      'case "\$p" in ""|*[!0-9]*) p="";; esac; '
+      'if [ -n "\$p" ] && kill -0 \$p 2>/dev/null; then P=\$p; fi; fi; '
+      'for d in /proc/[0-9]*; do c=\$(cat \$d/comm 2>/dev/null); '
+      'if [ "\$c" = "artex" ]; then P=\${d#/proc/}; break; fi; done; '
+      'echo "PID=\$P"; '
+      'N=0; $_procCount; echo "ARTC=\$N"; '
+      'pg_ctl -D \$HOME/pgdata status >/dev/null 2>&1; echo "PG=\$?"';
+
+  /// 停止脚本：先按 pid 文件 TERM，再扫 /proc 兜底 TERM，等 1 秒仍活就 KILL。
+  static String stopScript() => 'K=0; '
+      'if [ -f \$HOME/artex.pid ]; then p=\$(cat \$HOME/artex.pid 2>/dev/null); '
+      'case "\$p" in ""|*[!0-9]*) p="";; esac; '
+      'if [ -n "\$p" ] && kill -0 \$p 2>/dev/null; then kill -TERM \$p 2>/dev/null; K=1; fi; fi; '
+      'for d in /proc/[0-9]*; do c=\$(cat \$d/comm 2>/dev/null); '
+      'if [ "\$c" = "artex" ]; then kill -TERM \${d#/proc/} 2>/dev/null; K=1; fi; done; '
+      'sleep 1; '
+      'N=0; $_procCount; '
+      'if [ \$N -gt 0 ]; then for d in /proc/[0-9]*; do c=\$(cat \$d/comm 2>/dev/null); '
+      'if [ "\$c" = "artex" ]; then kill -KILL \${d#/proc/} 2>/dev/null; fi; done; sleep 1; fi; '
+      'rm -f \$HOME/artex.pid; '
+      'N=0; $_procCount; '
+      'if [ \$N -gt 0 ]; then echo STILL_RUNNING; else if [ \$K -gt 0 ]; then echo STOPPED; else echo NOT_RUNNING; fi; fi';
+
+  /// 启动脚本（命令与 SKILL.md 实测版本一致，额外落 pid 文件便于精准停止）。
+  static String startScript({required String addr, required String proxy, required String dsn}) =>
+      'export ARTEX_PG_DSN="${_dq(dsn)}"; export ARTEX_TRUST_LOOPBACK=1; '
+      'cd \$HOME/artex-bin 2>/dev/null || { echo NO_ARTEX_BIN; exit 0; }; '
+      'if [ -f \$HOME/artex.pid ]; then p=\$(cat \$HOME/artex.pid 2>/dev/null); '
+      'case "\$p" in ""|*[!0-9]*) p="";; esac; '
+      'if [ -n "\$p" ] && kill -0 \$p 2>/dev/null; then echo "ALREADY_RUNNING PID=\$p"; exit 0; fi; fi; '
+      'nohup ./artex -addr ${_dq(addr)} -proxy ${_dq(proxy)} >> \$HOME/artex.log 2>&1 & '
+      'np=\$!; echo \$np > \$HOME/artex.pid; sleep 1; '
+      'if kill -0 \$np 2>/dev/null; then echo "PID=\$np"; '
+      'else tail -n 20 \$HOME/artex.log 2>/dev/null; echo START_FAILED; fi';
+
   /// 启 ARTEX（命令与 SKILL.md 实测版本逐字一致）。
   ///
   /// 端口 / DSN 优先用调用方传入的，其次读 [Configuration]（「高级」里可改），
@@ -185,35 +249,19 @@ class ArtexService {
     final p = _pick(proxy, conf?.artexProxyAddr, '127.0.0.1:8788');
     final d = _pick(pgDsn, conf?.artexPgDsn,
         'postgres://postgres@127.0.0.1:5432/artex?sslmode=disable');
-    final cmd = 'export ARTEX_PG_DSN="$d"; export ARTEX_TRUST_LOOPBACK=1; '
-        'cd \$HOME/artex-bin && '
-        'nohup ./artex -addr $a -proxy $p > \$HOME/artex.log 2>&1 & echo PID=\$!';
-    final r = asTermux(user, cmd, timeout: const Duration(seconds: 45));
-    return r;
+    return asTermux(user, startScript(addr: a, proxy: p, dsn: d),
+        timeout: const Duration(seconds: 45));
   }
 
   static Future<ArtexServiceResult> stopArtex(String user) {
-    return asTermux(
-      user,
-      'pkill -f "artex-bin/artex" 2>/dev/null; sleep 1; '
-      'if pgrep -f "artex-bin/artex" >/dev/null 2>&1; then echo STILL_RUNNING; else echo STOPPED; fi',
-      timeout: const Duration(seconds: 30),
-    );
+    return asTermux(user, stopScript(), timeout: const Duration(seconds: 30));
   }
 
-  /// 进程状态（进程 + PG）。
-  static Future<ArtexServiceStatus> status(String user) async {
-    if (!supported) return ArtexServiceStatus.unknown;
-    final rooted = await hasRoot();
-    final u = user.trim().isEmpty ? defaultTermuxUser : user.trim();
-    final cmd = 'echo "ROOT=\$(id -u)"; '
-        'echo "PID=\$(pgrep -f artex-bin/artex 2>/dev/null | head -n1)"; '
-        'echo "ARTC=\$(pgrep -c -f artex-bin/artex 2>/dev/null)"; '
-        'echo "PGC=\$(pgrep -c -f postgres 2>/dev/null)";';
-
-    final r = await asTermux(u, cmd, timeout: const Duration(seconds: 25));
+  /// 解析 [statusScript] 的输出（纯函数，可单测）。
+  static ArtexServiceStatus parseStatus(String output,
+      {required bool rooted, required String user}) {
     String pick(String key) {
-      for (final line in r.output.split('\n')) {
+      for (final line in output.split('\n')) {
         final t = line.trim();
         if (t.startsWith('$key=')) return t.substring(key.length + 1).trim();
       }
@@ -222,15 +270,26 @@ class ArtexService {
 
     final pid = pick('PID');
     final artc = int.tryParse(pick('ARTC')) ?? 0;
-    final pgc = int.tryParse(pick('PGC')) ?? 0;
+    final pgCode = int.tryParse(pick('PG'));
     return ArtexServiceStatus(
       rooted: rooted,
-      processAlive: artc > 0,
-      pgAlive: pgc > 0,
+      processAlive: artc > 0 || pid.isNotEmpty,
+      pgAlive: pgCode == 0,
       pid: pid,
-      termuxUser: u,
-      detail: r.output,
+      termuxUser: user,
+      detail: output,
     );
+  }
+
+  static bool? _rootedCache;
+
+  /// 进程状态（进程 + PG）。
+  static Future<ArtexServiceStatus> status(String user) async {
+    if (!supported) return ArtexServiceStatus.unknown;
+    final rooted = await hasRoot();
+    final u = user.trim().isEmpty ? defaultTermuxUser : user.trim();
+    final r = await asTermux(u, statusScript(), timeout: const Duration(seconds: 25));
+    return parseStatus(r.output, rooted: rooted, user: u);
   }
 
   /// 读 ARTEX 的运行日志（用于「本地运行」面板的日志尾巴）。

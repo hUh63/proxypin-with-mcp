@@ -444,7 +444,13 @@ class _TextDiffPageState extends State<TextDiffPage> {
   bool _syntax = true;
   List<List<HighlightStyledSegment>>? _leftTokens;
   List<List<HighlightStyledSegment>>? _rightTokens;
-  String _tokenKey = '';
+
+  /// 上次算 token 用的指纹：语言 + 两侧文本 + 主题 + 高亮开关。
+  ///
+  /// 用 record 而不是拼字符串：[_ensureTokens] 在 build 里每帧都要比一次，拼字符串
+  /// 会每帧多分配一个几十字节的 String；同时也去掉了「长度 + hashCode 撞上就当成
+  /// 同一份文本」的风险（撞了会画出上一次的高亮）。
+  (String?, String, String, String, bool)? _tokenKey;
 
   /// 词级（字符级）高亮：关掉只看整行，几万行的超大文件更顺。
   bool _wordDiff = true;
@@ -2428,9 +2434,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 让两侧的 token 样式与当前内容对齐（文本/语言/主题/开关变了才重算）。
   void _ensureTokens() {
     final lang = _diffLang;
-    final key = '${lang ?? ''}|${_left.text.length}|${_left.text.hashCode}'
-        '|${_right.text.length}|${_right.text.hashCode}'
-        '|${Theme.brightnessOf(context).name}|$_syntax';
+    final left = _left.text;
+    final right = _right.text;
+    final key = (lang, left, right, Theme.brightnessOf(context).name, _syntax);
     if (key == _tokenKey) return;
     _tokenKey = key;
     if (!_syntax || lang == null) {
@@ -2438,8 +2444,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
       _rightTokens = null;
       return;
     }
-    _leftTokens = _tokenizeFor(_left.text, lang);
-    _rightTokens = _tokenizeFor(_right.text, lang);
+    _leftTokens = _tokenizeFor(left, lang);
+    _rightTokens = _tokenizeFor(right, lang);
   }
 
   List<List<HighlightStyledSegment>>? _tokenizeFor(String text, String lang) {
@@ -2529,12 +2535,17 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 并排视图以前只有整行底色：一眼看得出「这行改了」，但看不出「改的是哪几个词」。
   /// WinMerge / Beyond Compare / VS Code 都会在配对行里标出具体改动，这里补上。
   /// 单行 LCS 是 O(m·n)，超过 3000 字符直接放弃（整行底色仍在）。
-  final Map<String, CharDiff> _charDiffCache = {};
+  /// 缓存 key 直接就是这两行本身（record 相等 = 逐行内容相等）。
+  ///
+  /// 以前用 `'${l.hashCode}:${r.hashCode}:${l.length}:${r.length}'` 拼字符串：
+  /// 只有哈希和长度，撞上（不同内容、同哈希同长度）就会把 A 行的字符级差异画到 B 行上。
+  /// record 的比较先走「同一对象」快路径，`hashCode` 也是缓存的，比拼字符串还便宜。
+  final Map<(String, String), CharDiff> _charDiffCache = {};
 
   CharDiff? _charDiffOf(String l, String r) {
     if (l == r) return null;
     if (l.length > 3000 || r.length > 3000) return null;
-    final key = '${l.hashCode}:${r.hashCode}:${l.length}:${r.length}';
+    final key = (l, r);
     final hit = _charDiffCache[key];
     if (hit != null) return hit;
     final cd = diffChars(l, r);
@@ -5554,14 +5565,34 @@ class _TextDiffPageState extends State<TextDiffPage> {
   String? _rowsCacheOpts;
   String? _rowsCacheVal;
 
+  /// 上次算指纹时用的两侧文本（对象引用，用来判断「文本有没有变」）。
+  ///
+  /// 以前这里只在 **选项** 变了时重算指纹，于是「改了文本、开关没动」时
+  /// `_rowsCacheKey()` 会返回同一个旧指纹：对齐行缓存、查找命中、可视行缓存
+  /// 全都据这个指纹判定「没变」，编辑后的对齐视图就一直显示上一次的内容。
+  /// 这里把两侧文本也当成指纹的一部分。
+  String? _rowsKeyLeft;
+  String? _rowsKeyRight;
+
   String _rowsCacheKey() {
+    final l = _left.text;
+    final r = _right.text;
     final opts = '$_ignoreCase|$_ignoreWhitespace|$_ignoreTrailing|$_ignoreBlank|'
         '$_ignoreComments|$_ignoreNumbers|$_ignoreLineText|$_alignByLine|'
         '$_regionBeginText|$_regionEndText|$_pairSimilarityPct|$_ignoredSig|$_ignoreRulesSig';
-    if (opts == _rowsCacheOpts && _rowsCacheVal != null) return _rowsCacheVal!;
+    // 文本没变时 `==` 命中「同一对象」的快路径（O(1)），所以这里的比较不会变成
+    // 每帧一次全文本扫描。
+    if (opts == _rowsCacheOpts &&
+        _rowsCacheVal != null &&
+        l == _rowsKeyLeft &&
+        r == _rowsKeyRight) {
+      return _rowsCacheVal!;
+    }
     _rowsCacheOpts = opts;
-    _rowsCacheVal = '${identityHashCode(_left)}|${_left.text.length}|${_left.text.hashCode}|'
-        '${identityHashCode(_right)}|${_right.text.length}|${_right.text.hashCode}|$opts';
+    _rowsKeyLeft = l;
+    _rowsKeyRight = r;
+    _rowsCacheVal = '${identityHashCode(_left)}|${l.length}|${l.hashCode}|'
+        '${identityHashCode(_right)}|${r.length}|${r.hashCode}|$opts';
     return _rowsCacheVal!;
   }
 
@@ -8107,11 +8138,15 @@ class _TextDiffPageState extends State<TextDiffPage> {
   /// 值得知道，但不该跟「逻辑变了」一个醒目度。
   /// 「只差空白/大小写」判定的缓存：对齐视图每帧对每个可见行都要判一次，
   /// 大文件滚动时是纯重复劳动（两次 trim + regex）。
-  final Map<int, bool> _formatOnlyCache = <int, bool>{};
+  ///
+  /// key 用 `(left, right)` 这对文本本身而不是 `Object.hash(...)`：30 位哈希撞上
+  /// 就会把「真改了逻辑」的行按「只差空白」降级成灰蓝，肉眼很难发现；
+  /// record 的比较先走「同一对象」快路径，开销和算一次哈希差不多。
+  final Map<(String?, String?), bool> _formatOnlyCache = <(String?, String?), bool>{};
 
   bool _isFormatOnlyCached(DiffRow r) {
     if (r.type != DiffRowType.modified) return false;
-    final key = Object.hash(r.leftText, r.rightText);
+    final key = (r.leftText, r.rightText);
     final hit = _formatOnlyCache[key];
     if (hit != null) return hit;
     final v = _isFormatOnly(r);

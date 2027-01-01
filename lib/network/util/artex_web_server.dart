@@ -150,6 +150,12 @@ class ArtexWebServer {
       }
     }
 
+    // 缺静态资源（尤其 /_next/ 的 JS chunk）是「页面空白」的头号原因：
+    // 记进 lastError，界面能看到到底是哪个文件没打进包。
+    if (uriPath.startsWith('/_next/') || uriPath.endsWith('.js') || uriPath.endsWith('.css')) {
+      lastError = 'missing asset: $uriPath';
+      logger.w('[ArtexWeb] missing asset $uriPath');
+    }
     final notFound = await _readAsset('404.html');
     if (notFound != null) {
       request.response.statusCode = 404;
@@ -162,6 +168,8 @@ class ArtexWebServer {
   }
 
   Future<Uint8List?> _readAsset(String rel) async {
+    // 只接受站内相对路径：挡住 `..` 穿越与绝对路径。
+    if (rel.isEmpty || rel.startsWith('/') || rel.contains('..')) return null;
     final cached = _cache[rel];
     if (cached != null) return cached;
     try {

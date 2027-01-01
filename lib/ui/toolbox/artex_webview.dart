@@ -67,16 +67,47 @@ class _ArtexWebPageState extends State<ArtexWebPage> {
   bool _embedded = true;
   String _baseUrl = 'http://127.0.0.1:8787';
 
+  /// 用户显式点了「停止本地页面服务」——此时不能再自动 bootstrap，否则
+  /// 停止后立刻被拉起（旧实现的「显示停止了但没停」）。
+  bool _serverStopped = false;
+  Timer? _poll;
+  ArtexServiceStatus _svc = ArtexServiceStatus.unknown;
+
   @override
   void initState() {
     super.initState();
     unawaited(_bootstrap());
+    unawaited(_refreshLocal());
+    // 本地 ARTEX 进程状态要自己更新（外部启动/被杀都能看到）。
+    _poll = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted) return;
+      unawaited(_refreshLocal());
+    });
   }
 
   @override
   void dispose() {
+    _poll?.cancel();
     // 页面退出不停服务（返回再进来不用重起，WebView 也能秒开）；显式停由「更多」菜单做。
     super.dispose();
+  }
+
+  Future<void> _refreshLocal() async {
+    if (!ArtexService.supported) return;
+    try {
+      final conf = await Configuration.instance;
+      final st = await ArtexService.status(conf.artexTermuxUser.trim());
+      if (!mounted) return;
+      setState(() => _svc = st);
+    } catch (_) {
+      // su 不可用 / 超时：保留上一次快照，不打断页面
+    }
+  }
+
+  Future<void> _startPageServer() async {
+    if (!mounted) return;
+    setState(() => _serverStopped = false);
+    await _bootstrap();
   }
 
   void _toast(String msg) {
@@ -96,6 +127,7 @@ class _ArtexWebPageState extends State<ArtexWebPage> {
     int port;
     try {
       port = await server.start(base: _embedded ? '' : _baseUrl);
+      _serverStopped = false;
     } catch (e) {
       if (!mounted) return;
       _toast('ARTEX web: $e');
@@ -371,10 +403,18 @@ class _ArtexWebPageState extends State<ArtexWebPage> {
         await ArtexPage.show(context);
         break;
       case 'stop':
+        // 只停，不重启：旧实现在这里又把本地服务拉起来了，
+        // 用户看到「已停止」提示但页面还在跑。
         await ArtexWebServer.instance.stop();
         if (!mounted) return;
+        setState(() {
+          _serverStopped = true;
+          _web = null;
+        });
         _toast(loc.artexServerStopped);
-        await _bootstrap();
+        break;
+      case 'start':
+        await _startPageServer();
         break;
     }
   }
@@ -427,7 +467,10 @@ class _ArtexWebPageState extends State<ArtexWebPage> {
               PopupMenuItem(value: 'browser', child: Text(loc.artexOpenInBrowser)),
               const PopupMenuDivider(),
               PopupMenuItem(value: 'native', child: Text(loc.artexNativePanel)),
-              PopupMenuItem(value: 'stop', child: Text(loc.artexStopServer)),
+              if (_serverStopped || !ArtexWebServer.instance.running)
+                PopupMenuItem(value: 'start', child: Text(loc.artexStartLocal))
+              else
+                PopupMenuItem(value: 'stop', child: Text(loc.artexStopServer)),
             ],
           ),
         ],
@@ -436,7 +479,8 @@ class _ArtexWebPageState extends State<ArtexWebPage> {
         children: [
           if (_progress > 0 && _progress < 100)
             LinearProgressIndicator(value: _progress / 100, minHeight: 2),
-          if (!_backendUp || _embedded) _modeBanner(loc),
+          if (!_serverStopped && (!_backendUp || _embedded)) _modeBanner(loc),
+          _localBar(loc),
           Expanded(child: _content(loc)),
         ],
       ),
@@ -510,12 +554,70 @@ class _ArtexWebPageState extends State<ArtexWebPage> {
     );
   }
 
+  /// 本地状态条：本地 ARTEX 进程（Termux）在不在跑 + PG / root。
+  Widget _localBar(AppLocalizations loc) {
+    if (!ArtexService.supported) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final st = _svc;
+    final alive = st.processAlive;
+    return Material(
+      color: theme.colorScheme.surfaceContainerHighest,
+      child: InkWell(
+        onTap: () => unawaited(_refreshLocal()),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            children: [
+              Icon(alive ? Icons.check_circle : Icons.remove_circle_outline,
+                  size: 15, color: alive ? Colors.green : theme.hintColor),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${loc.artexLocalTitle} · '
+                  '${alive ? '${loc.artexRunningNow} PID ${st.pid}' : loc.artexStoppedNow}'
+                  ' · PG ${st.pgAlive ? '✓' : '✕'} · root ${st.rooted ? '✓' : '✕'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+              Icon(Icons.refresh, size: 15, color: theme.hintColor),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _content(AppLocalizations loc) {
+    final theme = Theme.of(context);
+    if (_serverStopped || !ArtexWebServer.instance.running) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.pause_circle_outline, size: 38, color: theme.hintColor),
+              const SizedBox(height: 12),
+              Text(loc.artexServerStopped,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor)),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () => unawaited(_startPageServer()),
+                icon: const Icon(Icons.play_arrow, size: 18),
+                label: Text(loc.artexStartLocal),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final web = _web;
     if (web != null) {
       return WebViewWidget(controller: web);
     }
-    final theme = Theme.of(context);
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),

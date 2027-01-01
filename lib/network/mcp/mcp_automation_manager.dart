@@ -280,7 +280,14 @@ class MCPAutomationManager {
 
   /// 初始化 - 从 SharedPreferences 加载任务
   Future<void> init() async {
-    if (_initialized) return;
+    if (_initialized) {
+      // 页面每次打开都会调 init()，离开时调 dispose() 停掉 interval timer。
+      // 旧实现在这里直接 return：第二次打开任务页之后，interval 定时任务
+      // 永久不再触发（只有重启 App 才会好）—— 任务列表看着还在，却再也不执行。
+      // _startIntervalTimer() 自带 cancel，重复调用无副作用。
+      _startIntervalTimer();
+      return;
+    }
 
     // SharedPreferences 在无 UI 环境（单测、后台 isolate）可能拿不到；
     // 加载失败不应该让调用方（请求转发链路）跟着炸。

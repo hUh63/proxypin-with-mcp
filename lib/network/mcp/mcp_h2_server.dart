@@ -73,8 +73,11 @@ class McpH2Request {
   final Map<String, String> headers;
   final List<int> body;
 
-  /// 对端地址（"ip:port"）。所有 h2 连接共用同一份 handler，
+  /// 对端地址。所有 h2 连接共用同一份 handler，
   /// 取消令牌与资源订阅必须按「谁发的」隔离，所以要把对端带上来。
+  ///
+  /// 只带 IP（不带源端口）：取消通知与被取消的调用不可能在同一条流上，
+  /// 带端口会让 `notifications/cancelled` 永远匹配不上（见 McpRpcScope.cancelScope）。
   final String? peer;
 }
 
@@ -120,11 +123,10 @@ class _H2Connection {
 
   final io.Socket _socket;
 
-  /// 对端地址，随每个请求带进 handler（用于取消/订阅的作用域隔离）。
+  /// 对端地址（仅 IP，见 [McpH2Request.peer]）。
   String? get _peer {
     try {
-      final a = _socket.remoteAddress;
-      return '${a.address}:${_socket.remotePort}';
+      return _socket.remoteAddress.address;
     } catch (_) {
       return null;
     }
@@ -518,6 +520,11 @@ class _H2Connection {
     _windowWaiters[sid] = c;
     // 兜底：对端不发 WINDOW_UPDATE 时也不能永远挂住
     Timer(const Duration(seconds: 30), () {
+      // 先摘掉登记项再 complete：`_sendResponse` 的循环是
+      // `if (窗口<=0) { await _awaitWindow(sid); continue; }`，
+      // 若把「已完成」的 completer 留在表里，后续 `_awaitWindow` 会立刻返回，
+      // 这里就变成 100% CPU 的空转死循环（对端只是不读，不是一个可接受的代价）。
+      if (identical(_windowWaiters[sid], c)) _windowWaiters.remove(sid);
       if (!c.isCompleted) c.complete();
     });
     return c.future;

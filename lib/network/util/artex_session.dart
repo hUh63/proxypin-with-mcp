@@ -406,11 +406,33 @@ class ArtexSession extends ChangeNotifier {
   }
 
   /// 本地服务：状态 + 日志尾巴一起刷新。
-  Future<void> refreshService({bool withLog = false}) async {    service = await ArtexService.status(termuxUser);
-    if (withLog) {
-      final r = await ArtexService.tailLog(termuxUser);
-      serviceLog = r.output;
-    }
+  ///
+  /// 轮询与手动刷新可能撞车（su 调用 1~2 秒），加个 in-flight 标记避免叠加；
+  /// 出错不再抛给调用方（以前 setState 之后的 await 抛异常会让按钮永久卡住）。
+  bool refreshingService = false;
+
+  Future<void> refreshService({bool withLog = false}) async {
+    if (refreshingService) return;
+    refreshingService = true;
     _notify();
+    try {
+      service = await ArtexService.status(termuxUser);
+      if (withLog) {
+        final r = await ArtexService.tailLog(termuxUser);
+        serviceLog = r.output;
+      }
+    } catch (e) {
+      lastError = 'service: $e';
+    } finally {
+      refreshingService = false;
+      _notify();
+    }
   }
+
+  /// App 内「本地页面服务」（ArtexWebServer，托管 assets/artex_web）是否在跑。
+  bool get pageServerRunning => ArtexWebServer.instance.running;
+
+  /// 本地页面服务的地址（没起则为空串）。
+  String get pageServerOrigin =>
+      ArtexWebServer.instance.running ? ArtexWebServer.instance.origin : '';
 }

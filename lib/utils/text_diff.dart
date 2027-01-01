@@ -1093,7 +1093,8 @@ List<LineDiff> diffLinesByPosition(String left, String right,
     bool ignoreTrailingWhitespace = false,
     bool ignoreBlankLines = false,
     bool ignoreComments = false,
-    RegExp? ignoreLinePattern}) {
+    RegExp? ignoreLinePattern,
+    bool ignoreNumbers = false}) {
   final a = _stripTrailingCr(left.split('\n'));
   final b = _stripTrailingCr(right.split('\n'));
   final out = <LineDiff>[];
@@ -1103,9 +1104,9 @@ List<LineDiff> diffLinesByPosition(String left, String right,
     final hasB = i < b.length;
     if (hasA && hasB) {
       final ka = _normKey(a[i], ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace,
-          ignoreBlankLines, ignoreComments, ignoreLinePattern);
+          ignoreBlankLines, ignoreComments, ignoreLinePattern, ignoreNumbers);
       final kb = _normKey(b[i], ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace,
-          ignoreBlankLines, ignoreComments, ignoreLinePattern);
+          ignoreBlankLines, ignoreComments, ignoreLinePattern, ignoreNumbers);
       if (ka == kb) {
         out.add(LineDiff(LineDiffType.equal, a[i], leftLine: i + 1, rightLine: i + 1));
       } else {
@@ -1145,7 +1146,8 @@ List<DiffRow> alignedDiffRows(String left, String right,
           ignoreTrailingWhitespace: ignoreTrailingWhitespace,
           ignoreBlankLines: ignoreBlankLines,
           ignoreComments: ignoreComments,
-          ignoreLinePattern: ignoreLinePattern)
+          ignoreLinePattern: ignoreLinePattern,
+          ignoreNumbers: ignoreNumbers)
       : diffLines(left, right,
           ignoreCase: ignoreCase,
           ignoreWhitespace: ignoreWhitespace,
@@ -1154,7 +1156,8 @@ List<DiffRow> alignedDiffRows(String left, String right,
           ignoreComments: ignoreComments,
           ignoreLinePattern: ignoreLinePattern,
           ignoreRegionBegin: ignoreRegionBegin,
-          ignoreRegionEnd: ignoreRegionEnd);
+          ignoreRegionEnd: ignoreRegionEnd,
+          ignoreNumbers: ignoreNumbers);
   return alignedRowsFromDiffs(diffs,
       ignoreCase: ignoreCase,
       ignoreWhitespace: ignoreWhitespace,

@@ -104,24 +104,32 @@ class VirtualDisplay {
 
   static String _q(String value) => "'${value.replaceAll("'", r"'\''")}'";
 
-  /// 最近一次已知的 displayId 缓存（3 秒有效）。
+  /// 最近一次已知的 displayId 缓存（有值时 3 秒有效，未运行时只抑制 300ms）。
   ///
   /// `wait_text` / `wait_change` 每 300ms 轮询一次 `dumpUi`，每次再跑一趟 shell 问
   /// `status()` 等于每拍多花一次 IPC；start / stop / resize 会立刻写/清这个缓存。
   static int? _displayIdCache;
   static DateTime _displayIdAt = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// 有 displayId 时的缓存有效期
+  static const int _displayIdTtlMs = 3000;
+
+  /// 未运行（displayId 为 null）时的有效期：不做 3 秒负缓存——外部（另一脚本 / MCP）
+  /// 在这期间启动宿主时，dumpUi 会连续 3 秒拿不到 displayId；只短暂抑制重复 status。
+  static const int _displayIdNegTtlMs = 300;
+
   static Future<int?> _currentDisplayId() async {
     final now = DateTime.now();
-    if (_displayIdCache != null && now.difference(_displayIdAt).inMilliseconds < 3000) {
+    // 注意：命中窗口必须由 TTL 决定，不能要求 _displayIdCache != null —— 以前那样写，
+    // 未运行时（缓存值是 null）这个上限根本没生效，每次 dumpUi 都要多跑一趟 status shell。
+    final ttl = _displayIdCache == null ? _displayIdNegTtlMs : _displayIdTtlMs;
+    if (now.difference(_displayIdAt).inMilliseconds < ttl) {
       return _displayIdCache;
     }
     final state = await status();
     final id = state?.displayId;
     _displayIdCache = id;
-    // 未运行时不做 3 秒负缓存：外部（另一脚本 / MCP）在这期间启动宿主时，
-    // dumpUi 会连续 3 秒拿不到 displayId；只在 300ms 内短暂抑制重复 status 查询。
-    _displayIdAt = id == null ? now.subtract(const Duration(milliseconds: 2700)) : now;
+    _displayIdAt = DateTime.now();
     return id;
   }
 

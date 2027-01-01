@@ -523,6 +523,10 @@ public final class VdHost {
                 return;
             }
             boolean handled = false;
+            // 已经被「专门的分支」回过执的命令，结尾不能再补一条 `ok <op>`：
+            // Dart 侧按 FIFO 把回执一条条对到命令上，多出来的那条会把后续命令的回执
+            // 整体错位（前一条的 err 之后又收到 ok，后面的 ok/err 全串位）。
+            boolean replied = false;
             if ("stop".equals(op)) {
                 stopped = true;
                 handled = true;
@@ -533,19 +537,25 @@ public final class VdHost {
                 if (displayId <= 0) {
                     System.out.println("LAUNCH_FAIL invalid displayId=" + displayId);
                     reply(replyTo, "err launch: INJECT_SKIP invalid displayId=" + displayId);
-                } else {
-                    launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, displayId);
+                    replied = true;
+                } else if (!launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, displayId)) {
+                    reply(replyTo, "err launch: cannot resolve a launch activity for " + p[1]);
+                    replied = true;
                 }
             } else if ("takeover".equals(op) && p.length >= 2) {
                 handled = true;
                 // 拉回主屏：不指定 display，用户就能直接接管这个 App
-                launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, -1);
+                if (!launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, -1)) {
+                    reply(replyTo, "err takeover: cannot resolve a launch activity for " + p[1]);
+                    replied = true;
+                }
             } else if ("resize".equals(op) && p.length >= 4) {
                 handled = true;
                 int nw = parseInt(p[1], width), nh = parseInt(p[2], height), nd = parseInt(p[3], dpi);
                 boolean ok = resize(ctx, nw, nh, nd, stateFile);
                 reply(replyTo, ok ? ("ok resize " + width + " " + height + " " + dpi)
                         : ("err resize failed (kept " + width + "x" + height + ")"));
+                replied = true;
             } else if ("state".equals(op)) {
                 handled = true;
                 // 重新写 state（锁屏状态会变；Dart 解锁后发一条让它刷新）
@@ -637,7 +647,7 @@ public final class VdHost {
                 }
                 return;
             }
-            reply(replyTo, "ok " + op);
+            if (!replied) reply(replyTo, "ok " + op);
         } catch (Throwable t) {
             System.out.println("CMD_FAIL " + t);
             reply(replyTo, "err " + op + ": " + t);
@@ -975,8 +985,10 @@ public final class VdHost {
     /**
      * 把应用启动到指定 display；targetDisplay < 0 表示主屏（takeover）。
      * 先试 launcher intent，拿不到就退回 `am start -n pkg/Activity`。
+     * 返回是否真的投出去了（包不存在 / 解析不到入口 Activity 时返回 false，
+     * 调用方据此回执 err，而不是让 Dart 以为投屏成功并把它记进「虚拟屏上的 App」）。
      */
-    private static void launchToDisplay(Context ctx, String pkg, String activity, int targetDisplay) {
+    private static boolean launchToDisplay(Context ctx, String pkg, String activity, int targetDisplay) {
         try {
             Intent intent;
             if (activity != null && !activity.isEmpty()) {
@@ -989,7 +1001,7 @@ public final class VdHost {
                 String explicit = resolveLauncherActivity(pkg);
                 if (explicit == null) {
                     System.out.println("LAUNCH_FAIL no launch intent for " + pkg);
-                    return;
+                    return false;
                 }
                 intent = new Intent(Intent.ACTION_MAIN).setClassName(pkg, explicit);
             }
@@ -1012,6 +1024,7 @@ public final class VdHost {
                 checkEscapedUntil = 0L;
                 System.out.println("TAKEOVER_OK " + pkg);
             }
+            return true;
         } catch (Throwable t) {
             System.out.println("LAUNCH_FAIL " + t);
             // 兜底：少数应用会拒绝带 launchDisplayId 的 ActivityOptions，退回 shell 的 am start --display
@@ -1032,7 +1045,9 @@ public final class VdHost {
                     checkEscapedUntil = 0L;
                 }
                 System.out.println("LAUNCH_AM_OK " + pkg + "/" + comp);
+                return true;
             }
+            return false;
         }
     }
 

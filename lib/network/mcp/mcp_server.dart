@@ -169,7 +169,9 @@ class McpRpcScope {
   /// Streamable HTTP 会话 id（无会话 / 无状态模式为 null）
   final String? sessionId;
 
-  /// 对端地址（`ip:port`），unix socket / 进程内直调时为 null
+  /// 对端地址（**仅 IP**，不含临时端口），unix socket / 进程内直调时为 null。
+  ///
+  /// 不能带端口：取消令牌的键要能在「另一个 TCP 连接」上算出来（见 [cancelScope]）。
   final String? peer;
 
   /// 传输类型：http / unix / h2c / stdio / local
@@ -602,7 +604,51 @@ class McpServer {
     } catch (e) {
       _lastError = e.toString();
       logger.e('Failed to start MCP server', error: e);
+      // 启动失败必须把「半启动」的状态回滚干净，并通知监听者：
+      //   - 端口已 bind 但后续步骤（预热/挂路由/心跳）失败时，`_server` 仍非空
+      //     → isRunning 为 true，UI 显示「运行中」，而实际上没人 listen/没挂心跳，
+      //     再点一次启动还会被 `if (isRunning) return;` 直接吞掉 —— 服务永久半死。
+      //   - 旧实现这里不发 onStatusChanged：设置页拿不到失败结果，仍把开关
+      //     画成「已开启」（只有重启 App 才会修正）。
+      await _rollbackPartialStart();
+      onStatusChanged?.call();
     }
+  }
+
+  /// 回滚 [_startNow] 里已经完成的那部分启动动作（幂等）。
+  Future<void> _rollbackPartialStart() async {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+    McpBridge().onRequestCompleted = null;
+    try {
+      await _server?.close(force: true);
+    } catch (e) {
+      logger.w('MCP rollback: close http server failed', error: e);
+    }
+    _server = null;
+    try {
+      await _unixServer?.close(force: true);
+    } catch (e) {
+      logger.w('MCP rollback: close unix socket failed', error: e);
+    }
+    _unixServer = null;
+    final sockPath = _unixSocketPath;
+    _unixSocketPath = null;
+    if (sockPath != null) {
+      try {
+        final f = io.File(sockPath);
+        if (await f.exists()) await f.delete();
+      } catch (_) {
+        // socket 文件删不掉无所谓
+      }
+    }
+    try {
+      await _h2Server?.stop();
+    } catch (e) {
+      logger.w('MCP rollback: stop h2 server failed', error: e);
+    }
+    _h2Server = null;
+    _h2Port = null;
   }
 
   /// [persistState] 为 true 时将"手动停止"写入配置（重启不自动拉起）；
@@ -838,7 +884,11 @@ class McpServer {
     String? peer;
     try {
       final info = request.connectionInfo;
-      if (info != null) peer = '${info.remoteAddress.address}:${info.remotePort}';
+      // 只取 IP，**不能带 remotePort**：`notifications/cancelled` 是与被取消的
+      // tools/call 并发的另一个 HTTP 请求 —— 原请求还占着连接、响应没回，
+      // 取消通知必然走另一条连接，源端口不同。把端口写进取消键就等于让
+      // 取消永远匹配不上（旧实现就是这样，日志里 matched 恒为 false）。
+      if (info != null) peer = info.remoteAddress.address;
     } catch (_) {
       peer = null;
     }
@@ -1027,11 +1077,18 @@ class McpServer {
       response.close();
     } catch (e) {
       logger.e('MCP Message Error', error: e);
-      final response = request.response;
-      response.headers.set('Access-Control-Allow-Origin', '*');
-      response.statusCode = io.HttpStatus.internalServerError;
-      response.write(jsonEncode({'error': e.toString()}));
-      await response.close();
+      // 客户端在长调用期间断开连接时，response 已经关闭：这里再 write/close
+      // 会二次抛错，从 listen 回调里冒出去变成未捕获异步错误（/mcp 那条路径
+      // 早就加了同样的保护，这里补齐）。
+      try {
+        final response = request.response;
+        response.headers.set('Access-Control-Allow-Origin', '*');
+        response.statusCode = io.HttpStatus.internalServerError;
+        response.write(jsonEncode({'error': e.toString()}));
+        await response.close();
+      } catch (_) {
+        // response already closed
+      }
     }
   }
 
@@ -1117,11 +1174,16 @@ class McpServer {
       response.close();
     } catch (e) {
       logger.e('MCP /mcp Error', error: e);
-      final response = request.response;
-      response.headers.set('Access-Control-Allow-Origin', '*');
-      response.statusCode = io.HttpStatus.internalServerError;
-      response.write(jsonEncode({'error': e.toString()}));
-      await response.close();
+      // 同上：客户端断开后 response 已关闭，二次抛错会变成未捕获异步错误。
+      try {
+        final response = request.response;
+        response.headers.set('Access-Control-Allow-Origin', '*');
+        response.statusCode = io.HttpStatus.internalServerError;
+        response.write(jsonEncode({'error': e.toString()}));
+        await response.close();
+      } catch (_) {
+        // response already closed
+      }
     }
   }
 
@@ -3313,8 +3375,28 @@ class McpServer {
     return brief;
   }
 
+  /// 「工具启用集合」的内容指纹。
+  ///
+  /// 不能用 `Map.hashCode`：Dart 的 Map 没有覆写 hashCode，取到的是**实例**
+  /// 的 identity hash，而设置页是原地改这个 Map（`mcpToolsEnabled[name] = x`），
+  /// 实例一直没变 → 指纹永远不变 → 所有「按启用指纹缓存」的结果（tools/list、
+  /// 分组、compact 简报、catalog）在用户开关工具后整份陈旧：
+  /// 关掉的工具还在列表里，打开的看不到，只有重启 App 才会好。
+  /// 这里按「键 + 值」逐项累加算内容指纹（O(n)、不排序、不分配）。
+  ///
+  /// 用异或累加而不是求和：与遍历顺序无关，且单个键的值变化一律会引起变化。
+  static int toolsEnabledFingerprint() {
+    final map = Configuration.loaded?.mcpToolsEnabled;
+    if (map == null || map.isEmpty) return 0;
+    var hash = map.length & 0x3fffffff;
+    map.forEach((name, enabled) {
+      hash = (hash ^ ((name.hashCode * 31 + (enabled ? 1 : 0)) & 0x3fffffff)) & 0x3fffffff;
+    });
+    return hash;
+  }
+
   List<Map<String, dynamic>> _enabledTools() {
-    final key = (Configuration.loaded?.mcpToolsEnabled ?? const <String, bool>{}).hashCode;
+    final key = toolsEnabledFingerprint();
     final cached = _enabledToolsCache;
     if (cached != null && _enabledToolsKey == key) return cached;
     // 启用集合变了：所有「按启用指纹派生」的缓存一并失效（分组结果、简报、
@@ -5976,6 +6058,14 @@ class McpServer {
         if (action == 'tap') {
           return {'success': await VirtualDisplay.tap(mcpAsInt(args['x']) ?? 0, mcpAsInt(args['y']) ?? 0)};
         }
+        // 双击：宿主在同一条命令里连发两次 tap（间隔 ~90ms）。schema 的 _vdActions 里
+        // 一直有 double_tap，这边以前没有对应分支 → 模型调用只会得到 unknown action
+        if (action == 'double_tap') {
+          return {
+            'success':
+                await VirtualDisplay.doubleTap(mcpAsInt(args['x']) ?? 0, mcpAsInt(args['y']) ?? 0)
+          };
+        }
         if (action == 'swipe') {
           return {
             'success': await VirtualDisplay.swipe(
@@ -6944,12 +7034,14 @@ class McpServer {
           // 客户端反复拉目录时不再每次重排 88 条。
           // 用「当前配置」算指纹，不能复用 _enabledToolsKey —— 那个只在
           // tools/list 里更新，用户改了启用项后先调 catalog 会拿到旧分组。
-          final catalogKey =
-              (Configuration.loaded?.mcpToolsEnabled ?? const <String, bool>{}).hashCode;
+          final catalogKey = toolsEnabledFingerprint();
           final cached = _catalogCache;
           if (cached != null && _catalogKey == catalogKey) return cached;
           final groups = <String, List<String>>{};
-          for (final t in _getToolsList()) {
+          // 用「启用过滤后的表」：tools/list?group=<g> 走的就是 _enabledTools()，
+          // 目录若列了被关掉的工具，模型按目录点进去只会得到空组（缓存按启用
+          // 指纹失效也才有意义）。
+          for (final t in _enabledTools()) {
             final name = t['name']?.toString() ?? '';
             if (name.isEmpty || name == 'get_tool_catalog') continue;
             groups.putIfAbsent(_toolGroup(name), () => <String>[]).add(name);

@@ -416,8 +416,12 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
                       },
                       onPanUpdate: (d) {
                         setState(() {
-                          _w = (_resizeBaseW + d.delta.dx).clamp(140.0, screen.width - 16);
-                          _h = (_resizeBaseH + d.delta.dy).clamp(160.0, screen.height - 120);
+                          // d.delta 是「上一次事件以来」的增量，必须累加进基准：以前写
+                          // 「基准 + 单次 delta」，每帧都从初始宽高重算，拖再多窗口也只动 1~2px
+                          _resizeBaseW = (_resizeBaseW + d.delta.dx).clamp(140.0, screen.width - 16);
+                          _resizeBaseH = (_resizeBaseH + d.delta.dy).clamp(160.0, screen.height - 120);
+                          _w = _resizeBaseW;
+                          _h = _resizeBaseH;
                         });
                       },
                       onPanEnd: (_) {

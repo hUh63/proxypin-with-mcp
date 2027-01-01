@@ -2,7 +2,7 @@ name: proxypin
 description: ProxyPin
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 
-version: 1.4.2+720
+version: 1.4.2+721
 
 environment:
   # 与 pubspec.lock 的 sdks 段保持一致（code_forge 10.14.0 起要求 Dart ^3.13.2）
@@ -98,7 +98,45 @@ flutter:
     - assets/wordlists/
     # ARTEX 2.2.7 的整站前端（Next.js 静态导出）——本地静态服务器直接托管，
     # WebView 里就是 ARTEX 自己的界面（离线也能看）。
+    # 注意：Flutter 的目录声明**不递归**，只打包声明目录里的直接文件；
+    # 子目录（_next/static、dashboard、login…）必须逐个列出，否则页面只拿得到
+    # index.html、所有 JS chunk 404 → WebView / 浏览器都是空白页。
     - assets/artex_web/
+    - assets/artex_web/404/
+    - assets/artex_web/_next/
+    - assets/artex_web/_next/static/
+    - assets/artex_web/_next/static/E6qcsQhVUYxcJCAe8X-82/
+    - assets/artex_web/_next/static/chunks/
+    - assets/artex_web/_next/static/media/
+    - assets/artex_web/_not-found/
+    - assets/artex_web/chat/
+    - assets/artex_web/dashboard/
+    - assets/artex_web/function/
+    - assets/artex_web/function/assets/
+    - assets/artex_web/function/commands/
+    - assets/artex_web/function/findings/
+    - assets/artex_web/function/findings/detail/
+    - assets/artex_web/function/llm-records/
+    - assets/artex_web/function/sync/
+    - assets/artex_web/function/tasks/
+    - assets/artex_web/function/tasks/detail/
+    - assets/artex_web/function/traffic/
+    - assets/artex_web/function/workspace/
+    - assets/artex_web/login/
+    - assets/artex_web/setup/
+    - assets/artex_web/system/
+    - assets/artex_web/system/agents/
+    - assets/artex_web/system/agents/detail/
+    - assets/artex_web/system/intercept/
+    - assets/artex_web/system/intercept/approvals/
+    - assets/artex_web/system/intercept/assets/
+    - assets/artex_web/system/llm/
+    - assets/artex_web/system/logs/
+    - assets/artex_web/system/mcp/
+    - assets/artex_web/system/notify/
+    - assets/artex_web/system/settings/
+    - assets/artex_web/system/skills/
+    - assets/artex_web/system/tools/
     # 编译器诊断中文翻译表（由 GCC 官方中文翻译整理的 sed 规则转换而来）
     - assets/compiler_zh.json
     - SKILL.md

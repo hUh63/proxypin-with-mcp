@@ -1,3 +1,43 @@
+## v1.69.200 (1.4.2+721)
+
+### ARTEX 空白页 / 停止不生效 / 状态不显示（用户报告 bug）
+- **空白页根因**：Flutter 的 assets 目录声明**不递归**，`pubspec.yaml` 只声明了 `assets/artex_web/`，Next.js 静态导出的 35 个子目录（`_next/static/chunks`、`dashboard/`、`login/`、`system/`…）根本没打进包 → `index.html` 能开（标题正常）但所有 JS chunk 404 → App 内 WebView 与浏览器都是空白页。现在把 `assets/artex_web` 下每个含文件的目录都显式声明，并加 `test/artex_service_test.dart` 守卫（以后再漏子目录会直接测出来）
+- `ArtexWebServer._readAsset` 挡掉 `..` 穿越与绝对路径；`/_next/*` 的 JS/CSS 缺失时把 `lastError` 记为「missing asset: 路径」并打日志，界面能看到到底缺哪个文件
+- **停止按钮不生效（两处）**：
+  - `ArtexWebPage` 的「停止本地页面服务」停完又调 `_bootstrap()` 把服务拉起来（提示已停止但仍在跑）→ 改成只停不重启，页面显示「已停止 + 一键启动」占位，菜单项按状态切换 启动/停止
+  - `ArtexService.stopArtex` 用 `pkill -f "artex-bin/artex"`，而进程 cmdline 是 `./artex …`（Termux 默认也没装 procps 的 pgrep/pkill）→ 杀不到却 `echo STOPPED`。改成：pid 文件（`$HOME/artex.pid`）精确 TERM → `/proc/<pid>/comm=artex` 兜底 TERM → 仍存活再 KILL → 按实际存活输出 `STOPPED / STILL_RUNNING / NOT_RUNNING`
+- **状态不显示 / 不更新**：`status()` 同样用 `pgrep -f artex-bin/artex`（永远匹配不到）→ 改扫 `/proc/*/comm` + pid 文件，PG 用 `pg_ctl status` 退出码；`hasRoot()` true 结果缓存（每次刷新少起一个 su 进程）
+- 状态展示与刷新：`ArtexWebPage` 顶部新增本地状态条（本地进程 / PID / PG / root，点一下即刷）+ 5s 轮询；「服务」面板把「本地运行」状态从折叠里提出来，新增「本地页面服务」状态卡（运行中/已停止 + origin + 启停 / 打开）并 5s 轮询；`refreshService` 加 in-flight 防护与失败兜底（不再抛给调用方卡死按钮）；`ArtexPage` 的内置服务端卡显示页面服务状态与入口
+- 同类修复：`pinning_helper.stop()` 同样 `pkill` + 无条件 `echo STOPPED` → 改 `/proc` comm 精确匹配 frida-inject/frida + TERM/KILL + 真实结果回显
+
+### 虚拟屏（排查修复）
+- 选了自定义尺寸后点启动 `_kSizes[_sizeIndex]` 越界崩溃、且 `_busy` 永远为 true 导致启动按钮永久置灰 → 统一走 `_sizeAt()`；启动卡片的尺寸下拉补自定义项（否则 DropdownButton 断言失败）
+- `VdHost.handleCommand` 里 resize / launch 分支已单独回执却继续走到末尾又回一条 `ok <op>` → Dart FIFO 回执整条错位（失败被当成成功、后续命令全串位）→ 加 `replied` 标志
+- `launchToDisplay` 改返回 boolean：解析不到入口 Activity 时回 `err launch`（旧实现仍回 ok，还把没起来的包记进 launchedPackages）
+- 悬浮小窗缩放把 `delta` 当绝对值用（几乎拖不动）→ 改增量累加
+- `_currentDisplayId()` 的负缓存形同虚设（未运行时每拍都多跑一次 status）→ TTL 按值有无区分 3000/300ms；自动化面板关掉后预览冻结 → 关闭时恢复流；resize 失败结果透出 toast；MCP `virtual_display` 补上 schema 已声明但 handler 缺的 `double_tap`
+
+### MCP
+- 工具启用集合指纹用了 `Map.hashCode`（identity hash，原地改 Map 不变）→ 改成键值内容指纹：设置里开关工具后 `tools/list` / 分组 / compact / catalog 缓存立即失效（以前要重启 App 才生效）
+- `get_tool_catalog` 改用启用过滤后的表（以前会把被禁用的工具列进目录）
+- 启动失败回滚半启动状态（旧实现 `_server` 非空 → isRunning=true 且后续 start 直接 return，服务永久半死）并通知 `onStatusChanged`
+- 取消令牌作用域 peer 去掉临时端口（只留 IP）：HTTP 上 `notifications/cancelled` 走另一条连接，带 remotePort 导致取消永远匹配不上
+- h2 流控等待超时后 waiter 未摘除 → 内层 while 死循环吃满 CPU
+- 定时自动化任务第二次打开页面后 `init()` 早退 → interval 任务永久停摆
+- 规则启用/禁用后补 `_sortRules()`（执行顺序错）；两处 catch 里写已关闭 response 会二次抛错
+- `getStatistics` 改用缓存的 `requestUri`（不再每条请求解析 URL）
+
+### 文本编辑 / 文本对比
+- `_rowsCacheKey` 的 memo 条件漏了文本变化 → 改文本后对齐视图 / 查找 / 可视行仍显示旧内容（文本快照纳入 memo）
+- `diffLinesByPosition` 缺 `ignoreNumbers` 形参、`alignedDiffRows` 漏传 → 按行对齐模式与并排视图的「忽略数字」失效 / 与差异块结论相反；isolate 路径同步补
+- 字符级 diff / 「只差空白」判定 / 语法高亮缓存的 key 改用内容 record（原来 length+hashCode 撞车会画错高亮）
+- 编辑器书签行号计算 O(书签数 × 文本长度) → 单次扫描
+
+### Rust 内核（`pp_diff_lines` / `pp_pair_lines_v2` 热路径）
+- 锚点查找：双 HashMap+HashSet → 单 HashMap + Entry（每行 1 次查找）；≤64 格的微小间隙走零分配快路径（2 万行 / 2000 处改动的 diff 省掉约 1.2 万次小分配）；归一化缓冲预留容量
+- 块配对带状 DP 复用 scratch 缓冲（去掉每块几十 KB 的反复分配）
+- Rust 单测 36 → 41 项全过；实测 `pp_diff_lines` 2 万行场景 −9.2%，配对基准无回归
+
 ## v1.69.199 (1.4.2+720)
 
 ### Rust 内核扩展：JSONPath / protobuf 盲解 / 非重叠字节定位

@@ -327,9 +327,11 @@ class McpBridge implements EventListener {
       }
       
       // 域名统计
+      // 走缓存的 requestUri（getRecentRequests 已经这么做了）：这里对每条请求
+      // 都 Uri.parse 一次，抓包上万条时是白扔掉上万次解析。
       try {
-        var uri = Uri.parse(req.requestUrl);
-        var domain = uri.host;
+        var domain = req.requestUri?.host ?? '';
+        if (domain.isEmpty) continue;
         domainCount[domain] = (domainCount[domain] ?? 0) + 1;
       } catch (e) {
         // ignore

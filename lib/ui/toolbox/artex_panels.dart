@@ -30,6 +30,9 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/artex_client.dart';
 import 'package:proxypin/network/util/artex_service.dart';
 import 'package:proxypin/network/util/artex_session.dart';
+import 'package:proxypin/network/bin/configuration.dart';
+import 'package:proxypin/network/util/artex_web_server.dart';
+import 'package:proxypin/ui/toolbox/artex_webview.dart';
 import 'package:proxypin/ui/component/ai_analysis.dart';
 import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
@@ -1488,6 +1491,8 @@ class _ArtexServicePanelState extends State<ArtexServicePanel> {
   bool _busy = false;
   bool _testing = false;
   bool _advanced = false;
+  bool _pageBusy = false;
+  Timer? _poll;
 
   @override
   void initState() {
@@ -1499,15 +1504,127 @@ class _ArtexServicePanelState extends State<ArtexServicePanel> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) widget.session.refreshService();
     });
+    // 状态要自己更新：以前只在进页面 / 点按钮时刷一次，进程被外部杀掉或
+    // 启动后还没就绪时，界面会一直停在旧快照上。5 秒一轮（in-flight 保护在
+    // session 里，重叠调用直接跳过）。
+    _poll = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted) return;
+      widget.session.refreshService();
+    });
   }
 
   @override
   void dispose() {
+    _poll?.cancel();
     _user.dispose();
     _addr.dispose();
     _proxy.dispose();
     _dsn.dispose();
     super.dispose();
+  }
+
+  /// 本地页面服务（ArtexWebServer 托管 assets/artex_web）的启停。
+  Future<void> _togglePageServer(bool running) async {
+    final loc = AppLocalizations.of(context)!;
+    if (_pageBusy) return;
+    setState(() => _pageBusy = true);
+    try {
+      if (running) {
+        await ArtexWebServer.instance.stop();
+      } else {
+        String base = '';
+        try {
+          final conf = await Configuration.instance;
+          base = conf.artexEmbedded ? '' : conf.artexBaseUrl.trim();
+        } catch (_) {}
+        await ArtexWebServer.instance.start(base: base);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _pageBusy = false);
+        widget.onToast('$e');
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _pageBusy = false);
+    widget.onToast(running ? loc.artexServerStopped : loc.artexEmbeddedOn);
+  }
+
+  /// 「本地页面服务」状态卡：是否在跑、地址、启停与打开。
+  Widget _pageServerCard(ThemeData theme, AppLocalizations loc) {
+    final server = ArtexWebServer.instance;
+    final running = server.running;
+    final sub = running
+        ? server.origin
+        : (server.lastError?.trim().isNotEmpty == true
+            ? server.lastError!
+            : loc.artexEmbeddedBody);
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 12),
+      child: Column(
+        children: [
+          ListTile(
+            dense: true,
+            leading: Icon(
+              running ? Icons.language : Icons.language_outlined,
+              size: 20,
+              color: running ? Colors.green : theme.hintColor,
+            ),
+            title: Text('${loc.artexConsole} · ${running ? loc.artexRunningNow : loc.artexStoppedNow}'),
+            subtitle: Text(sub,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _pageBusy ? null : () => _togglePageServer(running),
+                    icon: Icon(running ? Icons.stop : Icons.play_arrow, size: 18),
+                    label: Text(running ? loc.artexStopServer : loc.artexStartLocal),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: running ? () => ArtexWebPage.show(context) : null,
+                  icon: const Icon(Icons.open_in_new, size: 18),
+                  label: Text(loc.artexNativePanel),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 本地 ARTEX 进程（Termux）状态行：不折叠，进面板就能看到。
+  Widget _localStatusTile(ThemeData theme, AppLocalizations loc, ArtexSession s) {
+    final alive = s.service.processAlive;
+    return ListTile(
+      dense: true,
+      leading: Icon(
+        alive ? Icons.check_circle : Icons.remove_circle_outline,
+        color: alive ? Colors.green : theme.hintColor,
+      ),
+      title: Text(alive
+          ? '${loc.artexRunningNow} · PID ${s.service.pid}'
+          : loc.artexStoppedNow),
+      subtitle: Text(
+        'PG ${s.service.pgAlive ? '✓' : '✕'} · '
+        'root ${s.service.rooted ? '✓' : '✕'} · ${_user.text.trim().isEmpty ? ArtexService.defaultTermuxUser : _user.text.trim()}',
+        style: theme.textTheme.bodySmall,
+      ),
+      trailing: IconButton(
+        tooltip: loc.refresh,
+        icon: const Icon(Icons.refresh, size: 20),
+        onPressed: s.refreshingService ? null : () => s.refreshService(withLog: true),
+      ),
+    );
   }
 
   Future<void> _run(Future<ArtexServiceResult> Function() action) async {
@@ -1617,6 +1734,12 @@ class _ArtexServicePanelState extends State<ArtexServicePanel> {
                 ],
               ),
             ),
+            artexSectionTitle(context, loc.artexServiceStatus),
+            _pageServerCard(theme, loc),
+            if (ArtexService.supported) ...[
+              artexSectionTitle(context, loc.artexLocalTitle),
+              Card(margin: const EdgeInsets.symmetric(horizontal: 12), child: _localStatusTile(theme, loc, s)),
+            ],
             artexSectionTitle(context, loc.artexEmbeddedTitle),
             Card(
               margin: const EdgeInsets.symmetric(horizontal: 12),
@@ -1669,26 +1792,6 @@ class _ArtexServicePanelState extends State<ArtexServicePanel> {
       ];
     }
     return [
-      ListTile(
-        dense: true,
-        leading: Icon(
-          s.service.processAlive ? Icons.check_circle : Icons.remove_circle_outline,
-          color: s.service.processAlive ? Colors.green : theme.hintColor,
-        ),
-        title: Text(s.service.processAlive
-            ? '${loc.artexRunningNow} · PID ${s.service.pid}'
-            : loc.artexStoppedNow),
-        subtitle: Text(
-          'PG ${s.service.pgAlive ? '✓' : '✕'} · '
-          'root ${s.service.rooted ? '✓' : '✕'} · ${_user.text.trim().isEmpty ? ArtexService.defaultTermuxUser : _user.text.trim()}',
-          style: theme.textTheme.bodySmall,
-        ),
-        trailing: IconButton(
-          tooltip: loc.refresh,
-          icon: const Icon(Icons.refresh, size: 20),
-          onPressed: () => s.refreshService(withLog: true),
-        ),
-      ),
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
         child: Row(

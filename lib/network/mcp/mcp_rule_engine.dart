@@ -654,6 +654,10 @@ class McpRuleEngine {
         enabled: true,
         expiresAt: rule.expiresAt,
       );
+      // 排序键里第一位就是 isAvailable（见 _sortRules）：不重排的话，
+      // 「被禁用 → 重新启用」的规则会一直待在列表尾部，
+      // 与 critical 优先级「执行后停止后续规则」的语义叠加就是错的执行顺序。
+      _sortRules();
     }
   }
 
@@ -672,6 +676,7 @@ class McpRuleEngine {
         enabled: false,
         expiresAt: rule.expiresAt,
       );
+      _sortRules();
     }
   }
 

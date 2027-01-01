@@ -573,7 +573,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       setState(() => _busy = false);
       return;
     }
-    final size = _kSizes[_sizeIndex];
+    // 必须走 _sizeAt：选了自定义尺寸时 _sizeIndex == _kSizes.length，
+    // 直接下标会 RangeError（启动按钮还会永久卡在 _busy 的转圈状态）
+    final size = _sizeAt(_sizeIndex);
     final state = await VirtualDisplay.start(width: size.width, height: size.height, dpi: size.dpi);
     if (!mounted) return;
     setState(() {
@@ -629,8 +631,14 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     final size = _sizeAt(_sizeIndex);
     if (size.width == state.width && size.height == state.height && size.dpi == state.dpi) return;
     setState(() => _busy = true);
-    await VirtualDisplay.resize(size.width, size.height, size.dpi);
+    // resize 现在是「发命令 + 轮询校验新尺寸」：失败时宿主会保留旧尺寸（或直接停机），
+    // 旧实现把返回值丢掉，用户只看到点了一下什么都没发生 —— 把原因显式提示出来
+    final ok = await VirtualDisplay.resize(size.width, size.height, size.dpi);
     if (!mounted) return;
+    if (!ok) {
+      final reason = VirtualDisplay.lastCommandError;
+      _toast(reason == null || reason.isEmpty ? localizations.fail : '${localizations.fail}: $reason');
+    }
     setState(() {
       _shot = null;
       _shotFailed = false;
@@ -669,7 +677,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       await Future.delayed(const Duration(milliseconds: 1200));
       unawaited(_capture());
     } else {
-      _toast(localizations.fail);
+      // 宿主现在会回执具体原因（包没有 launcher 入口 / displayId 无效 …）：带上，别只弹「失败」
+      final reason = VirtualDisplay.lastCommandError;
+      _toast(reason == null || reason.isEmpty ? localizations.fail : '${localizations.fail}: $reason');
     }
   }
 
@@ -1039,6 +1049,11 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
 
     // 关闭动画期间 builder 还会重建，延后释放
     Future.delayed(const Duration(milliseconds: 400), textController.dispose);
+    // 进面板时把定时截图停了（见上面的 _stopAutoRefresh）：用户直接关掉没跑脚本时
+    // 之前不会恢复，预览就永久冻在最后一帧。这里按当前开关重新拉起实时流/定时截图。
+    if (mounted && _autoRefresh && _state != null) {
+      unawaited(_startStream());
+    }
   }
 
   Future<String> _loadLastScript() async {
@@ -1268,6 +1283,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
               items: [
                 for (var i = 0; i < _kSizes.length; i++)
                   DropdownMenuItem(value: i, child: Text(_kSizes[i].label)),
+                // 自定义尺寸那一项：_sizeIndex == _kSizes.length 时（停掉自定义尺寸的虚拟屏后
+                // 回到这个卡片）没有它 value 就找不到对应 item，DropdownButton 断言失败
+                DropdownMenuItem(value: _kSizes.length, child: Text('$_customW × $_customH')),
               ],
               onChanged: (value) {
                 if (value != null) setState(() => _sizeIndex = value);

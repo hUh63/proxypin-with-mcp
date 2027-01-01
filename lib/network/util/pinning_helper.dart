@@ -160,14 +160,28 @@ class PinningHelper {
   }
 
   /// 停止注入（结束 frida-inject / frida 进程）。
+  ///
+  /// 不用 pkill：Android 的 toybox 不一定带它，而且原实现无论杀没杀到都
+  /// `echo STOPPED`（「显示停止了但没停」）。这里扫 /proc 的 comm 精确匹配
+  /// 进程名，TERM 一下、还活着再 KILL，最后按实际存活数回 STOPPED/STILL_RUNNING。
   static Future<(bool, String)> stop() async {
     if (!supported) {
       return (false, 'only supported on Android');
     }
-    final r = await _su(
-      'pkill -f proxypin_pinning.js 2>/dev/null; pkill -f frida-inject 2>/dev/null; echo STOPPED',
-    );
-    return (r.$2.contains('STOPPED'), '');
+    const cmd = 'N=0; for d in /proc/[0-9]*; do c=\$(cat \$d/comm 2>/dev/null); '
+        'if [ "\$c" = "frida-inject" ] || [ "\$c" = "frida" ]; then '
+        'kill -TERM \${d#/proc/} 2>/dev/null; N=\$((N+1)); fi; done; '
+        'if [ \$N -gt 0 ]; then sleep 1; fi; '
+        'for d in /proc/[0-9]*; do c=\$(cat \$d/comm 2>/dev/null); '
+        'if [ "\$c" = "frida-inject" ] || [ "\$c" = "frida" ]; then '
+        'kill -KILL \${d#/proc/} 2>/dev/null; fi; done; '
+        'if [ \$N -gt 0 ]; then sleep 1; fi; '
+        'L=0; for d in /proc/[0-9]*; do c=\$(cat \$d/comm 2>/dev/null); '
+        'if [ "\$c" = "frida-inject" ] || [ "\$c" = "frida" ]; then L=\$((L+1)); fi; done; '
+        'if [ \$L -gt 0 ]; then echo STILL_RUNNING; else echo STOPPED; fi';
+    final r = await _su(cmd);
+    final out = r.$2.trim();
+    return (out.contains('STOPPED'), out);
   }
 
   /// 读取注入日志（frida 的输出）。
