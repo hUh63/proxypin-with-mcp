@@ -298,11 +298,11 @@ class _JsRestorePageState extends State<JsRestorePage> {
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 minimumSize: const Size(0, 36)),
           )
-        : FilledTonalButton.icon(
+        : OutlinedButton.icon(
             onPressed: _running ? null : onPressed,
             icon: content,
             label: Text(label, style: const TextStyle(fontSize: 12.5)),
-            style: FilledTonalButton.styleFrom(
+            style: OutlinedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 minimumSize: const Size(0, 36)),
           );
@@ -358,7 +358,7 @@ class _JsRestorePageState extends State<JsRestorePage> {
       expand: true,
       margin: const EdgeInsets.fromLTRB(12, 8, 12, 12),
       padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
-      title: showLogs ? localizations.jsRestoreLogs : localizations.jsRestoreResult,
+      title: showLogs ? localizations.jsRestoreLogs : localizations.jsRestore,
       trailing: SizedBox(
         width: 156,
         child: ToolActionBar(children: [

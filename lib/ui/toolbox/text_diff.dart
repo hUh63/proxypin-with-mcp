@@ -23,6 +23,7 @@ import 'dart:io';
 import 'package:code_forge/code_forge.dart';
 import 'package:proxypin/ui/component/multi_window_compat.dart';
 import 'package:proxypin/ui/component/tool_action_bar.dart';
+import 'package:proxypin/ui/component/long_press_selection.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:proxypin/ui/component/search/highlight_text_document.dart'
