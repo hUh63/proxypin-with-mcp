@@ -122,7 +122,7 @@ class McpService {
     _mcp = McpServer(
       store: _store!,
       redactEnabled: () => cfg.mcpRedactEnabled,
-      extraTools: actions.tools(),
+      extraTools: [...actions.tools(), McpActions.virtualDisplayTool()],
     );
     // 移动端可选仅本机或局域网访问，并默认要求 Bearer token；桌面仅 loopback。
     var listen = McpListenOptions.resolve(

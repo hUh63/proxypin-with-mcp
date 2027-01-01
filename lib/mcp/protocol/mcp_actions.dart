@@ -115,7 +115,6 @@ class McpActions {
         _addFavorite(),
         _clearSession(),
         _generateCode(),
-        _virtualDisplay(),
       ];
 
   /// 定位单条流：传 historyId 时查历史会话，否则查实时缓冲。
@@ -1260,9 +1259,10 @@ class McpActions {
 
   /// 隐藏虚拟屏（Android）：把目标 App 投到用户看不见的屏上后台跑并自动操作。
   ///
-  /// 标准 `/mcp` 端点之前只有抓包/规则工具，设备侧控制只在旧工具表里有；这里补齐常用动作，
-  /// 实现全部复用 [VirtualDisplay] 与 [VdScript]（等待/找控件的逻辑与脚本引擎同一份）。
-  McpTool _virtualDisplay() => McpTool(
+  /// 仅由新 `/mcp` 协议栈注入（McpService._startLocked）：旧工具表自带同名原生 `virtual_display`
+  /// 实现（动作更全），若放进 [tools] 会造成 tools/list 重名。
+  /// 实现全部复用 [VirtualDisplay] 与 [VdScriptRunner]（等待/找控件的逻辑与脚本引擎同一份）。
+  static McpTool virtualDisplayTool() => McpTool(
         name: 'virtual_display',
         description:
             'Hidden virtual screen (Android, needs Shizuku or root): run a target app on a display the user '

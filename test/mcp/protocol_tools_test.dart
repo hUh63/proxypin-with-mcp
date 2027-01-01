@@ -17,7 +17,7 @@ void main() {
   final server = McpServer(
     store: store,
     redactEnabled: () => true,
-    extraTools: McpActions(store: store).tools(),
+    extraTools: [...McpActions(store: store).tools(), McpActions.virtualDisplayTool()],
   );
 
   Future<List<Map>> listTools() async {
