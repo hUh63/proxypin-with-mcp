@@ -2752,11 +2752,16 @@ class McpServer {
     // 描述前面挂上能力分组（与 get_tool_catalog 的分组同一套判据）：
     // 一百多个工具里，模型靠 `[rules]` / `[capture]` 这类前缀就能先筛出候选，
     // 不必逐条读长描述。构建一次即缓存，不影响每次 tools/list 的开销。
+    // 同名去重（原生优先）：官方工具源与原生工具同名时不重复列出。
+    // _nativeToolNames 是静态常量表，后加的原生工具（如 virtual_display）
+    // 不在表里，只靠它过滤会漏出重名条目 —— 这里按出现顺序兜底去重。
+    final seenNames = <String>{};
     return [
       for (final tool in raw)
         // 只列公开工具。实现名（入口背后的动作、被吸收的旧细粒度工具）
         // 一律不列出 —— 它们只供内部按 action 分派。
-        if (!_groupedToolImpls.contains(tool['name']) &&
+        if (seenNames.add(tool['name'] as String? ?? '') &&
+            !_groupedToolImpls.contains(tool['name']) &&
             !_internalImplNames.contains(tool['name']) &&
             !_hiddenOfficialNames.contains(tool['name']))
           {

@@ -47,7 +47,20 @@ class McpServer {
 
   McpServer({required this.store, required this.redactEnabled, this.extraTools = const []});
 
-  late final List<McpTool> _tools = [...builtinTools(store, redactEnabled: redactEnabled), ...extraTools];
+  late final List<McpTool> _tools = _mergeTools();
+
+  /// builtin 与 extraTools 合并去重（同名保留先出现的那条 = builtin）。
+  ///
+  /// extraTools（官方 Actions 工具源）自身也含 [builtinTools]，不去重的话
+  /// tools/list 会给 9 个内置工具各发两份定义 —— 违反「工具名唯一」。
+  List<McpTool> _mergeTools() {
+    final seen = <String>{};
+    final out = <McpTool>[];
+    for (final t in [...builtinTools(store, redactEnabled: redactEnabled), ...extraTools]) {
+      if (seen.add(t.name)) out.add(t);
+    }
+    return out;
+  }
 
   /// 工具名 → 工具：tools/call 每次按名字查，原来 firstWhere 线性扫整张表
   late final Map<String, McpTool> _toolByName = {for (final t in _tools) t.name: t};
