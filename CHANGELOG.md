@@ -1,3 +1,41 @@
+## v1.69.198 (1.4.2+719)
+
+### Rust 内核升级：pp_pair_lines_v2（相似度配对算法重写）
+- 新增 `pp_pair_lines_v2`：Rust 侧一次完成归一化 + 唯一锚点切分 + 对角带 DP + 一对一保序筛选，彻底消除旧版「块内行数乘积超过阈值就按位置硬配」导致的不相干行被误标「修改」的根因，而非加限制掩盖
+- Dart 侧 `diffLines` 将全量 `_normKey` 移入回退分支，`_pairLines` 统一走 v2 并给纯 Dart 回退实现同语义算法
+- 新增 5 组 Rust 单测（小矩阵与 v1 逐条对拍、200×200 不相交段零误配、一对一保序回归、修改行保序配对、400×400 基准）：400×400 配对 0.97ms
+
+### 文本编辑 / 文本对比与工具核心修复
+- 忽略规则统一单一真源 `buildIgnorePattern`（修复缓存未命中时多条规则失效），试运行改 200ms 防抖 + isolate 统计，消除每按键同步扫全量行
+- 对齐视图首行空串不再丢行；`_applyBlock` / `_applyAll` 统一 `_lineSpan` 对起止行双向 clamp
+- 编辑器「仅字号变化」判定条件修正（旧版写反导致捏合缩放每帧重启文件监视与提示重扫）；剪切与格式化/压缩统一 `replaceRange`，保留撤销事务
+- 长按「更多」卡片去除与主胶囊重复的复制/搜索/全选，`onBeforeAction` 只调用一次
+- 文件分片改 64KB 流式缓冲（旧版按用户填入大小一次分配最大 256MB 致 OOM）；目录对比单次打开完成二进制嗅探与内容比较，Isolate 异常不再静默吞掉
+- AI 附件弹窗 `mounted` 检查提前，Agent 工具结果拼接改 StringBuffer 并每轮检查 mounted
+
+### 安卓虚拟屏：全链路 bug 排查与修复
+- 宿主 `launch` 校验 `displayId>0` 防误投主屏；resize 二次建屏失败即停服并清 state，Dart `status()` 校验 usable state
+- 手势失败/取消补发 ACTION_CANCEL 并回退 `input -d`，消除界面卡「按下」；start/stop 加 epoch 代际隔离与 `/proc/<pid>/cmdline` 校验防误杀，轮询 state 消失替代固定 sleep
+- 帧差哈希改 RGBA 全量 FNV-1a（含 alpha，消除小文字/光标漏帧）；shell 加超时强杀，重复 dumpsys 解析合并
+- 悬浮窗单槽最新帧背压 + 显示尺寸只取 state + 控制命令不可丢；帧解码 codec 放 try/finally；命令统一单行清洗
+- 脚本总超时下沉到每个等待并与 `VirtualDisplay.stop()` 联动，取消不抛未捕获异常；`expect_request` 改单调 `sinceIndex` 游标且不设固定 limit
+- socket 握手 ack 后才标 connected、token 变化强制重连；主动重连窗口跳过重复 `status()+connect()`；剪贴板延时还原与孤儿截图清理
+
+### MCP 协议 / 性能 / 功能深化
+- CORS 预检补齐 `Mcp-Session-Id / MCP-Protocol-Version / Mcp-Method / Mcp-Name / Authorization`；`notifications/cancelled` 按 requestId 真正中断并释放 `McpGate`
+- 未知 `Mcp-Session-Id` 返回 404、会话每次使用续期；只读批量并发分派覆盖全部入口；畸形批量项返回 JSON-RPC `-32600`，Bearer 恒定时间比对
+- h2c 改 BytesBuilder/游标零拷贝缓冲，支持 HEADERS + CONTINUATION 分片拼接，按已交付字节回 WINDOW_UPDATE
+- SSE 零连接早退、审计参数体积零全量字符串化、批处理 `$step` 解析失败显式中止、回环关闭 gzip、工具分发建 O(1) 索引、stdio 背压与退出关闭 client
+- 自动化重放复用 HttpClient + drain + 超时，回调遍历先取快照；新增事件驱动组合工具 `wait_for_flow`，将客户端多次轮询压成单次 RPC
+
+### UI 现代化与全仓同类 bug
+- 8 个老式工具/看板页统一到 `ToolActionBar` / `ToolSectionCard` / `ToolPillTabs` 与 colorScheme：JS 运行、WebSocket 请求、性能看板、编码转换、正则、CRC、计算器、二维码
+- 修复正则页 355dp 写死宽度在 360dp 屏横向溢出；JS `File.rename` 丢参、`file.delete` 无响应、工具箱重复 ImageDiff 入口、MCP 文档点击无反馈
+- 全仓复查 AppBar 标题挤压，无新增同类截断 bug
+
+### 上游同步核对
+- 核对 `wanghongenpin/proxypin` 最新提交 `5027e6f7`、最新 issue #1078、最新 release v1.4.2，无遗漏新增项
+
 ## v1.69.197 (1.4.2+718)
 
 ### CodeForge 内核统一长按选择 + 胶囊菜单（全页面覆盖）
