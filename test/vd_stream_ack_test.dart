@@ -95,7 +95,8 @@ void main() {
     addTearDown(() => server.close());
     final stream = VirtualDisplayStream.instance;
 
-    expect(await stream.connect(server.port, autoReconnect: false), isFalse);
+    // 显式传空 token（宿主 state 里 token 为空 = 流服务没起来）；不传（null）会沿用上次的令牌
+    expect(await stream.connect(server.port, token: '', autoReconnect: false), isFalse);
     expect(stream.isConnected, isFalse);
     expect(received, isEmpty, reason: '没有令牌就不该连上去');
   });

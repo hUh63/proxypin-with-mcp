@@ -99,8 +99,11 @@ class VirtualDisplayStream {
     // 宿主对每条连接都要求第一条命令是 `hello <token>`（令牌写在 state 的 token= 里）：
     // 没有令牌的连接连上也会被宿主立刻断开（收不到画面、命令也发不出去），
     // 直接判失败比为旧版宿主留着「免握手」的旁路诚实。
-    final nextToken = (token != null && token.isNotEmpty) ? token : _token;
+    // 不传 token（null）= 沿用上一次的（内部自动重连走这条）；显式传 '' = 宿主现在没有令牌
+    // （流服务没起来），不能拿旧令牌顶上，并清掉旧值免得后续重连又拿它去撞。
+    final nextToken = token == null ? _token : token;
     if (nextToken.isEmpty) {
+      _token = '';
       logger.w('vd stream connect refused: host token is empty');
       return false;
     }
