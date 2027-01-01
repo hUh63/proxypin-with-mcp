@@ -1,3 +1,39 @@
+## v1.69.199 (1.4.2+720)
+
+### Rust 内核扩展：JSONPath / protobuf 盲解 / 非重叠字节定位
+- 新增 `pp_json_path`：极简 JSONPath 求值直接返回命中值**原文切片**，只扫描路径经过的分支，不建整棵对象树；MCP `get_json_path` 优先走内核（非法 JSON 回退 Dart 保留报错文案）
+- 新增 `pp_proto_dump`：protobuf wire format 盲解扁平节点流（单遍扫描，消除 Dart 侧对同一段字节最多扫 3 遍），`GrpcDecoder.parseProto` 优先走内核并回退 Dart
+- 新增 `pp_find_all` / `pp_multipart_split`：非重叠字节定位替代 Dart 朴素 O(n·m) 搜索，`Multipart.parse` 的 boundary 定位走内核
+- Rust 单测 36 项全过（含 JSONPath 转义/通配/容量不足、proto 嵌套/截断/bytes、find_all 不重叠）；新增 Dart `test/rust_extras_test.dart` 对拍（fixed + 随机）+ 基准打印
+
+### 文本对比页打磨
+- 统一视图不再在 build 里为全表逐行算字符级 diff，改为可见行懒算并进缓存（大文件首帧不再卡顿）
+- 差异列表每块的字符增减数按块缓存，勾选/滚动不再重算；统计面板 `_sideInfo` 改单次扫描（旧实现 split+RegExp+2 次 allMatches 共 4 遍），有磁盘文件时不再先 utf8.encode 全文
+- 对齐行缓存键缓存化（options 签名 + rules 签名，避免每帧拼字符串）；保存成功 toast 用正确的「已保存」文案；忽略规则增删后立即重算对比；统计入口去掉重复热区
+- 「顺序无关」对比全量显示（去掉 500 行静默截断）并改 ListView.builder 懒构建
+
+### 安卓虚拟屏：全链路回执与脚本能力
+- `expect_request/expect_status` 改消费式游标（修复「tap 触发的请求被 wait_text 后的 expect 跳过」假失败），`captureSince` 去除固定 limit
+- socket token 变化重连强制等待 hello ack（修复旧 token 误标已连接）；宿主回执协议 `ack hello v2`：未知命令、注入门禁、参数错误明确回 `ok/err`，旧宿主兼容不误报；命令失败原因透出到步骤消息
+- `resize` 发送后校验并清投屏状态，成功广播 `size W H` 刷新悬浮小窗坐标映射；帧载荷快路径精确拷贝（不再持有整块 TCP chunk）
+- 新增 `double_tap x y`；脚本变量 `set <name> <urlPart> [regex]` + `$name` 展开 + `assert_text`（区分树不可读与不存在）
+- 后台 run_status 合并实时进度（doneSteps/lastStep）；多包投屏（launchedPackages 集合）；截图成功路径不再二次 shell rm；宿主帧差改逐 long 比较（首个不同即退出）；MCP 虚拟屏 action enum 由常量表驱动补齐
+
+### MCP 协议 / 性能 / 功能深化
+- 畸形 JSON / 非法 UTF-8 统一返回 400 + JSON-RPC `-32700`；strictValidation 先按宽容规则归一化 `"50"→50`/`"true"→true` 再校验
+- 取消令牌改按「传输 + 会话 + 对端 + id」作用域，避免多客户端同 id 互相取消；h2c query token 用 Uri 解析；`/health` 与 `/healthz` 白名单统一
+- stdio 桥支持批量转发、超时 135s 并 abort/drain；SSE 广播 payload 循环外编码一次；metrics 分位缓存；UTF-8 长度估算走原生 encode；会话过期改单周期清扫；tools/list 与分组结果缓存
+- 新增 `config_transaction`（事务型配置，失败回滚且只 flush 一次，支持 dry_run）、`replay_matrix`（多 variants 重放 + 与基线 unified diff）
+- `resources/subscribe` 与 `notifications/resources/updated` 推送；`/metrics?format=prometheus`；`/health` 增加 sse/sessions/gate 健康字段；MCP_INTEGRATION.md 与实现对齐
+
+### UI 现代化与代码规范
+- `timestamp.dart`：Timer 存入字段并在 dispose cancel（消除线程泄漏），时间显示改 ValueNotifier 局部刷新，统一 ToolActionBar/ToolSectionCard
+- `encoder.dart` / `hash_page.dart` / `dev_tools.dart` / `net_tools.dart` / `log_viewer_page.dart` 统一到 ToolPillTabs + ToolActionBar + ToolSectionCard（等宽结果卡、badge 耗时/命中），去掉硬编码颜色与老 TabBar；日志搜索词真正生效
+- 新增 `test/toolbox_ui_unification_test.dart` 结构守卫；虚拟屏新增 `vd_script_cursor_test.dart` / `vd_stream_ack_test.dart`，MCP 新增 `mcp_protocol_deepening_test.dart`
+
+### 上游同步核对
+- 核对 `wanghongenpin/proxypin` 最新提交 `5027e6f7`、最新 issue #1078、最新 release v1.4.2，无遗漏新增项
+
 ## v1.69.198 (1.4.2+719)
 
 ### Rust 内核升级：pp_pair_lines_v2（相似度配对算法重写）
