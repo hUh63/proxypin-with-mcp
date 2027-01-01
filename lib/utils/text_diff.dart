@@ -1539,7 +1539,7 @@ MultisetDiff diffAsMultiset(
 }) {
   String key(String s) {
     var v = s;
-    if (ignoreWhitespace) v = v.replaceAll(RegExp(r'\s+'), '');
+    if (ignoreWhitespace) v = v.replaceAll(_whiteSpace, '');
     if (ignoreCase) v = v.toLowerCase();
     return v;
   }
@@ -1618,7 +1618,7 @@ List<MovedBlock> detectMovedBlocks(
     final parts = <String>[];
     for (final l in lines) {
       var v = l;
-      if (ignoreWhitespace) v = v.replaceAll(RegExp(r'\s+'), '');
+      if (ignoreWhitespace) v = v.replaceAll(_whiteSpace, '');
       if (ignoreCase) v = v.toLowerCase();
       parts.add(v);
     }

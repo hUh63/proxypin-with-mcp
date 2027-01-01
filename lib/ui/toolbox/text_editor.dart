@@ -100,6 +100,15 @@ import 'package:proxypin/ui/toolbox/editor_file_browser.dart';
 import 'package:path_provider/path_provider.dart' show getApplicationDocumentsDirectory;
 import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
+// 字符/行级热路径复用的预编译正则（避免在逐字符/逐行循环里每次 new RegExp）。
+final RegExp _reWordChar = RegExp(r'[\w$]');
+final RegExp _reSimpleIdent = RegExp(r'^[A-Za-z_$][\w$]*$');
+final RegExp _reLeadingTabs = RegExp(r'^\t+');
+final RegExp _reLeadingSpaces = RegExp(r'^ +');
+final RegExp _reDigitChar = RegExp(r'\d');
+final RegExp _reIniSection = RegExp(r'^\[[^\]\s]+\]$');
+
+
 /// 文本编辑工具：CodeForge 编辑器 + 多文档 + 语言高亮 + 正则查找替换。
 ///
 /// 相比早期版本新增：
@@ -5038,7 +5047,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final nameEnd = j + 1;
     while (j >= 0) {
       final c = text[j];
-      if (RegExp(r'[\w$]').hasMatch(c) || c == '.') {
+      if (_reWordChar.hasMatch(c) || c == '.') {
         j--;
       } else {
         break;
@@ -5047,7 +5056,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
     final full = text.substring(j + 1, nameEnd);
     if (full.isEmpty) return null;
     final simple = full.contains('.') ? full.substring(full.lastIndexOf('.') + 1) : full;
-    if (!RegExp(r'^[A-Za-z_$][\w$]*$').hasMatch(simple)) return null;
+    if (!_reSimpleIdent.hasMatch(simple)) return null;
     // `if (` / `for (` / `new Foo(` 之类不是「函数调用」，别硬找签名。
     if (_sigKeywordBlacklist.contains(simple)) return null;
 
@@ -10082,9 +10091,9 @@ class _TextEditorPageState extends State<TextEditorPage> {
     for (var i = 0; i < lines.length; i++) {
       final line = lines[i];
       if (toSpaces) {
-        buf.write(line.replaceFirstMapped(RegExp(r'^\t+'), (m) => ' ' * (m.group(0)!.length * tab)));
+        buf.write(line.replaceFirstMapped(_reLeadingTabs, (m) => ' ' * (m.group(0)!.length * tab)));
       } else {
-        final m = RegExp(r'^ +').firstMatch(line);
+        final m = _reLeadingSpaces.firstMatch(line);
         if (m == null) {
           buf.write(line);
         } else {
@@ -10564,7 +10573,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
       final upper = ch.toUpperCase();
       final isLetter = upper != lower;
       buf.write(isLetter && !inWord ? upper : lower);
-      inWord = isLetter || RegExp(r'\d').hasMatch(ch);
+      inWord = isLetter || _reDigitChar.hasMatch(ch);
     }
     return buf.toString();
   }
@@ -10796,7 +10805,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
     for (final line in head.split('\n')) {
       final t = line.trim();
       if (t.isEmpty || t.startsWith(';') || t.startsWith('#')) continue;
-      return RegExp(r'^\[[^\]\s]+\]$').hasMatch(t);
+      return _reIniSection.hasMatch(t);
     }
     return false;
   }

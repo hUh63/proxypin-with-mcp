@@ -26,6 +26,9 @@ import 'package:win32audio/win32audio.dart';
 import 'cache.dart';
 import 'process_info_macos.dart';
 
+final RegExp _reWhitespaceSplit = RegExp(r'\s+');
+
+
 void main() async {
   var processInfo = await ProcessInfoUtils.getProcess(512);
   // await ProcessInfoUtils.getMacIcon(processInfo!.path);
@@ -97,7 +100,7 @@ class ProcessInfoUtils {
       var result = await Process.run('cmd', ['/c', 'netstat -ano | findstr :${socketAddress.port}']);
       var lines = LineSplitter.split(result.stdout);
       for (var line in lines) {
-        var parts = line.trim().split(RegExp(r'\s+'));
+        var parts = line.trim().split(_reWhitespaceSplit);
         if (parts.length < 5) {
           continue;
         }

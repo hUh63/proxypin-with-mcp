@@ -17,6 +17,9 @@ import 'dart:convert';
 
 import 'package:proxypin/l10n/app_localizations.dart';
 
+final RegExp _reAsciiLetter = RegExp(r'[A-Za-z]');
+
+
 /// 一种变异技术。
 class WafTechnique {
   final String id;
@@ -126,7 +129,7 @@ class WafBypass {
     var upper = false;
     for (final rune in input.runes) {
       final ch = String.fromCharCode(rune);
-      if (RegExp(r'[A-Za-z]').hasMatch(ch)) {
+      if (_reAsciiLetter.hasMatch(ch)) {
         sb.write(upper ? ch.toUpperCase() : ch.toLowerCase());
         upper = !upper;
       } else {
