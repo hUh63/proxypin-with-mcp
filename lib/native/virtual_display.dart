@@ -312,6 +312,26 @@ class VirtualDisplay {
   /// 比让模型猜像素可靠得多 —— 换分辨率、换机型以后坐标都会变，文本不会。
   /// 返回命中的标签与坐标（调试/回显用），没找到返回 null。
   static Future<String?> tapText(String text) async {
+    final hit = await _locateText(text);
+    if (hit == null) return null;
+    final ok = await tap(hit.$2, hit.$3);
+    if (!ok) return null;
+    return '${hit.$1} @ (${hit.$2}, ${hit.$3})';
+  }
+
+  /// 按文本长按虚拟屏上的控件（长按菜单、拖拽手柄、多选模式等）。
+  ///
+  /// 和 [tapText] 用同一套「找控件」逻辑：可点击的优先，同样可点击时取标签更短的。
+  static Future<String?> longPressText(String text) async {
+    final hit = await _locateText(text);
+    if (hit == null) return null;
+    final ok = await longPress(hit.$2, hit.$3);
+    if (!ok) return null;
+    return '${hit.$1} @ (${hit.$2}, ${hit.$3})';
+  }
+
+  /// 在无障碍树里按文字找控件：返回 (标签, centerX, centerY)；找不到返回 null。
+  static Future<(String, int, int)?> _locateText(String text) async {
     final needle = text.trim().toLowerCase();
     if (needle.isEmpty) return null;
     final json = await dumpUi();
@@ -345,12 +365,41 @@ class VirtualDisplay {
     final x = (best['centerX'] as num?)?.toInt();
     final y = (best['centerY'] as num?)?.toInt();
     if (x == null || y == null) return null;
-    final ok = await tap(x, y);
-    if (!ok) return null;
     final label = (best['text']?.toString().isNotEmpty ?? false)
         ? best['text'].toString()
         : (best['contentDesc']?.toString() ?? '');
-    return '$label @ ($x, $y)';
+    return (label, x, y);
+  }
+
+  /// 纯 ASCII 且不含引号/反斜杠的短词：可以直接对无障碍树 JSON 原文做包含判断。
+  static final RegExp _plainAsciiText = RegExp(r'^[\x20-\x7e]+$');
+
+  /// 无障碍树 JSON 里是否出现 [needle]（text / contentDesc，不区分大小写）。
+  ///
+  /// 返回 null 表示树不可用（无障碍没开 / 虚拟屏没跑）。
+  /// 快路径：普通英文短词在 JSON 原文里就是明文，先做一次字符串包含；
+  /// 没命中直接返回 false（wait_text 每 250ms 轮询一次，省掉整棵树的 jsonDecode）；
+  /// 命中时再解析一次确认，避免命中的是 `"text"` 这类键名。
+  static bool? treeHasText(String? json, String needle) {
+    if (json == null) return null;
+    final lowerNeedle = needle.trim().toLowerCase();
+    if (lowerNeedle.isEmpty) return true;
+    final plain = _plainAsciiText.hasMatch(lowerNeedle) &&
+        !lowerNeedle.contains('"') &&
+        !lowerNeedle.contains('\\');
+    if (plain && !json.toLowerCase().contains(lowerNeedle)) return false;
+    try {
+      final nodes = jsonDecode(json);
+      if (nodes is! List) return false;
+      for (final raw in nodes) {
+        if (raw is! Map) continue;
+        final label = '${raw['text'] ?? ''} ${raw['contentDesc'] ?? ''}'.toLowerCase();
+        if (label.contains(lowerNeedle)) return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// 解锁屏幕（`wm dismiss-keyguard` + KEYCODE_MENU）。

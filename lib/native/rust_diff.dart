@@ -50,6 +50,26 @@ external int _ppDiffLines(
   int outCapacity,
 );
 
+@ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>, ffi.Size)>(
+    symbol: 'pp_hex_encode')
+external int _ppHexEncode(
+  ffi.Pointer<ffi.Uint8> input,
+  int inLen,
+  ffi.Pointer<ffi.Uint8> out,
+  int outCapacity,
+);
+
+@ffi.Native<
+    ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Uint8, ffi.Pointer<ffi.Uint8>, ffi.Size)>(
+    symbol: 'pp_hex_encode_sep')
+external int _ppHexEncodeSep(
+  ffi.Pointer<ffi.Uint8> input,
+  int inLen,
+  int sep,
+  ffi.Pointer<ffi.Uint8> out,
+  int outCapacity,
+);
+
 @ffi.Native<
     ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>, ffi.Size)>(
     symbol: 'pp_hpack_huffman_encode')
@@ -359,6 +379,67 @@ class RustDiff {
       return (bytes: null, error: n);
     }
     throw StateError('pp_hpack_huffman_decode: retry exhausted');
+  }
+
+  /// 字节 → 小写十六进制字符串（`pp_hex_encode`，每字节 2 个 ASCII 字符）。
+  ///
+  /// 内核不可用/失败返回 null（调用方回退 Dart）。hex dump 热路径用：
+  /// `byte.toRadixString(16).padLeft(2, '0')` 逐字节拼字符串在 64KB 帧上要十几毫秒。
+  static String? hexEncode(List<int> input) {
+    if (!available) return null;
+    try {
+      final len = input.length;
+      if (len == 0) return '';
+      final inPtr = _hexInBuf.ensure(len);
+      final src = inPtr.asTypedList(len);
+      if (input is Uint8List) {
+        src.setRange(0, len, input);
+      } else {
+        for (var i = 0; i < len; i++) {
+          src[i] = input[i] & 0xff;
+        }
+      }
+      final outCap = len * 2;
+      final outPtr = _hexOutBuf.ensure(outCap);
+      final n = _ppHexEncode(inPtr, len, outPtr, outCap);
+      if (n < 0) throw StateError('pp_hex_encode returned $n');
+      // 输出全是 ASCII，直接按字节构造字符串（避免 utf8.decode 的校验开销）。
+      return String.fromCharCodes(outPtr.asTypedList(n));
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  static final _ReusableByteBuf _hexInBuf = _ReusableByteBuf();
+  static final _ReusableByteBuf _hexOutBuf = _ReusableByteBuf();
+
+  /// 带分隔符的小写十六进制（每字节 `hh<sep>`，共 3×len 个字符）。
+  ///
+  /// hex dump 每行按 3×下标切片即可，不用再逐字节格式化。内核不可用/失败返回 null。
+  static String? hexEncodeSpaced(List<int> input, {int sep = 0x20}) {
+    if (!available) return null;
+    try {
+      final len = input.length;
+      if (len == 0) return '';
+      final inPtr = _hexInBuf.ensure(len);
+      final src = inPtr.asTypedList(len);
+      if (input is Uint8List) {
+        src.setRange(0, len, input);
+      } else {
+        for (var i = 0; i < len; i++) {
+          src[i] = input[i] & 0xff;
+        }
+      }
+      final outCap = len * 3;
+      final outPtr = _hexOutBuf.ensure(outCap);
+      final n = _ppHexEncodeSep(inPtr, len, sep & 0xff, outPtr, outCap);
+      if (n < 0) throw StateError('pp_hex_encode_sep returned $n');
+      return String.fromCharCodes(outPtr.asTypedList(n));
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
   }
 
   /// HPACK / QPACK 静态 Huffman 编码（RFC 7541 附录 B，与 Dart `HuffmanEncoder.encode` 逐字节等价）。

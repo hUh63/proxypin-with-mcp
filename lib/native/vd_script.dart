@@ -21,6 +21,7 @@ import 'package:proxypin/network/util/logger.dart';
 /// wait_change 5000          等界面发生变化（点完按钮等跳转，默认 5 秒超时）
 /// wait_gone_text 加载中 5000   等某个文字消失（等弹窗/加载提示消失再继续，默认 5 秒超时）
 /// tap_text 搜索             按文字点击（先 dump 无障碍树找中心点）
+/// longpress_text 消息       按文字长按（长按菜单 / 拖拽手柄）
 /// tap 360 812               按坐标点击
 /// longpress 360 812         长按
 /// swipe 360 1200 360 400    滑动
@@ -56,6 +57,10 @@ class VdParseResult {
 }
 
 class VdScript {
+  /// 空白切分（静态复用，解析/等待参数时每行都要用，别每次 new）
+  static final RegExp _wsRun = RegExp(r'\s+');
+  static final RegExp _wsOne = RegExp(r'\s');
+
   /// 允许的步骤名（未知步骤在解析时就报错，而不是执行到一半才失败）
   static const Set<String> ops = {
     'launch',
@@ -65,6 +70,7 @@ class VdScript {
     'wait_change',
     'wait_gone_text',
     'tap_text',
+    'longpress_text',
     'tap',
     'longpress',
     'swipe',
@@ -89,7 +95,7 @@ class VdScript {
     for (var i = 0; i < lines.length; i++) {
       final line = lines[i].trim();
       if (line.isEmpty || line.startsWith('#')) continue;
-      final space = line.indexOf(RegExp(r'\s'));
+      final space = line.indexOf(_wsOne);
       final op = (space < 0 ? line : line.substring(0, space)).toLowerCase();
       final arg = space < 0 ? '' : line.substring(space + 1).trim();
       if (!ops.contains(op)) {
@@ -112,6 +118,7 @@ class VdScript {
         'wait_text',
         'wait_gone_text',
         'tap_text',
+        'longpress_text',
         'tap',
         'longpress',
         'swipe',
@@ -271,7 +278,7 @@ class VdScriptRunner {
   static Future<(bool, String?)> _expectRequest(
       String arg, List<Map<String, dynamic>> Function()? captured) async {
     if (captured == null) return (false, 'no capture probe attached');
-    final parts = arg.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    final parts = arg.split(_wsRun).where((e) => e.isNotEmpty).toList();
     if (parts.isEmpty) return (false, 'pattern required');
     final pattern = parts.first.toLowerCase();
     final waitMs = parts.length > 1 ? (int.tryParse(parts[1]) ?? 8000) : 8000;
@@ -298,7 +305,7 @@ class VdScriptRunner {
   static Future<(bool, String?)> _expectStatus(
       String arg, List<Map<String, dynamic>> Function()? captured) async {
     if (captured == null) return (false, 'no capture probe attached');
-    final parts = arg.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    final parts = arg.split(_wsRun).where((e) => e.isNotEmpty).toList();
     if (parts.isEmpty) return (false, 'expect_status needs a status, e.g. expect_status 200 /login 8000');
     final spec = parts.first.toLowerCase();
     int? exact;
@@ -352,7 +359,7 @@ class VdScriptRunner {
   /// → 自动写进当前聚焦的输入框，整个过程后台完成，不需要把 App 拉到前台。
   /// 不给正则时取整段响应（去首尾空白）；给了正则取第 1 个分组（没有分组取整条匹配）。
   static Future<(bool, String?)> _fillFromRequest(String arg) async {
-    final space = arg.indexOf(RegExp(r'\s'));
+    final space = arg.indexOf(_wsOne);
     final urlPart = (space < 0 ? arg : arg.substring(0, space)).trim().toLowerCase();
     final expr = space < 0 ? '' : arg.substring(space + 1).trim();
     if (urlPart.isEmpty) return (false, 'text_from_request needs a url part');
@@ -443,6 +450,9 @@ class VdScriptRunner {
       case 'tap_text':
         final hit = await VirtualDisplay.tapText(arg);
         return (hit != null, hit);
+      case 'longpress_text':
+        final hit = await VirtualDisplay.longPressText(arg);
+        return (hit != null, hit);
       case 'tap':
         final p = _ints(arg, 2);
         if (p == null) return (false, 'tap needs x y');
@@ -503,26 +513,33 @@ class VdScriptRunner {
   /// 比 `wait 2000` 靠谱得多：慢机型上 2 秒可能还没渲染完，快机型上白等。
   static Future<(bool, String?)> _waitChange(String arg) async {
     final timeoutMs = int.tryParse(arg.trim()) ?? 5000;
+    final r = await waitForChange(timeoutMs: timeoutMs);
+    if (r.ok) return (true, 'changed after ${r.elapsedMs}ms');
+    return (false, r.message ?? 'no change in ${timeoutMs}ms');
+  }
+
+  /// 等界面变化（无障碍树文本与现在不同）。返回值给脚本与两套 MCP 工具共用。
+  static Future<({bool ok, int elapsedMs, String? message})> waitForChange({int timeoutMs = 5000}) async {
     final before = await VirtualDisplay.dumpUi(compact: true);
-    if (before == null) return (false, 'virtual display is not running, or accessibility is off');
+    if (before == null) {
+      return (ok: false, elapsedMs: 0, message: 'virtual display is not running, or accessibility is off');
+    }
     final sw = Stopwatch()..start();
     while (sw.elapsedMilliseconds < timeoutMs) {
-      if (sw.elapsedMilliseconds > 0) {
-        await Future.delayed(const Duration(milliseconds: 250));
-      }
+      await Future.delayed(const Duration(milliseconds: 250));
       final now = await VirtualDisplay.dumpUi(compact: true);
       if (now != null && now != before) {
-        return (true, 'changed after ${sw.elapsedMilliseconds}ms');
+        return (ok: true, elapsedMs: sw.elapsedMilliseconds, message: null);
       }
     }
-    return (false, 'no change in ${timeoutMs}ms');
+    return (ok: false, elapsedMs: sw.elapsedMilliseconds, message: 'no change in ${timeoutMs}ms');
   }
 
   /// `wait_text <label> [timeoutMs]`：轮询无障碍树，直到某个文字出现；
   /// [gone]=true 时反过来 —— 直到该文字消失（等弹窗 / 加载提示关掉再继续）。
   static Future<(bool, String?)> _waitText(String arg, {bool gone = false}) async {
     // 「文字可以带空格，最后一段纯数字才当超时」——英文界面上的 "Sign in" 这类文案才写得出来
-    final parts = arg.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    final parts = arg.split(_wsRun).where((p) => p.isNotEmpty).toList();
     var label = arg;
     var timeoutMs = 8000;
     if (parts.length >= 2) {
@@ -532,40 +549,61 @@ class VdScriptRunner {
         label = parts.sublist(0, parts.length - 1).join(' ');
       }
     }
-    final needle = label.toLowerCase();
+    final r = await waitForText(label, timeoutMs: timeoutMs, gone: gone);
+    if (r.ok) {
+      return (true, gone ? '$label gone after ${r.elapsedMs}ms' : '$label after ${r.elapsedMs}ms');
+    }
+    return (false, r.message);
+  }
+
+  /// 等某段文字出现（[gone]=true 等它消失）。脚本与两套 MCP 工具共用同一份实现。
+  ///
+  /// 修过一个假成功：`wait_gone_text` 在无障碍树读不到（dumpUi 返回 null：无障碍没开 /
+  /// 虚拟屏没跑）时，旧实现把「看不到」当成「已经消失」立刻返回成功 —— 现在只有
+  /// 真正读到过树、且确认不含该文字才算消失，全程读不到直接报错。
+  static Future<({bool ok, int elapsedMs, String? message})> waitForText(
+    String label, {
+    int timeoutMs = 8000,
+    bool gone = false,
+  }) async {
+    final needle = label.trim();
+    if (needle.isEmpty) {
+      return (ok: false, elapsedMs: 0, message: 'text is required');
+    }
     final sw = Stopwatch()..start();
+    var readable = false;
     while (sw.elapsedMilliseconds < timeoutMs) {
       final json = await VirtualDisplay.dumpUi();
-      var present = false;
-      if (json != null) {
-        try {
-          final nodes = jsonDecode(json);
-          if (nodes is List) {
-            for (final raw in nodes) {
-              if (raw is! Map) continue;
-              final text = '${raw['text'] ?? ''} ${raw['contentDesc'] ?? ''}'.toLowerCase();
-              if (text.contains(needle)) {
-                present = true;
-                break;
-              }
-            }
-          }
-        } catch (_) {}
-      }
-      if (present != gone) {
-        return (true, gone
-            ? '$label gone after ${sw.elapsedMilliseconds}ms'
-            : '$label after ${sw.elapsedMilliseconds}ms');
+      final present = VirtualDisplay.treeHasText(json, needle);
+      if (present == null) {
+        // 树读不到：不是「不存在」，继续等（可能虚拟屏刚启动 / 无障碍刚连上）
+      } else {
+        readable = true;
+        if (present != gone) {
+          return (ok: true, elapsedMs: sw.elapsedMilliseconds, message: null);
+        }
       }
       await Future.delayed(const Duration(milliseconds: 250));
     }
-    return (false, gone
-        ? 'timeout waiting for "$label" to disappear (${timeoutMs}ms)'
-        : 'timeout waiting for "$label" (${timeoutMs}ms)');
+    final elapsed = sw.elapsedMilliseconds;
+    if (!readable) {
+      return (
+        ok: false,
+        elapsedMs: elapsed,
+        message: 'virtual display is not running, or accessibility is off (could not read the UI tree)'
+      );
+    }
+    return (
+      ok: false,
+      elapsedMs: elapsed,
+      message: gone
+          ? 'timeout waiting for "$needle" to disappear (${timeoutMs}ms)'
+          : 'timeout waiting for "$needle" (${timeoutMs}ms)'
+    );
   }
 
   static List<int>? _ints(String arg, int count) {
-    final parts = arg.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    final parts = arg.split(_wsRun).where((e) => e.isNotEmpty).toList();
     if (parts.length < count) return null;
     final result = <int>[];
     for (var i = 0; i < count; i++) {

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:proxypin/native/rust_diff.dart';
+
 dynamic getFirstElement(List? list) {
   return list?.firstOrNull;
 }
@@ -47,6 +49,9 @@ class Strings {
 
 class HexUtils {
   static String bytesToHex(List<int> bytes) {
+    // 逐字节 toRadixString + padLeft 在几 KB 以上就很慢 → 优先走 Rust 内核，失败回退。
+    final fast = RustDiff.hexEncode(bytes);
+    if (fast != null) return fast;
     return bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
   }
 

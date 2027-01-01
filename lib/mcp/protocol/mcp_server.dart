@@ -49,6 +49,12 @@ class McpServer {
 
   late final List<McpTool> _tools = [...builtinTools(store, redactEnabled: redactEnabled), ...extraTools];
 
+  /// 工具名 → 工具：tools/call 每次按名字查，原来 firstWhere 线性扫整张表
+  late final Map<String, McpTool> _toolByName = {for (final t in _tools) t.name: t};
+
+  /// tools/list 的静态结果：工具元数据进程内不变（客户端每次连接都会拉一次），不重复 toJson
+  late final List<Map<String, dynamic>> _toolJsons = [for (final t in _tools) t.toJson()];
+
   /// 内置只读工具集（不依赖具体 [McpServer] 实例），供设置页展示工具目录。
   /// 返回的 handler 依赖真实抓包存储，仅用于元数据展示时不会被调用。
   static List<McpTool> builtinTools(FlowStore store, {required bool Function() redactEnabled}) =>
@@ -66,9 +72,7 @@ class McpServer {
       case 'ping':
         return JsonRpcResponse.result(id, {});
       case 'tools/list':
-        return JsonRpcResponse.result(id, {
-          'tools': _tools.map((t) => t.toJson()).toList(),
-        });
+        return JsonRpcResponse.result(id, {'tools': _toolJsons});
       case 'tools/call':
         return await _callTool(id, params);
       case 'notifications/initialized':
@@ -93,14 +97,8 @@ class McpServer {
 
   Future<Map<String, dynamic>> _callTool(Object? id, Map<String, dynamic> params) async {
     var name = params['name']?.toString();
-    var tool = _tools.firstWhere((t) => t.name == name, orElse: () => McpTool(
-          name: '_missing',
-          description: '',
-          inputSchema: const {},
-          handler: (_) async => null,
-        ));
-
-    if (name == null || tool.name == '_missing') {
+    var tool = name == null ? null : _toolByName[name];
+    if (tool == null) {
       return JsonRpcResponse.error(
           id, JsonRpcError(JsonRpcError.invalidParams, 'Unknown tool: $name'));
     }

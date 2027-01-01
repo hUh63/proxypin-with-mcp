@@ -18,6 +18,7 @@ import 'dart:async';
 import 'package:code_forge/code_forge.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:proxypin/native/rust_diff.dart';
 import 'package:proxypin/ui/component/code_forge/read_only_viewer.dart';
 import 'package:proxypin/ui/component/search/search_controller.dart';
 
@@ -47,18 +48,29 @@ final double _gutterWidth = _offsetGutterDigits * _hexFontSize * 0.6 + _hexFontS
 @visibleForTesting
 String formatHex(List<int> data, int bytesPerRow) {
   final buffer = StringBuffer();
+  // 大字节数组（128KiB 内的同步路径也走这里）逐字节 toRadixString 很慢：
+  // 一次 Rust 调用给出「hh + 空格」流（每字节 3 个字符），每行按 3×下标切片。
+  final spaced = RustDiff.hexEncodeSpaced(data);
   for (int i = 0; i < data.length; i += bytesPerRow) {
-    for (int j = 0; j < bytesPerRow; j++) {
-      if (i + j < data.length) {
-        buffer.write(data[i + j].toRadixString(16).padLeft(2, '0'));
-      } else {
-        buffer.write('  ');
+    final present = (i + bytesPerRow <= data.length) ? bytesPerRow : data.length - i;
+    if (spaced != null) {
+      buffer.write(spaced.substring(i * 3, (i + present) * 3));
+      for (int k = present; k < bytesPerRow; k++) {
+        buffer.write('   ');
       }
-      buffer.write(' ');
+    } else {
+      for (int j = 0; j < bytesPerRow; j++) {
+        if (i + j < data.length) {
+          buffer.write(data[i + j].toRadixString(16).padLeft(2, '0'));
+        } else {
+          buffer.write('  ');
+        }
+        buffer.write(' ');
+      }
     }
 
     buffer.write('    ');
-    for (int j = 0; j < bytesPerRow && i + j < data.length; j++) {
+    for (int j = 0; j < present; j++) {
       final byte = data[i + j];
       buffer.write(byte >= 32 && byte <= 126 ? String.fromCharCode(byte) : '.');
     }

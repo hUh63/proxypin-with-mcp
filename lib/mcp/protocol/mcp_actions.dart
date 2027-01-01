@@ -15,12 +15,15 @@
  */
 
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:proxypin/mcp/capture/curl_builder.dart';
 import 'package:proxypin/mcp/capture/flow_store.dart';
 import 'package:proxypin/mcp/capture/flow_view.dart';
 import 'package:proxypin/mcp/capture/sensitive_data.dart';
 import 'package:proxypin/mcp/protocol/mcp_server.dart' show McpServer;
+import 'package:proxypin/native/vd_script.dart';
+import 'package:proxypin/native/virtual_display.dart';
 import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/bin/server.dart';
 import 'package:proxypin/network/channel/host_port.dart';
@@ -112,6 +115,7 @@ class McpActions {
         _addFavorite(),
         _clearSession(),
         _generateCode(),
+        _virtualDisplay(),
       ];
 
   /// 定位单条流：传 historyId 时查历史会话，否则查实时缓冲。
@@ -1249,6 +1253,230 @@ class McpActions {
           var lang = a['language']?.toString() ?? 'curl';
           var redact = _effectiveRedact(a['redact']);
           return {'language': lang, 'code': CurlBuilder.code(request, lang, redact: redact)};
+        },
+      );
+
+  // ---------------------------------------------------------- virtual display
+
+  /// 隐藏虚拟屏（Android）：把目标 App 投到用户看不见的屏上后台跑并自动操作。
+  ///
+  /// 标准 `/mcp` 端点之前只有抓包/规则工具，设备侧控制只在旧工具表里有；这里补齐常用动作，
+  /// 实现全部复用 [VirtualDisplay] 与 [VdScript]（等待/找控件的逻辑与脚本引擎同一份）。
+  McpTool _virtualDisplay() => McpTool(
+        name: 'virtual_display',
+        description:
+            'Hidden virtual screen (Android, needs Shizuku or root): run a target app on a display the user '
+            'cannot see so the phone stays usable while the app keeps running in the background (traffic is '
+            'still captured by the proxy). `action` selects: status | start {width,height,dpi} | stop | '
+            'launch {package} | takeover {package} (move the app back to the real screen) | tap {x,y} | '
+            'longpress {x,y} | swipe {x1,y1,x2,y2,duration_ms} | tap_text {text} (find a control by its label '
+            'and tap its centre — no pixel guessing) | longpress_text {text} | text {text} | key {keycode} | '
+            'back | home | recents | scroll {direction} | open_url {url} | dump_ui (accessibility tree of the '
+            'hidden display — much cheaper than reading a screenshot) | wait_text {text,timeout_ms} | '
+            'wait_gone_text {text,timeout_ms} | wait_change {timeout_ms} | screenshot {max_width,with_image} | '
+            'run_script {script,timeout_ms} (one step per line: launch / wait_text / tap_text / swipe / '
+            'expect_request / expect_status / text_from_request / ...). '
+            'Coordinates are pixels of the virtual display (see status for its size).',
+        inputSchema: {
+          'type': 'object',
+          'properties': {
+            'action': {
+              'type': 'string',
+              'enum': [
+                'status', 'start', 'stop', 'launch', 'takeover', 'tap', 'longpress', 'swipe', 'tap_text',
+                'longpress_text', 'text', 'key', 'back', 'home', 'recents', 'scroll', 'open_url', 'dump_ui',
+                'wait_text', 'wait_gone_text', 'wait_change', 'screenshot', 'run_script'
+              ],
+              'description': 'Action to perform (default status)'
+            },
+            'package': {'type': 'string', 'description': 'launch / takeover: Android package name'},
+            'x': {'type': 'integer', 'description': 'tap / longpress: x pixel'},
+            'y': {'type': 'integer', 'description': 'tap / longpress: y pixel'},
+            'x1': {'type': 'integer', 'description': 'swipe start x'},
+            'y1': {'type': 'integer', 'description': 'swipe start y'},
+            'x2': {'type': 'integer', 'description': 'swipe end x'},
+            'y2': {'type': 'integer', 'description': 'swipe end y'},
+            'duration_ms': {'type': 'integer', 'description': 'swipe duration in ms (default 300)'},
+            'width': {'type': 'integer', 'description': 'start: display width (default 720)'},
+            'height': {'type': 'integer', 'description': 'start: display height (default 1280)'},
+            'dpi': {'type': 'integer', 'description': 'start: display dpi (default 320)'},
+            'text': {
+              'type': 'string',
+              'description': 'tap_text / longpress_text / wait_text / wait_gone_text / text'
+            },
+            'keycode': {'type': 'integer', 'description': 'key: Android keycode (66 = ENTER)'},
+            'direction': {'type': 'string', 'enum': ['down', 'up', 'left', 'right']},
+            'url': {'type': 'string', 'description': 'open_url: link / deep link'},
+            'timeout_ms': {'type': 'integer', 'description': 'wait_* / run_script timeout in ms'},
+            'max_width': {'type': 'integer', 'description': 'screenshot: shrink to this width before encoding'},
+            'with_image': {
+              'type': 'boolean',
+              'description': 'screenshot: include pngBase64 (default false — metadata only)'
+            },
+            'script': {'type': 'string', 'description': 'run_script: script body, one step per line'},
+            'clickable_only': {
+              'type': 'boolean',
+              'description': 'dump_ui: only nodes that are clickable (default false)'
+            },
+            'compact': {
+              'type': 'boolean',
+              'description': 'dump_ui: compact tree without empty fields (default true)'
+            },
+          },
+          'required': ['action'],
+        },
+        handler: (a) async {
+          if (!Platform.isAndroid) {
+            throw ToolException('virtual_display is only available on Android');
+          }
+          final action = (a['action']?.toString() ?? 'status').toLowerCase();
+          if (!VirtualDisplay.isEnabled) {
+            if (action == 'stop') await VirtualDisplay.stop();
+            return {
+              'enabled': false,
+              'running': false,
+              if (action != 'status' && action != 'stop')
+                'error': 'virtual display is disabled in settings',
+            };
+          }
+          Map<String, dynamic> stateJson(VirtualDisplayState st) => {
+                'running': true,
+                'displayId': st.displayId,
+                'width': st.width,
+                'height': st.height,
+                'dpi': st.dpi,
+                'pid': st.pid,
+                'locked': st.locked,
+                'port': st.port,
+              };
+          switch (action) {
+            case 'status':
+              final st = await VirtualDisplay.status();
+              return st == null ? {'enabled': true, 'running': false} : stateJson(st);
+            case 'start':
+              final st = await VirtualDisplay.start(
+                width: _int(a['width']) ?? 720,
+                height: _int(a['height']) ?? 1280,
+                dpi: _int(a['dpi']) ?? 320,
+              );
+              return st == null
+                  ? {'running': false, 'error': 'start failed (needs Shizuku or root)'}
+                  : stateJson(st);
+            case 'stop':
+              await VirtualDisplay.stop();
+              return {'running': false};
+            case 'launch':
+            case 'takeover':
+              final pkg = a['package']?.toString().trim() ?? '';
+              if (pkg.isEmpty) throw ToolException('package is required for $action');
+              final ok = action == 'launch'
+                  ? await VirtualDisplay.launch(pkg)
+                  : await VirtualDisplay.takeover(pkg);
+              return {'success': ok, 'package': pkg};
+            case 'tap':
+              final x = _int(a['x']), y = _int(a['y']);
+              if (x == null || y == null) throw ToolException('x and y are required for tap');
+              return {'success': await VirtualDisplay.tap(x, y)};
+            case 'longpress':
+              final x = _int(a['x']), y = _int(a['y']);
+              if (x == null || y == null) throw ToolException('x and y are required for longpress');
+              return {'success': await VirtualDisplay.longPress(x, y)};
+            case 'swipe':
+              final x1 = _int(a['x1']), y1 = _int(a['y1']), x2 = _int(a['x2']), y2 = _int(a['y2']);
+              if (x1 == null || y1 == null || x2 == null || y2 == null) {
+                throw ToolException('x1, y1, x2, y2 are required for swipe');
+              }
+              return {
+                'success':
+                    await VirtualDisplay.swipe(x1, y1, x2, y2, durationMs: _int(a['duration_ms']) ?? 300)
+              };
+            case 'tap_text':
+            case 'longpress_text':
+              final text = a['text']?.toString() ?? '';
+              if (text.trim().isEmpty) throw ToolException('text is required for $action');
+              final hit = action == 'tap_text'
+                  ? await VirtualDisplay.tapText(text)
+                  : await VirtualDisplay.longPressText(text);
+              return hit == null
+                  ? {'success': false, 'error': 'no control matched "$text" (try dump_ui)'}
+                  : {'success': true, 'hit': hit};
+            case 'text':
+              final text = a['text']?.toString() ?? '';
+              if (text.isEmpty) throw ToolException('text is required for text');
+              return {'success': await VirtualDisplay.text(text)};
+            case 'key':
+              final code = _int(a['keycode']);
+              if (code == null) throw ToolException('keycode is required for key');
+              return {'success': await VirtualDisplay.key(code)};
+            case 'back':
+              return {'success': await VirtualDisplay.back()};
+            case 'home':
+              return {'success': await VirtualDisplay.home()};
+            case 'recents':
+              return {'success': await VirtualDisplay.recents()};
+            case 'scroll':
+              final dir = (a['direction']?.toString() ?? '').toLowerCase();
+              if (!const {'down', 'up', 'left', 'right'}.contains(dir)) {
+                throw ToolException('direction must be down / up / left / right');
+              }
+              return {'success': await VirtualDisplay.scroll(dir)};
+            case 'open_url':
+              final url = a['url']?.toString().trim() ?? '';
+              if (url.isEmpty) throw ToolException('url is required for open_url');
+              return {'success': await VirtualDisplay.openUrl(url)};
+            case 'dump_ui':
+              final json = await VirtualDisplay.dumpUi(
+                clickableOnly: a['clickable_only'] == true,
+                compact: a['compact'] != false,
+              );
+              if (json == null) {
+                return {
+                  'error': 'could not read the UI tree (virtual display not running, or accessibility is off)'
+                };
+              }
+              dynamic decoded;
+              try {
+                decoded = jsonDecode(json);
+              } catch (_) {
+                decoded = null;
+              }
+              return {'count': decoded is List ? decoded.length : 0, 'nodes': decoded};
+            case 'wait_text':
+            case 'wait_gone_text':
+              final text = a['text']?.toString().trim() ?? '';
+              if (text.isEmpty) throw ToolException('text is required for $action');
+              final r = await VdScript.waitForText(text,
+                  timeoutMs: _int(a['timeout_ms']) ?? 8000, gone: action == 'wait_gone_text');
+              return {
+                'ok': r.ok,
+                if (action == 'wait_gone_text') 'gone': r.ok else 'found': r.ok,
+                'elapsedMs': r.elapsedMs,
+                if (r.message != null) 'message': r.message,
+              };
+            case 'wait_change':
+              final r = await VdScript.waitForChange(timeoutMs: _int(a['timeout_ms']) ?? 5000);
+              return {'ok': r.ok, 'elapsedMs': r.elapsedMs, if (r.message != null) 'message': r.message};
+            case 'screenshot':
+              final id = await VirtualDisplay.currentDisplayId();
+              if (id == null) return {'error': 'virtual display is not running'};
+              final bytes = await VirtualDisplay.screenshot(id, maxWidth: _int(a['max_width']));
+              if (bytes == null) return {'error': 'screenshot failed'};
+              return {
+                'displayId': id,
+                'size': bytes.length,
+                if (a['with_image'] == true) 'pngBase64': base64Encode(bytes),
+              };
+            case 'run_script':
+              final script = a['script']?.toString() ?? '';
+              if (script.trim().isEmpty) throw ToolException('script is required for run_script');
+              final parsed = VdScript.parse(script);
+              if (!parsed.ok) return {'ok': false, 'error': parsed.error};
+              final result = await VdScriptRunner.run(parsed.steps,
+                  timeout: Duration(milliseconds: _int(a['timeout_ms']) ?? 120000));
+              return result.toJson();
+            default:
+              return {'error': 'unknown action: $action'};
+          }
         },
       );
 

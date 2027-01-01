@@ -29,6 +29,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:proxypin/native/rust_diff.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/ui/toolbox/archive_preview.dart';
@@ -268,9 +269,13 @@ class FilePreviewPage {
     for (var i = 0; i < bytes.length; i += 16) {
       final end = (i + 16 <= bytes.length) ? i + 16 : bytes.length;
       final chunk = bytes.sublist(i, end);
-      final hex = chunk.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ');
+      final spaced = RustDiff.hexEncodeSpaced(chunk);
+      final hex = (spaced == null
+              ? chunk.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ')
+              : spaced.substring(0, spaced.length - 1))
+          .padRight(47);
       final ascii = chunk.map((b) => (b >= 32 && b < 127) ? String.fromCharCode(b) : '.').join();
-      buffer.writeln('${i.toRadixString(16).padLeft(6, '0')}  ${hex.padRight(47)}  $ascii');
+      buffer.writeln('${i.toRadixString(16).padLeft(6, '0')}  $hex  $ascii');
     }
     return buffer.toString();
   }

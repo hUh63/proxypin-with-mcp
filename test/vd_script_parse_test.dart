@@ -45,4 +45,12 @@ void main() {
     expect(r.ok, false);
     expect(r.error, contains('foo'));
   });
+
+  test('parses longpress_text and still requires its argument', () {
+    final r = VdScript.parse('longpress_text 消息 500');
+    expect(r.ok, true);
+    expect(r.steps.single.op, 'longpress_text');
+    expect(r.steps.single.arg, '消息 500');
+    expect(VdScript.parse('longpress_text').ok, false);
+  });
 }

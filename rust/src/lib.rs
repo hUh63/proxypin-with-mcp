@@ -1816,9 +1816,88 @@ pub extern "C" fn pp_hpack_huffman_encode(
     w as i32
 }
 
+/// 带分隔符的十六进制编码：每个字节输出 `hh<sep>` 共 3 字节（hex dump 每行直接按 3×下标切片）。
+///
+/// `pp_hex_encode_sep(input_ptr, len, sep, out_ptr, out_capacity)`
+/// 返回写入的字节数（= 3 * len）；-1 = 参数非法；-2 = 输出缓冲区不足。
+#[no_mangle]
+pub extern "C" fn pp_hex_encode_sep(
+    input_ptr: *const u8,
+    len: usize,
+    sep: u8,
+    out_ptr: *mut u8,
+    out_capacity: usize,
+) -> i32 {
+    if out_ptr.is_null() || (input_ptr.is_null() && len > 0) {
+        return -1;
+    }
+    let need = match len.checked_mul(3) {
+        Some(v) => v,
+        None => return -1,
+    };
+    if out_capacity < need {
+        return -2;
+    }
+    if len == 0 {
+        return 0;
+    }
+    let input = unsafe { slice::from_raw_parts(input_ptr, len) };
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, need) };
+    let mut w = 0usize;
+    for &b in input {
+        out[w] = HEX_DIGITS[(b >> 4) as usize];
+        out[w + 1] = HEX_DIGITS[(b & 0x0f) as usize];
+        out[w + 2] = sep;
+        w += 3;
+    }
+    w as i32
+}
+
 /// 编码所需的最大输出字节数（每个输入字节最多 30 位 + 1 字节填充）。
 pub fn huffman_encode_capacity(len: usize) -> usize {
     (len * 30 + 7) / 8 + 1
+}
+
+
+// ===================== v1.8：十六进制编码（hex dump 热路径） =====================
+
+static HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+/// 字节 → 小写十六进制 ASCII（每字节 2 个字符，无分隔）。
+///
+/// `pp_hex_encode(input_ptr, len, out_ptr, out_capacity)`
+/// 返回写入的字节数（= 2 * len）；-1 = 参数非法；-2 = 输出缓冲区不足。
+/// Dart 侧 `byte.toRadixString(16).padLeft(2, '0')` 逐字节走一遍字符串拼接，
+/// 64KB 的 WebSocket 二进制帧做 hex dump 要十几毫秒，这里一次表查寻写完。
+#[no_mangle]
+pub extern "C" fn pp_hex_encode(
+    input_ptr: *const u8,
+    len: usize,
+    out_ptr: *mut u8,
+    out_capacity: usize,
+) -> i32 {
+    if out_ptr.is_null() || (input_ptr.is_null() && len > 0) {
+        return -1;
+    }
+    let need = match len.checked_mul(2) {
+        Some(v) => v,
+        None => return -1,
+    };
+    if out_capacity < need {
+        return -2;
+    }
+    if len == 0 {
+        return 0;
+    }
+    let input = unsafe { slice::from_raw_parts(input_ptr, len) };
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, need) };
+    let mut w = 0usize;
+    for &b in input {
+        out[w] = HEX_DIGITS[(b >> 4) as usize];
+        out[w + 1] = HEX_DIGITS[(b & 0x0f) as usize];
+        w += 2;
+    }
+    w as i32
 }
 
 #[cfg(test)]
@@ -2722,5 +2801,91 @@ mod tests_huffman_encode {
         assert_eq!(pp_hpack_huffman_encode(std::ptr::null(), 3, out.as_mut_ptr(), 8), -1);
         // 输出缓冲不够 -> -2
         assert_eq!(pp_hpack_huffman_encode(b"www.example.com".as_ptr(), 15, out.as_mut_ptr(), 4), -2);
+    }
+}
+
+#[cfg(test)]
+mod tests_hex_encode {
+    use super::*;
+
+    fn enc(data: &[u8]) -> Vec<u8> {
+        let mut out = vec![0u8; data.len() * 2 + 2];
+        let rc = pp_hex_encode(data.as_ptr(), data.len(), out.as_mut_ptr(), out.len());
+        assert_eq!(rc as usize, data.len() * 2);
+        out.truncate(rc as usize);
+        out
+    }
+
+    fn reference(data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(data.len() * 2);
+        for &b in data {
+            out.push(HEX_DIGITS[(b >> 4) as usize]);
+            out.push(HEX_DIGITS[(b & 0x0f) as usize]);
+        }
+        out
+    }
+
+    #[test]
+    fn encodes_all_byte_values() {
+        let all: Vec<u8> = (0..=255u8).collect();
+        let got = enc(&all);
+        assert_eq!(got, reference(&all));
+        assert_eq!(&got[..8], b"00010203");
+        assert_eq!(&got[got.len() - 6..], b"fdfeff");
+        assert_eq!(enc(b""), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn matches_reference_on_random_inputs() {
+        let mut state: u64 = 0x2545f4914f6cdd1d;
+        let mut next = move || {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            state
+        };
+        for _ in 0..200 {
+            let len = (next() % 300) as usize;
+            let data: Vec<u8> = (0..len).map(|_| (next() & 0xff) as u8).collect();
+            assert_eq!(enc(&data), reference(&data));
+        }
+    }
+
+
+    #[test]
+    fn spaced_encoding_matches_plain() {
+        let data: Vec<u8> = (0..=255u8).collect();
+        let mut out = vec![0u8; data.len() * 3 + 3];
+        let rc = pp_hex_encode_sep(data.as_ptr(), data.len(), b' ', out.as_mut_ptr(), out.len());
+        assert_eq!(rc as usize, data.len() * 3);
+        out.truncate(rc as usize);
+        let plain = reference(&data);
+        let mut expected = Vec::with_capacity(data.len() * 3);
+        for i in 0..data.len() {
+            expected.push(plain[i * 2]);
+            expected.push(plain[i * 2 + 1]);
+            expected.push(b' ');
+        }
+        assert_eq!(out, expected);
+        // 自定义分隔符 / 缓冲区不足 / 参数非法
+        let mut small = [0u8; 1];
+        assert_eq!(pp_hex_encode_sep(b"a".as_ptr(), 1, b'-', out.as_mut_ptr(), 3), 3);
+        assert_eq!(&out[..3], b"61-");
+        assert_eq!(pp_hex_encode_sep(b"a".as_ptr(), 1, b'-', small.as_mut_ptr(), 1), -2);
+        assert_eq!(pp_hex_encode_sep(std::ptr::null(), 1, b' ', out.as_mut_ptr(), 8), -1);
+        assert_eq!(pp_hex_encode_sep(b"".as_ptr(), 0, b' ', small.as_mut_ptr(), 0), 0);
+    }
+
+    #[test]
+    fn rejects_bad_args() {
+        let mut out = [0u8; 8];
+        assert_eq!(pp_hex_encode(b"ab".as_ptr(), 2, std::ptr::null_mut(), 8), -1);
+        assert_eq!(pp_hex_encode(std::ptr::null(), 2, out.as_mut_ptr(), 8), -1);
+        // 输出空间不足：2 字节要 4 字节
+        assert_eq!(pp_hex_encode(b"ab".as_ptr(), 2, out.as_mut_ptr(), 3), -2);
+        // 空输入即使 out 也为空指针也可以（只要 out_ptr 非空）
+        assert_eq!(pp_hex_encode(std::ptr::null(), 0, out.as_mut_ptr(), 0), 0);
+        // 乘法溢出保护
+        assert_eq!(pp_hex_encode(b"a".as_ptr(), usize::MAX / 2 + 1, out.as_mut_ptr(), 8), -1);
     }
 }

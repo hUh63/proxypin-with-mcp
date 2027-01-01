@@ -5043,32 +5043,30 @@ class McpServer {
               ? {'success': false, 'error': 'no control matched "$label" (try dump_ui)'}
               : {'success': true, 'hit': hit};
         }
-        // 等文本出现：模型最常用的「等页面加载好」动作，服务端轮询比让模型每轮 dump_ui 省十几倍 token
-        if (action == 'wait_text') {
+        // 按文本长按：长按菜单 / 拖拽手柄 / 多选模式，和 tap_text 同一套「找控件」逻辑
+        if (action == 'longpress_text') {
+          final label = mcpAsString(args['text']);
+          if (label == null || label.trim().isEmpty) return {'error': 'text is required'};
+          final hit = await VirtualDisplay.longPressText(label);
+          return hit == null
+              ? {'success': false, 'error': 'no control matched "$label" (try dump_ui)'}
+              : {'success': true, 'hit': hit};
+        }
+        // 等文本出现/消失：模型最常用的「等页面加载好」动作，服务端轮询比让模型每轮 dump_ui 省十几倍 token。
+        // 轮询实现与脚本引擎（VdScript.waitForText）共用一份，普通英文文案走 JSON 原文快路径不再每次 jsonDecode。
+        if (action == 'wait_text' || action == 'wait_gone_text') {
           final label = mcpAsString(args['text']);
           if (label == null || label.trim().isEmpty) return {'error': 'text is required'};
           final timeoutMs = mcpAsInt(args['timeout_ms']) ?? 8000;
-          final sw = Stopwatch()..start();
-          final needle = label.toLowerCase();
-          while (sw.elapsedMilliseconds < timeoutMs) {
-            final json = await VirtualDisplay.dumpUi();
-            if (json != null) {
-              try {
-                final nodes = jsonDecode(json);
-                if (nodes is List) {
-                  for (final raw in nodes) {
-                    if (raw is! Map) continue;
-                    final t = '${raw['text'] ?? ''} ${raw['contentDesc'] ?? ''}'.toLowerCase();
-                    if (t.contains(needle)) {
-                      return {'found': true, 'elapsedMs': sw.elapsedMilliseconds};
-                    }
-                  }
-                }
-              } catch (_) {}
-            }
-            await Future.delayed(const Duration(milliseconds: 250));
-          }
-          return {'found': false, 'timeoutMs': timeoutMs};
+          final gone = action == 'wait_gone_text';
+          final r = await VdScript.waitForText(label, timeoutMs: timeoutMs, gone: gone);
+          return {
+            'ok': r.ok,
+            if (gone) 'gone': r.ok else 'found': r.ok,
+            'elapsedMs': r.elapsedMs,
+            if (!r.ok) 'timeoutMs': timeoutMs,
+            if (r.message != null) 'message': r.message,
+          };
         }
         // 脚本：列出 / 运行 / 保存。脚本跑在后台，手机前台照常用（虚拟屏本来就不需要用户盯着看）
         if (action == 'scripts') {
