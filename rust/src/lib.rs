@@ -3434,6 +3434,19 @@ mod tests_pair_v2 {
     }
 
     #[test]
+    fn v2_large_block_keeps_one_to_one_order() {
+        // 200x200 全部为同位置微调：旧版位置硬配返回 200 对，
+        // 对角带若不加一对一约束会返回 400 对（同一行配两次）。
+        let a: Vec<String> = (0..200).map(|i| format!("row {} same", i)).collect();
+        let b: Vec<String> = (0..200).map(|i| format!("row {} same!", i)).collect();
+        let av: Vec<&str> = a.iter().map(|s| s.as_str()).collect();
+        let bv: Vec<&str> = b.iter().map(|s| s.as_str()).collect();
+        let pairs = call_v2(&av, &bv, 0, 600);
+        assert_eq!(pairs.len(), 200);
+        assert!(pairs.iter().enumerate().all(|(k, &(l, r))| l == k as i32 && r == k as i32));
+    }
+
+    #[test]
     fn v2_benchmark_large_blocks() {
         let a: Vec<String> = (0..400).map(|i| format!("  std::vector<int> item_{:04}.push_back({}); // note", i, i)).collect();
         let b: Vec<String> = (0..400)

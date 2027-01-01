@@ -159,7 +159,7 @@ void main() {
     });
   });
 
-  group('审计参数体积与 $step 显式错误', () {
+  group('审计参数体积与 \$step 显式错误', () {
     test('estimateUtf8Bytes 按 UTF-8 字节估算，不构造 args.toString()', () {
       expect(McpToolRuntime.estimateUtf8Bytes('中文'), 6);
       expect(McpToolRuntime.estimateUtf8Bytes('😀'), 4);

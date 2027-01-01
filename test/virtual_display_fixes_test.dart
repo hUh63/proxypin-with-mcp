@@ -77,6 +77,7 @@ void main() {
 
     // 端口没变但宿主换了 token：必须断开重握手，不能复用旧 socket
     expect(await stream.connect(server.port, token: 'tok2', autoReconnect: false), isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 40));
     expect(received.where((e) => e.startsWith('hello ')).toList(), ['hello tok1', 'hello tok2']);
 
     // 多行注入被压成单行
