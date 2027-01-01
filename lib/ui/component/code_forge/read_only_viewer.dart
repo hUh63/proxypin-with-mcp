@@ -19,6 +19,7 @@ import 'dart:math';
 import 'package:code_forge/code_forge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:proxypin/ui/component/long_press_selection.dart';
 import 'package:proxypin/utils/platform.dart';
 import 'package:re_highlight/re_highlight.dart';
 import 'package:re_highlight/styles/atom-one-dark.dart';
@@ -329,6 +330,7 @@ class CodeForgeReadOnlyViewerState extends State<CodeForgeReadOnlyViewer> {
       controller.setScrollCallback(_scrollToLineWithoutHighlight);
     }
     final findController = FindController(controller)..addListener(_onFindChanged);
+  controller.addListener(_onCodeSelectionChanged);
     setState(() {
       _controller = controller;
       _findController = findController;
@@ -362,10 +364,20 @@ class CodeForgeReadOnlyViewerState extends State<CodeForgeReadOnlyViewer> {
     }
   }
 
+  void _onCodeSelectionChanged() {
+    final c = _controller;
+    if (c != null) _selState.onSelectionChanged(!c.selection.isCollapsed);
+  }
+
+  /// 长按选择交互状态机（与文本编辑/对比页同一套菜单显隐语义）。
+  final LongPressSelectionState _selState = LongPressSelectionState();
+  Offset? _sourceDragStart;
+
   @override
   void dispose() {
     _loadId++;
     widget.searchController.removeListener(_onSearchNotified);
+    _controller?.removeListener(_onCodeSelectionChanged);
     _editorFocusNode.removeListener(_onEditorFocusChanged);
     _editorFocusNode.dispose();
     _findController?.dispose();
@@ -671,7 +683,26 @@ class CodeForgeReadOnlyViewerState extends State<CodeForgeReadOnlyViewer> {
             final viewWidth = constraints.maxWidth.isFinite ? constraints.maxWidth : mediaQuery.size.width;
             return MediaQuery(
               data: mediaQuery.copyWith(size: Size(viewWidth, mediaQuery.size.height)),
-              child: CodeForge(
+              child: Stack(children: [
+                Listener(
+                  // 只观察手势，不吞事件：滑动/点击时按状态机收起或重显菜单。
+                  onPointerDown: (e) => _sourceDragStart = e.localPosition,
+                  onPointerMove: (e) {
+                    final start = _sourceDragStart;
+                    if (start != null && (e.localPosition - start).distance > 8 &&
+                        _selState.menuVisible) {
+                      _sourceDragStart = null;
+                      _selState.hideMenuKeepSelection();
+                    }
+                  },
+                  onPointerUp: (e) {
+                    final start = _sourceDragStart;
+                    _sourceDragStart = null;
+                    if (start != null && (e.localPosition - start).distance <= 8) {
+                      _selState.onTapSelected();
+                    }
+                  },
+                  child: CodeForge(
                 // CodeForge 只在 initState 读取 verticalScrollController，didUpdateWidget 不处理其变化。
                 // 同步路径没有 loading 帧、CodeForge 不会自然卸载，这里用随 _loadId 变化的 key 强制重建，
                 // 让新 State 重新捕获当前的 ScrollController，否则会继续持有已被释放的旧实例。
@@ -717,8 +748,38 @@ class CodeForgeReadOnlyViewerState extends State<CodeForgeReadOnlyViewer> {
                 ),
                 // 仅桌面端菜单会渲染这些自定义项（见 code_forge _buildContextMenu）。
                 customContextMenuItems: widget.contextMenuItemsBuilder?.call(controller),
-              
+                enableMobileContextMenu: false,
                 enableMinimap: false,),
+                ),
+                AnimatedBuilder(
+                  animation: _selState,
+                  builder: (_, __) => _selState.menuVisible && _selState.hasSelection
+                      ? LongPressSelectionBar(
+                          actions: LongPressMenuActions(
+                            copy: () {
+                              final sel = controller.selection;
+                              if (!sel.isValid || sel.isCollapsed) return;
+                              final text = controller.text;
+                              final a = sel.start.clamp(0, text.length);
+                              final b = sel.end.clamp(0, text.length);
+                              Clipboard.setData(
+                                  ClipboardData(text: text.substring(a < b ? a : b, a < b ? b : a)));
+                            },
+                            selectAll: () {
+                              controller.selection =
+                                  TextSelection(baseOffset: 0, extentOffset: controller.text.length);
+                            },
+                            clear: () {
+                              controller.selection = TextSelection.collapsed(
+                                  offset: controller.selection.extentOffset.clamp(0, controller.text.length));
+                            },
+                          ),
+                          onBeforeAction: _selState.hideMenuKeepSelection,
+                          canEdit: false,
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ]),
             );
           },
         ),

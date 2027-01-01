@@ -23,6 +23,7 @@ import 'dart:io';
 import 'package:code_forge/code_forge.dart';
 import 'package:proxypin/ui/component/multi_window_compat.dart';
 import 'package:proxypin/ui/component/tool_action_bar.dart';
+import 'package:proxypin/ui/component/long_press_selection.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
@@ -383,6 +384,9 @@ class _TextEditorPageState extends State<TextEditorPage> {
   AppLocalizations get localizations => AppLocalizations.of(context)!;
 
   CodeForgeController? get _controller => _doc?.controller;
+  /// 长按选择交互状态机（与文本对比页共用一套菜单显隐语义）。
+  final LongPressSelectionState _selState = LongPressSelectionState();
+  Offset? _sourceDragStart;
 
   InvisibleCharsStyle get _invisibleCharsStyle => InvisibleCharsStyle(
         ascii: _showAscii,
@@ -1202,6 +1206,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
 
 
   void _onControllerChanged() {
+    final sel = _controller?.selection;
+    if (sel != null) _selState.onSelectionChanged(!sel.isCollapsed);
     final text = _doc?.text ?? '';
     final changed = text != _lastText;
     if (changed) {
@@ -15308,7 +15314,25 @@ class _TextEditorPageState extends State<TextEditorPage> {
   /// `_splitScroll`，两者互不相干，于是同一份文本可以同时在两个位置看。
   Widget _codeForge({required Key key, required ScrollController vScroll, EditorDocument? doc}) {
     final d = doc ?? _doc!;
-    return CodeForge(
+    return Listener(
+      // 只观察手势，不吞事件：滑动/点击时按长按选择状态机收起或重显菜单。
+      onPointerDown: (e) => _sourceDragStart = e.localPosition,
+      onPointerMove: (e) {
+        final start = _sourceDragStart;
+        if (start != null && (e.localPosition - start).distance > 8 &&
+            _selState.menuVisible) {
+          _sourceDragStart = null;
+          _selState.hideMenuKeepSelection();
+        }
+      },
+      onPointerUp: (e) {
+        final start = _sourceDragStart;
+        _sourceDragStart = null;
+        if (start != null && (e.localPosition - start).distance <= 8) {
+          _selState.onTapSelected();
+        }
+      },
+      child: CodeForge(
       key: key,
       controller: d.controller,
       findController: d.findController,
@@ -15334,10 +15358,12 @@ class _TextEditorPageState extends State<TextEditorPage> {
       enterSuggestion: _prefs.enterSuggestion,
       suggestionMaxHeight: _prefs.suggestionMaxHeight,
       customContextMenuItems: _floatMenuItems(),
+      enableMobileContextMenu: false,
       verticalScrollController: vScroll,
       onGutterLineLongPress: _handleGutterLongPress,
     
-      enableMinimap: false,);
+      enableMinimap: false,),
+    );
   }
 
   Widget _textView() {
@@ -15379,6 +15405,22 @@ class _TextEditorPageState extends State<TextEditorPage> {
         decoration: BoxDecoration(border: Border.all(color: Theme.of(context).dividerColor)),
         child: Stack(children: [
           Positioned.fill(child: body),
+          AnimatedBuilder(
+            animation: _selState,
+            builder: (_, __) => _selState.menuVisible && _selState.hasSelection
+                ? LongPressSelectionBar(
+                    actions: LongPressMenuActions(
+                      search: _toggleFind,
+                      cut: _readOnly ? null : _cut,
+                      copy: _copy,
+                      paste: _readOnly ? null : _paste,
+                      selectAll: _selectAll,
+                    ),
+                    onBeforeAction: _selState.hideMenuKeepSelection,
+                    canEdit: !_readOnly,
+                  )
+                : const SizedBox.shrink(),
+          ),
           // 粘性滚动钉在最上层：覆盖式，和 VS Code 一样让正文从下面穿过去。
           if (_stickyOn) Positioned(left: 0, right: _minimapOn ? _minimapWidth : 0, top: 0, child: _stickyBar()),
           // 拖缩略图时飘一个行号，让人知道拖到第几行（拖动结束 0.9s 后自动消失）。

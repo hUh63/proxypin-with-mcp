@@ -23,6 +23,7 @@ import 'dart:io';
 import 'package:code_forge/code_forge.dart';
 import 'package:proxypin/ui/component/multi_window_compat.dart';
 import 'package:proxypin/ui/component/tool_action_bar.dart';
+import 'package:proxypin/ui/component/long_press_selection.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:proxypin/ui/component/search/highlight_text_document.dart'
@@ -558,6 +559,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
   bool? _selSide;
   final ValueNotifier<bool?> _selSideNotifier = ValueNotifier<bool?>(null);
   bool _syncingSel = false;
+  /// 长按选择交互状态机（对齐视图与源码视图共用一套菜单显隐语义）。
+  final LongPressSelectionState _selState = LongPressSelectionState();
+  Offset? _sourceDragStart;
 
   // ---------- 对齐视图（双栏只读渲染）的文本选择 ----------
   // 长按一行即选中（该行蓝底），保持按住上下拖动可跨多行扩展；底部浮出圆角
@@ -577,6 +581,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
       _alignedSelAnchor <= _alignedSelExtent ? _alignedSelExtent : _alignedSelAnchor;
 
   void _clearAlignedSelection() {
+    _selState.onTapBlank();
     if (_alignedSelAnchor < 0 && _alignedSelExtent < 0) return;
     _alignedSelAnchor = -1;
     _alignedSelExtent = -1;
@@ -756,6 +761,11 @@ class _TextDiffPageState extends State<TextDiffPage> {
           : (rightSel ? false : (leftSel ? true : null));
       _selSide = next;
       if (_selSideNotifier.value != next) _selSideNotifier.value = next;
+      if (next == null) {
+        _selState.onTapBlank();
+      } else {
+        _selState.onLongPressed();
+      }
     } finally {
       _syncingSel = false;
     }
@@ -782,6 +792,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
   // ---------- 对齐视图的选择：开始 / 拖动 / 工具条动作 ----------
 
   void _beginAlignedSelection(bool left, int row) {
+    _selState.onLongPressed();
     setState(() {
       _alignedSelLeft = left;
       _alignedSelAnchor = row;
@@ -805,6 +816,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   void _updateAlignedSelection(double globalY) {
     if (_alignedSelAnchor < 0) return;
+    // 滑动改选区时只隐藏菜单，保持已选文本（长按/点击选中区可重显）。
+    _selState.hideMenuKeepSelection();
     final rows = _visibleRows(_alignedRows());
     if (rows.isEmpty) return;
     var row = _alignedRowIndexAt(_alignedSelLeft, globalY, rows.length);
@@ -1957,77 +1970,16 @@ class _TextDiffPageState extends State<TextDiffPage> {
     }
   }
 
-  /// 选中文本后在源码视图底部浮现的工具条（搜索 / 选择 / 剪切 / 复制 / 粘贴 / 更多）。
-  Widget _selectionToolbar() {
-    final side = _selSide;
-    if (side == null || _aligned) return const SizedBox.shrink();
-    if (_selectedTextOf(side).isEmpty) return const SizedBox.shrink();
-    final theme = Theme.of(context);
-    Widget btn(IconData icon, String tip, VoidCallback onTap) {
-      return IconButton(
-        tooltip: tip,
-        onPressed: onTap,
-        visualDensity: VisualDensity.compact,
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(minWidth: 42, minHeight: 40),
-        icon: Icon(icon, size: 20, color: theme.colorScheme.onSurface),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 4, 0, 2),
-      child: Center(
-        child: Material(
-          elevation: 4,
-          color: theme.colorScheme.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(24),
-          clipBehavior: Clip.antiAlias,
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            btn(Icons.search, localizations.search, () => _searchSelection(side)),
-            btn(Icons.apps, localizations.selectAll, () => _showSelectionActions(side)),
-            btn(Icons.content_cut, localizations.cut, () => _cutSelection(side)),
-            btn(Icons.content_copy, localizations.copy, () => _copySelection(side)),
-            btn(Icons.content_paste, localizations.paste, () => _pasteSelection(side)),
-            btn(Icons.more_vert, localizations.more, () => _showSelectionMore(side)),
-          ]),
-        ),
-      ),
-    );
-  }
-
-  /// 对齐视图长按选择后的底部浮条（6 键：搜索 / 全选 / 向上扩展 / 向下扩展 / 复制 / 更多）。
-  Widget _alignedSelectionToolbar() {
-    if (!_hasAlignedSel) return const SizedBox.shrink();
-    final theme = Theme.of(context);
-    Widget btn(IconData icon, String tip, VoidCallback onTap) {
-      return IconButton(
-        tooltip: tip,
-        onPressed: onTap,
-        visualDensity: VisualDensity.compact,
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(minWidth: 42, minHeight: 40),
-        icon: Icon(icon, size: 20, color: theme.colorScheme.onSurface),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 4, 0, 2),
-      child: Center(
-        child: Material(
-          elevation: 4,
-          color: theme.colorScheme.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(24),
-          clipBehavior: Clip.antiAlias,
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            btn(Icons.search, localizations.search, _searchAlignedSelection),
-            btn(Icons.apps, localizations.selectAll, _selectAllAligned),
-            btn(Icons.keyboard_arrow_up, localizations.diffSelectExtendUp, () => _expandAlignedSelection(-1)),
-            btn(Icons.keyboard_arrow_down, localizations.diffSelectExtendDown, () => _expandAlignedSelection(1)),
-            btn(Icons.content_copy, localizations.copy, _copyAlignedSelection),
-            btn(Icons.more_vert, localizations.more, _showAlignedSelectionMore),
-          ]),
-        ),
-      ),
+  /// 顶部长按快捷菜单的动作表（对齐视图与源码视图共用；按钮样式见 LongPressSelectionBar）。
+  LongPressMenuActions _selectionMenuActions() {
+    final side = _selSide ?? true;
+    return LongPressMenuActions(
+      search: _aligned ? _searchAlignedSelection : () => _searchSelection(side),
+      cut: _aligned ? null : () => _cutSelection(side),
+      copy: _aligned ? _copyAlignedSelection : () => _copySelection(side),
+      paste: _aligned ? null : () => _pasteSelection(side),
+      selectAll: _aligned ? _selectAllAligned : () => _showSelectionActions(side),
+      clear: _aligned ? _clearAlignedSelection : () => _clearSelection(side),
     );
   }
 
@@ -2372,8 +2324,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
     _refreshFindHits();
     _ensureTokens();
 
-    return PopScope(
-      canPop: false,
+    return Stack(children: [
+      PopScope(
+        canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         _handlePop();
@@ -2439,14 +2392,6 @@ class _TextDiffPageState extends State<TextDiffPage> {
                   ),
               ]),
             ),
-          // 选中文本后的底部工具条（仅源码视图）：用独立的 ValueNotifier 驱动，
-          // 选区变化只重建这一颗小条，不重建整页。
-          if (!_aligned)
-            ValueListenableBuilder<bool?>(
-              valueListenable: _selSideNotifier,
-              builder: (_, __, ___) => _selectionToolbar(),
-            ),
-          if (_aligned) _alignedSelectionToolbar(),
           // 快捷插入只在编辑视图有意义（对齐视图是只读渲染）。
           if (!_aligned) _snippetBar(),
           _bottomBar(),
@@ -2460,7 +2405,17 @@ class _TextDiffPageState extends State<TextDiffPage> {
           ),
         ),
       ),
-    );
+      AnimatedBuilder(
+        animation: _selState,
+        builder: (_, __) => _selState.menuVisible && _selState.hasSelection
+            ? LongPressSelectionBar(
+                actions: _selectionMenuActions(),
+                onBeforeAction: _selState.hideMenuKeepSelection,
+                canEdit: !_aligned,
+              )
+            : const SizedBox.shrink(),
+      ),
+    ]);
   }
 
   /// 让两侧的 token 样式与当前内容对齐（文本/语言/主题/开关变了才重算）。
@@ -5543,7 +5498,25 @@ class _TextDiffPageState extends State<TextDiffPage> {
           margin: const EdgeInsets.fromLTRB(4, 0, 4, 4),
           decoration: BoxDecoration(border: Border.all(color: Colors.black12)),
           child: Listener(
-            onPointerDown: (e) => _onPointerDown(isLeft, e),
+            onPointerDown: (e) {
+              _onPointerDown(isLeft, e);
+              _sourceDragStart = e.localPosition;
+            },
+            onPointerMove: (e) {
+              final start = _sourceDragStart;
+              if (start != null && (e.localPosition - start).distance > 8 &&
+                  _selState.menuVisible) {
+                _sourceDragStart = null;
+                _selState.hideMenuKeepSelection();
+              }
+            },
+            onPointerUp: (e) {
+              final start = _sourceDragStart;
+              _sourceDragStart = null;
+              if (start != null && (e.localPosition - start).distance <= 8) {
+                _selState.onTapSelected();
+              }
+            },
             child: CodeForge(
               // CodeForge 的 lineWrap 是 late final，切换得新 key 重建；
               // controller / undoController 在 State 持有，重建不丢文本与撤销栈。
@@ -8056,13 +8029,24 @@ class _TextDiffPageState extends State<TextDiffPage> {
                     return GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
-                        if (_hasAlignedSel) setState(_clearAlignedSelection);
+                        if (!_hasAlignedSel) return;
+                        final inSel = _alignedSelLeft == left &&
+                            i >= _alignedSelStart &&
+                            i <= _alignedSelEnd;
+                        if (inSel) {
+                          // 点已选中的文本 → 菜单重新出现，选区不动。
+                          _selState.onTapSelected();
+                        } else {
+                          // 点空白处 → 取消长按选中。
+                          setState(_clearAlignedSelection);
+                        }
                       },
                       onDoubleTap: () => _editAtRow(row, left: left),
-                      // 长按 → 选中该行；保持按住上下拖动可扩展多行（蓝色高亮，无系统选择手柄），
-                      // 选区出现后底部浮出 6 键工具条（原差异块菜单在工具条「更多」里）。
+                      // 长按 → 选中该行并弹出顶部快捷菜单；按住拖动扩展多行时
+                      // 只隐藏菜单、保持选区（再长按或点已选区可重显）。
                       onLongPressStart: (_) => _beginAlignedSelection(left, i),
-                      onLongPressMoveUpdate: (d) => _updateAlignedSelection(d.globalPosition.dy),
+                      onLongPressMoveUpdate: (d) =>
+                          _updateAlignedSelection(d.globalPosition.dy),
                       child: bordered,
                     );
                   }
