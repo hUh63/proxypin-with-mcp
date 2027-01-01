@@ -1,3 +1,27 @@
+## v1.69.193 (1.4.2+714)
+
+### 虚拟屏：新动作 + 等待逻辑修复
+- 新动作 `longpress_text <文字>`（脚本步骤 / 旧 MCP `virtual_display` / 标准 `/mcp` 端点三处都可用）：按文本定位控件并长按中心点；与 `tap_text` 共用同一套「找控件」逻辑（`_locateText`：可点击优先、文本更短的优先），新增 `VirtualDisplay.longPressText`
+- 修复 `wait_gone_text` 假成功：无障碍树读不到（`dumpUi` 为 null：无障碍没开 / 虚拟屏没在跑）时旧实现把「看不见」当成「已消失」立即返回成功；现在只有真正读到树且确认不含该文字才判消失，全程读不到返回失败并给出可读原因
+- 等待逻辑合并成一份：`VdScriptRunner.waitForText` / `waitForChange`（脚本引擎、旧 `wait_text` / `wait_gone_text`、新 `/mcp` `virtual_display` 共用），旧工具的 `wait_text` 去掉重复轮询循环，结果统一返回 `ok / elapsedMs / timeoutMs / message`
+- 等待轮询快路径：纯 ASCII 且不含引号/反斜杠的文案直接对无障碍树 JSON 原文做包含判断（未命中直接 false，不再每 250ms 整棵树 `jsonDecode`）；命中时再解析一次确认，避免把 `"text"` 这类键名当成命中 —— 纯函数 `VirtualDisplay.treeHasText` 可单测
+- 脚本解析/等待里的 `RegExp(r'\s')` 改为静态常量（原来每次调用都新建）
+
+### MCP：工具表修复与扩展
+- 修复 `/mcp` 新协议栈 `tools/list` 返回重名工具：内置 9 个工具（`builtinTools`）与官方工具源（自带的同 9 条）合并后各发了两份；现在按出现顺序去重（内置优先）
+- 修复旧工具表重名：原生 `virtual_display` 不在静态 `_nativeToolNames` 表里，导致官方源的 `virtual_display` 又列了一遍；现在工具表构建时按名兜底去重（原生优先）
+- 标准 `/mcp` 端点新增 `virtual_display` 工具（之前只有旧工具表能控虚拟屏），24 个动作：status / start / stop / launch / takeover / tap / longpress / swipe / tap_text / longpress_text / text / key / back / home / recents / scroll / open_url / dump_ui / wait_text / wait_gone_text / wait_change / screenshot / run_script，全部复用 `VirtualDisplay` / `VdScriptRunner`
+- 旧 `virtual_display` 工具新增 `longpress_text`、`wait_gone_text` 两个动作（工具描述同步）
+- `McpServer`（新栈）热路径：`tools/call` 由 `firstWhere` 线性扫描改为预建 `name → tool` 表，`tools/list` 结果进程内缓存（不再每次请求重建 40+ 条 schema）
+- 新增测试 `test/mcp/protocol_tools_test.dart`：`tools/list` 名字唯一、schema 形状、`virtual_display` 动作齐全、未知工具返回 invalidParams、`tools/list` 缓存
+
+### Rust 内核：十六进制编码
+- 新增 `pp_hex_encode` / `pp_hex_encode_sep`：Rust 查表小写编码，带分隔符版本一次写 `hh<sep>` 三元组；接入 `HexUtils.bytesToHex`、hex 查看器 `formatHex`、文件预览 `_hexDump`（失败自动回退 Dart 实现）
+- 测试：Rust 侧全字节值、随机对拍、带分隔符对拍、非法参数与容量不足边界（`cargo test` 24 项）；Dart 侧与旧逐字节实现逐字符对拍 + 64KiB 基准
+
+### 其他
+- `VirtualDisplay.treeHasText` 抽成可单测纯函数并补 5 条测试；`longpress_text` 解析补 2 条测试
+
 ## v1.69.192 (1.4.2+713)
 
 ### JSON / XML / JS 还原页界面重构
