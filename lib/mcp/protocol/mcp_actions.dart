@@ -520,7 +520,7 @@ class McpActions {
           if (a['enabled'] is bool) rule.enabled = a['enabled'] as bool;
           if (a['target_url'] != null) {
             if (items == null) throw ToolException('redirect items not found for rule $index');
-            var redirect = items.firstWhereOrNull((e) => e.type == RewriteType.redirect);
+            var redirect = items.where((e) => e.type == RewriteType.redirect).firstOrNull;
             if (redirect == null) throw ToolException('rule $index is not a redirect rule');
             redirect.redirectUrl = a['target_url'].toString();
           }
