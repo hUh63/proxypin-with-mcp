@@ -150,7 +150,7 @@ void main() {
       });
       await Future<void>.delayed(const Duration(milliseconds: 60));
       // sendRequest 固定 id=1
-      expect(server.sendRequest('notifications/cancelled', {'requestId': 1}), isNull);
+      expect(await server.sendRequest('notifications/cancelled', {'requestId': 1}), isNull);
       final result = await call;
       expect(result, isNotNull);
       final content = jsonDecode((result!['content'] as List).first['text']) as Map;
