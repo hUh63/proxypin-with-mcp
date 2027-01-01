@@ -23,7 +23,6 @@ import 'dart:io';
 import 'package:code_forge/code_forge.dart';
 import 'package:proxypin/ui/component/multi_window_compat.dart';
 import 'package:proxypin/ui/component/tool_action_bar.dart';
-import 'package:proxypin/ui/component/long_press_selection.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:proxypin/ui/component/search/highlight_text_document.dart'
@@ -559,9 +558,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
   bool? _selSide;
   final ValueNotifier<bool?> _selSideNotifier = ValueNotifier<bool?>(null);
   bool _syncingSel = false;
-  /// 长按选择交互状态机（对齐视图与源码视图共用一套菜单显隐语义）。
+  /// 对齐视图长按选择交互状态机（源码视图由 code_forge 内核统一承载）。
   final LongPressSelectionState _selState = LongPressSelectionState();
-  Offset? _sourceDragStart;
 
   // ---------- 对齐视图（双栏只读渲染）的文本选择 ----------
   // 长按一行即选中（该行蓝底），保持按住上下拖动可跨多行扩展；底部浮出圆角
@@ -761,11 +759,6 @@ class _TextDiffPageState extends State<TextDiffPage> {
           : (rightSel ? false : (leftSel ? true : null));
       _selSide = next;
       if (_selSideNotifier.value != next) _selSideNotifier.value = next;
-      if (next == null) {
-        _selState.onTapBlank();
-      } else {
-        _selState.onLongPressed();
-      }
     } finally {
       _syncingSel = false;
     }
@@ -2408,7 +2401,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
       ),
       AnimatedBuilder(
         animation: _selState,
-        builder: (_, __) => _selState.menuVisible && _selState.hasSelection
+        builder: (_, __) => _aligned && _selState.menuVisible && _selState.hasSelection
             ? LongPressSelectionBar(
                 actions: _selectionMenuActions(),
                 onBeforeAction: _selState.hideMenuKeepSelection,
@@ -5499,25 +5492,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
           margin: const EdgeInsets.fromLTRB(4, 0, 4, 4),
           decoration: BoxDecoration(border: Border.all(color: Colors.black12)),
           child: Listener(
-            onPointerDown: (e) {
-              _onPointerDown(isLeft, e);
-              _sourceDragStart = e.localPosition;
-            },
-            onPointerMove: (e) {
-              final start = _sourceDragStart;
-              if (start != null && (e.localPosition - start).distance > 8 &&
-                  _selState.menuVisible) {
-                _sourceDragStart = null;
-                _selState.hideMenuKeepSelection();
-              }
-            },
-            onPointerUp: (e) {
-              final start = _sourceDragStart;
-              _sourceDragStart = null;
-              if (start != null && (e.localPosition - start).distance <= 8) {
-                _selState.onTapSelected();
-              }
-            },
+            onPointerDown: (e) => _onPointerDown(isLeft, e),
             child: CodeForge(
               // CodeForge 的 lineWrap 是 late final，切换得新 key 重建；
               // controller / undoController 在 State 持有，重建不丢文本与撤销栈。

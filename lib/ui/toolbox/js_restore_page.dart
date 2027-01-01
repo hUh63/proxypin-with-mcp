@@ -173,158 +173,173 @@ class _JsRestorePageState extends State<JsRestorePage> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: Text(localizations.jsRestore)),
-      body: Column(
-        children: [
-          ToolActionBar(children: [
-            ToolActionButton(
-              icon: ToolIcons.editor,
-              tooltip: localizations.textEditor,
-              onPressed: _output.isEmpty ? null : _openInEditor,
-            ),
-            ToolActionButton(
-              icon: ToolIcons.copy,
-              tooltip: localizations.jsRestoreCopy,
-              onPressed: _output.isEmpty ? null : _copyOutput,
-            ),
-            ToolActionButton(
-              icon: ToolIcons.download,
-              tooltip: localizations.jsRestoreSave,
-              onPressed: _output.isEmpty ? null : _saveOutput,
-            ),
-          ]),
-          _buildTips(),
-          _buildInputArea(cs),
-          _buildActionBar(cs),
-          Expanded(child: _buildOutputArea(cs)),
-        ],
-      ),
+      body: Column(children: [
+        _buildTips(),
+        _buildInputCard(),
+        _buildActionCard(),
+        Expanded(child: _buildOutputCard()),
+      ]),
     );
   }
 
   Widget _buildTips() {
     final cs = Theme.of(context).colorScheme;
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      color: cs.primary.withValues(alpha: 0.05),
-      child: Row(
-        children: [
-          Icon(Icons.info_outline, size: 15, color: cs.primary),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              localizations.jsRestoreTips,
-              style: TextStyle(fontSize: 11.5, height: 1.35, color: cs.onSurfaceVariant),
-            ),
-          ),
-        ],
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.6)),
       ),
+      child: Row(children: [
+        Icon(Icons.info_outline, size: 16, color: cs.primary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(localizations.jsRestoreTips,
+              style: TextStyle(fontSize: 11.5, height: 1.35, color: cs.onSurfaceVariant)),
+        ),
+      ]),
     );
   }
 
-  Widget _buildInputArea(ColorScheme cs) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Text(localizations.jsRestoreInput,
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-              const SizedBox(width: 8),
-              if (_inputFileName != null)
-                Expanded(
-                  child: Text(_inputFileName!,
-                      style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-                      overflow: TextOverflow.ellipsis),
-                ),
-            ],
-          ),
-          // 操作按钮单独一行自动换行，窄屏不再挤在标题右侧导致溢出
-          Wrap(
-            spacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              TextButton.icon(
-                onPressed: _running ? null : _paste,
-                icon: const Icon(ToolIcons.paste, size: 16),
-                label: Text(localizations.jsRestorePaste, style: const TextStyle(fontSize: 12)),
-              ),
-              TextButton.icon(
-                onPressed: _running ? null : _pickFile,
-                icon: const Icon(ToolIcons.openFile, size: 16),
-                label: Text(localizations.jsRestorePickFile, style: const TextStyle(fontSize: 12)),
-              ),
-              if (_inputController.text.isNotEmpty)
-                IconButton(
-                  tooltip: localizations.jsRestoreClear,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: _running
-                      ? null
-                      : () => setState(() {
-                            _inputController.clear();
-                            _inputFileName = null;
-                            _output = '';
-                            _logs = [];
-                          }),
-                  icon: const Icon(ToolIcons.clear, size: 16),
-                ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          TextField(
-            controller: _inputController,
-            minLines: 5,
-            maxLines: 8,
-            style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace'),
-            decoration: InputDecoration(
-              hintText: localizations.jsRestoreInputHint,
-              border: const OutlineInputBorder(),
-              isDense: true,
-              contentPadding: const EdgeInsets.all(10),
+  Widget _buildInputCard() {
+    final cs = Theme.of(context).colorScheme;
+    return ToolSectionCard(
+      title: localizations.jsRestoreInput,
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (_inputFileName != null)
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 110),
+              child: Text(_inputFileName!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
             ),
-            onChanged: (_) => setState(() {}),
           ),
-        ],
-      ),
+        ToolActionButton(
+          icon: ToolIcons.paste,
+          tooltip: localizations.jsRestorePaste,
+          onPressed: _running ? null : _paste,
+        ),
+        ToolActionButton(
+          icon: ToolIcons.openFile,
+          tooltip: localizations.jsRestorePickFile,
+          onPressed: _running ? null : _pickFile,
+        ),
+        if (_inputController.text.isNotEmpty)
+          ToolActionButton(
+            icon: ToolIcons.clear,
+            tooltip: localizations.jsRestoreClear,
+            onPressed: _running
+                ? null
+                : () => setState(() {
+                      _inputController.clear();
+                      _inputFileName = null;
+                      _output = '';
+                      _logs = [];
+                      _showLogs = false;
+                    }),
+          ),
+      ]),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        TextField(
+          controller: _inputController,
+          minLines: 4,
+          maxLines: 8,
+          style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace', height: 1.4),
+          decoration: InputDecoration(
+            hintText: localizations.jsRestoreInputHint,
+            filled: true,
+            fillColor: cs.surfaceContainerLowest,
+            contentPadding: const EdgeInsets.all(10),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.6)),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.6)),
+            ),
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+        if (_inputController.text.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 5, right: 2),
+            child: Text('${_inputController.text.length} chars',
+                textAlign: TextAlign.right,
+                style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant)),
+          ),
+      ]),
     );
   }
 
-  Widget _buildActionBar(ColorScheme cs) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      // 4 个动作按钮 + 日志按钮在窄屏放不下一行，改为自动换行，避免溢出
+  Widget _actionBtn({
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+    required bool primary,
+    bool busy = false,
+  }) {
+    final content = busy
+        ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
+        : Icon(icon, size: 17);
+    return primary
+        ? FilledButton.icon(
+            onPressed: _running ? null : onPressed,
+            icon: content,
+            label: Text(label, style: const TextStyle(fontSize: 12.5)),
+            style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                minimumSize: const Size(0, 36)),
+          )
+        : FilledTonalButton.icon(
+            onPressed: _running ? null : onPressed,
+            icon: content,
+            label: Text(label, style: const TextStyle(fontSize: 12.5)),
+            style: FilledTonalButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 36)),
+          );
+  }
+
+  Widget _buildActionCard() {
+    return ToolSectionCard(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
       child: Wrap(
         spacing: 8,
-        runSpacing: 8,
+        runSpacing: 6,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          FilledButton.icon(
-            onPressed: _running ? null : () => _run(localizations.jsRestoreRestore, command: 'restore'),
-            icon: _running && _lastAction == localizations.jsRestoreRestore
-                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(ToolIcons.restore, size: 17),
-            label: Text(localizations.jsRestoreRestore),
-          ),
-          OutlinedButton.icon(
-            onPressed: _running ? null : () => _run(localizations.jsRestoreBeautify, command: 'beautify'),
-            icon: const Icon(ToolIcons.format, size: 17),
-            label: Text(localizations.jsRestoreBeautify),
-          ),
-          OutlinedButton.icon(
-            onPressed: _running ? null : () => _run(localizations.jsRestoreDetect, command: 'detect'),
-            icon: const Icon(ToolIcons.detect, size: 17),
-            label: Text(localizations.jsRestoreDetect),
-          ),
-          OutlinedButton.icon(
-            onPressed: _running ? null : () => _run(localizations.jsRestoreVerify, command: 'verify'),
-            icon: const Icon(ToolIcons.verify, size: 17),
-            label: Text(localizations.jsRestoreVerify),
-          ),
+          _actionBtn(
+              icon: ToolIcons.restore,
+              label: localizations.jsRestoreRestore,
+              primary: true,
+              busy: _running && _lastAction == localizations.jsRestoreRestore,
+              onPressed: () => _run(localizations.jsRestoreRestore, command: 'restore')),
+          _actionBtn(
+              icon: ToolIcons.format,
+              label: localizations.jsRestoreBeautify,
+              primary: false,
+              busy: _running && _lastAction == localizations.jsRestoreBeautify,
+              onPressed: () => _run(localizations.jsRestoreBeautify, command: 'beautify')),
+          _actionBtn(
+              icon: ToolIcons.detect,
+              label: localizations.jsRestoreDetect,
+              primary: false,
+              busy: _running && _lastAction == localizations.jsRestoreDetect,
+              onPressed: () => _run(localizations.jsRestoreDetect, command: 'detect')),
+          _actionBtn(
+              icon: ToolIcons.verify,
+              label: localizations.jsRestoreVerify,
+              primary: false,
+              busy: _running && _lastAction == localizations.jsRestoreVerify,
+              onPressed: () => _run(localizations.jsRestoreVerify, command: 'verify')),
           if (_logs.isNotEmpty)
             TextButton.icon(
               onPressed: () => setState(() => _showLogs = !_showLogs),
@@ -336,72 +351,84 @@ class _JsRestorePageState extends State<JsRestorePage> {
     );
   }
 
-  Widget _buildOutputArea(ColorScheme cs) {
+  Widget _buildOutputCard() {
+    final cs = Theme.of(context).colorScheme;
+    final showLogs = _showLogs && _logs.isNotEmpty;
+    return ToolSectionCard(
+      expand: true,
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+      title: showLogs ? localizations.jsRestoreLogs : localizations.jsRestoreResult,
+      trailing: SizedBox(
+        width: 156,
+        child: ToolActionBar(children: [
+          ToolActionButton(
+            icon: ToolIcons.editor,
+            tooltip: localizations.textEditor,
+            onPressed: _output.isEmpty ? null : _openInEditor,
+          ),
+          ToolActionButton(
+            icon: ToolIcons.copy,
+            tooltip: localizations.jsRestoreCopy,
+            onPressed: _output.isEmpty ? null : _copyOutput,
+          ),
+          ToolActionButton(
+            icon: ToolIcons.download,
+            tooltip: localizations.jsRestoreSave,
+            onPressed: _output.isEmpty ? null : _saveOutput,
+          ),
+        ]),
+      ),
+      child: _buildOutputBody(cs, showLogs),
+    );
+  }
+
+  Widget _buildOutputBody(ColorScheme cs, bool showLogs) {
     if (_running) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(),
-            const SizedBox(height: 12),
-            Text(localizations.jsRestoreRunning, style: TextStyle(color: cs.onSurfaceVariant)),
-          ],
-        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const CircularProgressIndicator(),
+          const SizedBox(height: 12),
+          Text(localizations.jsRestoreRunning, style: TextStyle(color: cs.onSurfaceVariant)),
+        ]),
       );
     }
-
-    if (_showLogs && _logs.isNotEmpty) {
-      return Container(
-        margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: cs.surfaceContainerHighest.withValues(alpha: 0.4),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
-        ),
-        child: Scrollbar(
+    if (showLogs) {
+      return Scrollbar(
+        controller: _logScroll,
+        child: SingleChildScrollView(
           controller: _logScroll,
-          child: SingleChildScrollView(
-            controller: _logScroll,
-            child: SelectableText(
-              _logs.join('\n'),
-              style: const TextStyle(fontSize: 11.5, height: 1.4, fontFamily: 'monospace'),
-              contextMenuBuilder: ui_cm.contextMenu,
-              ),
-          ),
+          padding: const EdgeInsets.all(8),
+          child: SelectableText(_logs.join('\n'),
+              style: const TextStyle(fontSize: 11.5, height: 1.45, fontFamily: 'monospace'),
+              contextMenuBuilder: ui_cm.contextMenu),
         ),
       );
     }
-
     if (_output.isEmpty) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(ToolIcons.restore, size: 48, color: cs.onSurfaceVariant.withValues(alpha: 0.4)),
-            const SizedBox(height: 10),
-            Text(localizations.jsRestoreNoOutput, style: TextStyle(color: cs.onSurfaceVariant)),
-          ],
-        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(ToolIcons.restore, size: 44, color: cs.onSurfaceVariant.withValues(alpha: 0.45)),
+          const SizedBox(height: 10),
+          Text(localizations.jsRestoreNoOutput,
+              style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+        ]),
       );
     }
-
     return Container(
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       decoration: BoxDecoration(
+        color: cs.surfaceContainerLowest,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.6)),
+        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
       ),
       child: Scrollbar(
         controller: _outputScroll,
         child: SingleChildScrollView(
           controller: _outputScroll,
           padding: const EdgeInsets.all(10),
-          child: SelectableText(
-            _output,
-            style: const TextStyle(fontSize: 12, height: 1.45, fontFamily: 'monospace'),
-            contextMenuBuilder: ui_cm.contextMenu,
-            ),
+          child: SelectableText(_output,
+              style: const TextStyle(fontSize: 12, height: 1.45, fontFamily: 'monospace'),
+              contextMenuBuilder: ui_cm.contextMenu),
         ),
       ),
     );

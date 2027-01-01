@@ -274,3 +274,60 @@ class ToolPillTabs extends StatelessWidget {
     );
   }
 }
+
+/// 统一组卡：20dp 圆角、1dp 描边、elevation 0、surfaceContainerHigh 背景。
+/// 工具页的内容分区统一用它，避免各页散落不同圆角/描边/底色的 Container。
+class ToolSectionCard extends StatelessWidget {
+  final String? title;
+  final Widget? trailing;
+  final EdgeInsetsGeometry? margin;
+  final EdgeInsetsGeometry? padding;
+  final Widget child;
+  final bool expand;
+
+  const ToolSectionCard({
+    super.key,
+    this.title,
+    this.trailing,
+    this.margin,
+    this.padding,
+    this.expand = false,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final content = Padding(
+      padding: padding ?? const EdgeInsets.fromLTRB(12, 6, 12, 12),
+      child: child,
+    );
+    return Container(
+      margin: margin ?? const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: cs.outlineVariant, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (title != null || trailing != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 8, 2),
+              child: Row(children: [
+                if (title != null)
+                  Expanded(
+                    child: Text(title!,
+                        style: TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600, color: cs.onSurface)),
+                  ),
+                if (trailing != null) trailing!,
+              ]),
+            ),
+          if (expand) Expanded(child: content) else content,
+        ],
+      ),
+    );
+  }
+}

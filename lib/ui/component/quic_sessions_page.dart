@@ -26,10 +26,7 @@ class QuicSessionsPage extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: Text(loc.quicTitle,
-            style: const TextStyle(fontSize: 16),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis),
+        title: Text(loc.quicTitle, style: const TextStyle(fontSize: 16)),
         actions: [
           IconButton(
             icon: const Icon(Icons.tune, size: 20),
@@ -37,41 +34,43 @@ class QuicSessionsPage extends StatelessWidget {
             onPressed: () => _showProbeSettings(context),
           ),
           IconButton(
-            icon: const Icon(Icons.key_outlined, size: 20),
-            tooltip: loc.quicKeylogTooltip,
-            onPressed: () => _importKeylog(context),
-          ),
-          IconButton(
-            icon: const Icon(Icons.copy_all_outlined, size: 20),
-            tooltip: loc.quicCopySessionsTooltip,
-            onPressed: () async {
-              final sessions = QuicProbe.instance.sessions
-                ..sort((a, b) => b.lastSeen.compareTo(a.lastSeen));
-              if (sessions.isEmpty) return;
-              final text = sessions
-                  .map((s) => '${s.host.isEmpty ? loc.quicNoSni : s.host}\t${s.version}\t${s.remote}\t'
-                      '${loc.quicPacketsBytes(s.packets, _humanBytes(s.bytes))}\t'
-                      '${loc.quicLastActivity(_time(s.lastSeen))}')
-                  .join('\n');
-              await Clipboard.setData(ClipboardData(text: text));
-              if (context.mounted) {
-                FlutterToastr.show(loc.quicCopiedSessions(sessions.length), context,
-                    duration: 2);
-              }
-            },
-          ),
-          IconButton(
             icon: const Icon(Icons.refresh, size: 20),
             tooltip: loc.quicRefreshTooltip,
             onPressed: () => QuicProbe.instance.revision.value++,
           ),
-          IconButton(
-            icon: const Icon(Icons.delete_sweep_outlined, size: 20),
-            tooltip: loc.quicClearRecords,
-            onPressed: () => showConfirmDialog(context,
-                title: loc.quicClearRecords,
-                content: loc.quicClearConfirm,
-                onConfirm: () => QuicProbe.instance.clear()),
+          PopupMenuButton<String>(
+            tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
+            icon: const Icon(Icons.more_vert, size: 20),
+            onSelected: (action) async {
+              switch (action) {
+                case 'keylog':
+                  _importKeylog(context);
+                case 'copy':
+                  final sessions = QuicProbe.instance.sessions
+                    ..sort((a, b) => b.lastSeen.compareTo(a.lastSeen));
+                  if (sessions.isEmpty) return;
+                  final text = sessions
+                      .map((s) => '${s.host.isEmpty ? loc.quicNoSni : s.host}\t${s.version}\t${s.remote}\t'
+                          '${loc.quicPacketsBytes(s.packets, _humanBytes(s.bytes))}\t'
+                          '${loc.quicLastActivity(_time(s.lastSeen))}')
+                      .join('\n');
+                  await Clipboard.setData(ClipboardData(text: text));
+                  if (context.mounted) {
+                    FlutterToastr.show(loc.quicCopiedSessions(sessions.length), context,
+                        duration: 2);
+                  }
+                case 'clear':
+                  showConfirmDialog(context,
+                      title: loc.quicClearRecords,
+                      content: loc.quicClearConfirm,
+                      onConfirm: () => QuicProbe.instance.clear());
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'keylog', child: Text(loc.quicKeylogTooltip)),
+              PopupMenuItem(value: 'copy', child: Text(loc.quicCopySessionsTooltip)),
+              PopupMenuItem(value: 'clear', child: Text(loc.quicClearRecords)),
+            ],
           ),
         ],
       ),
