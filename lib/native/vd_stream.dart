@@ -9,12 +9,12 @@ import 'package:proxypin/network/util/logger.dart';
 
 /// 虚拟屏实时画面流：直连 VdHost 在 127.0.0.1 上开的 TCP 端口（端口来自 state 的 `port=`）。
 ///
-///  - 画面帧由宿主主动推送（v2：0xFF + fmt + w(4B) + h(4B) + len(4B) + PNG/JPEG；兼容 v1），
+///  - 画面帧由宿主主动推送（0xFF + fmt + w(4B) + h(4B) + len(4B) + PNG/JPEG），
 ///    只在有新帧时推，按请求的 fps 节流（宿主上限 240fps）；帧缓存在 [frame] 里，
 ///    页面只重建图片组件，不整页 setState。
 ///  - 连接存续期间，控制命令（tap/swipe/launch…）直接走这条 socket：省掉每次交互
 ///    一趟 Shizuku shell（echo 到命令文件）的 100ms+ 延迟。
-///  - 旧宿主 / 连接断开时 [sendCommand] 返回 false，调用方自动回退原来的 shell 通道。
+///  - 连接断开时 [sendCommand] 返回 false，调用方自动回退原来的 shell 通道。
 ///  - 宿主支持多客户端（页面预览、小窗、原生悬浮窗可同时看画面）。
 class VirtualDisplayStream {
   VirtualDisplayStream._();
@@ -46,10 +46,6 @@ class VirtualDisplayStream {
 
   /// 握手 ack 等待者：只有宿主回 `ack hello` 才把连接标为 connected。
   Completer<bool>? _helloCompleter;
-
-  /// 宿主是否对控制命令逐条回执（`ack hello v2` 起）。旧宿主不回执，
-  /// [sendCommandWithAck] 直接按「写成功即成功」处理，绝不误报失败。
-  bool _hostAcks = false;
 
   /// 等待回执的命令（FIFO，与宿主单线程 worker 的执行顺序一一对应）。
   final List<Completer<String>> _ackWaiters = [];
@@ -100,11 +96,19 @@ class VirtualDisplayStream {
       String? token,
       bool autoReconnect = true}) async {
     if (port <= 0) return false;
+    // 宿主对每条连接都要求第一条命令是 `hello <token>`（令牌写在 state 的 token= 里）：
+    // 没有令牌的连接连上也会被宿主立刻断开（收不到画面、命令也发不出去），
+    // 直接判失败比为旧版宿主留着「免握手」的旁路诚实。
+    final nextToken = (token != null && token.isNotEmpty) ? token : _token;
+    if (nextToken.isEmpty) {
+      logger.w('vd stream connect refused: host token is empty');
+      return false;
+    }
     _maxWidth = maxWidth.clamp(60, 2160).toInt();
     _fps = clampFps(fps);
     _format = format.clamp(0, 2).toInt();
-    final tokenChanged = token != null && token.isNotEmpty && token != _token;
-    if (token != null && token.isNotEmpty) _token = token;
+    final tokenChanged = nextToken != _token;
+    _token = nextToken;
     if (!tokenChanged && _socket != null && _port == port && connected.value && _helloCompleter == null) {
       requestFrames();
       return true;
@@ -145,23 +149,11 @@ class VirtualDisplayStream {
         },
         cancelOnError: true,
       );
-      // 先握手，再发 stream start（顺序不能反：未认证的连接宿主会直接断开）
-      // 是否「必须等 ack」只看本次连接带没带 token（局部判定），不能看 connected.value：
-      // token 变化重连时 _closeSocket(keepConnected: true) 故意保留 connected=true
-      // （避免通知 UI 触发重复 status()+connect()），旧代码拿它判断就会直接 return true，
-      // 跳过了新实例的握手校验（错 token / 无响应的宿主也被当成连上了）。
-      final waitAck = _token.isNotEmpty;
-      if (waitAck) {
-        _writeLine('hello $_token', socket);
-      } else {
-        // 兼容没有令牌的旧宿主：没有握手可等
-        _helloCompleter = null;
-        if (!connected.value) connected.value = true;
-      }
-      if (!waitAck) {
-        requestFrames();
-        return true;
-      }
+      // 先握手，再发 stream start（顺序不能反：未认证的连接宿主会直接断开）。
+      // 握手是否完成只看本次连接的 ack，不能看 connected.value：token 变化重连时
+      // _closeSocket(keepConnected: true) 故意保留 connected=true（避免通知 UI 触发
+      // 重复 status()+connect()），拿它判断就会跳过新实例的握手校验。
+      _writeLine('hello $_token', socket);
       final authed = await helloDone.future
           .timeout(const Duration(milliseconds: 2500), onTimeout: () => false);
       if (seq != _connSeq) return false;
@@ -231,14 +223,12 @@ class VirtualDisplayStream {
   ///
   /// 返回 `(sent, error)`：
   ///  - `sent=false`：这条 socket 用不了（没连接 / 写失败），调用方该回退 shell 通道；
-  ///  - `sent=true, error==null`：成功。旧宿主（`ack hello` 没有版本后缀）根本不回执，
-  ///    这里按「写成功即成功」处理，绝不等待也绝不误报失败；
-  ///  - `sent=true, error!=null`：新版宿主明确报错（如 `INJECT_SKIP invalid displayId=-1`）。
+  ///  - `sent=true, error==null`：成功（回执 `ok <op>`，或宿主超时没回执 —— 按成功处理，不误报失败）；
+  ///  - `sent=true, error!=null`：宿主明确报错（如 `INJECT_SKIP invalid displayId=-1`）。
   Future<({bool sent, String? error})> sendCommandWithAck(String line,
       {int timeoutMs = 900}) async {
     final s = _socket;
     if (s == null || !connected.value) return (sent: false, error: null);
-    if (!_hostAcks) return (sent: _writeLine(line, s), error: null);
     final waiter = Completer<String>();
     _ackWaiters.add(waiter);
     if (!_writeLine(line, s)) {
@@ -286,7 +276,6 @@ class VirtualDisplayStream {
     _helloCompleter = null;
     if (hello != null && !hello.isCompleted) hello.complete(false);
     _failAllAcks();
-    _hostAcks = false;
     if (!keepConnected && connected.value) connected.value = false;
     fps.value = 0;
     final sub = _sub;
@@ -312,7 +301,6 @@ class VirtualDisplayStream {
     _helloCompleter = null;
     if (hello != null && !hello.isCompleted) hello.complete(false);
     _failAllAcks();
-    _hostAcks = false;
     // 先置 _reconnecting 再通知 connected=false：
     // UI 的断线监听看到 isReconnecting=true 就不会再重复 status()+connect()
     if (_wantConnected && !_reconnecting) {
@@ -434,8 +422,6 @@ class VirtualDisplayStream {
         if (parsed.helloAck) {
           final hello = _helloCompleter;
           _helloCompleter = null;
-          // 带版本号的宿主（`ack hello v2`）会对每条控制命令回执
-          _hostAcks = parsed.hostAck;
           if (!connected.value) connected.value = true;
           if (hello != null && !hello.isCompleted) hello.complete(true);
           continue;

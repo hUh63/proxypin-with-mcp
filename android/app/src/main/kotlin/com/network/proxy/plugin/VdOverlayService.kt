@@ -92,6 +92,9 @@ class VdOverlayService : Service() {
     /** 宿主握手令牌（state 里的 token=）：连接后第一条必须是 hello <token> */
     @Volatile
     private var token = ""
+
+    /** 网络线程代次：重启后旧线程发现自己代次过期就退出（避免两个线程同时读同一宿主）。 */
+    private var netGen = 0
     private var fps = 60
     private var maxWidth = 360
 
@@ -688,20 +691,29 @@ class VdOverlayService : Service() {
 
     private fun startNetwork() {
         ensureWriter()
+        val gen = ++netGen
         thread(name = "vd-overlay-net", isDaemon = true) {
             var delay = 400L
-            while (running) {
+            while (running && gen == netGen) {
                 var s: Socket? = null
                 try {
+                    if (token.isEmpty()) {
+                        // 令牌为空说明宿主流服务还没起来：连上也会被宿主的 hello 校验断开（假连接），别空转
+                        try {
+                            Thread.sleep(delay)
+                        } catch (_: InterruptedException) {
+                            break
+                        }
+                        delay = min(3000L, delay + 400L)
+                        continue
+                    }
                     s = Socket()
                     s.connect(InetSocketAddress("127.0.0.1", port), 1500)
                     s.tcpNoDelay = true
                     val o = BufferedOutputStream(s.getOutputStream(), 64 * 1024)
                     // 握手直接写原始流、必须早于任何排队命令（顺序反了宿主会直接断开）
-                    if (token.isNotEmpty()) {
-                        o.write(("hello $token\n").toByteArray(Charsets.UTF_8))
-                        o.flush()
-                    }
+                    o.write(("hello $token\n").toByteArray(Charsets.UTF_8))
+                    o.flush()
                     synchronized(sockLock) {
                         if (running) {
                             sock = s

@@ -35,9 +35,6 @@ class LintPrefs {
   /// 当前格式的 key。
   static const String prefsKey = 'code_lint_disabled_v2';
 
-  /// 旧版（单集合）的 key，启动时迁移一次。
-  static const String legacyKey = 'code_lint_disabled_v1';
-
   /// 「默认集合」的伪语言名。
   static const String globalKey = '*';
 
@@ -65,13 +62,6 @@ class LintPrefs {
             final set = _asStringSet(value);
             if (set != null) _map[key] = set;
           });
-        }
-      } else {
-        // 迁移旧格式：单集合当作「默认集合」，这样升级后行为不变。
-        final legacy = prefs.getStringList(legacyKey);
-        if (legacy != null && legacy.isNotEmpty) {
-          _map[globalKey] = legacy.toSet();
-          await _persist(prefs);
         }
       }
     } catch (_) {

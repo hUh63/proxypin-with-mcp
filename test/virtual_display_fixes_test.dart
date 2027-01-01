@@ -1,5 +1,5 @@
 /*
- * 虚拟屏实现 bug 修复的回归测试：
+ * 虚拟屏实现 bug 修复的回归测试（连接一律要带宿主令牌：socket 握手是硬要求，没有免握手旁路）：
  *   1) VirtualDisplayStream.connect(autoReconnect: false) 独立调用不能被
  *      _wantConnected 误判为"已关闭"而丢掉刚建好的 socket；
  *   2) close() 期间并发 connect 的结果会被 _connSeq 正确丢弃，不泄漏 socket；
@@ -22,11 +22,18 @@ void main() {
 
   test('connect(autoReconnect: false) 在无历史连接时也能连上', () async {
     final server = await ServerSocket.bind('127.0.0.1', 0);
+    server.listen((socket) {
+      socket.listen((chunk) {
+        if (utf8.decode(chunk).contains('hello ')) {
+          socket.add(utf8.encode('ack hello v2\n'));
+        }
+      });
+    });
     addTearDown(() => server.close());
     final stream = VirtualDisplayStream.instance;
     expect(stream.isConnected, isFalse);
 
-    final ok = await stream.connect(server.port, autoReconnect: false);
+    final ok = await stream.connect(server.port, token: 'tok', autoReconnect: false);
     expect(ok, isTrue, reason: 'autoReconnect=false 不应拒绝首次连接');
     expect(stream.isConnected, isTrue);
 
@@ -38,7 +45,7 @@ void main() {
     final server = await ServerSocket.bind('127.0.0.1', 0);
     addTearDown(() => server.close());
     final stream = VirtualDisplayStream.instance;
-    final future = stream.connect(server.port, autoReconnect: false);
+    final future = stream.connect(server.port, token: 'tok', autoReconnect: false);
     await stream.close();
     final ok = await future;
     expect(ok, isFalse);

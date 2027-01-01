@@ -31,7 +31,13 @@ import '../protocol/json_rpc.dart';
 /// @author wanghongen
 class McpStdioBridge {
   static const String defaultPath = '/mcp';
-  static const int defaultPort = 9127;
+
+  /// 兜底端口：与 `McpServer.defaultPort`（9010）保持一致。
+  ///
+  /// 旧值 9127 是已删除的上游旧协议栈（lib/mcp/mcp_service.dart）的端口，新协议栈
+  /// 默认监听 9010 —— 握手文件 / --mcp-port / ui_config.json 都拿不到时，按 9127
+  /// 连接必然连不上。
+  static const int defaultPort = 9010;
 
   /// 单次桥接的超时。
   ///

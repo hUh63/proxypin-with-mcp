@@ -21,28 +21,22 @@ ProxyPin 1.3.1 新增功能（已包含在本源码中）：
 - XML/HTML/CSS/JS 格式化工具
 - 文本差异对比工具
 
-## 两套 MCP 已合流（v1.24.5）
+## 两套 MCP 已合流，旧协议栈已删除（v1.69.201）
 
 历史上本仓库有两套 MCP：本 fork 自建的 `lib/network/mcp/**`，与上游 v1.3.2 官方新增的 `lib/mcp/**`。
-v1.24.5 起合流为一套：
+v1.24.5 起合流为一套；**v1.69.201 起不再兼容旧版：上游那套协议栈已整体删除**
+（`lib/mcp/mcp_service.dart`、`lib/mcp/transport/mcp_http_server.dart`、`lib/mcp/protocol/mcp_server.dart`
+以及 `Configuration.mcpLegacyStackEnabled` 开关 / 端口 9127 的另一条监听），对外只剩自建的 `McpServer`：
 
 - **服务与协议**：对外服务只用自建的 `McpServer`（协议 `2026-07-28`，支持 Streamable HTTP / SSE / h2c /
   stateless，自带自动化、规则引擎、调度器与设备自动化）。
-- **官方那套协议栈（未删除，仍在用）**：`lib/mcp/mcp_service.dart`、`lib/mcp/transport/mcp_http_server.dart`、
-  `lib/mcp/protocol/mcp_server.dart` **不是死代码**，不能删：
-  - `mcp_service.dart` 被 `lib/ui/desktop/desktop.dart`、`lib/ui/mobile/mobile.dart` 引用，由
-    `Configuration.mcpLegacyStackEnabled` 控制，作为「上游协议栈端点」（默认端口 9127）的另一条监听；
-  - `protocol/mcp_server.dart` 的 `McpServer` 被 `protocol/mcp_actions.dart` 和
-    `test/mcp/protocol_tools_test.dart` 使用；
-  - `transport/mcp_http_server.dart` 只被 `mcp_service.dart` 使用。
-  删掉任一个都会让 UI 或测试编译失败，因此保留。
 - **工具**：官方那套的工具实现在 `lib/mcp/protocol/mcp_actions.dart`（`McpTool` 列表），作为「官方工具源」
   注册进自建服务，与自有工具合成同一张 `tools/list`。同名工具以自有实现为准。
 - **配置**：唯一真源是 network 层 `Configuration`（`mcpPort` / `mcpEnabled` / `mcpAutoStart` / `mcpAllowLan` /
   `mcpToolsEnabled` / `mcpRedactEnabled` / `mcpToken`）。
 - **保留的官方组件**：`mcp/capture/*`（FlowStore / FlowView / CurlBuilder / CertStatus / SensitiveData）、
   `mcp/transport/mcp_stdio_bridge.dart`（stdio 桥）、`mcp/transport/setup_script.dart`（客户端配置脚本）、
-  `mcp/mcp_names.dart`（客户端注册名）。
+  `mcp/mcp_names.dart`（客户端注册名）、`mcp/protocol/json_rpc.dart`（stdio 桥用到的错误类型）。
 
 ### 设置入口
 

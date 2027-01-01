@@ -304,7 +304,7 @@ class VirtualDisplay {
   /// 宿主 `handleCommand` 以前对未知命令、`displayId<=0` 的注入都是静默 no-op，
   /// Dart 侧只看「命令写进 socket 了」就返回 true —— 调用方（脚本 / MCP / UI）会
   /// 以为点成功了。现在宿主回 `err <原因>`（如 `INJECT_SKIP invalid displayId=-1`），
-  /// 这里存下来给调用方展示；旧宿主不回执 → 不等待、不误报失败。
+  /// 这里存下来给调用方展示；宿主没回执（卡住/连接断开）时按成功处理，绝不误报失败。
   static String? lastCommandError;
 
   /// 写一条命令给宿主（宿主每 200ms 取一次）。
@@ -334,7 +334,7 @@ class VirtualDisplay {
       // 追加而不是覆盖：连点两下（tap tap）时后一条不会把前一条冲掉
       final result = await _shell('echo ${_q(clean)} >> $_cmdFile', timeoutMs: 8000, mode: mode);
       if (result['success'] == true) {
-        // 文件通道没有回执（旧宿主也一样）：写成功即视为已送达
+        // 命令文件通道没有回执：写成功即视为已送达
         lastCommandError = null;
         return true;
       }
@@ -623,7 +623,7 @@ class VirtualDisplay {
   /// 首选让宿主直接从虚拟屏自己的 ImageReader 取帧（VdHost 的 `shot` 命令）：
   /// 那本来就是虚拟屏的输出 surface，有画面就一定有帧，也不依赖 `screencap -d`
   /// （后者每次多起一个进程，部分机型对 virtual display 返回空 → 预览一直转圈）。
-  /// 宿主还没有帧（应用还没渲染）或旧版宿主不支持 shot 时，再退回 screencap。
+  /// 宿主还没有帧（应用还没渲染 / shot 超时）时，再退回 screencap。
   /// [maxWidth] > 0 时让宿主直接缩到该宽度再编码（base64 体积按平方下降，预览用）
   static Future<Uint8List?> screenshot(int displayId, {String? mode, int? maxWidth}) async {
     if (!isSupported) return null;
@@ -846,7 +846,7 @@ class VirtualDisplayState {
   /// 锁屏时虚拟屏可能黑屏/无法交互 —— UI 会提示用户先解锁，而不是让预览一直黑着。
   final bool locked;
 
-  /// 实时画面流的 loopback TCP 端口（宿主写出；旧宿主 / 未启用为 0）
+  /// 实时画面流的 loopback TCP 端口（宿主写出；流服务没起来时为 0）
   final int port;
 
   /// 宿主画面流/控制 socket 的握手令牌（state 里的 `token=`）。

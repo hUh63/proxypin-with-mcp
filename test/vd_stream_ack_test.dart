@@ -1,9 +1,10 @@
 /*
  * 虚拟屏 socket 协议层回归测试（只在本机回环，无 Android / 特权 shell 依赖）：
- *  1) 新版宿主（`ack hello v2`）的命令回执：`err ...` 能被调用方感知，`ok` 视为成功；
- *  2) 旧宿主（只有 `ack hello`）不回执 → 不等、不误报失败（兼容性）；
+ *  1) 命令回执：`err ...` 能被调用方感知，`ok` 视为成功；
+ *  2) 宿主迟迟不回执时按成功处理（超时不误报失败，也不让调用方一直挂着）；
  *  3) `size W H` 文本行 → displaySize（悬浮小窗用来刷新触摸坐标映射）；
- *  4) token 变化重连时必须重新等 hello ack（以前 connected 仍为 true 直接跳过握手校验）。
+ *  4) token 变化重连时必须重新等 hello ack（以前 connected 仍为 true 直接跳过握手校验）；
+ *  5) 空 token 直接判连接失败（宿主一律要求 hello <token>，没有「免握手」旁路）。
  */
 
 import 'dart:async';
@@ -13,10 +14,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxypin/native/vd_stream.dart';
 
-/// 假宿主：按 [ackVersion] 决定握手回执带不带版本号（true = 新版，会逐条回执命令）
+/// 假宿主：[answerCommands]=false 时对控制命令一言不发（模拟宿主卡住/回执丢失）
 Future<ServerSocket> _fakeHost(
   List<String> received, {
-  bool v2 = true,
+  bool answerCommands = true,
   bool answerHello = true,
   bool pushSize = false,
 }) async {
@@ -30,10 +31,12 @@ Future<ServerSocket> _fakeHost(
         received.add(line);
         if (line.startsWith('hello ')) {
           if (answerHello) {
-            socket.add(utf8.encode(v2 ? 'ack hello v2\n' : 'ack hello\n'));
+            socket.add(utf8.encode('ack hello v2\n'));
           }
         } else if (line.startsWith('stream ')) {
           // 宿主在 reader 线程里直接处理 stream 命令，不回执
+        } else if (!answerCommands) {
+          // 不回执：调用方只能靠超时兜底
         } else if (line.startsWith('tap ')) {
           socket.add(utf8.encode('err tap: INJECT_SKIP invalid displayId=-1\n'));
         } else {
@@ -53,7 +56,7 @@ void main() {
     await VirtualDisplayStream.instance.close();
   });
 
-  test('新版宿主：err 回执变成明确失败，ok 回执视为成功', () async {
+  test('err 回执变成明确失败，ok 回执视为成功', () async {
     final received = <String>[];
     final server = await _fakeHost(received);
     addTearDown(() => server.close());
@@ -70,19 +73,31 @@ void main() {
     expect(ok.error, isNull);
   });
 
-  test('旧宿主（ack hello 无版本后缀）：不回执，也不误报失败、不等待', () async {
+  test('宿主不回执：超时按成功处理，不误报失败', () async {
     final received = <String>[];
-    final server = await _fakeHost(received, v2: false);
+    final server = await _fakeHost(received, answerCommands: false);
     addTearDown(() => server.close());
     final stream = VirtualDisplayStream.instance;
 
     expect(await stream.connect(server.port, token: 'tok', autoReconnect: false), isTrue);
 
     final sw = Stopwatch()..start();
-    final r = await stream.sendCommandWithAck('tap 10 20', timeoutMs: 5000);
+    final r = await stream.sendCommandWithAck('launch com.a', timeoutMs: 300);
     expect(r.sent, isTrue);
-    expect(r.error, isNull, reason: '旧宿主没有回执机制，不能判失败');
-    expect(sw.elapsedMilliseconds, lessThan(1000), reason: '旧宿主不该等超时');
+    expect(r.error, isNull, reason: '没回执不能当成失败');
+    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(250), reason: '没有回执就该等到超时');
+    expect(sw.elapsedMilliseconds, lessThan(2000));
+  });
+
+  test('空 token 直接判失败：宿主一律要求 hello <token>', () async {
+    final received = <String>[];
+    final server = await _fakeHost(received);
+    addTearDown(() => server.close());
+    final stream = VirtualDisplayStream.instance;
+
+    expect(await stream.connect(server.port, autoReconnect: false), isFalse);
+    expect(stream.isConnected, isFalse);
+    expect(received, isEmpty, reason: '没有令牌就不该连上去');
   });
 
   test('size W H 文本行刷新 displaySize（resize 后触摸映射要跟着换）', () async {

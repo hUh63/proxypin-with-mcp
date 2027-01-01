@@ -48,7 +48,7 @@ import java.net.Socket;
  * </ul>
  * 走画面 socket 下发的命令还会收到一行回执：{@code ok <op>} 或 {@code err <原因>}
  * （未知命令 `err unknown <op>`、displayId<=0 时注入被拦 `err tap: INJECT_SKIP ...`）；
- * 握手回执带版本号 `ack hello v2` 用来声明宿主支持回执，旧宿主不回执也不影响。
+ * 握手回执带版本号 `ack hello v2`：回执是硬约定（客户端每条命令都按 FIFO 等一条 ok/err）。
  * resize 成功后还会向所有画面客户端推一行 `size W H`（Dart / 悬浮窗据此刷新触摸坐标映射）。
  * 选文件而不是 socket：命令文件由 shell 侧用 echo 写入，App 侧不需要长连接、不担心断线重连。
  *
@@ -427,16 +427,6 @@ public final class VdHost {
         }
     }
 
-    /** 纯函数：整帧 RGBA（含 alpha）FNV-1a 32 位哈希；任意单字节变化都会改变结果。
-     *  保留给外部/历史调用点，采集线程已改用更快且语义相同的 {@link #frameDiffers}。 */
-    public static int frameHashRgba(byte[] rgba, int len) {
-        int h = 0x811c9dc5;
-        for (int i = 0; i < len; i++) {
-            h = (h ^ (rgba[i] & 0xff)) * 0x01000193;
-        }
-        return h;
-    }
-
     /** 两帧缓冲是否有差异：按 8 字节 long 先比，首个不同立即返回 true（静态帧常见路径）。
      *  语义与整帧 FNV 哈希一致：**任意单字节变化**都会返回 true（帧推进 frameSeq）。 */
     public static boolean frameDiffers(byte[] cur, byte[] prev, int len) {
@@ -455,7 +445,7 @@ public final class VdHost {
     }
 
     /** 命令回执：只写给发起命令的那个 socket 客户端（写在同一把客户端锁上，不会和帧字节交错）。
-     *  旧宿主没有这套回执，Dart 侧按 `ack hello` 有无版本后缀决定是否等待，绝不误报失败。 */
+     *  Dart 侧按 FIFO 把每条 ok/err 对回命令，所以同一条命令只允许回执一次。 */
     private static void reply(StreamClient c, String line) {
         if (c == null || c.closed) return;
         synchronized (c) {
@@ -1262,12 +1252,6 @@ public final class VdHost {
             }
         }
         return result;
-    }
-
-    /** 指定屏幕上 resumed 的包名（兼容旧调用）：复用同一份 dumpsys 解析。 */
-    private static String topActivityPackageOnDisplay(int targetDisplay) {
-        String[] info = resumedInfoOnDisplay(targetDisplay);
-        return info == null ? null : info[0];
     }
 
     /** 跑一条不关心输出的 shell 命令（带超时保护）。 */

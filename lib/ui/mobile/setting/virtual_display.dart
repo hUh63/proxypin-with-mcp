@@ -356,6 +356,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     if (!mounted) return;
     final connected = VirtualDisplayStream.instance.connected.value;
     if (connected && !_streaming) {
+      // 连上实时流就把兜底的定时截图停掉：定时器还在跑的话每 1.2s 白跑一趟 shell 截图
+      _stopAutoRefresh();
       setState(() => _streaming = true);
     } else if (!connected && _streaming) {
       setState(() => _streaming = false);
@@ -406,11 +408,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   Future<void> _startStream() async {
     final state = _state;
     if (state == null) return;
-    if (state.port <= 0) {
-      // 旧宿主没有实时流：退回定时截图
-      if (_autoRefresh) _startAutoRefresh();
-      return;
-    }
+    // 宿主没起来流服务（port=0，绑端口失败）时不在这里特判：connect(0) 直接返回 false，
+    // 走下面的失败分支回退到定时截图，行为一致又少一条兼容旁路
     final ok = await VirtualDisplayStream.instance
         .connect(state.port,
             maxWidth: _streamTargetWidth(), fps: _effectiveFps(), token: state.token);
@@ -505,10 +504,14 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       }
       // 已经连上实时流就不必再截图（一帧马上会被推过来）；没连上才抓一张兜底
       if (!VirtualDisplayStream.instance.isConnected) unawaited(_capture());
-      // 第一次看到运行状态：默认打开实时预览（宿主支持推流就直连推流，否则回退定时截图）
+      // 第一次看到运行状态：默认打开实时预览（连得上就推流，连不上回退定时截图）
       if (!_autoStarted) {
         _autoStarted = true;
-        _autoRefresh = true;
+        if (mounted) {
+          setState(() => _autoRefresh = true);
+        } else {
+          _autoRefresh = true;
+        }
       }
       if (_autoRefresh) unawaited(_startStream());
     }
@@ -583,6 +586,12 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       _state = state;
       _shot = null;
       _shotFailed = false;
+      if (state == null) {
+        // 启动失败：和 _refresh() 发现「未运行」时保持一致的干净状态
+        _autoRefresh = false;
+        _autoStarted = false;
+        _streaming = false;
+      }
     });
     if (state == null) {
       final log = await VirtualDisplay.logTail();
@@ -603,6 +612,13 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       return;
     }
     unawaited(_capture());
+    // 启动成功后接上实时预览：以前只有 _refresh() 会置 _autoStarted/_autoRefresh，
+    // 「停止 → 再启动」时开关还留在「开」但既没连流也没起定时器，预览永久静止
+    if (!_autoStarted) {
+      _autoStarted = true;
+      setState(() => _autoRefresh = true);
+    }
+    if (_autoRefresh) unawaited(_startStream());
     // 上次用过的应用直接拉起，省一次翻列表
     final last = _lastPackage;
     if (last != null && last.isNotEmpty) {
@@ -622,6 +638,10 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       _state = null;
       _shot = null;
       _shotFailed = false;
+      // 停屏后自动刷新/推流都不在了：不清掉的话下次启动会显示成「实时预览开着」却没画面
+      _autoRefresh = false;
+      _autoStarted = false;
+      _streaming = false;
     });
   }
 

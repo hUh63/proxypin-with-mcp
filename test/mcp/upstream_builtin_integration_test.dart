@@ -1,17 +1,15 @@
 /*
- * 上游 MCP 协议层（builtin）整合的回归测试。
+ * 「读流量」工具的对外契约回归测试。
  *
- * 背景：上游 `McpServer.builtinTools()` 提供了 9 个「读流量」工具。我们把它们
- * 并进了同一张工具表。其中 3 个与我们自研工具同名
- * （get_proxy_status / list_histories / get_ssl_proxying_list）——MCP 规范要求
- * 工具名唯一，所以同一个名字只能有一条定义，做法是：
+ * 历史：上游旧协议栈的 `McpServer.builtinTools()`（lib/mcp/protocol/mcp_server.dart）
+ * 曾提供 9 个「读流量」工具。**旧协议栈已整条删除**：其中 6 个
+ * （list_flows / search_flows / get_flow_detail / get_flow_body / get_flow_messages /
+ * export_flow_curl）彻底下线，统一由 `flows`（找）/ `flow`（取）承载；另外 3 个
+ * （get_proxy_status / list_histories / get_ssl_proxying_list）由 fork 侧原生实现承载，
+ * 参数与返回字段是官方那份的超集。
  *
- *   - 名字沿用两边共有的那个；
- *   - 参数（官方这几个都是空 schema）我们的更全；
- *   - **返回值补齐官方字段**，按官方文档写出来的客户端照样读得到。
- *
- * 这组测试锁住这三条，避免以后改动把「官方字段」弄丢（那等于把上游工具重新
- * 变回「不可用」）。
+ * 这组测试锁住这三条，避免以后改动把「官方字段」弄丢（那等于把按官方文档写的
+ * 客户端重新变回「不可用」）。
  */
 
 import 'package:flutter_test/flutter_test.dart';

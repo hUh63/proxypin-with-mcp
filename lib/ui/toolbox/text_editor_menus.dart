@@ -902,7 +902,6 @@ const List<EditorMenuItem> kEditorMenuItems = [
       aliases: 'bj 编译 诊断 compiler log translate zh'),
 ];
 
-String _fileLabel(AppLocalizations l) => l.editorMoreFile;
 String _searchLabel(AppLocalizations l) => l.search;
 String _syntaxLabel(AppLocalizations l) => l.editorMoreSyntax;
 String _gotoLabel(AppLocalizations l) => l.editorSelectToLine;

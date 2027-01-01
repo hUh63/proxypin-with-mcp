@@ -2,12 +2,12 @@ import 'dart:typed_data';
 
 /// 虚拟屏画面帧头解析（纯 Dart，可单测）。
 ///
-/// 宿主 VdHost 推送的二进制帧两版协议：
-///  - v1（13 字节）：`0xFF + width(4B) + height(4B) + len(4B)`，载荷恒为 PNG；
-///  - v2（14 字节）：`0xFF + format(1B: 1=PNG 2=JPEG) + width(4B) + height(4B) + len(4B)`。
+/// 宿主 VdHost 推送的二进制帧（14 字节头 + 载荷）：
+/// `0xFF + format(1B: 1=PNG 2=JPEG) + width(4B) + height(4B) + len(4B)`。
 ///
-/// 两版可以共存判断：v1 的第二个字节是 width 的最高字节，宽度 < 16M 时恒为 0，
-/// 而 v2 的 format 只可能是 1 或 2，所以第二字节为 0 即 v1、1/2 即 v2。
+/// 宿主与客户端同一个 APK 打包，不存在版本错配；老版 13 字节纯 PNG 帧头
+/// （第二字节是宽度的最高字节、恒为 0）已随兼容层一起删除，第二字节不是
+/// 1/2 就按「数据错位」处理，由调用方丢弃该字节重新同步。
 class VdFrameHeader {
   /// 1 = PNG，2 = JPEG
   final int format;
@@ -51,21 +51,18 @@ const int kVdMaxFrameBytes = 32 * 1024 * 1024;
 
 /// 宿主推送的**文本行**（与二进制帧共用同一条 socket，以 `\n` 分隔、UTF-8、恒为 ASCII）。
 ///
-///  - `ack hello`（旧）/ `ack hello v2`（新）：握手成功；带版本号的宿主还会对每条控制命令回执；
-///  - `ok <op>`：命令执行成功（仅新版宿主）；
+///  - `ack hello v2`：握手成功（宿主从此开始对每条控制命令回执）；
+///  - `ok <op>`：命令执行成功；
 ///  - `err <msg>`：命令被拒绝/失败，例如 `err tap: INJECT_SKIP invalid displayId=-1`
-///    或 `err unknown foobar`（仅新版宿主）；
+///    或 `err unknown foobar`；
 ///  - `size <w> <h>`：resize 之后虚拟屏的新逻辑尺寸（触摸坐标换算必须跟着换）；
 ///  - 其它：调试日志（Dart 侧只记 logger）。
 class VdTextLine {
   /// 原始文本（已 trim）
   final String raw;
 
-  /// 握手回执（`ack hello` / `ack hello v2`）
+  /// 握手回执（`ack hello v2`）
   final bool helloAck;
-
-  /// 该宿主是否会为控制命令回执（`ack hello v2` 起）。旧宿主为 false → Dart 不等待回执，绝不误报失败。
-  final bool hostAck;
 
   /// 命令成功回执（`ok <op>`）
   final bool commandOk;
@@ -80,7 +77,6 @@ class VdTextLine {
   const VdTextLine({
     required this.raw,
     this.helloAck = false,
-    this.hostAck = false,
     this.commandOk = false,
     this.commandError,
     this.sizeWidth = 0,
@@ -99,8 +95,7 @@ VdTextLine parseVdTextLine(String line) {
   if (raw.isEmpty) return const VdTextLine(raw: '');
   final lower = raw.toLowerCase();
   if (lower.startsWith('ack hello')) {
-    // 带版本后缀（如 `ack hello v2`）说明宿主支持逐条命令回执
-    return VdTextLine(raw: raw, helloAck: true, hostAck: lower.length > 9);
+    return VdTextLine(raw: raw, helloAck: true);
   }
   if (lower == 'ok' || lower.startsWith('ok ')) {
     return VdTextLine(raw: raw, commandOk: true);
@@ -132,31 +127,11 @@ VdHeaderResult parseVdFrameHeader(Uint8List buf, int offset, {int? end}) {
   final n = limit - offset;
   if (n < 1 || buf[offset] != 0xFF) return const VdHeaderInvalid();
   if (n < 2) return const VdHeaderNeedMore(2);
-  final b1 = buf[offset + 1];
-  int format;
-  int headerLength;
-  if (b1 == 0) {
-    // v1：b1 是 width 的第一个字节（大端）
-    format = 1;
-    headerLength = 13;
-    if (n < 13) return VdHeaderNeedMore(13);
-    final w = ((b1 << 24) | (buf[offset + 2] << 16) | (buf[offset + 3] << 8) | buf[offset + 4]);
-    final h = ((buf[offset + 5] << 24) |
-        (buf[offset + 6] << 16) |
-        (buf[offset + 7] << 8) |
-        buf[offset + 8]);
-    final len = ((buf[offset + 9] << 24) |
-        (buf[offset + 10] << 16) |
-        (buf[offset + 11] << 8) |
-        buf[offset + 12]);
-    if (w <= 0 || h <= 0 || len <= 0 || len > kVdMaxFrameBytes) return const VdHeaderInvalid();
-    return VdHeaderOk(VdFrameHeader(
-        format: format, width: w, height: h, length: len, headerLength: headerLength));
-  }
-  if (b1 != 1 && b1 != 2) return const VdHeaderInvalid();
-  format = b1;
-  headerLength = 14;
-  if (n < 14) return VdHeaderNeedMore(14);
+  final format = buf[offset + 1];
+  // 只认 1=PNG / 2=JPEG：老版 13 字节纯 PNG 帧头已随兼容层删除，其它值按错位处理
+  if (format != 1 && format != 2) return const VdHeaderInvalid();
+  const headerLength = 14;
+  if (n < 14) return const VdHeaderNeedMore(14);
   final w = (buf[offset + 2] << 24) |
       (buf[offset + 3] << 16) |
       (buf[offset + 4] << 8) |

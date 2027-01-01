@@ -14,28 +14,17 @@
  * limitations under the License.
  */
 
-import 'dart:io';
-
-/// MCP 监听策略。桌面端始终只监听回环地址；移动端可选仅本机或局域网访问。
+/// MCP 绑定地址的取值与归一化（配置项 `mcpBindAddress` 用）。
+///
+/// 这里只负责「配置层」的取值合法性；具体监听策略（桌面恒回环、移动端可局域网、
+/// 未鉴权时收回回环）由 `lib/network/mcp/mcp_server.dart` 自己决定。
 class McpListenOptions {
+  McpListenOptions._();
+
   static const String loopbackAddress = '127.0.0.1';
   static const String anyAddress = '0.0.0.0';
 
-  final InternetAddress address;
-  final bool requiresBearerToken;
-
-  McpListenOptions._(this.address, this.requiresBearerToken);
-
-  factory McpListenOptions.resolve({required bool isMobile, Object? configuredAddress, bool authEnabled = true}) {
-    if (!isMobile) return McpListenOptions._(InternetAddress.loopbackIPv4, false);
-
-    return McpListenOptions._(
-      normalizeAddress(configuredAddress) == loopbackAddress ? InternetAddress.loopbackIPv4 : InternetAddress.anyIPv4,
-      authEnabled,
-    );
-  }
-
-  /// 旧配置和非法值保持原有局域网监听行为。
+  /// 只认 loopback；旧配置与非法值保持原有局域网监听行为。
   static String normalizeAddress(Object? configuredAddress) {
     return configuredAddress == loopbackAddress ? loopbackAddress : anyAddress;
   }

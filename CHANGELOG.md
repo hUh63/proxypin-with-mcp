@@ -1,3 +1,28 @@
+## v1.69.201 (1.4.2+722)
+
+### 不再兼容旧版：旧 MCP 协议栈与兼容层整体删除
+- 删除「上游旧 MCP 协议栈」整条链路：`lib/mcp/mcp_service.dart`、`lib/mcp/transport/mcp_http_server.dart`、`lib/mcp/protocol/mcp_server.dart`、`lib/mcp/mcp_client_config.dart`；`Configuration.mcpLegacyStackEnabled` 开关与 desktop/mobile 的启动分支一并删除（对外只剩自建 `McpServer`，端口 9010）
+- 删除旧栈专属的「第二条工具实现」：9 个早已被过滤/不可达的上游 builtin 工具定义、`McpActions.virtualDisplayTool()`（220 行，现行栈是同能力超集）、隐藏的 `replayFlow`/`clearSession` 副本；`McpListenOptions.resolve()` 旧监听策略删除
+- `mcp_stdio_bridge` 兜底端口 9127（旧栈端口）→ 9010（真正的当前端口，原来兜底必连不上）；`initialize` 说明里谎称「旧名仍可作别名」的文案改正（这些名字调用返回 Unknown tool）
+- 删除全仓无引用文件：`ui/content/formatted_code_viewer.dart`、`network/mcp/mcp_scheduler_example.dart`、`utils/task.dart`
+- `configuration.dart` 去掉旧键回退（`proxyBindLocalOnly`、`enableEmudhra`）；`code_lint_prefs` 去掉 v1 单集合迁移；`text_editor_menus` 删死函数 `_fileLabel`
+- 文本工具删死代码：编辑器 `_showStats/_statRow/_computeTextStats`、对比页 3 个旧选区函数；`RustDiff.pairLines`（v1 配对 API）删除，`pp_pair_lines` 退出 cdylib 导出（改 `#[cfg(test)]` 继续给 v2 对拍当基准）
+- 虚拟屏删旧宿主兼容：13 字节 v1 帧头分支、`hostAck`/`_hostAcks` 旁路、`port<=0` 特判；`VdHost` 删两个无调用函数（`frameHashRgba` / `topActivityPackageOnDisplay`）
+- `MCP_INTEGRATION.md` 同步：旧栈章节改为「已删除」
+
+### Rust 内核：位并行 LCS + 忽略行掩码下沉
+- 行配对热路径 `pair_block_dp` 的字符级 LCS 改位并行（Hyyrö/Allison–Dix，`u64` 一次 64 列，表按行复用，非 ASCII/>64 回退原 DP 且结果逐位一致）：**120×120 稠密块 27.25ms → 1.06ms（≈25.7×）、300×300 带状块 134.3ms → 5.18ms（≈25.9×）**，同进程对拍 43.5×
+- `pp_diff_lines` 支持「忽略行掩码」：忽略行正则 / 忽略区域下沉到 Rust 内核（此前这两条走 Dart 的 O(n·m) 慢路径）；掩码行的键归一语义与 Dart `_normKey` 逐条一致（新增 `DIFF_FLAG_ALL_BOM` 对齐行内 BOM 剥除）
+- Rust 单测 41 → 53 项（位并行 LCS 穷举/随机对拍、掩码语义、`diff_lines_with_mask`），新增 `rust/src/bench.rs` 6 个基准
+- 文本对比：`alignedDiffRows(alignByLine: true)` 与 isolate 路径补齐 `ignoreRegionBegin/End`（此前按行号对齐时「忽略区域」静默失效）
+
+### 虚拟屏（真 bug 修复）
+- 流 `connect()` 空 token 直接失败：旧逻辑「令牌为空=旧宿主免握手」→ 宿主 reader 第一行命令就断开，UI 显示「已连接」却永远收不到帧（假连接）；现走回退路径
+- `_stop()` 不清 `_autoStarted/_autoRefresh/_streaming` → 停止后再启动既没连流也没起定时器，预览永久冻结；`_start()` 成功后与 `_refresh()` 对齐接上实时预览
+- 推流自动重连成功后兜底定时截图没被停掉（每 1.2s 一趟 shell 抓屏双开）→ 连上流即 `_stopAutoRefresh()`
+- 首次看到运行态时 `_autoRefresh = true` 写在 `setState` 外 → UI 开关滞后
+- Kotlin `VdOverlayService`：网络线程加代次（重启后旧线程自行退出，不再双线程争抢同一宿主连接）；空 token 不再空转重连
+
 ## v1.69.200 (1.4.2+721)
 
 ### ARTEX 空白页 / 停止不生效 / 状态不显示（用户报告 bug）

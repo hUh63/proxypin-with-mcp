@@ -37,7 +37,6 @@ import 'package:proxypin/network/http/websocket.dart';
 import 'package:proxypin/network/http/http_client.dart';
 import 'package:proxypin/network/mcp/mcp_bridge.dart';
 import 'package:proxypin/network/mcp/mcp_server.dart';
-import 'package:proxypin/mcp/mcp_service.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/storage/histories.dart';
 import 'package:proxypin/ui/component/app_dialog.dart';
@@ -197,16 +196,8 @@ class MobileHomeState extends State<MobileHomePage> implements EventListener, Li
     if (widget.configuration.mcpEnabled && widget.configuration.mcpAutoStart) {
       McpServer().start();
     }
-    // 上游协议栈端点（可选，默认关）：它是**独立服务**，与内置端点的启用/自动启动
-    // 互不影响。以前它被套在上面那个 if 里 —— 关掉「自动启动」后开关还显示 ON，
-    // 重启后其实根本没跑（典型「开关假状态」）。
-    if (widget.configuration.mcpLegacyStackEnabled) {
-      unawaited(McpService.instance.start(widget.configuration).catchError((Object e) {
-        logger.w('McpService (upstream stack) start failed: $e');
-      }));
-    }
 
-      if (widget.appConfiguration.upgradeNoticeV32) {
+    if (widget.appConfiguration.upgradeNoticeV32) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         showUpgradeNotice();
       });

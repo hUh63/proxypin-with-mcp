@@ -173,13 +173,6 @@ class Configuration {
   //MCP 参数强校验：按工具声明的 inputSchema 校验必填/类型/枚举/区间
   bool mcpStrictValidation = true;
 
-  /// 是否额外开启「上游协议栈端点」（`lib/mcp/mcp_service.dart`，默认端口 9127）。
-  ///
-  /// 和自研端点（[mcpPort]，默认 9010）是两个独立服务：自研那套是官方工具 + 自研工具的
-  /// 超集，这套是上游原版实现（MCP 2024-11-05 + Streamable HTTP），用于对照与兼容旧客户端。
-  /// 默认关：多开一个端点就会多一份抓包索引与内存占用。
-  bool mcpLegacyStackEnabled = false;
-
   //默认是否启动
   bool startup = false;
 
@@ -292,8 +285,7 @@ class Configuration {
     // 旧写法 `== true` 会把字段默认值（移动端 true）覆盖成 false：
     // 首次启动 config 为 {}，移动端新装后 HTTPS 只能看到 CONNECT 隧道。
     enableSsl = config['enableSsl'] ?? Platforms.isMobile();
-    // 兼容上一版写出的旧键 proxyBindLocalOnly
-    final bindRaw = config['bindLocalOnly'] ?? config['proxyBindLocalOnly'];
+    final bindRaw = config['bindLocalOnly'];
     bindLocalOnly = bindRaw is bool ? bindRaw : Platforms.isMobile();
     startup = config['startup'] ?? Platforms.isDesktop();
     aiEnabled = config['aiEnabled'] ?? false;
@@ -329,9 +321,7 @@ class Configuration {
     enableSocks5 = config['enableSocks5'] ?? true;
     enabledHttp2 = config['enabledHttp2'] ?? false;
     boringfail = config['boringfail'] == true;
-    // 兼容旧键 enableEmudhra（布尔）
-    _emudhraChain = EmudhraChains.normalize(config['emudhraChain'] ??
-        (config['enableEmudhra'] == true ? EmudhraChains.auto : EmudhraChains.off));
+    _emudhraChain = EmudhraChains.normalize(config['emudhraChain'] ?? EmudhraChains.off);
 
     proxyPassDomains = config['proxyPassDomains'] ?? SystemProxy.proxyPassDomains;
     historyCacheTime = config['historyCacheTime'] ?? 0;
@@ -345,7 +335,6 @@ class Configuration {
     mcpAuthFallback = config['mcpAuthFallback'] ?? true;
     mcpKeepAlive = config['mcpKeepAlive'] ?? false;
     mcpStrictValidation = config['mcpStrictValidation'] ?? true;
-    mcpLegacyStackEnabled = config['mcpLegacyStackEnabled'] ?? false;
     mcpAutoStart = config['mcpAutoStart'] ?? true;
     mcpAllowLan = config['mcpAllowLan'] ?? false;
     final unixPath = config['mcpUnixSocketPath'];
@@ -503,7 +492,6 @@ class Configuration {
       'mcpAuthFallback': mcpAuthFallback,
       'mcpKeepAlive': mcpKeepAlive,
       'mcpStrictValidation': mcpStrictValidation,
-      'mcpLegacyStackEnabled': mcpLegacyStackEnabled,
       'mcpAutoStart': mcpAutoStart,
       'mcpAllowLan': mcpAllowLan,
       if (mcpUnixSocketPath != null) 'mcpUnixSocketPath': mcpUnixSocketPath,

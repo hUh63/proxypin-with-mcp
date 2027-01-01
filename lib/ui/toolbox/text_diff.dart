@@ -876,15 +876,6 @@ class _TextDiffPageState extends State<TextDiffPage> {
     return buf.toString();
   }
 
-  void _expandAlignedSelection(int delta) {
-    if (!_hasAlignedSel) return;
-    final total = _visibleRows(_alignedRows()).length;
-    if (total == 0) return;
-    final next = _clampIdx(_alignedSelExtent + delta, total - 1);
-    if (next == _alignedSelExtent) return;
-    setState(() => _alignedSelExtent = next);
-  }
-
   void _selectAllAligned() {
     final total = _visibleRows(_alignedRows()).length;
     if (total == 0) return;
@@ -911,56 +902,6 @@ class _TextDiffPageState extends State<TextDiffPage> {
     f.findInputController.text = needle;
     f.find(needle);
     setState(_clearAlignedSelection);
-  }
-
-  Future<void> _showAlignedSelectionMore() async {
-    final rows = _visibleRows(_alignedRows());
-    final anchor = _alignedSelAnchor;
-    final row = anchor >= 0 && anchor < rows.length ? rows[anchor] : null;
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(
-            dense: true,
-            leading: const Icon(Icons.content_copy, size: 20),
-            title: Text(localizations.copy),
-            onTap: () => Navigator.of(ctx).pop('copy'),
-          ),
-          ListTile(
-            dense: true,
-            leading: const Icon(Icons.search, size: 20),
-            title: Text(localizations.search),
-            onTap: () => Navigator.of(ctx).pop('search'),
-          ),
-          if (row != null && !row.isFold && _blockIndexAtRow(row) >= 0)
-            ListTile(
-              dense: true,
-              leading: const Icon(Icons.input, size: 20),
-              title: Text(localizations.diffSelectBlock),
-              onTap: () => Navigator.of(ctx).pop('block'),
-            ),
-          ListTile(
-            dense: true,
-            leading: const Icon(Icons.highlight_off, size: 20),
-            title: Text(localizations.diffClearSelection),
-            onTap: () => Navigator.of(ctx).pop('clear'),
-          ),
-        ]),
-      ),
-    );
-    if (!mounted || action == null) return;
-    switch (action) {
-      case 'copy':
-        await _copyAlignedSelection();
-      case 'search':
-        _searchAlignedSelection();
-      case 'block':
-        if (row != null) _showRowBlockMenu(row);
-      case 'clear':
-        setState(_clearAlignedSelection);
-    }
   }
 
   bool textChanged = false;
@@ -1919,60 +1860,6 @@ class _TextDiffPageState extends State<TextDiffPage> {
         final startOff = c.getLineStartOffset(line.clamp(0, c.lineCount - 1));
         final endOff = line + 1 < c.lineCount ? c.getLineStartOffset(line + 1) - 1 : c.text.length;
         c.selection = TextSelection(baseOffset: startOff, extentOffset: endOff.clamp(startOff, c.text.length));
-      case 'clear':
-        _clearSelection(isLeft);
-    }
-  }
-
-  Future<void> _showSelectionMore(bool isLeft) async {
-    final b = _blockAtSelection(isLeft);
-    final canApply = b != null &&
-        (isLeft ? b.leftLines.isNotEmpty : b.rightLines.isNotEmpty);
-    final hasSel = _selectedTextOf(isLeft).isNotEmpty;
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (canApply)
-            ListTile(
-              dense: true,
-              leading: const Icon(Icons.input, size: 20),
-              title: Text(isLeft
-                  ? localizations.diffReplaceBlockLeft
-                  : localizations.diffReplaceBlockRight),
-              onTap: () => Navigator.of(ctx).pop('apply'),
-            ),
-          if (hasSel)
-            ListTile(
-              dense: true,
-              leading: const Icon(Icons.text_fields, size: 20),
-              title: Text(localizations.diffCopySelected),
-              onTap: () => Navigator.of(ctx).pop('copy'),
-            ),
-          ListTile(
-            dense: true,
-            leading: const Icon(Icons.select_all, size: 20),
-            title: Text(localizations.selectAll),
-            onTap: () => Navigator.of(ctx).pop('all'),
-          ),
-          ListTile(
-            dense: true,
-            leading: const Icon(Icons.highlight_off, size: 20),
-            title: Text(localizations.diffClearSelection),
-            onTap: () => Navigator.of(ctx).pop('clear'),
-          ),
-        ]),
-      ),
-    );
-    if (!mounted || action == null) return;
-    switch (action) {
-      case 'apply':
-        if (b != null) _applyBlock(b, fromLeft: isLeft);
-      case 'copy':
-        await _copySelection(isLeft);
-      case 'all':
-        (isLeft ? _left : _right).selectAll();
       case 'clear':
         _clearSelection(isLeft);
     }

@@ -15060,58 +15060,6 @@ class _TextEditorPageState extends State<TextEditorPage> {
     }
   }
 
-  /// 文本统计。
-  Future<void> _showStats() async {
-    final doc = _doc;
-    if (doc == null) return;
-    final text = doc.text;
-    // 几 MB 的文本在主线程上扫全文 + utf8.encode 会卡一下，
-    // 直接丢给 isolate 算（算完回来再弹窗）。
-    final Map<String, int> stats = text.length > 500000
-        ? await compute(_computeTextStats, text)
-        : _computeTextStats(text);
-    if (!mounted) return;
-    final lines = stats['lines'] ?? 0;
-    final chars = stats['chars'] ?? 0;
-    final words = stats['words'] ?? 0;
-    final bytes = stats['bytes'] ?? 0;
-
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(localizations.editorStats),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _statRow(localizations.editorLines, '$lines'),
-            _statRow(localizations.editorChars, '$chars'),
-            _statRow(localizations.editorWords, '$words'),
-            _statRow(localizations.editorBytes, '$bytes'),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(localizations.close),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _statRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        children: [
-          Expanded(child: Text(label, style: const TextStyle(fontSize: 14))),
-          Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-        ],
-      ),
-    );
-  }
-
   /// 打开编辑器设置页。
   Future<void> _openSettings() async {
     await Navigator.of(context).push(
@@ -16495,13 +16443,6 @@ class _SignatureBarState extends State<_SignatureBar> {
     counts[w] = (counts[w] ?? 0) + 1;
   }
   return (symbols: items, counts: counts);
-}
-
-Map<String, int> _computeTextStats(String text) {
-  final lines = text.isEmpty ? 0 : '\n'.allMatches(text).length + 1;
-  final words = RegExp(r'\S+').allMatches(text).length;
-  final bytes = utf8.encode(text).length;
-  return {'lines': lines, 'chars': text.length, 'words': words, 'bytes': bytes};
 }
 
 /// 压缩（按语言）的 isolate 入口：参数是 `[语言 label, 正文]`。

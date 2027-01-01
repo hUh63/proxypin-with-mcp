@@ -1,7 +1,9 @@
 //! proxypin_core —— Proxypin 的高密度纯计算内核。
 //!
-//! v1：文本对比的「相似度加权行配对」(`pp_pair_lines`)。v1.2：`pp_diff_chars`；v1.3：`pp_diff_lines`；
-//! v1.4：HPACK 静态 Huffman 解码（`pp_hpack_huffman_decode`）；v1.5：WebSocket 解掩码（`pp_ws_unmask`）。
+//! v1：文本对比的「相似度加权行配对」（v1 内核 `pp_pair_lines` 已退役为测试参考实现）。
+//! v1.2：`pp_diff_chars`；v1.3：`pp_diff_lines`；v1.4：HPACK Huffman 解码；v1.5：WebSocket 解掩码。
+//! v1.8：`pp_diff_lines` 支持「忽略行掩码」（Dart 的 ignoreLinePattern / 忽略区域下沉）；
+//! 行配对相似度改用位并行 LCS（`BitLcs`，O(m·n) → O(n)）。
 //!
 //! Dart 侧 `text_diff.dart` 的 `_pairLines` 在 20000 格（`_pairMaxCells`）以内，
 //! 每一格（删除行 × 新增行）都要算一次字符级 LCS 相似度（O(len²)），再做一次
@@ -18,6 +20,9 @@
 //! - 复用跨行的 scratch（两次 `resize` 只在变长时发生）。
 
 mod extras;
+
+#[cfg(test)]
+mod bench;
 
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
@@ -124,6 +129,63 @@ fn similarity_score(a: &[u16], b: &[u16], prev: &mut Vec<u16>, cur: &mut Vec<u16
     ((lcs as i64 * 1000) / denom as i64) as i32
 }
 
+/// 位并行 LCS（Hyyrö 2004 / Allison–Dix）：把「整行 DP」压进一个 u64，逐字符只做几次
+/// 位运算，复杂度从 O(m·n) 降到 O(n)。这是行配对热路径（块内 m×n 格，每格一次字符级
+/// LCS）的主要成本。
+///
+/// 约束：模式（当表用的那一行）必须是纯 ASCII 且长度 1..=64 —— 恰好覆盖绝大多数代码行；
+/// 超长行 / 非 ASCII（中文注释等）返回 `None`，调用方走原来的 DP 实现（结果逐位相同）。
+///
+/// 位 j 表示「模式前 j+1 列的行增量」：跑完 [text] 后 `popcount(V)` 就是经典 DP 的
+/// `L[m][n]`，即 LCS 长度。表只跟模式有关，所以块内每一行建一次表、整行 n 次复用。
+struct BitLcs {
+    masks: [u64; 128],
+    bits: u64,
+}
+
+impl BitLcs {
+    fn build(pat: &[u16]) -> Option<BitLcs> {
+        let n = pat.len();
+        if n == 0 || n > 64 {
+            return None;
+        }
+        let mut masks = [0u64; 128];
+        for (j, &c) in pat.iter().enumerate() {
+            if c >= 128 {
+                return None;
+            }
+            masks[c as usize] |= 1u64 << j;
+        }
+        Some(BitLcs {
+            masks,
+            bits: if n == 64 { u64::MAX } else { (1u64 << n) - 1 },
+        })
+    }
+
+    /// 与经典 DP 的 `L[m][n]` 相同：模式与 [text] 的 LCS 长度。
+    #[inline]
+    fn lcs(&self, text: &[u16]) -> usize {
+        let mut v: u64 = 0;
+        for &c in text {
+            let mat = if (c as usize) < 128 { self.masks[c as usize] } else { 0 };
+            let x = mat | v;
+            let y = (v << 1) | 1;
+            v = (x & !x.wrapping_sub(y)) & self.bits;
+        }
+        v.count_ones() as usize
+    }
+
+    /// 千分比相似度：与 [similarity_score] 同一个公式（LCS × 1000 / 较长行长度）。
+    #[inline]
+    fn score(&self, pat_len: usize, text: &[u16]) -> i32 {
+        let denom = pat_len.max(text.len());
+        if denom == 0 {
+            return 0;
+        }
+        ((self.lcs(text) as i64 * 1000) / denom as i64) as i32
+    }
+}
+
 /// 解析 `[u32 LE 长度][UTF-8 字节]...` 的行列表。
 fn parse_lines<'a>(buf: &'a [u8]) -> Option<Vec<&'a str>> {
     let mut out = Vec::new();
@@ -144,14 +206,18 @@ fn parse_lines<'a>(buf: &'a [u8]) -> Option<Vec<&'a str>> {
     Some(out)
 }
 
-/// 相似度加权的行配对（保序、不交叉，只把相似度 ≥ `similarity` 的行配成「修改」）。
+/// v1 相似度加权行配对（保序、不交叉，只把相似度 ≥ `similarity` 的行配成「修改」）。
+///
+/// **只作测试参考实现，不再导出**：大块「按位置硬配」的旧语义已被 `pp_pair_lines_v2`
+/// 取代（Dart 侧调用点与 FFI 绑定已删除），这里留着是为了给 v2 的对拍测试当基准。
+/// `#[cfg(test)]` 让它不出现在打包进 App 的 cdylib 里。
 ///
 /// 与 Dart `_pairLines` 的相似度矩阵 + DP + 回溯完全等价：
 /// ```
 /// pp_pair_lines(left_ptr, left_len, right_ptr, right_len, similarity, out_ptr, out_capacity)
 /// ```
 /// 返回写入的配对数量（≥0）；-1 = 输入非法；-2 = 输出缓冲区不足。
-#[no_mangle]
+#[cfg(test)]
 pub extern "C" fn pp_pair_lines(
     left_ptr: *const u8,
     left_len: usize,
@@ -336,6 +402,8 @@ fn pair_block_dp(
         let li = line_at(lbuf, loff, alo + i);
         let llen = li.len();
         let row_base = i * n;
+        // 位并行表只跟「左边这一行」有关：一行建一次，整行 n 格复用。
+        let bit = BitLcs::build(li);
         for j in 0..n {
             let rj = line_at(rbuf, roff, blo + j);
             let v = if li == rj {
@@ -347,7 +415,12 @@ fn pair_block_dp(
                 if longer == 0 || (shorter * 1000 / longer) < similarity as usize {
                     0
                 } else {
-                    similarity_score(li, rj, &mut sprev, &mut scur)
+                    match bit {
+                        // 右行超长时必须走「共同前缀比例」的粗分路径（与 Dart 语义一致），
+                        // 不能用精确 LCS。
+                        Some(ref b) if rlen <= LONG_LINE => b.score(llen, rj),
+                        _ => similarity_score(li, rj, &mut sprev, &mut scur),
+                    }
                 }
             };
             sim[row_base + j] = v;
@@ -766,6 +839,12 @@ const DIFF_FLAG_IGNORE_TRAILING_WS: i32 = 4;
 const DIFF_FLAG_IGNORE_BLANK: i32 = 8;
 const DIFF_FLAG_IGNORE_COMMENTS: i32 = 16;
 const DIFF_FLAG_IGNORE_NUMBERS: i32 = 32;
+/// 非 Dart 位：强制走「全 BOM 剥除」的慢路径（Dart 侧只要带了 ignore 开关就走慢路径，
+/// 只有「全部开关都关着」才走只剥行首 BOM 的快路径）。带掩码调用时置上这一位，
+/// 保证 `ignoreLinePattern` / 忽略区域 的 BOM 语义与它原来那套 Dart 实现逐条一致。
+const DIFF_FLAG_ALL_BOM: i32 = 64;
+/// 影响「键内容」的全部标志位（快路径的判定依据）。
+const DIFF_FLAG_FAST_MASK: i32 = 0x3F | DIFF_FLAG_ALL_BOM;
 /// 与 Dart 侧 `_lookahead` 一致。
 const LOOKAHEAD: usize = 4;
 
@@ -790,7 +869,7 @@ fn strip_comment_for_compare(s: &str) -> &str {
 /// 归一化比较键（与 Dart `_normKey` 逐条对应），把结果字节追加到 `buf`。
 fn push_key(raw: &str, flags: i32, buf: &mut Vec<u8>) {
     // 快速路径：所有忽略开关都关着。Dart 这里只去尾 \r 与行首 BOM。
-    if flags & 0x3F == 0 {
+    if flags & DIFF_FLAG_FAST_MASK == 0 {
         let mut k = raw;
         if k.ends_with('\r') {
             k = &k[..k.len() - 1];
@@ -884,12 +963,31 @@ struct Keys {
 
 impl Keys {
     fn build(lines: &[&str], flags: i32) -> Keys {
+        Keys::build_masked(lines, flags, None)
+    }
+
+    /// [mask] 每行一个字节，非 0 表示「这一行被忽略」（比较键按空串处理）。
+    ///
+    /// 覆盖 Dart 侧 `_normKey` 的 `ignoreLinePattern` 与「忽略区域」（begin/end）
+    /// 两条分支：两者都只做一件事 —— 命中行的键归一成空串，于是两侧同一段模板天然
+    /// 配成 equal、只有一侧有时才报增/删。正则匹配只能在 Dart 侧做（Rust 无正则依赖），
+    /// 但「之后的行级 Patience Diff + 锚点 + 相似度配对」全部留在内核里跑。
+    fn build_masked(lines: &[&str], flags: i32, mask: Option<&[u8]>) -> Keys {
         // 归一化后每行长度与原文同量级（忽略空白 / 注释只会更短），按原文总字节数一次
         // 预留够容量：几万行文件少掉十几次「扩容 + memcpy」。
         let mut buf: Vec<u8> = Vec::with_capacity(lines.iter().map(|s| s.len()).sum());
         let mut off: Vec<u32> = Vec::with_capacity(lines.len() + 1);
-        for s in lines {
+        let m = mask.filter(|m| m.len() == lines.len());
+        // 有掩码 = 「忽略行正则 / 忽略区域」在用：Dart 那边这些分支一律走 `_normKey` 的
+        // 慢路径（行内所有 BOM 都剥掉）。带上这一位，内核的键就与它逐条一致。
+        let flags = if m.is_some() { flags | DIFF_FLAG_ALL_BOM } else { flags };
+        for (i, s) in lines.iter().enumerate() {
             off.push(buf.len() as u32);
+            if let Some(m) = m {
+                if m[i] != 0 {
+                    continue;
+                }
+            }
             push_key(s, flags, &mut buf);
         }
         off.push(buf.len() as u32);
@@ -1236,9 +1334,21 @@ fn diff_range_range(ak: &Keys, ah: &[u64], bk: &Keys, bh: &[u64], out: &mut Vec<
 
 /// 行级 diff（Patience Diff + lookahead 兜底，与 Dart `diffLines` 的算法主体等价）。
 ///
+/// ```
+/// pp_diff_lines(left, left_len, right, right_len, flags,
+///               mask_left, mask_left_len, mask_right, mask_right_len,
+///               out, out_capacity)
+/// ```
+///
 /// 输出为三元组 `[type, aIdx, bIdx]`：type 0 = equal、1 = insert、2 = delete；
 /// 缺失的一侧为 -1。返回写入的三元组个数；-1 = 输入非法；-2 = 输出容量不足。
-/// `flags` 见 `DIFF_FLAG_*`（`ignoreLinePattern` / 忽略区域由调用方回退 Dart）。
+/// `flags` 见 `DIFF_FLAG_*`。
+///
+/// `mask_*`（可空，长度 0 = 无掩码）每行一个字节，非 0 = 「忽略这一行」：比较键当空串。
+/// 这是 Dart `ignoreLinePattern` / 忽略区域（begin/end）两条分支的内核侧入口 —— 正则匹配
+/// 留在 Dart（Rust 无正则依赖），行键归一化之后的 Patience Diff / 锚点 / LIS / 相似度配对
+/// 全在内核里跑，不再整段回退 Dart。掩码长度与行数不符时按「无掩码」处理（不报错，
+/// 免得 Dart 侧因为一次参数笔误把内核永久标记为失败）。
 #[no_mangle]
 pub extern "C" fn pp_diff_lines(
     left_ptr: *const u8,
@@ -1246,6 +1356,10 @@ pub extern "C" fn pp_diff_lines(
     right_ptr: *const u8,
     right_len: usize,
     flags: i32,
+    mask_left_ptr: *const u8,
+    mask_left_len: usize,
+    mask_right_ptr: *const u8,
+    mask_right_len: usize,
     out_ptr: *mut i32,
     out_capacity: usize,
 ) -> i32 {
@@ -1262,6 +1376,20 @@ pub extern "C" fn pp_diff_lines(
     } else {
         unsafe { slice::from_raw_parts(right_ptr, right_len) }
     };
+    let mask_a: Option<&[u8]> = if mask_left_len == 0 {
+        None
+    } else if mask_left_ptr.is_null() {
+        return -1;
+    } else {
+        Some(unsafe { slice::from_raw_parts(mask_left_ptr, mask_left_len) })
+    };
+    let mask_b: Option<&[u8]> = if mask_right_len == 0 {
+        None
+    } else if mask_right_ptr.is_null() {
+        return -1;
+    } else {
+        Some(unsafe { slice::from_raw_parts(mask_right_ptr, mask_right_len) })
+    };
     let a = match parse_lines(left_buf) {
         Some(v) => v,
         None => return -1,
@@ -1271,8 +1399,8 @@ pub extern "C" fn pp_diff_lines(
         None => return -1,
     };
 
-    let ak = Keys::build(&a, flags);
-    let bk = Keys::build(&b, flags);
+    let ak = Keys::build_masked(&a, flags, mask_a);
+    let bk = Keys::build_masked(&b, flags, mask_b);
     let ah: Vec<u64> = (0..a.len()).map(|i| fnv1a(ak.get(i))).collect();
     let bh: Vec<u64> = (0..b.len()).map(|i| fnv1a(bk.get(i))).collect();
 
@@ -3049,7 +3177,19 @@ mod tests {
         let rb = encode_lines(b);
         let cap = a.len() + b.len() + 2;
         let mut out = vec![0i32; cap * 3];
-        let n = pp_diff_lines(lb.as_ptr(), lb.len(), rb.as_ptr(), rb.len(), flags, out.as_mut_ptr(), cap);
+        let n = pp_diff_lines(
+            lb.as_ptr(),
+            lb.len(),
+            rb.as_ptr(),
+            rb.len(),
+            flags,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            out.as_mut_ptr(),
+            cap,
+        );
         assert!(n >= 0, "pp_diff_lines failed {n}");
         (0..n as usize).map(|i| (out[i * 3], out[i * 3 + 1], out[i * 3 + 2])).collect()
     }
@@ -3690,6 +3830,10 @@ mod tests_anchor_fast_path {
             eb.as_ptr(),
             eb.len(),
             0,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
             out.as_mut_ptr(),
             out.len() / 3,
         );
@@ -3730,5 +3874,239 @@ mod tests_anchor_fast_path {
         assert_eq!(k.get(2), b"");
         assert_eq!(k.get(3), b"gamma");
         assert_eq!(k.off.len(), lines.len() + 1);
+    }
+}
+
+/// v1.8：位并行 LCS（`BitLcs`）与行掩码（`Keys::build_masked` / `pp_diff_lines` 掩码入参）。
+#[cfg(test)]
+mod tests_bitlcs_and_mask {
+    use super::*;
+
+    fn encode_lines(lines: &[&str]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        for l in lines {
+            buf.extend_from_slice(&(l.len() as u32).to_le_bytes());
+            buf.extend_from_slice(l.as_bytes());
+        }
+        buf
+    }
+
+    fn u16s(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+
+    /// 经典 DP（`similarity_score` 的内部实现）算出来的 LCS 长度。
+    fn classic_lcs(a: &[u16], b: &[u16]) -> usize {
+        let (m, n) = (a.len(), b.len());
+        let mut prev = vec![0u16; n + 1];
+        let mut cur = vec![0u16; n + 1];
+        for i in 1..=m {
+            for j in 1..=n {
+                cur[j] = if a[i - 1] == b[j - 1] {
+                    prev[j - 1] + 1
+                } else {
+                    prev[j].max(cur[j - 1])
+                };
+            }
+            std::mem::swap(&mut prev, &mut cur);
+        }
+        prev[n] as usize
+    }
+
+    /// 穷举 `{a,b}` 上长度 0..=5 的全部组合：位并行必须与经典 DP 逐条相同。
+    #[test]
+    fn bit_lcs_matches_classic_dp_exhaustively() {
+        fn gen(len: usize) -> Vec<String> {
+            if len == 0 {
+                return vec![String::new()];
+            }
+            let mut out = Vec::new();
+            for s in gen(len - 1) {
+                out.push(format!("{}a", s));
+                out.push(format!("{}b", s));
+            }
+            out
+        }
+        let mut all: Vec<String> = Vec::new();
+        for len in 0..=5 {
+            all.extend(gen(len));
+        }
+        let mut checked = 0;
+        for a in &all {
+            for b in &all {
+                let av = u16s(a);
+                let bv = u16s(b);
+                let expect = classic_lcs(&av, &bv);
+                match BitLcs::build(&av) {
+                    Some(bit) => {
+                        assert_eq!(bit.lcs(&bv), expect, "a={a:?} b={b:?}");
+                        checked += 1;
+                    }
+                    None => assert!(av.is_empty(), "非空 ASCII 模式不该被拒"),
+                }
+            }
+        }
+        assert!(checked > 1000, "checked={checked}");
+    }
+
+    /// 随机串（含非 ASCII / 长 64 边界）：位并行结果必须与经典 DP 一致。
+    #[test]
+    fn bit_lcs_matches_classic_dp_on_random_inputs() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let alphabets: [&[char]; 3] = [&['a', 'b', 'c'], &['a', '中', 'x', ' '], &['\u{1F600}', 'a', '=', ';']];
+        let mut checked = 0;
+        for round in 0..400 {
+            let alpha = alphabets[round % alphabets.len()];
+            let alen = 1 + (next() % 64) as usize; // 64 = 模式长度上限边界
+            let blen = (next() % 90) as usize;
+            let mut a: Vec<u16> = Vec::new();
+            for _ in 0..alen {
+                let c = alpha[(next() % alpha.len() as u64) as usize];
+                a.extend(c.to_string().encode_utf16());
+            }
+            let mut b: Vec<u16> = Vec::new();
+            for _ in 0..blen {
+                let c = alpha[(next() % alpha.len() as u64) as usize];
+                b.extend(c.to_string().encode_utf16());
+            }
+            let expect = classic_lcs(&a, &b);
+            match BitLcs::build(&a) {
+                Some(bit) => {
+                    // lcs 的入参是 code unit 序列，与 similarity_score 完全同源
+                    if b.iter().all(|&c| c < 128) || a.iter().all(|&c| c < 128) {
+                        assert_eq!(bit.lcs(&b), expect, "round={round} a={a:?} b={b:?}");
+                        checked += 1;
+                    }
+                }
+                None => {
+                    // 非 ASCII 或超过 64：必须确实是因为这两个原因
+                    let n = a.len();
+                    assert!(
+                        n == 0 || n > 64 || a.iter().any(|&c| c >= 128),
+                        "不该被拒：a={a:?}"
+                    );
+                }
+            }
+        }
+        assert!(checked > 100, "checked={checked}");
+    }
+
+    /// 位并行算出来的千分比与 `similarity_score` 逐条相同（这是「语义不变」的核心断言）。
+    #[test]
+    fn bit_score_matches_similarity_score() {
+        let mut seed = 0x1234_5678_9ABC_DEF1u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let words = ["final x_1 = compute(a, b);", "  return value.toString();", "if (a && b) {", "// 中文注释行", ""];
+        let mut scored = 0;
+        for _ in 0..300 {
+            let pick = |k: usize, next: &mut dyn FnMut() -> u64| -> Vec<u16> {
+                let mut s = String::new();
+                for _ in 0..k {
+                    s.push_str(words[(next() % words.len() as u64) as usize]);
+                    s.push(' ');
+                }
+                if next() % 3 == 0 {
+                    s = s.replace("final", "var").replace("compute", "calculate");
+                }
+                u16s(&s)
+            };
+            let a = pick(1 + (next() % 3) as usize, &mut next);
+            let b = pick(1 + (next() % 3) as usize, &mut next);
+            let mut prev = Vec::new();
+            let mut cur = Vec::new();
+            let expect = similarity_score(&a, &b, &mut prev, &mut cur);
+            if let Some(bit) = BitLcs::build(&a) {
+                if b.len() <= LONG_LINE {
+                    // 调用方在 li == rj 时会直接给 1000，这里避开那条短路
+                    if a != b {
+                        assert_eq!(bit.score(a.len(), &b), expect, "a={a:?} b={b:?}");
+                        scored += 1;
+                    }
+                }
+            }
+        }
+        assert!(scored > 50, "scored={scored}");
+    }
+
+    /// 带掩码时走「全 BOM 剥除」的慢路径：与 Dart `_normKey` 在这条分支上的行为一致
+    /// （Dart 只要带了 ignore 开关/行正则就不走那个「只剥行首 BOM」的快路径）。
+    #[test]
+    fn mask_uses_slow_bom_path_like_dart() {
+        let lines = ["a\u{FEFF}b", "plain"];
+        let mask = [0u8, 0];
+        let k = Keys::build_masked(&lines, 0, Some(&mask));
+        assert_eq!(k.get(0), b"ab");
+        // 没有掩码、也没有任何 ignore 开关：保持快路径（只剥行首 BOM），别为了这个拖慢常规 diff。
+        let k2 = Keys::build_masked(&lines, 0, None);
+        assert_eq!(k2.get(0), "a\u{FEFF}b".as_bytes());
+        let k3 = Keys::build(&lines, DIFF_FLAG_IGNORE_CASE);
+        assert_eq!(k3.get(0), b"ab");
+    }
+
+    /// 掩码语义：掩码非 0 的行，键当空串 —— 与 Dart `_normKey` 返回 `''` 等价。
+    #[test]
+    fn mask_forces_empty_key() {
+        let lines = ["alpha", "ts=2026-01-01", "beta"];
+        let mask = [0u8, 1, 0];
+        let k = Keys::build_masked(&lines, 0, Some(&mask));
+        assert_eq!(k.get(0), b"alpha");
+        assert_eq!(k.get(1), b"");
+        assert_eq!(k.get(2), b"beta");
+        // 掩码长度不符时按「无掩码」处理（不 panic、不报错）
+        let k2 = Keys::build_masked(&lines, 0, Some(&mask[..2]));
+        assert_eq!(k2.get(1), b"ts=2026-01-01");
+    }
+
+    /// 掩码走内核：被忽略的行两侧配对成 equal（与 Dart 侧把键归一成 `''` 的结果一致）。
+    #[test]
+    fn diff_lines_with_mask_ignores_masked_lines() {
+        let a = ["alpha", "ts=111", "beta", "gamma"];
+        let b = ["alpha", "ts=222", "beta", "gamma", "delta"];
+        let ea = encode_lines(&a);
+        let eb = encode_lines(&b);
+        let ma = [0u8, 1, 0, 0];
+        let mb = [0u8, 1, 0, 0, 0];
+        let cap = a.len() + b.len() + 2;
+        let mut out = vec![0i32; cap * 3];
+        let n = pp_diff_lines(
+            ea.as_ptr(),
+            ea.len(),
+            eb.as_ptr(),
+            eb.len(),
+            0,
+            ma.as_ptr(),
+            ma.len(),
+            mb.as_ptr(),
+            mb.len(),
+            out.as_mut_ptr(),
+            cap,
+        );
+        assert!(n >= 0, "pp_diff_lines={n}");
+        let triples: Vec<(i32, i32, i32)> = (0..n as usize)
+            .map(|i| (out[i * 3], out[i * 3 + 1], out[i * 3 + 2]))
+            .collect();
+        // 4 行相等（含被掩码的 ts 行）+ 1 行新增
+        assert_eq!(
+            triples,
+            vec![
+                (0, 0, 0),
+                (0, 1, 1),
+                (0, 2, 2),
+                (0, 3, 3),
+                (1, -1, 4),
+            ],
+            "masked diff"
+        );
     }
 }

@@ -38,7 +38,7 @@ import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 /// MCP 服务设置面板（桌面）。样式对齐 Proxyman 的 Settings → MCP：
 /// MCP Server（启用开关 + 锁、描述、运行状态、MCP 配置、Claude Code/Codex/Manual
 /// 分段、复制、命令框）→ Privacy 脱敏勾选 → 关于 MCP 集成（文档 / 技能目录）。
-/// 桌面端固定监听 127.0.0.1:9127（占用时回退随机端口），AI 客户端直接以 HTTP 连接，
+/// 桌面端默认监听 127.0.0.1:9010（`McpServer.defaultPort`，占用时回退随机端口），AI 客户端直接以 HTTP 连接，
 /// 无额外桥进程、不唤起本应用。
 ///
 /// @author wanghongen

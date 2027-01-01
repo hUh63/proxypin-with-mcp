@@ -368,7 +368,7 @@ class McpServer {
   /// 并发真的会发生：自动启动、用户点开关、改端口/鉴权触发的 restart、MCP 工具里的
   /// start_proxy……几条路径同时在 await 之间通过 `isRunning` 检查，就会两次 bind
   /// 同一端口，第二次必然 EADDRINUSE（表现为「MCP 打不开了」）。
-  /// 上游 McpService 用一把 transition 锁解决，这里用同样的思路。
+  /// 用一把 transition 锁串起来：后一个操作永远等前一个跑完再开始。
   Future<void>? _transition;
 
   Future<void> _synchronized(Future<void> Function() action) {
@@ -2564,7 +2564,6 @@ class McpServer {
   // 与上游 builtin **同名**的工具：由 fork 侧实现承载（参数与返回字段已并集），
   /// 官方那份不再单独列出，避免 tools/list 出现重名（MCP 规范要求唯一）。
   /// 官方工具的存在与语义通过 _upstreamBuiltinNotes 写进描述的，不算隐藏。
-  /// 除这 3 个之外，上游 builtin 的其余 6 个工具全部原样注册。
   static const Set<String> _nativeToolNames = {
     'generate_code',
     'update_script',
@@ -2574,8 +2573,6 @@ class McpServer {
     'get_ssl_proxying_list',
   };
 
-  /// 语义与自建工具重复、从工具表隐藏的官方工具（实现保留，可随时恢复）：
-  /// clear_session ≡ clear_requests；replay_flow ≡ replay_request。
   /// 官方工具源的默认脱敏开关（启动时从配置读取，默认开启）
   bool _redactEnabled = true;
 
@@ -2706,7 +2703,6 @@ class McpServer {
       _ensureFlowStoreAttached();
       _officialActions = McpActions(
         store: store,
-        onClearSession: () async => McpBridge().onClearUI?.call(),
         // 桌面端根 CA 安装/信任状态：注入平台实现，否则 get_certificate_status 永远返回占位值
         certStatusProvider: CertStatus.query,
         redactEnabled: () => _redactEnabled,
@@ -2855,6 +2851,9 @@ class McpServer {
   /// 全部都是「能力已由 fork 侧用更薄的新形态承载」的那批：一条新工具 +
   /// 一个 action 顶掉原来一串细粒度工具。它们既不出现在列表里，
   /// 也不会被重定向过去 —— 调它们会直接报 Unknown tool。
+  ///
+  /// 注：clear_session / replay_flow 这两个官方名连定义都删了（自研的
+  /// clear_requests / replay_request 是唯一实现），保留在这里只是兜底。
   static const Set<String> _hiddenOfficialNames = {
     // 官方 builtin 的流量读取 6 个（由 flows / flow 承载）
     'list_flows', 'search_flows', 'get_flow_detail', 'get_flow_body',
@@ -3471,9 +3470,10 @@ class McpServer {
       'instead of retrying with a bigger limit. '
       'Reading traffic has exactly two entry points: `flows` (list / search / history sessions) and '
       '`flow` (one flow: meta / body / messages / curl). Both accept history_id and redact. '
-      'Older names still work as aliases and are mapped onto those two: list_flows, search_flows, '
+      'Older granular names are gone, not aliases - calling list_flows, search_flows, '
       'get_flow_detail, get_flow_body, get_flow_messages, export_flow_curl, get_recent_requests, '
-      'search_requests, get_request_details, get_curl, get_history_requests. '
+      'search_requests, get_request_details, get_curl or get_history_requests returns Unknown tool. '
+      'Use `flows` / `flow` with the parameters above. '
       'Resource-style tools take one `action` argument instead of being split into a dozen '
       'names: environment (list/create/remove/set_active/set_variable/toggle_variables), '
       'weak_network (list/add/remove/toggle/add_profile), scripts (list/update), '
@@ -6307,7 +6307,7 @@ class McpServer {
           if (bytes == null) return {'error': 'screenshot failed'};
           Uint8List payload = bytes;
           if (wantWidth != null && _pngWidthOf(bytes) > wantWidth) {
-            // 旧宿主不认识 maxWidth 参数（图还是原宽）：退回本地缩
+            // 宿主走 screencap 回退路径时给的是原宽（或宿主没缩成目标宽度）：本地补一次缩放
             payload = await VirtualDisplay.shrinkPng(bytes, targetWidth: wantWidth) ?? bytes;
           }
           return {

@@ -147,6 +147,33 @@ String _normKey(String s, bool ignoreCase, bool ignoreWhitespace,
   return k;
 }
 
+/// 忽略行掩码：每行 1 字节，非 0 表示「这一行的比较键当空串」。
+///
+/// 语义与 [_normKey] 里 `ignoreLinePattern` / 忽略区域两条分支逐行一致：先剥行尾 `\r`
+/// 与行内所有 BOM（`_normKey` 的慢路径就是这么做的），再用正则匹配；落在
+/// [regionLines]（0-based 行号，见 [ignoredRegionLines]）里的行无条件忽略。
+/// 长度恒等于 [lines] 的行数 —— 内核侧要求一一对应，否则按无掩码处理。
+Uint8List _ignoreMask(List<String> lines, RegExp? pattern, Set<int> regionLines) {
+  final mask = Uint8List(lines.length);
+  if (pattern == null) {
+    for (final i in regionLines) {
+      if (i >= 0 && i < mask.length) mask[i] = 1;
+    }
+    return mask;
+  }
+  for (var i = 0; i < lines.length; i++) {
+    if (regionLines.contains(i)) {
+      mask[i] = 1;
+      continue;
+    }
+    var k = lines[i];
+    if (k.endsWith('\r')) k = k.substring(0, k.length - 1);
+    if (k.contains('\uFEFF')) k = k.replaceAll('\uFEFF', '');
+    if (pattern.hasMatch(k)) mask[i] = 1;
+  }
+  return mask;
+}
+
 /// 去掉每行末尾的 `\r`（CRLF 文件的残留）。
 ///
 /// 行数不变，只让「显示文本」与「字符级高亮」干净：不剥的话，同内容的 CRLF 行与
@@ -197,40 +224,51 @@ List<LineDiff> diffLines(String left, String right,
   final bIgn = hasRegion ? ignoredRegionLines(right, ignoreRegionBegin, ignoreRegionEnd) : const <int>{};
   final out = <LineDiff>[];
   // Rust 内核快路径（lib/native/rust_diff.dart）：行级 Patience Diff 主体（含归一化），
-  // 语义与下面的 Dart 实现逐条等价；带「忽略行正则 / 忽略区域」的场景回退 Dart。
-  if (!hasRegion && ignoreLinePattern == null) {
-    final rust = RustDiff.diffLines(
-        a,
-        b,
-        (ignoreCase ? 1 : 0) |
-            (ignoreWhitespace ? 2 : 0) |
-            (ignoreTrailingWhitespace ? 4 : 0) |
-            (ignoreBlankLines ? 8 : 0) |
-            (ignoreComments ? 16 : 0) |
-            (ignoreNumbers ? 32 : 0));
-    if (rust != null) {
-      final t = rust.triples;
-      for (var i = 0; i + 2 < t.length; i += 3) {
-        final type = t[i];
-        if (type == 0) {
-          final ai = t[i + 1];
-          final bi = t[i + 2];
-          out.add(LineDiff(LineDiffType.equal, a[ai], leftLine: ai + 1, rightLine: bi + 1));
-        } else if (type == 1) {
-          final bi = t[i + 2];
-          out.add(LineDiff(LineDiffType.insert, b[bi], rightLine: bi + 1));
-        } else {
-          final ai = t[i + 1];
-          out.add(LineDiff(LineDiffType.delete, a[ai], leftLine: ai + 1));
-        }
+  // 语义与下面的 Dart 实现逐条等价。
+  //
+  // 「忽略行正则 / 忽略区域」现在也走内核：正则匹配只能在 Dart 侧做（Rust 零依赖，
+  // 没有正则），所以这里把它算成「每行 1 字节」的掩码传进去，命中行的比较键由内核
+  // 当空串处理 —— 与 [_normKey] 返回 `''` 完全等价，而 Patience Diff 的锚点切分、
+  // LIS、lookahead 与随后 `buildDiffBlocks` 的相似度配对全留在内核里。
+  final maskA = (hasRegion || ignoreLinePattern != null)
+      ? _ignoreMask(a, ignoreLinePattern, aIgn)
+      : null;
+  final maskB = (hasRegion || ignoreLinePattern != null)
+      ? _ignoreMask(b, ignoreLinePattern, bIgn)
+      : null;
+  final rust = RustDiff.diffLines(
+      a,
+      b,
+      (ignoreCase ? 1 : 0) |
+          (ignoreWhitespace ? 2 : 0) |
+          (ignoreTrailingWhitespace ? 4 : 0) |
+          (ignoreBlankLines ? 8 : 0) |
+          (ignoreComments ? 16 : 0) |
+          (ignoreNumbers ? 32 : 0),
+      maskLeft: maskA,
+      maskRight: maskB);
+  if (rust != null) {
+    final t = rust.triples;
+    for (var i = 0; i + 2 < t.length; i += 3) {
+      final type = t[i];
+      if (type == 0) {
+        final ai = t[i + 1];
+        final bi = t[i + 2];
+        out.add(LineDiff(LineDiffType.equal, a[ai], leftLine: ai + 1, rightLine: bi + 1));
+      } else if (type == 1) {
+        final bi = t[i + 2];
+        out.add(LineDiff(LineDiffType.insert, b[bi], rightLine: bi + 1));
+      } else {
+        final ai = t[i + 1];
+        out.add(LineDiff(LineDiffType.delete, a[ai], leftLine: ai + 1));
       }
-      if (!ignoreBlankLines) return out;
-      return _dropBlankOnlyDiffs(out, a, b, ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace,
-          ignoreComments, ignoreLinePattern, ignoreNumbers);
     }
+    if (!ignoreBlankLines) return out;
+    return _dropBlankOnlyDiffs(out, a, b, ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace,
+        ignoreComments, ignoreLinePattern, ignoreNumbers);
   }
-  // 仅在 Rust 快路径不可用（或带忽略行正则 / 忽略区域）时才在 Dart 侧归一化；
-  // 快路径内部由 Rust 的 Keys::build 一次完成，避免每次 diff 白算两份全量行键。
+  // 仅在 Rust 快路径不可用时才在 Dart 侧归一化；
+  // 快路径内部由 Rust 的 Keys::build_masked 一次完成，避免每次 diff 白算两份全量行键。
   final aK = <String>[];
   for (var i = 0; i < a.length; i++) {
     aK.add(aIgn.contains(i)
@@ -1094,19 +1132,31 @@ List<LineDiff> diffLinesByPosition(String left, String right,
     bool ignoreBlankLines = false,
     bool ignoreComments = false,
     RegExp? ignoreLinePattern,
+    RegExp? ignoreRegionBegin,
+    RegExp? ignoreRegionEnd,
     bool ignoreNumbers = false}) {
   final a = _stripTrailingCr(left.split('\n'));
   final b = _stripTrailingCr(right.split('\n'));
+  // 忽略区域在「按行号对齐」这条路上以前是**直接丢掉**的（调用方 `alignedDiffRows`
+  // 传了 begin/end 却没往下传）：用户开了「忽略区域」再切到按行号对齐，那一段就又
+  // 开始报差异了。这里按与 [diffLines] 相同的语义把命中行的比较键归一成空串。
+  final hasRegion = ignoreRegionBegin != null && ignoreRegionEnd != null;
+  final aIgn = hasRegion ? ignoredRegionLines(left, ignoreRegionBegin, ignoreRegionEnd) : const <int>{};
+  final bIgn = hasRegion ? ignoredRegionLines(right, ignoreRegionBegin, ignoreRegionEnd) : const <int>{};
   final out = <LineDiff>[];
   final n = a.length > b.length ? a.length : b.length;
   for (var i = 0; i < n; i++) {
     final hasA = i < a.length;
     final hasB = i < b.length;
     if (hasA && hasB) {
-      final ka = _normKey(a[i], ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace,
-          ignoreBlankLines, ignoreComments, ignoreLinePattern, ignoreNumbers);
-      final kb = _normKey(b[i], ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace,
-          ignoreBlankLines, ignoreComments, ignoreLinePattern, ignoreNumbers);
+      final ka = aIgn.contains(i)
+          ? ''
+          : _normKey(a[i], ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace,
+              ignoreBlankLines, ignoreComments, ignoreLinePattern, ignoreNumbers);
+      final kb = bIgn.contains(i)
+          ? ''
+          : _normKey(b[i], ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace,
+              ignoreBlankLines, ignoreComments, ignoreLinePattern, ignoreNumbers);
       if (ka == kb) {
         out.add(LineDiff(LineDiffType.equal, a[i], leftLine: i + 1, rightLine: i + 1));
       } else {
@@ -1147,6 +1197,8 @@ List<DiffRow> alignedDiffRows(String left, String right,
           ignoreBlankLines: ignoreBlankLines,
           ignoreComments: ignoreComments,
           ignoreLinePattern: ignoreLinePattern,
+          ignoreRegionBegin: ignoreRegionBegin,
+          ignoreRegionEnd: ignoreRegionEnd,
           ignoreNumbers: ignoreNumbers)
       : diffLines(left, right,
           ignoreCase: ignoreCase,

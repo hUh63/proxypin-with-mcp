@@ -4,19 +4,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:proxypin/native/vd_frame_protocol.dart';
 
 void main() {
-  test('parses v1 header (13 bytes, PNG)', () {
-    // 0xFF + width(720) + height(1280) + len(10)
-    final buf = Uint8List.fromList([
+  test('老版 13 字节帧头（format=0）不再兼容：按错位丢弃', () {
+    // 0xFF + width(720) + height(1280) + len(10)：第二字节是宽度最高位 0x00
+    final legacy = Uint8List.fromList([
       0xFF, 0x00, 0x00, 0x02, 0xD0, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0A,
     ]);
-    final r = parseVdFrameHeader(buf, 0);
-    expect(r, isA<VdHeaderOk>());
-    final h = (r as VdHeaderOk).header;
-    expect(h.format, 1);
-    expect(h.width, 720);
-    expect(h.height, 1280);
-    expect(h.length, 10);
-    expect(h.headerLength, 13);
+    expect(parseVdFrameHeader(legacy, 0), isA<VdHeaderInvalid>());
   });
 
   test('parses v2 PNG and JPEG headers (14 bytes)', () {
@@ -52,8 +45,9 @@ void main() {
   test('reports need-more for partial headers', () {
     expect(parseVdFrameHeader(Uint8List.fromList([0xFF]), 0), isA<VdHeaderNeedMore>());
     expect(parseVdFrameHeader(Uint8List.fromList([0xFF, 1, 0, 0]), 0), isA<VdHeaderNeedMore>());
-    final shortV1 = Uint8List.fromList([0xFF, 0, 0, 0, 2, 0, 0, 2, 0, 0, 0, 0]);
-    expect(parseVdFrameHeader(shortV1, 0), isA<VdHeaderNeedMore>());
+    // 13 字节就结束（缺最后一个长度字节）仍然是 need-more，不是 invalid
+    final shortPng = Uint8List.fromList([0xFF, 1, 0, 0, 2, 0xD0, 0, 0, 5, 0, 0, 0, 0]);
+    expect(parseVdFrameHeader(shortPng, 0), isA<VdHeaderNeedMore>());
   });
 
   test('rejects misaligned / bogus headers', () {

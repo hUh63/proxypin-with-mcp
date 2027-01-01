@@ -95,13 +95,13 @@ void main() {
   });
 
   group('宿主文本行解析', () {
-    test('ack hello 与带版本后缀的 ack hello v2', () {
-      final old = parseVdTextLine('ack hello');
-      expect(old.helloAck, isTrue);
-      expect(old.hostAck, isFalse, reason: '旧宿主不回执命令，Dart 不该等');
+    test('ack hello v2 是握手回执', () {
       final v2 = parseVdTextLine('ACK HELLO V2');
       expect(v2.helloAck, isTrue);
-      expect(v2.hostAck, isTrue);
+      expect(v2.commandOk, isFalse);
+      expect(v2.commandError, isNull);
+      // 只支持 v2 宿主（同一个 APK 打包），无版本后缀的 ack 仍按握手处理，但不再区分回执能力
+      expect(parseVdTextLine('ack hello').helloAck, isTrue);
     });
 
     test('ok / err 回执', () {
