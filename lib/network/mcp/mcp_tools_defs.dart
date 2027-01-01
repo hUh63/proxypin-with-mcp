@@ -1,9 +1,152 @@
 part of 'mcp_server.dart';
 
+/// `virtual_display` 工具 action 的**唯一常量表**：inputSchema 的 enum、description 里
+/// 那段说明都由它生成，避免「handler 认识某个 action、enum 里却没有」这种不一致
+/// （longpress_text / wait_gone_text 长期缺席，模型根本不会去用它们）。
+const List<String> _vdActions = [
+  'status',
+  'apps',
+  'start',
+  'stop',
+  'launch',
+  'takeover',
+  'resize',
+  'tap',
+  'double_tap',
+  'longpress',
+  'swipe',
+  'key',
+  'text',
+  'screenshot',
+  'dump_ui',
+  'tap_text',
+  'longpress_text',
+  'wait_text',
+  'wait_gone_text',
+  'wait_change',
+  'scripts',
+  'run_script',
+  'save_script',
+  'run_status',
+  'app_traffic',
+  'back',
+  'home',
+  'recents',
+  'scroll',
+  'open_url',
+  'unlock',
+  'stayon',
+  'overlay',
+  'overlay_status',
+];
+
 /// `McpServer` 的工具定义表（从 mcp_server.dart 拆出，见 CHANGELOG v1.24.26）。
 /// 纯静态数据，不依赖实例状态，故放在顶层函数里。
 List<Map<String, dynamic>> _nativeToolsJson() {
   return [
+      {
+        'name': 'config_transaction',
+        'description':
+            'Apply several configuration changes as ONE transaction: ops run in order, any '
+                'failure rolls the whole batch back to a snapshot, and the config file is '
+                'written only once at the end (instead of one flushConfig per change). Each op '
+                'is {"key": "<config json key>", "value": ...}; the value is normalised to the '
+                'same type as the current one ("true" -> true, "50" -> 50) and the batch is '
+                'rejected before anything is touched if a key is unknown or a type mismatches. '
+                'dry_run=true validates and reports before/after without touching memory or '
+                'disk; ops=[] returns the list of writable keys. Does NOT do system-proxy / VPN '
+                'side effects - use set_config for those.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'ops': {
+              'type': 'array',
+              'description':
+                  'Ordered list of {"key": "<config json key>", "value": ...}. '
+                      'Empty array = list the writable keys.',
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'key': {'type': 'string'},
+                  'value': {},
+                },
+                'required': ['key'],
+              },
+            },
+            'dry_run': {
+              'type': 'boolean',
+              'description': 'Validate only: report before/after, change nothing (default false)',
+            },
+          },
+          'required': ['ops'],
+        },
+      },
+      {
+        'name': 'replay_matrix',
+        'description':
+            'Replay ONE captured request with several variants in a single call and compare '
+                'them: each variant is {name, method, url, headers, body, timeout_ms} applied '
+                'as an override on the captured flow (headers value null removes that header). '
+                'Returns per variant: status, duration_ms, byte size, sha256 of the response '
+                'body, plus identical / diff_stats / unified diff patch against the baseline '
+                'variant (baseline = name or index, default the first). Concurrency is capped '
+                '(default 4, max 8) so the target service is not flooded. Use it instead of '
+                'N x (replay_request + compare).',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'request_id': {
+              'type': 'string',
+              'description': 'Flow id to replay (from flows / list_requests)',
+            },
+            'history_id': {
+              'type': 'integer',
+              'description': 'Replay from a saved history session instead of the live list',
+            },
+            'variants': {
+              'type': 'array',
+              'description': 'Variants to replay, applied as overrides on the captured request',
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'name': {'type': 'string'},
+                  'method': {'type': 'string'},
+                  'url': {'type': 'string'},
+                  'headers': {'type': 'object'},
+                  'body': {'type': 'string'},
+                  'timeout_ms': {'type': 'integer', 'minimum': 200, 'maximum': 120000},
+                },
+              },
+            },
+            'baseline': {
+              'description': 'Variant name or index the others are diffed against (default 0)',
+            },
+            'diff': {
+              'type': 'boolean',
+              'description': 'Compute the unified diff against the baseline (default true)',
+            },
+            'max_diff_lines': {
+              'type': 'integer',
+              'minimum': 4,
+              'maximum': 400,
+              'description': 'Max patch lines per variant (default 60)',
+            },
+            'concurrency': {
+              'type': 'integer',
+              'minimum': 1,
+              'maximum': 8,
+              'description': 'How many variants replay at once (default 4)',
+            },
+            'timeout_ms': {
+              'type': 'integer',
+              'minimum': 200,
+              'maximum': 120000,
+              'description': 'Per-variant request timeout (default 30000)',
+            },
+          },
+          'required': ['request_id', 'variants'],
+        },
+      },
       {
         'name': 'wait_for_flow',
         'description':
@@ -413,7 +556,8 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'background — traffic is still captured by the proxy. One entry, `action` selects: '
             'status | apps {filter} (installed packages that can be launched) | start {width,height,dpi} | '
             'stop | launch {package} | takeover {package} (move the app back to the real screen) | '
-            'resize {width,height,dpi} | tap {x,y} | longpress {x,y} | swipe {x1,y1,x2,y2,duration_ms} | '
+            'resize {width,height,dpi} | tap {x,y} | double_tap {x,y} (two taps ~90ms apart) | '
+            'longpress {x,y} | swipe {x1,y1,x2,y2,duration_ms} | '
             'key {keycode} | text {text} | screenshot | dump_ui (accessibility tree of the hidden '
             'display — much cheaper than reading a screenshot) | tap_text {text} (find a control by '
             'its label and tap its centre — no pixel guessing) | longpress_text {text} (long-press the '
@@ -425,13 +569,16 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'run_script {script|name, timeout_ms, background} (background:true returns an `id`; poll progress/result with '
             'run_status {id}; one step per line: launch / takeover / '
             'wait / wait_text / wait_change / wait_gone_text (wait until a label disappears, e.g. a loading '
-            'toast) / tap_text / longpress_text / tap / longpress / swipe / text / key / back / '
+            'toast) / tap_text / longpress_text / tap / double_tap / longpress / swipe / text / key / back / '
             'home / recents / scroll / open_url / shot / stop / overlay {on|off} (cross-app floating window) '
             '/ expect_request {urlPart, timeout_ms} '
             '(assert that the app really sent a request after your tap) / '
             'expect_status {code|Nxx, urlPart, timeout_ms} (wait until a matching request actually gets that '
             'status) / text_from_request {urlPart, regex} (pull a value out of the newest matching response, '
-            'e.g. a 6-digit SMS code, and type it into the focused field) | '
+            'e.g. a 6-digit SMS code, and type it into the focused field) / '
+            'set {name, urlPart, regex} (store that value in a script variable instead of typing it) / '
+            'assert_text {text} (assert the accessibility tree currently contains this label — '
+            'distinguishes "tree unreadable" from "not present") | '
             'save_script {name, script} | back | home | recents (navigation inside the hidden screen) | '
             'scroll {direction} (down/up/left/right) | open_url {url} (open a link via Intent, the app '
             'never has to come to the foreground) | app_traffic {limit} (requests the hidden app made, '
@@ -447,13 +594,7 @@ List<Map<String, dynamic>> _nativeToolsJson() {
           'properties': {
             'action': {
               'type': 'string',
-              'enum': [
-                'status', 'apps', 'start', 'stop', 'launch', 'takeover', 'resize',
-                'tap', 'longpress', 'swipe', 'key', 'text', 'screenshot',
-                'dump_ui', 'tap_text', 'wait_text', 'wait_change', 'scripts', 'run_script', 'save_script',
-                'run_status', 'app_traffic', 'back', 'home', 'recents', 'scroll', 'open_url', 'unlock',
-                'stayon', 'overlay', 'overlay_status'
-              ],
+              'enum': _vdActions,
               'description': 'What to do',
             },
             'direction': {

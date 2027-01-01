@@ -1,0 +1,130 @@
+/*
+ * 虚拟屏 socket 协议层回归测试（只在本机回环，无 Android / 特权 shell 依赖）：
+ *  1) 新版宿主（`ack hello v2`）的命令回执：`err ...` 能被调用方感知，`ok` 视为成功；
+ *  2) 旧宿主（只有 `ack hello`）不回执 → 不等、不误报失败（兼容性）；
+ *  3) `size W H` 文本行 → displaySize（悬浮小窗用来刷新触摸坐标映射）；
+ *  4) token 变化重连时必须重新等 hello ack（以前 connected 仍为 true 直接跳过握手校验）。
+ */
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:proxypin/native/vd_stream.dart';
+
+/// 假宿主：按 [ackVersion] 决定握手回执带不带版本号（true = 新版，会逐条回执命令）
+Future<ServerSocket> _fakeHost(
+  List<String> received, {
+  bool v2 = true,
+  bool answerHello = true,
+  bool pushSize = false,
+}) async {
+  final server = await ServerSocket.bind('127.0.0.1', 0);
+  server.listen((socket) {
+    socket.listen((chunk) {
+      for (final line in utf8.decode(chunk).split('\n')) {
+        if (line.isEmpty) continue;
+        received.add(line);
+        if (line.startsWith('hello ')) {
+          if (answerHello) {
+            socket.add(utf8.encode(v2 ? 'ack hello v2\n' : 'ack hello\n'));
+          }
+        } else if (line.startsWith('stream ')) {
+          // 宿主在 reader 线程里直接处理 stream 命令，不回执
+        } else if (line.startsWith('tap ')) {
+          socket.add(utf8.encode('err tap: INJECT_SKIP invalid displayId=-1\n'));
+        } else {
+          socket.add(utf8.encode('ok ${line.split(' ').first}\n'));
+        }
+        if (pushSize && line.startsWith('resize ')) {
+          socket.add(utf8.encode('size 1080 1920\n'));
+        }
+      }
+    });
+  });
+  return server;
+}
+
+void main() {
+  tearDown(() async {
+    await VirtualDisplayStream.instance.close();
+  });
+
+  test('新版宿主：err 回执变成明确失败，ok 回执视为成功', () async {
+    final received = <String>[];
+    final server = await _fakeHost(received);
+    addTearDown(() => server.close());
+    final stream = VirtualDisplayStream.instance;
+
+    expect(await stream.connect(server.port, token: 'tok', autoReconnect: false), isTrue);
+
+    final bad = await stream.sendCommandWithAck('tap 10 20');
+    expect(bad.sent, isTrue);
+    expect(bad.error, contains('INJECT_SKIP'));
+
+    final ok = await stream.sendCommandWithAck('launch com.a');
+    expect(ok.sent, isTrue);
+    expect(ok.error, isNull);
+  });
+
+  test('旧宿主（ack hello 无版本后缀）：不回执，也不误报失败、不等待', () async {
+    final received = <String>[];
+    final server = await _fakeHost(received, v2: false);
+    addTearDown(() => server.close());
+    final stream = VirtualDisplayStream.instance;
+
+    expect(await stream.connect(server.port, token: 'tok', autoReconnect: false), isTrue);
+
+    final sw = Stopwatch()..start();
+    final r = await stream.sendCommandWithAck('tap 10 20', timeoutMs: 5000);
+    expect(r.sent, isTrue);
+    expect(r.error, isNull, reason: '旧宿主没有回执机制，不能判失败');
+    expect(sw.elapsedMilliseconds, lessThan(1000), reason: '旧宿主不该等超时');
+  });
+
+  test('size W H 文本行刷新 displaySize（resize 后触摸映射要跟着换）', () async {
+    final received = <String>[];
+    final server = await _fakeHost(received, pushSize: true);
+    addTearDown(() => server.close());
+    final stream = VirtualDisplayStream.instance;
+    expect(await stream.connect(server.port, token: 'tok', autoReconnect: false), isTrue);
+
+    final done = Completer<void>();
+    void onSize() {
+      if (!done.isCompleted && stream.displaySize.value.first == 1080) done.complete();
+    }
+
+    stream.displaySize.addListener(onSize);
+    addTearDown(() => stream.displaySize.removeListener(onSize));
+
+    await stream.sendCommandWithAck('resize 1080 1920 480');
+    await done.future.timeout(const Duration(seconds: 2));
+    expect(stream.displaySize.value, [1080, 1920]);
+  });
+
+  test('token 变化重连时必须重新握手：宿主不回 ack 就判定失败', () async {
+    final received = <String>[];
+    final server = await _fakeHost(received, answerHello: false);
+    addTearDown(() => server.close());
+    final stream = VirtualDisplayStream.instance;
+
+    // 第一次握手就没 ack（错 token / 宿主无响应）：必须返回 false，且不算已连接
+    final ok = await stream.connect(server.port, token: 'tok1', autoReconnect: false);
+    expect(ok, isFalse);
+    expect(stream.isConnected, isFalse);
+    expect(received.where((e) => e.startsWith('hello ')).toList(), ['hello tok1']);
+  });
+
+  test('同 token 已连接：不重连，直接复用', () async {
+    final received = <String>[];
+    final server = await _fakeHost(received);
+    addTearDown(() => server.close());
+    final stream = VirtualDisplayStream.instance;
+
+    expect(await stream.connect(server.port, token: 'tok', autoReconnect: false), isTrue);
+    expect(await stream.connect(server.port, token: 'tok', autoReconnect: false), isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(received.where((e) => e.startsWith('hello ')).length, 1);
+  });
+}

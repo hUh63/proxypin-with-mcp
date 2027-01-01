@@ -158,6 +158,41 @@ external int _ppJsonFormat(
   int outCap,
 );
 
+@ffi.Native<
+    ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>, ffi.Size,
+        ffi.Pointer<ffi.Int32>, ffi.Size)>(symbol: 'pp_find_all')
+external int _ppFindAll(
+  ffi.Pointer<ffi.Uint8> hay,
+  int hayLen,
+  ffi.Pointer<ffi.Uint8> needle,
+  int needleLen,
+  ffi.Pointer<ffi.Int32> out,
+  int outCapacity,
+);
+
+@ffi.Native<
+    ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>, ffi.Size,
+        ffi.Pointer<ffi.Uint8>, ffi.Size)>(symbol: 'pp_json_path')
+external int _ppJsonPath(
+  ffi.Pointer<ffi.Uint8> json,
+  int jsonLen,
+  ffi.Pointer<ffi.Uint8> path,
+  int pathLen,
+  ffi.Pointer<ffi.Uint8> out,
+  int outCap,
+);
+
+@ffi.Native<
+    ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Int32, ffi.Pointer<ffi.Int32>,
+        ffi.Size)>(symbol: 'pp_proto_dump')
+external int _ppProtoDump(
+  ffi.Pointer<ffi.Uint8> data,
+  int dataLen,
+  int startDepth,
+  ffi.Pointer<ffi.Int32> out,
+  int outNodesCapacity,
+);
+
 /// 行级 diff（Patience Diff）结果：三元组 `[type, aIdx, bIdx]` 平铺在 [triples] 里。
 /// type：0 = equal，1 = insert，2 = delete；缺失的一侧为 -1。
 class RustLineDiff {
@@ -784,6 +819,117 @@ class RustDiff {
       pos += b.length;
     }
     return out;
+  }
+
+  // ---- v2 扩展内核：非重叠字节定位 / JSONPath 切片 / protobuf 盲解 ----
+
+  static final _ReusableByteBuf _faHayBuf = _ReusableByteBuf();
+  static final _ReusableByteBuf _faNeedleBuf = _ReusableByteBuf();
+  static final _ReusableInt32Buf _faOutBuf = _ReusableInt32Buf();
+
+  /// 非重叠查找 [needle] 在 [hay] 中的全部起始位置；null = 不可用/失败（调用方回退）。
+  /// 单次 memcpy + 原生扫描，替代 Dart 侧 O(n·m) 的逐字节朴素搜索。
+  static List<int>? findAll(Uint8List hay, Uint8List needle) {
+    if (!available || needle.isEmpty || hay.isEmpty) return null;
+    try {
+      final hayPtr = _faHayBuf.ensure(hay.length);
+      hayPtr.asTypedList(hay.length).setRange(0, hay.length, hay);
+      final ndPtr = _faNeedleBuf.ensure(needle.length);
+      ndPtr.asTypedList(needle.length).setRange(0, needle.length, needle);
+      var cap = 64;
+      for (var attempt = 0; attempt < 12; attempt++) {
+        final outPtr = _faOutBuf.ensure(cap);
+        final n = _ppFindAll(hayPtr, hay.length, ndPtr, needle.length, outPtr, cap);
+        if (n == -2) {
+          cap *= 2;
+          continue;
+        }
+        if (n < 0) return null;
+        if (n == 0) return const <int>[];
+        return List<int>.from(outPtr.asTypedList(n));
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static final _ReusableByteBuf _jpJsonBuf = _ReusableByteBuf();
+  static final _ReusableByteBuf _jpPathBuf = _ReusableByteBuf();
+  static ffi.Pointer<ffi.Uint8>? _jpOut;
+  static int _jpOutCap = 0;
+
+  /// 极简 JSONPath 求值：返回命中值的**原文 JSON 切片**列表。
+  /// null = JSON 非法或内核不可用（调用方回退 Dart 的 jsonDecode 路径，保留报错文案）。
+  static List<String>? jsonPath(String raw, String path) {
+    if (!available || raw.isEmpty) return null;
+    try {
+      final jb = utf8.encode(raw);
+      final pb = utf8.encode(path);
+      final jp = _jpJsonBuf.ensure(jb.length);
+      jp.asTypedList(jb.length).setRange(0, jb.length, jb);
+      final pp = _jpPathBuf.ensure(pb.isEmpty ? 1 : pb.length);
+      if (pb.isNotEmpty) pp.asTypedList(pb.length).setRange(0, pb.length, pb);
+      var cap = jb.length + 64;
+      for (var attempt = 0; attempt < 8; attempt++) {
+        if (_jpOut == null || _jpOutCap < cap) {
+          if (_jpOut != null) malloc.free(_jpOut!);
+          _jpOut = malloc.allocate<ffi.Uint8>(cap);
+          _jpOutCap = cap;
+        }
+        final n = _ppJsonPath(jp, jb.length, pp, pb.length, _jpOut!, cap);
+        if (n == -2) {
+          cap *= 2;
+          continue;
+        }
+        if (n < 0) return null;
+        if (n == 0) return const <String>[];
+        final out = _jpOut!.asTypedList(cap);
+        final hits = <String>[];
+        var pos = 0;
+        for (var k = 0; k < n; k++) {
+          if (pos + 4 > cap) return null;
+          final len = out[pos] | (out[pos + 1] << 8) | (out[pos + 2] << 16) | (out[pos + 3] << 24);
+          pos += 4;
+          if (len < 0 || pos + len > cap) return null;
+          hits.add(utf8.decode(Uint8List.sublistView(out, pos, pos + len)));
+          pos += len;
+        }
+        return hits;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static final _ReusableByteBuf _pdInBuf = _ReusableByteBuf();
+  static final _ReusableInt32Buf _pdOutBuf = _ReusableInt32Buf();
+
+  /// protobuf wire format 盲解：返回扁平节点流 `[depth, fieldNo, wireType, kind, lo, hi]`（每节点 6 个 i32）。
+  /// null = 不可用/失败（调用方回退 Dart 实现）。
+  static Int32List? protoDump(Uint8List data, {int startDepth = 0}) {
+    if (!available) return null;
+    try {
+      if (data.isEmpty) return Int32List(0);
+      final inPtr = _pdInBuf.ensure(data.length);
+      inPtr.asTypedList(data.length).setRange(0, data.length, data);
+      var cap = 64;
+      for (var attempt = 0; attempt < 10; attempt++) {
+        final outPtr = _pdOutBuf.ensure(cap * 6);
+        final n = _ppProtoDump(inPtr, data.length, startDepth, outPtr, cap);
+        if (n == -2) {
+          cap *= 2;
+          continue;
+        }
+        if (n < 0) return null;
+        if (n == 0) return Int32List(0);
+        return Int32List.fromList(outPtr.asTypedList(n * 6));
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 }
 

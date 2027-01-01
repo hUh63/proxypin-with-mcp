@@ -90,7 +90,22 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
     _fps = rr > 0 ? rr.round().clamp(30, VirtualDisplayStream.maxFps) : 60;
     unawaited(_restoreGeom(screen));
     VirtualDisplayStream.instance.connected.addListener(_onConnectedChanged);
+    VirtualDisplayStream.instance.displaySize.addListener(_onDisplaySizeChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _ensureStream());
+  }
+
+  /// 宿主 resize 成功后推 `size W H`：小窗手里这份 state 是打开时的快照，
+  /// 不跟着刷新的话触摸坐标仍按旧宽高换算（点到的地方全是错的）。
+  /// 推流过来的帧尺寸是缩放后的 maxWidth，不能拿它当逻辑尺寸用，所以只认这条文本行。
+  void _onDisplaySizeChanged() {
+    if (!mounted) return;
+    final size = VirtualDisplayStream.instance.displaySize.value;
+    if (size.length < 2) return;
+    final w = size[0];
+    final h = size[1];
+    if (w <= 0 || h <= 0) return;
+    if (w == _state.width && h == _state.height) return;
+    setState(() => _state = _state.copyWith(width: w, height: h));
   }
 
   /// 宿主重启/resize 后 port / token / 尺寸都会变：悬浮小窗手里的 state 是打开时的快照，
@@ -167,6 +182,7 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
   @override
   void dispose() {
     VirtualDisplayStream.instance.connected.removeListener(_onConnectedChanged);
+    VirtualDisplayStream.instance.displaySize.removeListener(_onDisplaySizeChanged);
     _saveGeom();
     super.dispose();
   }

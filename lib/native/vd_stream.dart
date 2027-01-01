@@ -47,6 +47,17 @@ class VirtualDisplayStream {
   /// 握手 ack 等待者：只有宿主回 `ack hello` 才把连接标为 connected。
   Completer<bool>? _helloCompleter;
 
+  /// 宿主是否对控制命令逐条回执（`ack hello v2` 起）。旧宿主不回执，
+  /// [sendCommandWithAck] 直接按「写成功即成功」处理，绝不误报失败。
+  bool _hostAcks = false;
+
+  /// 等待回执的命令（FIFO，与宿主单线程 worker 的执行顺序一一对应）。
+  final List<Completer<String>> _ackWaiters = [];
+
+  /// 宿主推送的虚拟屏逻辑尺寸（`size W H` 文本行）：resize 之后会变，
+  /// 悬浮小窗/原生悬浮窗的触摸坐标换算必须跟着刷新。
+  final ValueNotifier<List<int>> displaySize = ValueNotifier<List<int>>(const [0, 0]);
+
   /// 最新一帧字节（PNG 或 JPEG，Flutter 解码器都能直接解）
   final ValueNotifier<Uint8List?> frame = ValueNotifier<Uint8List?>(null);
 
@@ -135,14 +146,19 @@ class VirtualDisplayStream {
         cancelOnError: true,
       );
       // 先握手，再发 stream start（顺序不能反：未认证的连接宿主会直接断开）
-      if (_token.isNotEmpty) {
+      // 是否「必须等 ack」只看本次连接带没带 token（局部判定），不能看 connected.value：
+      // token 变化重连时 _closeSocket(keepConnected: true) 故意保留 connected=true
+      // （避免通知 UI 触发重复 status()+connect()），旧代码拿它判断就会直接 return true，
+      // 跳过了新实例的握手校验（错 token / 无响应的宿主也被当成连上了）。
+      final waitAck = _token.isNotEmpty;
+      if (waitAck) {
         _writeLine('hello $_token', socket);
       } else {
-        // 兼容没有令牌的旧宿主
+        // 兼容没有令牌的旧宿主：没有握手可等
         _helloCompleter = null;
         if (!connected.value) connected.value = true;
       }
-      if (connected.value) {
+      if (!waitAck) {
         requestFrames();
         return true;
       }
@@ -210,6 +226,54 @@ class VirtualDisplayStream {
     return _writeLine(line, s);
   }
 
+  /// 发一条控制命令并**等宿主回执**，用于把「宿主其实拒绝了」（未知命令 /
+  /// displayId<=0 注入被拦 / resize 失败）变成调用方能感知的失败。
+  ///
+  /// 返回 `(sent, error)`：
+  ///  - `sent=false`：这条 socket 用不了（没连接 / 写失败），调用方该回退 shell 通道；
+  ///  - `sent=true, error==null`：成功。旧宿主（`ack hello` 没有版本后缀）根本不回执，
+  ///    这里按「写成功即成功」处理，绝不等待也绝不误报失败；
+  ///  - `sent=true, error!=null`：新版宿主明确报错（如 `INJECT_SKIP invalid displayId=-1`）。
+  Future<({bool sent, String? error})> sendCommandWithAck(String line,
+      {int timeoutMs = 900}) async {
+    final s = _socket;
+    if (s == null || !connected.value) return (sent: false, error: null);
+    if (!_hostAcks) return (sent: _writeLine(line, s), error: null);
+    final waiter = Completer<String>();
+    _ackWaiters.add(waiter);
+    if (!_writeLine(line, s)) {
+      _ackWaiters.remove(waiter);
+      return (sent: false, error: null);
+    }
+    String error;
+    try {
+      // 超时按成功处理并保留在队列里占位：宿主迟到的回执仍然对应这条命令，
+      // 不能让它把后面某条命令的回执错认成自己的（_completeAck 会跳过已完成的）。
+      error = await waiter.future.timeout(Duration(milliseconds: timeoutMs), onTimeout: () {
+        if (!waiter.isCompleted) waiter.complete('');
+        return '';
+      });
+    } catch (_) {
+      error = '';
+    }
+    return (sent: true, error: error.isEmpty ? null : error);
+  }
+
+  /// 收到一条回执文本行（`ok ...` / `err ...`）：按 FIFO 交给最早的等待者。
+  void _completeAck(String error) {
+    if (_ackWaiters.isEmpty) return;
+    final waiter = _ackWaiters.removeAt(0);
+    if (!waiter.isCompleted) waiter.complete(error);
+  }
+
+  void _failAllAcks() {
+    final pending = List<Completer<String>>.of(_ackWaiters);
+    _ackWaiters.clear();
+    for (final w in pending) {
+      if (!w.isCompleted) w.complete('');
+    }
+  }
+
   /// 主动断开（停止自动重连）
   Future<void> close() async {
     _wantConnected = false;
@@ -221,6 +285,8 @@ class VirtualDisplayStream {
     final hello = _helloCompleter;
     _helloCompleter = null;
     if (hello != null && !hello.isCompleted) hello.complete(false);
+    _failAllAcks();
+    _hostAcks = false;
     if (!keepConnected && connected.value) connected.value = false;
     fps.value = 0;
     final sub = _sub;
@@ -245,6 +311,8 @@ class VirtualDisplayStream {
     final hello = _helloCompleter;
     _helloCompleter = null;
     if (hello != null && !hello.isCompleted) hello.complete(false);
+    _failAllAcks();
+    _hostAcks = false;
     // 先置 _reconnecting 再通知 connected=false：
     // UI 的断线监听看到 isReconnecting=true 就不会再重复 status()+connect()
     if (_wantConnected && !_reconnecting) {
@@ -301,7 +369,7 @@ class VirtualDisplayStream {
     final Uint8List buf;
     final bool owned; // true = 用的是累积缓冲，载荷必须拷出来（缓冲会被后续数据覆盖）
     if (_accLen == 0) {
-      // 快路径：没有半帧，直接解析本次到达的数据，载荷零拷贝
+      // 快路径：没有半帧，直接解析本次到达的数据（解析不拷贝，载荷在交付前按精确长度拷一次）
       buf = chunk;
       owned = false;
     } else {
@@ -334,8 +402,11 @@ class VirtualDisplayStream {
         final frameEnd = offset + h.headerLength + h.length;
         if (frameEnd > n) break;
         final view = Uint8List.sublistView(buf, offset + h.headerLength, frameEnd);
-        // 零拷贝视图：帧载荷直接从接收缓冲切出来；累积缓冲会被复用，必须拷一份
-        final payload = owned ? Uint8List.fromList(view) : view;
+        // 载荷必须拷成「精确长度」的独立数组：
+        //  - owned=true（累积缓冲）：缓冲会被后续数据覆盖，不拷就是脏数据；
+        //  - owned=false（快路径）：view 会持有整块 TCP chunk（一次到达可能含多帧 +
+        //    尾部半帧，几十~几百 KB），帧缓存只留几 KB 也会让整块 chunk 一直活着。
+        final payload = Uint8List.fromList(view);
         offset = frameEnd;
         frameWidth = h.width;
         frameHeight = h.height;
@@ -359,11 +430,27 @@ class VirtualDisplayStream {
             .decode(Uint8List.sublistView(buf, offset, nl), allowMalformed: true)
             .trim();
         offset = nl + 1;
-        if (line.toLowerCase() == 'ack hello') {
+        final parsed = parseVdTextLine(line);
+        if (parsed.helloAck) {
           final hello = _helloCompleter;
           _helloCompleter = null;
+          // 带版本号的宿主（`ack hello v2`）会对每条控制命令回执
+          _hostAcks = parsed.hostAck;
           if (!connected.value) connected.value = true;
           if (hello != null && !hello.isCompleted) hello.complete(true);
+          continue;
+        }
+        if (parsed.commandOk) {
+          _completeAck('');
+          continue;
+        }
+        if (parsed.commandError != null) {
+          _completeAck(parsed.commandError!);
+          continue;
+        }
+        if (parsed.hasSize) {
+          // resize 之后宿主主动推的新逻辑尺寸：触摸坐标换算要跟着换
+          displaySize.value = [parsed.sizeWidth, parsed.sizeHeight];
           continue;
         }
         if (line.isNotEmpty) logger.d('vd stream: $line');

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:proxypin/native/virtual_display.dart';
+import 'package:proxypin/network/http/http.dart';
 import 'package:proxypin/network/mcp/mcp_bridge.dart';
 import 'package:proxypin/network/util/logger.dart';
 
@@ -23,6 +24,7 @@ import 'package:proxypin/network/util/logger.dart';
 /// tap_text 搜索             按文字点击（先 dump 无障碍树找中心点）
 /// longpress_text 消息       按文字长按（长按菜单 / 拖拽手柄）
 /// tap 360 812               按坐标点击
+/// double_tap 360 812        双击（宿主连发两次 tap，间隔约 90ms）
 /// longpress 360 812         长按
 /// swipe 360 1200 360 400    滑动
 /// text 你好                 输入文字（无障碍，支持中文）
@@ -33,6 +35,9 @@ import 'package:proxypin/network/util/logger.dart';
 /// expect_request /login 8000  等虚拟屏里出现匹配的请求（默认 8 秒；探针默认就是抓包桥）
 /// expect_status 200 /login 8000   等匹配请求拿到指定状态码（也认 2xx/4xx/5xx）
 /// text_from_request /sms/code (\d{6})  把最近一条匹配响应的内容（正则第一个分组）填进输入框
+/// set code /sms/code (\d{6})  从最近一条匹配响应里取值存进变量（不落输入框）
+/// text $code                步骤参数里的 $name 会展开成变量值
+/// assert_text 首页          断言当前无障碍树里出现该文字（区分「树读不到」与「不存在」）
 /// shot                      截一张图（只回字节数，用于确认）
 /// overlay on|off            打开/关闭跨应用悬浮窗（离开 App 也能看/操作虚拟屏）
 /// stop                      关闭虚拟屏
@@ -71,6 +76,7 @@ class VdScript {
     'tap_text',
     'longpress_text',
     'tap',
+    'double_tap',
     'longpress',
     'swipe',
     'text',
@@ -85,6 +91,8 @@ class VdScript {
     'expect_request',
     'expect_status',
     'text_from_request',
+    'set',
+    'assert_text',
     'overlay',
   };
 
@@ -119,6 +127,7 @@ class VdScript {
         'tap_text',
         'longpress_text',
         'tap',
+        'double_tap',
         'longpress',
         'swipe',
         'text',
@@ -128,6 +137,8 @@ class VdScript {
         'expect_request',
         'expect_status',
         'text_from_request',
+        'set',
+        'assert_text',
         'overlay',
       }.contains(op);
 }
@@ -189,9 +200,141 @@ class VdScriptCanceled implements Exception {
 
 class _VdRunContext {
   bool canceled = false;
+
+  /// 脚本变量（`set <name> <urlPart> [regex]` 写入，`$name` 在后续步骤参数里展开）
+  final Map<String, String> vars = <String, String>{};
+
   void check() {
     if (canceled) throw const VdScriptCanceled();
   }
+}
+
+/// 一条命中项：抓包桥里的下标 + 传给脚本/MCP 的摘要。
+class VdCaptureHit {
+  final int index;
+  final Map<String, dynamic> data;
+
+  const VdCaptureHit(this.index, this.data);
+}
+
+/// 「虚拟屏新增请求」的**增量游标 + 消费式断言起点**。
+///
+/// 两个游标各管一件事，别混：
+///  - [_scanCursor]（性能）：只往后扫新到的请求。旧实现每轮轮询都从列表末尾回溯到
+///    脚本起点，脚本跑 30 秒、列表几千条时等于每 300ms 全量扫一遍；
+///  - [sinceIndex]（正确性）：`expect_request` / `expect_status` 的断言起点，**消费式**。
+///    旧实现每步开始都把起点抬到当前长度（`if (current > sinceIndex) sinceIndex = current`），
+///    于是 `wait_text` 之前那个 `tap` 触发的请求到 `expect_request` 时被跳过了 —— 假失败。
+///    现在起点固定在脚本起点（[base]），只有 `expect_*` 命中后才推进到命中项之后，
+///    步与步之间不动。
+class VdCaptureCursor {
+  VdCaptureCursor({required this.base, int? scanFrom}) : _scanCursor = scanFrom ?? base;
+
+  /// 断言起点初值（脚本起点时的抓包桥长度），全程不变
+  final int base;
+
+  /// 断言起点：只有 expect_* 命中后才推进（[consume]）
+  int sinceIndex;
+
+  int _scanCursor;
+
+  /// 命中的请求（最新在前）与其抓包桥下标
+  final List<VdCaptureHit> _hits = <VdCaptureHit>[];
+
+  /// 已经收集到的命中摘要（最新在前），用于 run 结果的 captured 字段
+  List<Map<String, dynamic>> get items {
+    if (_hits.isEmpty) return const <Map<String, dynamic>>[];
+    return _hits.map((h) => h.data).toList();
+  }
+
+  /// 还没被消费掉的命中项（index >= sinceIndex），最新在前
+  Iterable<VdCaptureHit> get pending sync* {
+    for (final hit in _hits) {
+      if (hit.index >= sinceIndex) yield hit;
+    }
+  }
+
+  /// 增量扫描：只处理上次之后新到的请求，返回本次新增的命中项。
+  List<VdCaptureHit> poll() {
+    final fresh = <VdCaptureHit>[];
+    try {
+      final bridge = McpBridge();
+      final total = bridge.sourceLength;
+      if (total < _scanCursor) {
+        // 抓包列表被清空/重置过：游标跟着回到当前长度，不回溯历史
+        _scanCursor = total;
+        sinceIndex = sinceIndex > total ? total : sinceIndex;
+      }
+      if (total > _scanCursor) {
+        // 升序扫新到区间 + 头部插入 → 始终保持「最新在前」
+        for (var i = _scanCursor; i < total; i++) {
+          final request = bridge.sourceAt(i);
+          if (request == null || request.attributes['virtualDisplay'] != true) continue;
+          final hit = VdCaptureHit(i, _summarize(request));
+          _hits.insert(0, hit);
+          fresh.add(hit);
+        }
+        _scanCursor = total;
+      }
+    } catch (_) {
+      // 抓包桥不可用：当作没有新请求
+    }
+    return fresh;
+  }
+
+  /// 断言命中后消费掉：起点推到命中项之后（步与步之间不会自动推进）。
+  void consume(int index) {
+    if (index + 1 > sinceIndex) sinceIndex = index + 1;
+  }
+
+  /// 直接从抓包桥喂一条命中项（跳过 McpBridge：单测与外部注入用）。
+  void debugSeed(int index, Map<String, dynamic> data) {
+    _hits.insert(0, VdCaptureHit(index, data));
+  }
+
+  static Map<String, dynamic> _summarize(HttpRequest request) {
+    final response = request.response;
+    return {
+      'method': request.methodLabel,
+      'url': request.requestUrl,
+      if (response != null && response.status.code > 0) 'status': response.status.code,
+      if (response != null)
+        'costMs': response.responseTime.difference(request.requestTime).inMilliseconds
+            .clamp(0, 1 << 30)
+            .toInt(),
+    };
+  }
+}
+
+/// 脚本执行进度（后台 run_script 的 `run_status` 用：`doneSteps` / `lastStep`）。
+///
+/// 以前后台脚本只在**结束时**才写回 `doneSteps`，中间 30 秒调用方什么都看不到。
+/// 现在 [VdScriptRunner.run] 每完成一步就更新这里（每步的 `VdStepResult` 也照旧回调
+/// `onStep`），`run_status` 读 `VdScriptRunner.progressOf(id)` / `latestProgress` 即可。
+class VdScriptProgress {
+  VdScriptProgress({required this.totalSteps, this.id});
+
+  final int totalSteps;
+  final String? id;
+  int doneSteps = 0;
+  bool running = true;
+  bool? ok;
+  VdStepResult? lastStep;
+  String? error;
+  final DateTime startedAt = DateTime.now();
+  DateTime? finishedAt;
+
+  Map<String, dynamic> toJson() => {
+        if (id != null) 'id': id,
+        'steps': totalSteps,
+        'doneSteps': doneSteps,
+        'running': running,
+        if (ok != null) 'ok': ok,
+        if (lastStep != null) 'lastStep': lastStep!.toJson(),
+        if (error != null) 'error': error,
+        'startedAt': startedAt.millisecondsSinceEpoch,
+        if (finishedAt != null) 'finishedAt': finishedAt!.millisecondsSinceEpoch,
+      };
 }
 
 /// 逐步执行脚本。
@@ -206,8 +349,9 @@ class VdScriptRunner {
   /// 虚拟屏里的新增请求（fromIndex 之后、`virtualDisplay` 标记的），最新在前。
   ///
   /// 走 `McpBridge.sourceAt` 零拷贝读：每 300ms 轮询一次不能每次把整张列表拷一份。
-  /// [limit] 默认不设上限：固定 limit 会把更早但尚未匹配的请求截掉，导致
-  /// expect_request / expect_status 漏判。
+  /// 默认**不设上限**（`limit == null`）：固定 limit 会把更早但尚未匹配的请求截掉，
+  /// 导致 expect_request / expect_status 漏判。脚本执行已改用 [VdCaptureCursor]
+  /// 的增量游标（不再每轮回溯全量历史），这里保留给 MCP/UI 的一次性快照用。
   static List<Map<String, dynamic>> captureSince(int fromIndex, {int? limit}) {
     try {
       final bridge = McpBridge();
@@ -217,15 +361,7 @@ class VdScriptRunner {
       for (var i = total - 1; i >= fromIndex && (limit == null || out.length < limit); i--) {
         final request = bridge.sourceAt(i);
         if (request == null || request.attributes['virtualDisplay'] != true) continue;
-        final response = request.response;
-        out.add({
-          'method': request.methodLabel,
-          'url': request.requestUrl,
-          if (response != null && response.status.code > 0) 'status': response.status.code,
-          if (response != null)
-            'costMs':
-                response.responseTime.difference(request.requestTime).inMilliseconds.clamp(0, 1 << 30).toInt(),
-        });
+        out.add(VdCaptureCursor._summarize(request));
       }
       return out;
     } catch (_) {
@@ -262,11 +398,22 @@ class VdScriptRunner {
     }
   }
 
+  /// 后台脚本进度表（`run_status` 用）：id → 进度
+  static final Map<String, VdScriptProgress> _progressById = <String, VdScriptProgress>{};
+  static VdScriptProgress? _latestProgress;
+
+  /// 按 id 取脚本进度（后台 run_script 的 run_status 用）
+  static VdScriptProgress? progressOf(String id) => _progressById[id];
+
+  /// 最近一次脚本执行的进度快照（doneSteps / lastStep）
+  static VdScriptProgress? get latestProgress => _latestProgress;
+
   static Future<VdScriptRunResult> run(
     List<VdStep> steps, {
     Duration timeout = const Duration(seconds: 120),
     void Function(VdStepResult step)? onStep,
     List<Map<String, dynamic>> Function()? captured,
+    String? progressId,
   }) async {
     if (!VirtualDisplay.isEnabled) {
       return const VdScriptRunResult(
@@ -277,10 +424,37 @@ class VdScriptRunner {
     final ctx = _VdRunContext();
     void cancel() => ctx.canceled = true;
     VirtualDisplay.onStop(cancel);
-    // 单调游标：每一步开始时对齐当前抓包桥长度，断言只看本步之后新增的请求，
-    // 而不是脚本起点之前的旧请求；也不设固定 limit，避免漏匹配。
-    var sinceIndex = _sourceLength();
-    final probe = captured ?? () => captureSince(sinceIndex);
+    // 断言起点固定在脚本起点，**消费式**推进（expect_* 命中后才往前走）：
+    // 旧实现每步开头 `if (current > sinceIndex) sinceIndex = current` 会把
+    // 「wait_text 之前的 tap 触发的请求」整段跳过 → expect_request 假失败。
+    final cursor = VdCaptureCursor(base: _sourceLength());
+    final progress = VdScriptProgress(totalSteps: steps.length, id: progressId);
+    _latestProgress = progress;
+    if (progressId != null && progressId.isNotEmpty) {
+      _progressById[progressId] = progress;
+      while (_progressById.length > 20) {
+        _progressById.remove(_progressById.keys.first);
+      }
+    }
+    // 结果里的 captured：游标优先（增量扫，不设固定 limit，早期请求不会被截掉），
+    // 外部探针兜底（抓包桥不可用时）
+    List<Map<String, dynamic>> probe() {
+      cursor.poll();
+      final items = cursor.items;
+      if (items.isNotEmpty) return items;
+      try {
+        return captured?.call() ?? const <Map<String, dynamic>>[];
+      } catch (_) {
+        return const <Map<String, dynamic>>[];
+      }
+    }
+
+    void record(VdStepResult item) {
+      progress.doneSteps++;
+      progress.lastStep = item;
+      onStep?.call(item);
+    }
+
     try {
       for (final step in steps) {
         ctx.check();
@@ -289,21 +463,22 @@ class VdScriptRunner {
           final item = VdStepResult(
               op: step.op, arg: step.arg, ok: false, elapsedMs: 0, message: 'script timeout');
           results.add(item);
-          onStep?.call(item);
+          record(item);
+          progress.ok = false;
+          progress.error = 'script timeout after ${timeout.inSeconds}s';
           return VdScriptRunResult(
               ok: false,
               steps: results,
               error: 'script timeout after ${timeout.inSeconds}s',
               captured: probe());
         }
-        final current = _sourceLength();
-        if (current > sinceIndex) sinceIndex = current;
         final deadline = DateTime.now().add(Duration(milliseconds: remainingMs));
         final sw = Stopwatch()..start();
         bool ok;
         String? message;
         try {
-          final r = await _exec(step, probe, ctx, deadline);
+          // 参数里的 $name 先展开成变量值（set 步骤写入），步骤记录里仍保留脚本原文
+          final r = await _exec(step, _expandVars(step.arg, ctx.vars), cursor, ctx, deadline);
           ok = r.$1;
           message = r.$2;
         } on VdScriptCanceled catch (e) {
@@ -322,8 +497,10 @@ class VdScriptRunner {
           message: message,
         );
         results.add(item);
-        onStep?.call(item);
+        record(item);
         if (!ok) {
+          progress.ok = false;
+          progress.error = '${step.op} failed: ${message ?? ''}';
           return VdScriptRunResult(
               ok: false,
               steps: results,
@@ -331,52 +508,77 @@ class VdScriptRunner {
               captured: probe());
         }
       }
+      progress.ok = true;
       return VdScriptRunResult(ok: true, steps: results, captured: probe());
     } finally {
+      progress.running = false;
+      progress.finishedAt = DateTime.now();
       VirtualDisplay.removeStopListener(cancel);
     }
   }
 
+  /// 变量引用：`$name`（字母/数字/下划线）。只有确实存在的变量才会被替换，
+  /// 所以正则里的 `^...$` 这类美元符号不会被误伤。
+  static final RegExp _varRef = RegExp(r'\$([A-Za-z_][A-Za-z0-9_]*)');
+
+  static String _expandVars(String raw, Map<String, String> vars) {
+    if (vars.isEmpty || !raw.contains(r'$')) return raw;
+    return raw.replaceAllMapped(_varRef, (m) {
+      final name = m.group(1)!;
+      return vars[name] ?? m.group(0)!;
+    });
+  }
+
+  /// [expandVars] 的公开入口（脚本变量展开，纯函数，单测用）。
+  static String expandVars(String raw, Map<String, String> vars) => _expandVars(raw, vars);
+
   /// 等某个请求出现：点完按钮后断言「真的发了请求」，比截图更可靠。
-  static Future<(bool, String?)> _expectRequest(
-      String arg, List<Map<String, dynamic>> Function()? captured,
-      _VdRunContext ctx, DateTime deadline) async {
-    if (captured == null) return (false, 'no capture probe attached');
+  ///
+  /// 命中后**消费**掉这条命中项（[VdCaptureCursor.consume]）：断言起点推到它后面，
+  /// 下一条 expect_* 不会重复命中同一条请求。返回的第三个值是命中的抓包桥下标。
+  static Future<(bool, String?, int?)> _expectRequest(
+      String arg, VdCaptureCursor cursor, _VdRunContext ctx, DateTime deadline) async {
     final parts = arg.split(_wsRun).where((e) => e.isNotEmpty).toList();
-    if (parts.isEmpty) return (false, 'pattern required');
+    if (parts.isEmpty) return (false, 'pattern required', null);
     final pattern = parts.first.toLowerCase();
     final waitMs = _remainingMs(
         deadline, parts.length > 1 ? (int.tryParse(parts[1]) ?? 8000) : 8000);
-    if (waitMs <= 0) return (false, 'script timeout');
+    if (waitMs <= 0) return (false, 'script timeout', null);
     final clock = Stopwatch()..start();
     var seen = 0;
     while (clock.elapsedMilliseconds <= waitMs) {
       ctx.check();
-      final list = captured();
-      seen = list.length;
-      for (final item in list) {
+      cursor.poll();
+      for (final hit in cursor.pending) {
+        final item = hit.data;
         final url = '${item['url'] ?? ''}'.toLowerCase();
         if (!url.contains(pattern)) continue;
         final text = '${item['method'] ?? ''} ${item['url'] ?? ''}'.trim();
-        return (true, text.length > 160 ? text.substring(0, 160) : text);
+        cursor.consume(hit.index);
+        return (true, text.length > 160 ? text.substring(0, 160) : text, hit.index);
       }
+      seen = cursor.pending.length;
       final left = waitMs - clock.elapsedMilliseconds;
       if (left <= 0) break;
       await _delayCancellable(left < 300 ? left : 300, ctx.check);
     }
-    return (false, 'no request matching "$pattern" in ${clock.elapsedMilliseconds}ms ($seen seen)');
+    return (
+      false,
+      'no request matching "$pattern" in ${clock.elapsedMilliseconds}ms ($seen seen)',
+      null
+    );
   }
 
   /// `expect_status <code|Nxx> [urlPart] [timeoutMs]`：等到某条请求**真的拿到**指定状态码。
   ///
   /// `expect_request` 只保证发出去了；这一条可以用来断言「登录成功（200）」或
   /// 「token 被拒（401）」，比截图判断可靠得多。
-  static Future<(bool, String?)> _expectStatus(
-      String arg, List<Map<String, dynamic>> Function()? captured,
-      _VdRunContext ctx, DateTime deadline) async {
-    if (captured == null) return (false, 'no capture probe attached');
+  static Future<(bool, String?, int?)> _expectStatus(
+      String arg, VdCaptureCursor cursor, _VdRunContext ctx, DateTime deadline) async {
     final parts = arg.split(_wsRun).where((e) => e.isNotEmpty).toList();
-    if (parts.isEmpty) return (false, 'expect_status needs a status, e.g. expect_status 200 /login 8000');
+    if (parts.isEmpty) {
+      return (false, 'expect_status needs a status, e.g. expect_status 200 /login 8000', null);
+    }
     final spec = parts.first.toLowerCase();
     int? exact;
     String? cls;
@@ -385,7 +587,7 @@ class VdScriptRunner {
     } else if (_statusClass.hasMatch(spec)) {
       cls = spec.substring(0, 1);
     } else {
-      return (false, 'status must be a 3-digit code or Nxx, got "$spec"');
+      return (false, 'status must be a 3-digit code or Nxx, got "$spec"', null);
     }
     var rest = parts.sublist(1);
     var waitMs0 = 8000;
@@ -398,16 +600,16 @@ class VdScriptRunner {
     }
     final pattern = rest.join(' ').toLowerCase();
     final waitMs = _remainingMs(deadline, waitMs0);
-    if (waitMs <= 0) return (false, 'script timeout');
+    if (waitMs <= 0) return (false, 'script timeout', null);
     final clock = Stopwatch()..start();
     var seen = 0;
     var lastStatus = 0;
     bool matches(int code) => exact != null ? code == exact : '$code'.startsWith(cls!);
     while (clock.elapsedMilliseconds <= waitMs) {
       ctx.check();
-      final list = captured();
-      seen = list.length;
-      for (final item in list) {
+      cursor.poll();
+      for (final hit in cursor.pending) {
+        final item = hit.data;
         final url = '${item['url'] ?? ''}'.toLowerCase();
         if (pattern.isNotEmpty && !url.contains(pattern)) continue;
         final status = item['status'];
@@ -415,8 +617,10 @@ class VdScriptRunner {
         lastStatus = status;
         if (!matches(status)) continue;
         final text = 'HTTP $status ${item['method'] ?? ''} ${item['url'] ?? ''}'.trim();
-        return (true, text.length > 160 ? text.substring(0, 160) : text);
+        cursor.consume(hit.index);
+        return (true, text.length > 160 ? text.substring(0, 160) : text, hit.index);
       }
+      seen = cursor.pending.length;
       final left = waitMs - clock.elapsedMilliseconds;
       if (left <= 0) break;
       await _delayCancellable(left < 300 ? left : 300, ctx.check);
@@ -433,13 +637,14 @@ class VdScriptRunner {
   /// 这是虚拟屏和抓包真正打通的地方：点「获取验证码」→ 抓短信接口 → 正则取出 6 位码
   /// → 自动写进当前聚焦的输入框，整个过程后台完成，不需要把 App 拉到前台。
   /// 不给正则时取整段响应（去首尾空白）；给了正则取第 1 个分组（没有分组取整条匹配）。
-  static Future<(bool, String?)> _fillFromRequest(String arg) async {
-    final space = arg.indexOf(_wsOne);
-    final urlPart = (space < 0 ? arg : arg.substring(0, space)).trim().toLowerCase();
-    final expr = space < 0 ? '' : arg.substring(space + 1).trim();
-    if (urlPart.isEmpty) return (false, 'text_from_request needs a url part');
-    final body = await _latestResponseBody(urlPart);
-    if (body == null) return (false, 'no response yet from a request matching "$urlPart"');
+  /// 从最近一条匹配请求的响应里取值（`urlPart` + 可选正则；给了正则取第 1 个分组，
+  /// 没有分组取整条匹配；不给正则取整段响应）。返回 `(value, error)`。
+  ///
+  /// `text_from_request`（取出来填输入框）和 `set`（取出来存变量）共用它。
+  static Future<(String?, String?)> extractFromRequest(String urlPart, String expr) async {
+    if (urlPart.isEmpty) return (null, 'a url part is required');
+    final body = await _latestResponseBody(urlPart.toLowerCase());
+    if (body == null) return (null, 'no response yet from a request matching "$urlPart"');
     String value;
     if (expr.isEmpty) {
       value = body.trim();
@@ -448,17 +653,76 @@ class VdScriptRunner {
       try {
         re = RegExp(expr);
       } catch (e) {
-        return (false, 'bad regex: $e');
+        return (null, 'bad regex: $e');
       }
       final m = re.firstMatch(body);
-      if (m == null) return (false, 'pattern "$expr" not found in response');
+      if (m == null) return (null, 'pattern "$expr" not found in response');
       value = (m.groupCount >= 1 ? (m.group(1) ?? m.group(0)) : m.group(0)) ?? '';
     }
     value = value.trim();
-    if (value.isEmpty) return (false, 'extracted value is empty');
+    if (value.isEmpty) return (null, 'extracted value is empty');
+    return (value, null);
+  }
+
+  static Future<(bool, String?)> _fillFromRequest(String arg) async {
+    final space = arg.indexOf(_wsOne);
+    final urlPart = (space < 0 ? arg : arg.substring(0, space)).trim();
+    final expr = space < 0 ? '' : arg.substring(space + 1).trim();
+    if (urlPart.isEmpty) return (false, 'text_from_request needs a url part');
+    final r = await extractFromRequest(urlPart, expr);
+    if (r.$1 == null) return (false, r.$2);
+    final value = r.$1!;
     final ok = await VirtualDisplay.text(value);
     final shown = value.length > 32 ? '${value.substring(0, 32)}...' : value;
-    return (ok, ok ? 'typed "$shown"' : 'failed to type "$shown"');
+    return (
+      ok,
+      ok ? 'typed "$shown"' : 'failed to type "$shown"${VirtualDisplay.lastCommandError == null ? '' : ' · ${VirtualDisplay.lastCommandError}'}'
+    );
+  }
+
+  /// 变量名：字母/数字/下划线
+  static final RegExp _varName = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
+
+  /// `set <name> <urlPart> [regex]`：从最近一条匹配请求的响应里取值存进变量。
+  ///
+  /// 和 `text_from_request` 同一条取值链路，但不落到输入框：验证码/令牌先存起来，
+  /// 后面用 `text $code` / `open_url https://x/$code` 在多个步骤里复用。
+  static Future<(bool, String?)> _setVar(String arg, _VdRunContext ctx) async {
+    final parts = arg.split(_wsRun).where((e) => e.isNotEmpty).toList();
+    if (parts.length < 2) {
+      return (false, 'set needs <name> <urlPart> [regex], e.g. set code /sms/code (\\d{6})');
+    }
+    final name = parts[0];
+    if (!_varName.hasMatch(name)) {
+      return (false, 'bad variable name "$name" (letters, digits and _ only)');
+    }
+    final urlPart = parts[1];
+    final expr = parts.length > 2 ? parts.sublist(2).join(' ') : '';
+    final r = await extractFromRequest(urlPart, expr);
+    if (r.$1 == null) return (false, r.$2);
+    ctx.vars[name] = r.$1!;
+    final shown = r.$1!.length > 32 ? '${r.$1!.substring(0, 32)}...' : r.$1!;
+    return (true, '$name="$shown"');
+  }
+
+  /// `assert_text <text>`：断言当前无障碍树里出现该文字。
+  ///
+  /// 和 `wait_text` 的区别是**立刻**判定（不等待），并且明确区分两种失败：
+  /// 树读不到（无障碍没开 / 虚拟屏没跑）与树里确实没有这段文字 —— 否则「没读到」
+  /// 会被误当「断言失败」，排错时看不出到底是谁的问题。
+  static Future<(bool, String?)> _assertText(String arg) async {
+    final needle = arg.trim();
+    if (needle.isEmpty) return (false, 'assert_text needs a text');
+    final json = await VirtualDisplay.dumpUi();
+    final present = VirtualDisplay.treeHasText(json, needle);
+    if (present == null) {
+      return (
+        false,
+        'virtual display is not running, or accessibility is off (could not read the UI tree)'
+      );
+    }
+    if (!present) return (false, '"$needle" not found in the UI tree');
+    return (true, '"$needle" present');
   }
 
   /// 最近一条匹配请求的响应体（只看虚拟屏里那个 App 发的，最新在前）。
@@ -485,17 +749,30 @@ class VdScriptRunner {
     return null;
   }
 
-  static Future<(bool, String?)> _exec(
-      VdStep step, List<Map<String, dynamic>> Function()? captured,
+  /// 命令类步骤的返回：失败时把宿主回执的原因（如 `INJECT_SKIP invalid displayId=-1`、
+  /// `unknown double_tap`）带进步骤消息 —— 以前只回一个光秃秃的 false，看不出是「点空」
+  /// 还是「宿主根本没执行」。
+  static (bool, String?) _cmdResult(bool ok, String op) {
+    if (ok) return (true, null);
+    final err = VirtualDisplay.lastCommandError;
+    return (false, err == null || err.isEmpty ? '$op failed' : '$op failed: $err');
+  }
+
+  static Future<(bool, String?)> _exec(VdStep step, String arg, VdCaptureCursor cursor,
       _VdRunContext ctx, DateTime deadline) async {
-    final arg = step.arg;
     switch (step.op) {
       case 'expect_request':
-        return await _expectRequest(arg, captured, ctx, deadline);
+        final r = await _expectRequest(arg, cursor, ctx, deadline);
+        return (r.$1, r.$2);
       case 'expect_status':
-        return await _expectStatus(arg, captured, ctx, deadline);
+        final r = await _expectStatus(arg, cursor, ctx, deadline);
+        return (r.$1, r.$2);
       case 'text_from_request':
         return await _fillFromRequest(arg);
+      case 'set':
+        return await _setVar(arg, ctx);
+      case 'assert_text':
+        return await _assertText(arg);
       case 'launch':
         // 后台脚本（定时任务 / 事件监听 / MCP）可能在虚拟屏没开时直接跑：先确保它开着再投屏，
         // 「定时把 App 投到隐藏屏上做点事」才是闭环
@@ -509,9 +786,9 @@ class VdScriptRunner {
             return (false, 'virtual display is not running (start failed: needs Shizuku/root)');
           }
         }
-        return (await VirtualDisplay.launch(arg), null);
+        return _cmdResult(await VirtualDisplay.launch(arg), 'launch');
       case 'takeover':
-        return (await VirtualDisplay.takeover(arg), null);
+        return _cmdResult(await VirtualDisplay.takeover(arg), 'takeover');
       case 'wait':
         final ms = int.tryParse(arg) ?? 0;
         if (ms <= 0) return (false, 'wait needs milliseconds');
@@ -530,18 +807,22 @@ class VdScriptRunner {
         return await _waitText(arg, gone: true, ctx: ctx, deadline: deadline);
       case 'tap_text':
         final hit = await VirtualDisplay.tapText(arg);
-        return (hit != null, hit);
+        return (hit != null, hit ?? VirtualDisplay.lastCommandError ?? 'no control labeled "$arg"');
       case 'longpress_text':
         final hit = await VirtualDisplay.longPressText(arg);
-        return (hit != null, hit);
+        return (hit != null, hit ?? VirtualDisplay.lastCommandError ?? 'no control labeled "$arg"');
       case 'tap':
         final p = _ints(arg, 2);
         if (p == null) return (false, 'tap needs x y');
-        return (await VirtualDisplay.tap(p[0], p[1]), null);
+        return _cmdResult(await VirtualDisplay.tap(p[0], p[1]), 'tap');
+      case 'double_tap':
+        final p = _ints(arg, 2);
+        if (p == null) return (false, 'double_tap needs x y');
+        return _cmdResult(await VirtualDisplay.doubleTap(p[0], p[1]), 'double_tap');
       case 'longpress':
         final p = _ints(arg, 2);
         if (p == null) return (false, 'longpress needs x y');
-        return (await VirtualDisplay.longPress(p[0], p[1]), null);
+        return _cmdResult(await VirtualDisplay.longPress(p[0], p[1]), 'longpress');
       case 'swipe':
         // 可选第 5 个参数为时长（与 VirtualDisplay.swipe / VdHost 协议一致）
         final parts = arg.split(_wsRun).where((e) => e.isNotEmpty).toList();
@@ -554,28 +835,29 @@ class VdScriptRunner {
             return (false, 'swipe duration must be >= 30ms');
           }
         }
-        return (await VirtualDisplay.swipe(p[0], p[1], p[2], p[3],
-            durationMs: durationMs ?? 300), null);
+        return _cmdResult(
+            await VirtualDisplay.swipe(p[0], p[1], p[2], p[3], durationMs: durationMs ?? 300),
+            'swipe');
       case 'text':
-        return (await VirtualDisplay.text(arg), null);
+        return _cmdResult(await VirtualDisplay.text(arg), 'text');
       case 'key':
         final code = int.tryParse(arg);
         if (code == null) return (false, 'key needs a keycode');
-        return (await VirtualDisplay.key(code), null);
+        return _cmdResult(await VirtualDisplay.key(code), 'key');
       case 'back':
-        return (await VirtualDisplay.back(), null);
+        return _cmdResult(await VirtualDisplay.back(), 'back');
       case 'home':
-        return (await VirtualDisplay.home(), null);
+        return _cmdResult(await VirtualDisplay.home(), 'home');
       case 'recents':
-        return (await VirtualDisplay.recents(), null);
+        return _cmdResult(await VirtualDisplay.recents(), 'recents');
       case 'scroll':
         final dir = arg.toLowerCase();
         if (!const {'down', 'up', 'left', 'right'}.contains(dir)) {
           return (false, 'scroll needs down/up/left/right');
         }
-        return (await VirtualDisplay.scroll(dir), null);
+        return _cmdResult(await VirtualDisplay.scroll(dir), 'scroll');
       case 'open_url':
-        return (await VirtualDisplay.openUrl(arg), null);
+        return _cmdResult(await VirtualDisplay.openUrl(arg), 'open_url');
       case 'shot':
         final displayId = await VirtualDisplay.currentDisplayId();
         if (displayId == null) return (false, 'virtual display is not running');
@@ -763,5 +1045,12 @@ key 66
 # expect_status 200 example.com 8000
 # 从响应里抠出验证码/令牌，直接写进当前输入框：
 # text_from_request /sms/code (\d{6})
+# 或者先存进变量，后面多个步骤复用（$code 会被展开成变量值）：
+# set code /sms/code (\d{6})
+# text $code
+# 断言界面里确实出现了这段文字（立刻判定，区分「树读不到」与「不存在」）：
+# assert_text 首页
+# 双击（放大手势 / 点赞）：宿主连发两次 tap，间隔约 90ms
+# double_tap 360 812
 ''';
 }

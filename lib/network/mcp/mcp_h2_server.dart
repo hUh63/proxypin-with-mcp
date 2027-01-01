@@ -67,11 +67,15 @@ class McpH2Server {
 }
 
 class McpH2Request {
-  McpH2Request(this.method, this.path, this.headers, this.body);
+  McpH2Request(this.method, this.path, this.headers, this.body, {this.peer});
   final String method;
   final String path;
   final Map<String, String> headers;
   final List<int> body;
+
+  /// 对端地址（"ip:port"）。所有 h2 连接共用同一份 handler，
+  /// 取消令牌与资源订阅必须按「谁发的」隔离，所以要把对端带上来。
+  final String? peer;
 }
 
 class McpH2Response {
@@ -115,6 +119,17 @@ class _H2Connection {
   _H2Connection(this._socket, this._handler, {required this.onClosed});
 
   final io.Socket _socket;
+
+  /// 对端地址，随每个请求带进 handler（用于取消/订阅的作用域隔离）。
+  String? get _peer {
+    try {
+      final a = _socket.remoteAddress;
+      return '${a.address}:${_socket.remotePort}';
+    } catch (_) {
+      return null;
+    }
+  }
+
   final Future<McpH2Response> Function(McpH2Request request) _handler;
   final void Function(_H2Connection) onClosed;
 
@@ -391,8 +406,9 @@ class _H2Connection {
     final path = st.pseudo[':path'] ?? '/';
     McpH2Response res;
     try {
-      res = await _handler(
-          McpH2Request(method, path, st.headers, st.body.takeBytes()));
+      res = await _handler(McpH2Request(
+          method, path, st.headers, st.body.takeBytes(),
+          peer: _peer));
     } catch (e) {
       res = McpH2Response.json(500, jsonEncode({'error': '$e'}));
     }

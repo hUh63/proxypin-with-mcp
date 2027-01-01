@@ -19,6 +19,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:mime/mime.dart';
+import 'package:proxypin/native/rust_diff.dart';
 import 'package:proxypin/network/components/manager/environment_manager.dart';
 
 /// multipart/form-data 模型、构建器与解析器。
@@ -141,14 +142,21 @@ class Multipart {
 
     final delimiter = utf8.encode('--$boundary');
 
-    // 定位所有 boundary delimiter 位置
+    // 定位所有 boundary delimiter 位置：优先 Rust 非重叠定位（大 body 上快一个数量级），
+    // 内核不可用时回退逐字节搜索。
     final positions = <int>[];
-    int search = 0;
-    while (true) {
-      final idx = _indexOf(body, delimiter, search);
-      if (idx == -1) break;
-      positions.add(idx);
-      search = idx + delimiter.length;
+    final rustPositions = RustDiff.findAll(
+        body is Uint8List ? body : Uint8List.fromList(body), Uint8List.fromList(delimiter));
+    if (rustPositions != null) {
+      positions.addAll(rustPositions);
+    } else {
+      int search = 0;
+      while (true) {
+        final idx = _indexOf(body, delimiter, search);
+        if (idx == -1) break;
+        positions.add(idx);
+        search = idx + delimiter.length;
+      }
     }
     if (positions.isEmpty) return form;
 

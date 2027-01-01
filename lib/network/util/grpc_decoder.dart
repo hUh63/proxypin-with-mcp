@@ -16,6 +16,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:proxypin/native/rust_diff.dart';
+
 /// gRPC over HTTP/2 解码器。
 ///
 /// 先说清楚「解密」这个词在这里的含义：gRPC 本身不加密，加密的是它脚下的 TLS。
@@ -198,7 +200,69 @@ class GrpcDecoder {
   }
 
   /// protobuf wire format 盲解（不需要 .proto）。
+  ///
+  /// 优先走 Rust 内核的扁平节点流（单遍扫描，避免 Dart 侧对同一段字节最多扫 3 遍），
+  /// 内核不可用或节点流异常时回退纯 Dart 实现。
   static List<ProtoField> parseProto(Uint8List data, {int depth = 0}) {
+    if (data.isEmpty || depth > maxDepth) return const <ProtoField>[];
+    final nodes = RustDiff.protoDump(data, startDepth: depth);
+    if (nodes != null) {
+      try {
+        return _fieldsFromNodes(data, nodes, depth);
+      } catch (_) {
+        // 回退 Dart 实现，保证结果始终正确
+      }
+    }
+    return _parseProtoDart(data, depth: depth);
+  }
+
+  /// 把 Rust 扁平节点流还原成 ProtoField 树（depth 严格 +1 表示子字段）。
+  static List<ProtoField> _fieldsFromNodes(Uint8List data, Int32List nodes, int baseDepth) {
+    final root = <ProtoField>[];
+    final open = <int, List<ProtoField>>{baseDepth: root};
+    for (var k = 0; k + 5 < nodes.length; k += 6) {
+      final d = nodes[k];
+      final number = nodes[k + 1];
+      final wire = nodes[k + 2];
+      final kind = nodes[k + 3];
+      final lo = nodes[k + 4];
+      final hi = nodes[k + 5];
+      final list = open[d];
+      if (list == null) continue;
+      switch (kind) {
+        case 0:
+        case 1:
+          final v = (lo & 0xffffffff) + ((hi & 0xffffffff) << 32);
+          list.add(ProtoField(number, wire, v, kind: kind == 1 ? 'fixed64' : 'varint'));
+          break;
+        case 2:
+          list.add(ProtoField(number, wire, lo & 0xffffffff, kind: 'fixed32'));
+          break;
+        case 3:
+          final end = lo + hi;
+          final text = (lo >= 0 && end <= data.length)
+              ? utf8.decode(Uint8List.sublistView(data, lo, end), allowMalformed: true)
+              : '';
+          list.add(ProtoField(number, wire, text, kind: 'string'));
+          break;
+        case 4:
+          final child = <ProtoField>[];
+          list.add(ProtoField(number, wire, child, kind: 'message'));
+          open[d + 1] = child;
+          break;
+        case 5:
+          final end = lo + hi;
+          final sub = (lo >= 0 && end <= data.length)
+              ? Uint8List.fromList(Uint8List.sublistView(data, lo, end))
+              : Uint8List(0);
+          list.add(ProtoField(number, wire, sub, kind: 'bytes'));
+          break;
+      }
+    }
+    return root;
+  }
+
+  static List<ProtoField> _parseProtoDart(Uint8List data, {int depth = 0}) {
     final fields = <ProtoField>[];
     if (data.isEmpty || depth > maxDepth) {
       return fields;
@@ -273,7 +337,7 @@ class GrpcDecoder {
       return ProtoField(number, 2, text, kind: 'string');
     }
     if (depth < maxDepth) {
-      final nested = parseProto(sub, depth: depth + 1);
+      final nested = _parseProtoDart(sub, depth: depth + 1);
       // 只有当嵌套解析「干净地吃完整段」才认它是消息，否则会把随机字节解成垃圾字段
       if (nested.isNotEmpty && _consumesAll(sub)) {
         return ProtoField(number, 2, nested, kind: 'message');

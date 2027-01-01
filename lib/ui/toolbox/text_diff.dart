@@ -214,6 +214,9 @@ class _TextDiffPageState extends State<TextDiffPage> {
   int? _ruleTrialHits;
   String? _ruleTrialPattern;
 
+  /// 多条规则的合并签名（用于缓存键，避免每帧重新 join）
+  String _ignoreRulesSig = '';
+
   /// 单条 + 多条规则合成后的正则（引擎只接受一个 pattern）。
   /// 合并逻辑抽在 [buildIgnorePattern] 里，可单测。
   void _rebuildIgnoreRulesRe() {
@@ -221,6 +224,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
       single: _ignoreLineText,
       rules: _ignoreRules,
     );
+    _ignoreRulesSig = _ignoreRules.join('\u0001');
   }
 
   /// 「相似度配对」阈值（百分比）：一行被判成「修改」而不是「删+增」的门槛。
@@ -4486,20 +4490,35 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   /// 一侧的字符/行/体积/换行符信息。文件存在时用磁盘上的真实大小与修改时间。
   _SideInfo _sideInfo(String path, String text) {
-    final lines = text.isEmpty ? 0 : text.split('\n').length;
-    final crlf = RegExp('\\r\\n').allMatches(text).length;
-    final lfOnly = '\n'.allMatches(text).length - crlf;
+    // 一次扫描同时算行数与换行风格（旧实现 split + new RegExp + 两次 allMatches = 4 遍全量）
+    var lines = 0;
+    var crlf = 0;
+    var lf = 0;
+    if (text.isNotEmpty) {
+      lines = 1;
+      var prevCr = false;
+      for (var i = 0; i < text.length; i++) {
+        final c = text.codeUnitAt(i);
+        if (c == 0x0A) {
+          lf++;
+          lines++;
+          if (prevCr) crlf++;
+        }
+        prevCr = c == 0x0D;
+      }
+    }
+    final lfOnly = lf - crlf;
     final newline = crlf > 0 && lfOnly > 0
         ? localizations.diffNewlineMixed
         : (crlf > 0 ? 'CRLF' : 'LF');
-    int bytes = utf8.encode(text).length;
+    int? bytes;
     String? modified;
     if (path.isNotEmpty) {
       try {
-        final f = File(path);
-        if (f.existsSync()) {
-          bytes = f.lengthSync();
-          final t = f.statSync().modified;
+        final st = File(path).statSync();
+        if (st.type == FileSystemEntityType.file) {
+          bytes = st.size;
+          final t = st.modified;
           String p2(int n) => n.toString().padLeft(2, '0');
           modified = '${t.year}-${p2(t.month)}-${p2(t.day)} ${p2(t.hour)}:${p2(t.minute)}';
         }
@@ -4507,6 +4526,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
         // 盘上读不到（SAF 路径 / 权限）就用内存里的估算值，不拦着看统计
       }
     }
+    bytes ??= utf8.encode(text).length;
     return _SideInfo(
       lines: lines,
       chars: text.length,
@@ -4746,6 +4766,8 @@ class _TextDiffPageState extends State<TextDiffPage> {
               ctl.clear();
             });
             _rebuildIgnoreRulesRe();
+            // 增删规则后立即重新对比（旧实现要关掉对话框才生效）
+            _compare();
           }
 
           return AlertDialog(
@@ -4786,6 +4808,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
                                   onPressed: () {
                                     setState(() => _ignoreRules.remove(r));
                                     _rebuildIgnoreRulesRe();
+                                    _compare();
                                     setDlg(() {});
                                   },
                                 ),
@@ -4997,7 +5020,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
       await FilePicker.saveFile(
           fileName: left ? 'diff-left.txt' : 'diff-right.txt',
           bytes: Uint8List.fromList(utf8.encode(text)));
-      if (mounted) _toastText(localizations.copied);
+      if (mounted) _toastText(localizations.diffReportSaved);
     } catch (e) {
       _toastText('${localizations.fail}: $e');
     }
@@ -5158,24 +5181,20 @@ class _TextDiffPageState extends State<TextDiffPage> {
                 ? ''
                 : '${localizations.diffElapsed(_lastDiffMs!)} · '
                     '${_left.lineCount + _right.lineCount} lines',
-            child: InkWell(
-              // 点胶囊直接看统计详情（原来只能从「更多」菜单进）。
-              onTap: () => unawaited(_showDiffStats()),
-              borderRadius: BorderRadius.circular(9),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-                decoration: BoxDecoration(
-                  color: color.primary.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                // 没有任何差异块时不要显示 0/0（看起来像"没算完"），用一个破折号。
-                child: Text(total == 0 ? '—' : '$pos/$total',
-                    style: TextStyle(
-                        fontSize: 11,
-                        fontFamily: 'monospace',
-                        color: color.primary,
-                        fontWeight: FontWeight.w600)),
+            // 位置胶囊只做展示：统计入口统一收敛到下方「统计行」一处，避免同一区域两个重复热区。
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+              decoration: BoxDecoration(
+                color: color.primary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(9),
               ),
+              // 没有任何差异块时不要显示 0/0（看起来像"没算完"），用一个破折号。
+              child: Text(total == 0 ? '—' : '$pos/$total',
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontFamily: 'monospace',
+                      color: color.primary,
+                      fontWeight: FontWeight.w600)),
             ),
           ),
           const SizedBox(width: 6),
@@ -5532,11 +5551,19 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   /// 对齐视图的行（带缓存）：文本或忽略选项变了才重算。
   /// 对齐行缓存的指纹：内容 + 所有影响比较结果的开关。
-  String _rowsCacheKey() =>
-      '${_left.text.hashCode}|${_right.text.hashCode}|$_ignoreCase|$_ignoreWhitespace|'
-      '$_ignoreTrailing|$_ignoreBlank|$_ignoreComments|$_ignoreNumbers|$_ignoreLineText|$_alignByLine|'
-      '$_regionBeginText|$_regionEndText|$_pairSimilarityPct|$_ignoredSig|'
-      '${_ignoreRules.join('\u0001')}';
+  String? _rowsCacheOpts;
+  String? _rowsCacheVal;
+
+  String _rowsCacheKey() {
+    final opts = '$_ignoreCase|$_ignoreWhitespace|$_ignoreTrailing|$_ignoreBlank|'
+        '$_ignoreComments|$_ignoreNumbers|$_ignoreLineText|$_alignByLine|'
+        '$_regionBeginText|$_regionEndText|$_pairSimilarityPct|$_ignoredSig|$_ignoreRulesSig';
+    if (opts == _rowsCacheOpts && _rowsCacheVal != null) return _rowsCacheVal!;
+    _rowsCacheOpts = opts;
+    _rowsCacheVal = '${identityHashCode(_left)}|${_left.text.length}|${_left.text.hashCode}|'
+        '${identityHashCode(_right)}|${_right.text.length}|${_right.text.hashCode}|$opts';
+    return _rowsCacheVal!;
+  }
 
   /// 「忽略此行」用的比较键：与当前忽略开关保持一致，
   /// 否则「忽略大小写」开着时忽略 a 行、A 行不生效，很费解。
@@ -5902,13 +5929,14 @@ class _TextDiffPageState extends State<TextDiffPage> {
           lines.add(_UnifiedLine(
               '+ ', null, r.rightLine, r.rightText ?? '', r.type, i));
         case DiffRowType.modified:
-          final cd = _wordDiff ? _charDiffOf(r.leftText ?? '', r.rightText ?? '') : null;
+          // 不在 build 里为整表逐行算字符级 diff（大文件首帧会卡）；
+          // 只记下配对行原文，等可见行真正渲染时再懒算（结果走 _charDiffCache）。
           lines.add(_UnifiedLine('- ', r.leftLine, null, r.leftText ?? '',
               DiffRowType.deleted, i,
-              ranges: cd?.leftRanges));
+              pairText: r.rightText ?? ''));
           lines.add(_UnifiedLine('+ ', null, r.rightLine, r.rightText ?? '',
               DiffRowType.added, i,
-              ranges: cd?.rightRanges));
+              pairText: r.leftText ?? ''));
       }
     }
     final list = ListView.builder(
@@ -6036,6 +6064,14 @@ class _TextDiffPageState extends State<TextDiffPage> {
     };
     final raw = l.text;
     final text = _renderText(raw);
+    // 懒算字符级差异：只有真正要渲染的行才计算（并进缓存），build 不再做全表计算
+    List<({int start, int end})>? ranges = l.ranges;
+    if (ranges == null && _wordDiff && l.pairText != null) {
+      final cd = l.type == DiffRowType.deleted
+          ? _charDiffOf(raw, l.pairText!)
+          : _charDiffOf(l.pairText!, raw);
+      ranges = l.type == DiffRowType.deleted ? cd?.leftRanges : cd?.rightRanges;
+    }
     final foldFrom = l.foldFrom;
     final body = Container(
       color: bg,
@@ -6055,7 +6091,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
           ),
           Expanded(
             child: _findQuery.isEmpty
-                ? (l.ranges != null && l.ranges!.isNotEmpty && _tabWidth == 0
+                ? (ranges != null && ranges.isNotEmpty && _tabWidth == 0
                     ? Text.rich(
                         _spansWithBg(
                             text,
@@ -6063,7 +6099,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
                                 fontSize: _fontSize,
                                 fontFamily: 'monospace',
                                 height: 1.0),
-                            l.ranges!,
+                            ranges,
                             l.type == DiffRowType.added
                                 ? Colors.green.withValues(alpha: isDark ? 0.30 : 0.22)
                                 : Colors.red.withValues(alpha: isDark ? 0.34 : 0.26)),
@@ -6510,7 +6546,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
               child: Text('$title (${rows.length})',
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: color)),
             ));
-            for (final h in rows.take(500)) {
+            for (final h in rows) {
               items.add(Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
                 child: Row(
@@ -6538,13 +6574,6 @@ class _TextDiffPageState extends State<TextDiffPage> {
                     ),
                   ],
                 ),
-              ));
-            }
-            if (rows.length > 500) {
-              items.add(Padding(
-                padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
-                child: Text('… ${rows.length - 500}',
-                    style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurfaceVariant)),
               ));
             }
           }
@@ -6585,7 +6614,11 @@ class _TextDiffPageState extends State<TextDiffPage> {
               )
             else
               Expanded(
-                child: ListView(controller: scroll, children: items),
+                child: ListView.builder(
+                  controller: scroll,
+                  itemCount: items.length,
+                  itemBuilder: (c, i) => items[i],
+                ),
               ),
           ]);
         },
@@ -6788,7 +6821,23 @@ class _TextDiffPageState extends State<TextDiffPage> {
   ///
   /// 行数一样的块（比如改了一个词）在列表里只显示「修改 1」，看不出改动规模；
   /// 加个字符数量级，扫列表时能一眼分出「改了个变量名」和「重写了一个函数」。
+  final Map<DiffBlock, String> _blockDeltaCache = {};
+  List<DiffBlock>? _blockDeltaFor;
+
   String _blockCharDelta(DiffBlock b) {
+    if (identical(_blockDeltaFor, _blocks)) {
+      final hit = _blockDeltaCache[b];
+      if (hit != null) return hit;
+    } else {
+      _blockDeltaCache.clear();
+      _blockDeltaFor = _blocks;
+    }
+    final v = _blockCharDeltaImpl(b);
+    _blockDeltaCache[b] = v;
+    return v;
+  }
+
+  String _blockCharDeltaImpl(DiffBlock b) {
     if (b.leftLines.isEmpty && b.rightLines.isEmpty) return '';
     if (b.leftLines.length + b.rightLines.length > 200) return '';
     final l = b.leftLines
@@ -8655,12 +8704,16 @@ class _UnifiedLine {
   /// 两边的差异区间分别来自左/右原文。
   final List<({int start, int end})>? ranges;
 
+  /// 配对行的原文（modified 拆出的 `-` 行存右文本、`+` 行存左文本）。
+  /// 仅用于按需懒算 [ranges]，避免 build 时对全表逐行跑字符级 diff。
+  final String? pairText;
+
   /// 若这一行是「折叠了 N 行未变」的占位行，记下折叠段起点，用来点击展开。
   final int? foldFrom;
 
   const _UnifiedLine(
       this.sign, this.leftNum, this.rightNum, this.text, this.type, this.srcRow,
-      {this.ranges, this.foldFrom});
+      {this.ranges, this.pairText, this.foldFrom});
 }
 
 /// 一个对比会话的内容快照。

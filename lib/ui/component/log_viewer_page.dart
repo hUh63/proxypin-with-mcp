@@ -1,6 +1,9 @@
 /*
  * 日志管理页面 - 查看和管理应用日志
  * 支持过滤、搜索、导出、清除
+ *
+ * UI 统一：级别过滤用 ToolPillTabs（整块胶囊），搜索/导出/清除/自动跟随/
+ * 录制收敛到一条 ToolActionBar，列表走 ListView.builder。
  */
 
 import 'package:flutter/material.dart';
@@ -11,10 +14,39 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 日志级别
 enum LogLevel { debug, info, warning, error }
+
+/// 日志级别配色（统一取主题 colorScheme，不写死颜色常量）
+Color logLevelColor(ColorScheme cs, LogLevel level) {
+  switch (level) {
+    case LogLevel.debug:
+      return cs.onSurfaceVariant;
+    case LogLevel.info:
+      return cs.primary;
+    case LogLevel.warning:
+      return cs.tertiary;
+    case LogLevel.error:
+      return cs.error;
+  }
+}
+
+/// 日志级别图标
+IconData logLevelIcon(LogLevel level) {
+  switch (level) {
+    case LogLevel.debug:
+      return Icons.bug_report;
+    case LogLevel.info:
+      return Icons.info;
+    case LogLevel.warning:
+      return Icons.warning;
+    case LogLevel.error:
+      return Icons.error;
+  }
+}
 
 /// 日志条目
 class LogEntry {
@@ -166,7 +198,11 @@ class _LogViewerPageState extends State<LogViewerPage> {
 
   final LogManager _logManager = LogManager();
   List<LogEntry> _filteredLogs = [];
-  LogLevel? _selectedLevel;
+
+  /// 级别过滤下标：0 = 全部，1..4 = LogLevel.values 顺序。
+  int _levelIndex = 0;
+  LogLevel? get _selectedLevel => _levelIndex == 0 ? null : LogLevel.values[_levelIndex - 1];
+
   String _searchQuery = '';
   bool _autoScroll = true;
   Timer? _refreshTimer;
@@ -236,9 +272,7 @@ class _LogViewerPageState extends State<LogViewerPage> {
       if (_lastTopId != topId) {
         _lastTopId = topId;
         // 用户往上翻看历史时不要被新日志拽回顶部；关掉「跟随」也保持当前位置。
-        if (_autoScroll &&
-            _listController.hasClients &&
-            _listController.offset < 400) {
+        if (_autoScroll && _listController.hasClients && _listController.offset < 400) {
           _listController.jumpTo(0);
         }
       }
@@ -248,39 +282,12 @@ class _LogViewerPageState extends State<LogViewerPage> {
   int _lastTopId = -1;
   String _lastFilterKey = '';
 
-  Color _getLevelColor(LogLevel level) {
-    switch (level) {
-      case LogLevel.debug:
-        return Colors.grey;
-      case LogLevel.info:
-        return Colors.blue;
-      case LogLevel.warning:
-        return Colors.orange;
-      case LogLevel.error:
-        return Colors.red;
-    }
-  }
-
-  IconData _getLevelIcon(LogLevel level) {
-    switch (level) {
-      case LogLevel.debug:
-        return Icons.bug_report;
-      case LogLevel.info:
-        return Icons.info;
-      case LogLevel.warning:
-        return Icons.warning;
-      case LogLevel.error:
-        return Icons.error;
-    }
-  }
-
   Future<void> _exportLogs() async {
     try {
       final filePath = await _logManager.exportLogs();
       final result = await SharePlus.instance.share(
         ShareParams(files: [XFile(filePath)], subject: 'ProxyPin Logs'),
       );
-      
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -300,6 +307,7 @@ class _LogViewerPageState extends State<LogViewerPage> {
   }
 
   void _clearLogs() {
+    final cs = Theme.of(context).colorScheme;
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -319,124 +327,92 @@ class _LogViewerPageState extends State<LogViewerPage> {
                 SnackBar(content: Text(localizations.logViewCleared)),
               );
             },
-            child: Text(localizations.confirm, style: const TextStyle(color: Colors.red)),
+            child: Text(localizations.confirm, style: TextStyle(color: cs.error)),
           ),
         ],
       ),
     );
   }
 
+  void _toggleRecording() {
+    setState(() {
+      _logManager.isRecording ? _logManager.stopRecording() : _logManager.startRecording();
+    });
+    FlutterToastr.show(
+      _logManager.isRecording ? localizations.logViewRecordingResumed : localizations.logViewRecordingPaused,
+      context,
+    );
+  }
+
+  Future<void> _openSearch() async {
+    final query = await showSearch<String>(
+      context: context,
+      delegate: LogSearchDelegate(_logManager),
+    );
+    // 空查询 = 清掉搜索过滤（之前搜索词只存在于弹层里，对列表毫无影响）
+    if (query != null) {
+      setState(() => _searchQuery = query);
+    }
+    _refreshLogs();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final labels = <String>[
+      localizations.all,
+      for (final level in LogLevel.values) level.name.toUpperCase(),
+    ];
     return Scaffold(
       appBar: AppBar(
-        title: Text(localizations.logViewTitle,
-            maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [
-          // 自动跟随：新日志到达时回顶。翻看历史日志时把它关掉就不被打断
-          // （此前这个状态只声明没接线，等于永远在跟随）。
-          IconButton(
-            icon: Icon(
-              _autoScroll ? Icons.vertical_align_bottom : Icons.pan_tool_outlined,
-              size: 20,
-              color: _autoScroll ? Theme.of(context).colorScheme.primary : Colors.grey,
-            ),
-            tooltip: _autoScroll
-                ? localizations.logViewFollowOn
-                : localizations.logViewFollowOff,
-            onPressed: () => setState(() => _autoScroll = !_autoScroll),
-          ),
-          // 录制开关（开启后开始记录新日志）
-          IconButton(
-            icon: Icon(
-              _logManager.isRecording ? Icons.fiber_manual_record : Icons.pause_circle_outline,
-              size: 20,
-              color: _logManager.isRecording ? Colors.red : Colors.grey,
-            ),
-            tooltip: _logManager.isRecording
-                ? localizations.logViewTapToPause
-                : localizations.logViewTapToResume,
-            onPressed: () {
-              setState(() {
-                _logManager.isRecording ? _logManager.stopRecording() : _logManager.startRecording();
-              });
-              FlutterToastr.show(
-                _logManager.isRecording
-                    ? localizations.logViewRecordingResumed
-                    : localizations.logViewRecordingPaused,
-                context,
-              );
-            },
-          ),
-          // 搜索 / 导出 / 清除 收进菜单，避免标题被挤压截断
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert),
-            tooltip: localizations.logViewMore,
-            onSelected: (value) {
-              switch (value) {
-                case 'search':
-                  showSearch(
-                    context: context,
-                    delegate: LogSearchDelegate(_logManager),
-                  ).then((_) => _refreshLogs());
-                case 'export':
-                  _exportLogs();
-                case 'clear':
-                  _clearLogs();
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                  value: 'search', child: Text(localizations.logViewSearchLogs)),
-              PopupMenuItem(
-                  value: 'export', child: Text(localizations.logViewExportLogs)),
-              PopupMenuItem(
-                  value: 'clear', child: Text(localizations.logViewClearLogs)),
-            ],
-          ),
-        ],
+        title: Text(localizations.logViewTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
       body: Column(
         children: [
-          // 级别过滤
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  FilterChip(
-                    label: Text(localizations.all),
-                    selected: _selectedLevel == null,
-                    onSelected: (selected) {
-                      setState(() => _selectedLevel = null);
-                      _refreshLogs();
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  ...LogLevel.values.map((level) => Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: FilterChip(
-                      label: Text(level.name.toUpperCase()),
-                      selected: _selectedLevel == level,
-                      avatar: Icon(
-                        _getLevelIcon(level),
-                        size: 18,
-                        color: _getLevelColor(level),
-                      ),
-                      onSelected: (selected) {
-                        setState(() => _selectedLevel = selected ? level : null);
-                        _refreshLogs();
-                      },
-                    ),
-                  )),
-                ],
+          // 级别过滤：整块胶囊切换（窄屏横向滚动，不折行不溢出）
+          _pillTabs(labels),
+          // 搜索 / 导出 / 清除 / 录制 / 自动跟随 全部收敛到一条工具条
+          ToolActionBar(
+            children: [
+              ToolActionButton(
+                icon: ToolIcons.search,
+                tooltip: localizations.logViewSearchLogs,
+                selected: _searchQuery.isNotEmpty,
+                onPressed: _openSearch,
               ),
-            ),
+              ToolActionButton(
+                icon: ToolIcons.download,
+                tooltip: localizations.logViewExportLogs,
+                onPressed: _exportLogs,
+              ),
+              ToolActionButton(
+                icon: ToolIcons.clear,
+                tooltip: localizations.logViewClearLogs,
+                onPressed: _clearLogs,
+              ),
+              // 录制开关（开启后开始记录新日志）
+              ToolActionButton(
+                icon: _logManager.isRecording ? Icons.fiber_manual_record : Icons.pause_circle_outline,
+                tooltip: _logManager.isRecording
+                    ? localizations.logViewTapToPause
+                    : localizations.logViewTapToResume,
+                selected: _logManager.isRecording,
+                onPressed: _toggleRecording,
+              ),
+              // 自动跟随：新日志到达时回顶。翻看历史日志时把它关掉就不被打断
+              ToolActionButton(
+                icon: _autoScroll ? Icons.vertical_align_bottom : Icons.pan_tool_outlined,
+                tooltip: _autoScroll ? localizations.logViewFollowOn : localizations.logViewFollowOff,
+                selected: _autoScroll,
+                onPressed: () {
+                  setState(() => _autoScroll = !_autoScroll);
+                  if (_autoScroll && _listController.hasClients) {
+                    _listController.jumpTo(0);
+                  }
+                },
+              ),
+            ],
           ),
-          
-          const Divider(height: 1),
-          
           // 日志列表
           Expanded(
             child: _filteredLogs.isEmpty
@@ -444,14 +420,11 @@ class _LogViewerPageState extends State<LogViewerPage> {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Icon(Icons.inbox, size: 64, color: Colors.grey),
+                        Icon(Icons.inbox, size: 64, color: cs.onSurfaceVariant),
                         const SizedBox(height: 16),
                         Text(
                           localizations.logViewNoLogs,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            color: Colors.grey,
-                          ),
+                          style: TextStyle(fontSize: 16, color: cs.onSurfaceVariant),
                         ),
                       ],
                     ),
@@ -462,54 +435,39 @@ class _LogViewerPageState extends State<LogViewerPage> {
                     itemBuilder: (context, index) {
                       final log = _filteredLogs[index];
                       return ListTile(
-                        leading: Icon(
-                          _getLevelIcon(log.level),
-                          color: _getLevelColor(log.level),
-                        ),
-                        title: Text(
-                          log.message,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        leading: Icon(logLevelIcon(log.level), color: logLevelColor(cs, log.level)),
+                        title: Text(log.message, maxLines: 2, overflow: TextOverflow.ellipsis),
                         subtitle: Text(
                           '${log.tag} • ${_formatTime(log.timestamp)}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey[600],
-                          ),
+                          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                         ),
-                        trailing: log.stackTrace != null
-                            ? const Icon(Icons.bug_report_outlined, size: 20)
-                            : null,
+                        trailing: log.stackTrace != null ? const Icon(Icons.bug_report_outlined, size: 20) : null,
                         onTap: () => _showLogDetail(log),
                         onLongPress: () => _copyLog(log),
                       );
                     },
                   ),
           ),
-          
+
           // 底部统计（背景随主题，数字按级别配色）
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
-              border: Border(
-                  top: BorderSide(
-                      color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.5))),
+              color: cs.surfaceContainerHighest.withValues(alpha: 0.35),
+              border: Border(top: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.5))),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _buildStatItem(localizations.logViewStatTotal, _logManager.getLogs().length,
-                    Theme.of(context).colorScheme.primary),
+                _buildStatItem(localizations.logViewStatTotal, _logManager.getLogs().length, cs.primary),
                 _buildStatItem(localizations.logViewStatDebug, _logManager.getLogsByLevel(LogLevel.debug).length,
-                    _getLevelColor(LogLevel.debug)),
+                    logLevelColor(cs, LogLevel.debug)),
                 _buildStatItem(localizations.logViewStatInfo, _logManager.getLogsByLevel(LogLevel.info).length,
-                    _getLevelColor(LogLevel.info)),
+                    logLevelColor(cs, LogLevel.info)),
                 _buildStatItem(localizations.logViewStatWarning, _logManager.getLogsByLevel(LogLevel.warning).length,
-                    _getLevelColor(LogLevel.warning)),
+                    logLevelColor(cs, LogLevel.warning)),
                 _buildStatItem(localizations.logViewStatError, _logManager.getLogsByLevel(LogLevel.error).length,
-                    _getLevelColor(LogLevel.error)),
+                    logLevelColor(cs, LogLevel.error)),
               ],
             ),
           ),
@@ -518,23 +476,53 @@ class _LogViewerPageState extends State<LogViewerPage> {
     );
   }
 
+  /// 级别过滤胶囊条：标签较多时给一个有界宽度并横向滚动
+  /// （ToolPillTabs 内部按 Flexible 均分宽度，无界宽度会直接报错）。
+  Widget _pillTabs(List<String> labels) {
+    return LayoutBuilder(builder: (context, constraints) {
+      const double minTabWidth = 76;
+      final double need = labels.length * minTabWidth;
+      if (need <= constraints.maxWidth) {
+        return ToolPillTabs(
+          labels: labels,
+          index: _levelIndex,
+          dense: true,
+          onChanged: (i) {
+            setState(() => _levelIndex = i);
+            _refreshLogs();
+          },
+        );
+      }
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(
+          width: need,
+          child: ToolPillTabs(
+            labels: labels,
+            index: _levelIndex,
+            dense: true,
+            expand: false,
+            onChanged: (i) {
+              setState(() => _levelIndex = i);
+              _refreshLogs();
+            },
+          ),
+        ),
+      );
+    });
+  }
+
   Widget _buildStatItem(String label, int count, Color color) {
+    final cs = Theme.of(context).colorScheme;
     return Column(
       children: [
         Text(
           count.toString(),
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.bold,
-            color: color,
-          ),
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: color),
         ),
         Text(
           label,
-          style: TextStyle(
-            fontSize: 12,
-            color: Colors.grey[600],
-          ),
+          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
         ),
       ],
     );
@@ -564,12 +552,13 @@ class _LogViewerPageState extends State<LogViewerPage> {
   }
 
   void _showLogDetail(LogEntry log) {
+    final cs = Theme.of(context).colorScheme;
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
         title: Row(
           children: [
-            Icon(_getLevelIcon(log.level), color: _getLevelColor(log.level)),
+            Icon(logLevelIcon(log.level), color: logLevelColor(cs, log.level)),
             const SizedBox(width: 8),
             Expanded(
               child: Text(log.level.name.toUpperCase()),
@@ -595,17 +584,14 @@ class _LogViewerPageState extends State<LogViewerPage> {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: Colors.grey[100],
-                    borderRadius: BorderRadius.circular(4),
+                    color: cs.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(8),
                   ),
                   child: SelectableText(
                     log.stackTrace!,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontFamily: 'monospace',
-                    ),
+                    style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
                     contextMenuBuilder: ui_cm.contextMenu,
-                    ),
+                  ),
                 ),
               ],
             ],
@@ -629,6 +615,7 @@ class _LogViewerPageState extends State<LogViewerPage> {
   }
 
   Widget _buildDetailRow(String label, String value) {
+    final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
@@ -638,10 +625,7 @@ class _LogViewerPageState extends State<LogViewerPage> {
             width: 60,
             child: Text(
               '$label:',
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                color: Colors.grey,
-              ),
+              style: TextStyle(fontWeight: FontWeight.bold, color: cs.onSurfaceVariant),
             ),
           ),
           Expanded(child: SelectableText(value, contextMenuBuilder: ui_cm.contextMenu)),
@@ -668,7 +652,8 @@ class LogSearchDelegate extends SearchDelegate<String> {
   @override
   List<Widget> buildActions(BuildContext context) {
     return [
-      IconButton(tooltip: AppLocalizations.of(context)!.clear, 
+      IconButton(
+        tooltip: AppLocalizations.of(context)!.clear,
         icon: const Icon(Icons.clear),
         onPressed: () {
           query = '';
@@ -683,25 +668,24 @@ class LogSearchDelegate extends SearchDelegate<String> {
     return IconButton(
       icon: const Icon(Icons.arrow_back),
       onPressed: () {
-        Navigator.pop(context);
+        Navigator.pop(context, query);
       },
     );
   }
 
   @override
   Widget buildResults(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final results = logManager.searchLogs(query);
     return ListView.builder(
       itemCount: results.length,
       itemBuilder: (context, index) {
         final log = results[index];
         return ListTile(
-          leading: Icon(
-            _getLevelIcon(log.level),
-            color: _getLevelColor(log.level),
-          ),
+          leading: Icon(logLevelIcon(log.level), color: logLevelColor(cs, log.level)),
           title: Text(log.message),
           subtitle: Text('${log.tag} • ${log.timestamp}'),
+          onTap: () => close(context, log.message),
         );
       },
     );
@@ -709,53 +693,20 @@ class LogSearchDelegate extends SearchDelegate<String> {
 
   @override
   Widget buildSuggestions(BuildContext context) {
-    final suggestions = query.isEmpty
-        ? <LogEntry>[]
-        : logManager.searchLogs(query).take(10).toList();
-    
+    final cs = Theme.of(context).colorScheme;
+    final suggestions = query.isEmpty ? <LogEntry>[] : logManager.searchLogs(query).take(10).toList();
+
     return ListView.builder(
       itemCount: suggestions.length,
       itemBuilder: (context, index) {
         final log = suggestions[index];
         return ListTile(
-          leading: Icon(
-            _getLevelIcon(log.level),
-            color: _getLevelColor(log.level),
-          ),
+          leading: Icon(logLevelIcon(log.level), color: logLevelColor(cs, log.level)),
           title: Text(log.message),
           subtitle: Text(log.tag),
-          onTap: () {
-            query = log.message;
-            showResults(context);
-          },
+          onTap: () => close(context, log.message),
         );
       },
     );
-  }
-
-  Color _getLevelColor(LogLevel level) {
-    switch (level) {
-      case LogLevel.debug:
-        return Colors.grey;
-      case LogLevel.info:
-        return Colors.blue;
-      case LogLevel.warning:
-        return Colors.orange;
-      case LogLevel.error:
-        return Colors.red;
-    }
-  }
-
-  IconData _getLevelIcon(LogLevel level) {
-    switch (level) {
-      case LogLevel.debug:
-        return Icons.bug_report;
-      case LogLevel.info:
-        return Icons.info;
-      case LogLevel.warning:
-        return Icons.warning;
-      case LogLevel.error:
-        return Icons.error;
-    }
   }
 }

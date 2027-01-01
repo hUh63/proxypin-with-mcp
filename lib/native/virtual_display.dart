@@ -34,17 +34,65 @@ class VirtualDisplay {
     }
   }
 
-  /// 当前投到虚拟屏上的包。用来把「这个 App 的流量」在列表/详情/MCP 里标出来。
-  static String? launchedPackage;
+  /// 最近一次投到虚拟屏上的包（跳转/回显用）。多个包同时投在虚拟屏上时这里是最后那个，
+  /// 完整集合见 [launchedPackages]。
+  static String? _launchedLast;
 
-  /// 本次投屏期间这个 App 被抓到的请求数（进页面就能看到，不用再翻列表找）。
+  /// 当前投到虚拟屏上的包（保留既有读取点：UI/MCP 都读它）。
+  static String? get launchedPackage => _launchedLast;
+
+  /// 虚拟屏上所有投过的包：支持连续 `launch A` `launch B`（多任务并存在隐藏屏上），
+  /// takeover/stop 才逐个移除。旧实现是单个 String?，后一个 launch 会把前一个覆盖掉。
+  static final Set<String> launchedPackages = <String>{};
+
+  /// 每个投屏包各自抓到的请求数（旧实现只有一个总数，多包时算不清是谁的流量）
+  static final Map<String, int> _packageRequests = <String, int>{};
+
+  /// 本次投屏期间这些 App 被抓到的请求数（进页面就能看到，不用再翻列表找）。
+  ///
+  /// 必须保留成**可写字段**：mobile.dart 的流量打标处会直接 `VirtualDisplay.requestCount++`。
   static int requestCount = 0;
+
+  /// 记一个包上屏（[launch] 成功后调用；测试可直接用）。
+  static void trackPackage(String packageName) {
+    if (packageName.isEmpty) return;
+    launchedPackages.add(packageName);
+    _packageRequests.putIfAbsent(packageName, () => 0);
+    _launchedLast = packageName;
+  }
+
+  /// 把某个包从「虚拟屏上的 App」里去掉（[takeover] 成功后调用）。
+  static void untrackPackage(String packageName) {
+    if (packageName.isEmpty) return;
+    launchedPackages.remove(packageName);
+    final removed = _packageRequests.remove(packageName);
+    if (removed != null) {
+      requestCount -= removed;
+      if (requestCount < 0) requestCount = 0;
+    }
+    if (_launchedLast == packageName) {
+      _launchedLast = launchedPackages.isEmpty ? null : launchedPackages.last;
+    }
+  }
+
+  /// 清空投屏包/请求计数（stop、status 发现不可用、resize 失败/成功都要清）。
+  static void clearTracking() {
+    launchedPackages.clear();
+    _packageRequests.clear();
+    requestCount = 0;
+    _launchedLast = null;
+  }
 
   /// 心跳：请求进来时由监听到匹配包名的地方调用
   static void noteRequestFor(String? packageName) {
     if (packageName == null || packageName.isEmpty) return;
-    if (packageName == launchedPackage) requestCount++;
+    if (!launchedPackages.contains(packageName)) return;
+    _packageRequests[packageName] = (_packageRequests[packageName] ?? 0) + 1;
+    requestCount++;
   }
+
+  /// 某个投屏包自己的请求数（多包时用来区分是谁的流量）。
+  static int requestCountOf(String packageName) => _packageRequests[packageName] ?? 0;
 
   /// 执行一条特权 shell。
   ///
@@ -107,8 +155,7 @@ class VirtualDisplay {
       if (!isUsableState(state)) {
         // display=-1 但 pid 存活（resize 建屏失败等）绝不是可用虚拟屏：
         // 顺手清掉「当前投屏包」，否则后续请求会继续被标成虚拟屏流量
-        launchedPackage = null;
-        requestCount = 0;
+        clearTracking();
         _displayIdCache = null;
         return null;
       }
@@ -244,6 +291,14 @@ class VirtualDisplay {
     } catch (_) {}
   }
 
+  /// 最近一条命令的失败原因（宿主回执 / shell 写失败）。
+  ///
+  /// 宿主 `handleCommand` 以前对未知命令、`displayId<=0` 的注入都是静默 no-op，
+  /// Dart 侧只看「命令写进 socket 了」就返回 true —— 调用方（脚本 / MCP / UI）会
+  /// 以为点成功了。现在宿主回 `err <原因>`（如 `INJECT_SKIP invalid displayId=-1`），
+  /// 这里存下来给调用方展示；旧宿主不回执 → 不等待、不误报失败。
+  static String? lastCommandError;
+
   /// 写一条命令给宿主（宿主每 200ms 取一次）。
   ///
   /// 文件协议和 socket 协议都是「一行一条命令」：必须统一清洗 \r\n，
@@ -255,13 +310,31 @@ class VirtualDisplay {
     // 必须同时确认 isConnected：宿主刚被杀时 socket 未必已经触发 onDone，
     // 往半死连接里 add() 会成功返回但数据直接丢掉（点了没反应）。
     final stream = VirtualDisplayStream.instance;
-    if (stream.isConnected && stream.sendCommand(clean)) return true;
+    if (stream.isConnected) {
+      final r = await stream.sendCommandWithAck(clean);
+      if (r.sent) {
+        if (r.error != null) {
+          lastCommandError = r.error;
+          logger.w('virtual display command rejected by host: $clean · ${r.error}');
+          return false;
+        }
+        lastCommandError = null;
+        return true;
+      }
+    }
     try {
       // 追加而不是覆盖：连点两下（tap tap）时后一条不会把前一条冲掉
       final result = await _shell('echo ${_q(clean)} >> $_cmdFile', timeoutMs: 8000, mode: mode);
-      return result['success'] == true;
+      if (result['success'] == true) {
+        // 文件通道没有回执（旧宿主也一样）：写成功即视为已送达
+        lastCommandError = null;
+        return true;
+      }
+      lastCommandError = 'shell write failed: ${(result['stderr'] ?? '').toString().trim()}';
+      return false;
     } catch (e) {
       logger.w('virtual display command failed', error: e);
+      lastCommandError = '$e';
       return false;
     }
   }
@@ -271,10 +344,7 @@ class VirtualDisplay {
     final ok =
         await _sendCommand('launch $packageName${activity == null || activity.isEmpty ? '' : ' $activity'}',
             mode: mode);
-    if (ok) {
-      if (launchedPackage != packageName) requestCount = 0;
-      launchedPackage = packageName;
-    }
+    if (ok) trackPackage(packageName);
     return ok;
   }
 
@@ -284,14 +354,46 @@ class VirtualDisplay {
         'takeover $packageName${activity == null || activity.isEmpty ? '' : ' $activity'}',
         mode: mode);
     // 已经拉回主屏，就不再把它当「虚拟屏上的 App」
-    if (ok && launchedPackage == packageName) launchedPackage = null;
+    if (ok) untrackPackage(packageName);
     return ok;
   }
 
-  /// 重建虚拟屏（屏上的任务会被销毁，需要重新 launch）
-  static Future<bool> resize(int width, int height, int dpi, {String? mode}) {
+  /// 重建虚拟屏（屏上的任务会被销毁，需要重新 launch）。
+  ///
+  /// 宿主侧 resize 是异步的（release → create → writeState）：把命令写进去成功
+  /// **不等于**新尺寸建成。以前直接返回 true，宿主回滚旧尺寸 / 干脆停机时调用方
+  /// 仍以为成功了，后面全按新宽高算坐标（点哪儿都不对）。现在发送后轮询 state 校验
+  /// 新尺寸，失败就清掉投屏包/缓存并返回 false（原因在 [lastCommandError]）。
+  static Future<bool> resize(int width, int height, int dpi, {String? mode}) async {
+    if (width <= 0 || height <= 0 || dpi <= 0) {
+      lastCommandError = 'resize needs positive width/height/dpi';
+      return false;
+    }
     _displayIdCache = null;
-    return _sendCommand('resize $width $height $dpi', mode: mode);
+    final sent = await _sendCommand('resize $width $height $dpi', mode: mode);
+    if (!sent) {
+      // 命令都没送出去 / 宿主直接拒绝：屏上的任务状态未知，按最坏情况清理
+      clearTracking();
+      lastCommandError ??= 'resize command was not accepted by the host';
+      return false;
+    }
+    final deadline = DateTime.now().add(const Duration(milliseconds: 5000));
+    while (DateTime.now().isBefore(deadline)) {
+      final st = await status(mode: mode);
+      if (st != null && st.width == width && st.height == height && st.dpi == dpi) {
+        // 建屏成功：屏上的任务已被销毁，投屏包记录跟着清掉（需要重新 launch）
+        clearTracking();
+        lastCommandError = null;
+        return true;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    // 校验失败（宿主回滚了旧尺寸，或者已经停机）：清干净，别让旧记录继续骗人
+    clearTracking();
+    _displayIdCache = null;
+    lastCommandError = 'resize to ${width}x$height@$dpi failed (host kept the old display or stopped)';
+    logger.w('virtual display resize failed: $lastCommandError');
+    return false;
   }
 
   /// 长按（虚拟屏坐标）
@@ -299,6 +401,12 @@ class VirtualDisplay {
       _sendCommand('longpress $x $y', mode: mode);
 
   static Future<bool> tap(int x, int y, {String? mode}) => _sendCommand('tap $x $y', mode: mode);
+
+  /// 双击（虚拟屏坐标）：宿主连发两次 tap，间隔约 90ms。
+  ///
+  /// 拆成两次 [tap] 会走两条命令，中间可能被别的命令插队（双击就失效了）。
+  static Future<bool> doubleTap(int x, int y, {String? mode}) =>
+      _sendCommand('double_tap $x $y', mode: mode);
 
   /// 滑动/拖动。 [durationMs] 越大越慢（拖动时按住不放的感觉）。
   static Future<bool> swipe(int x1, int y1, int x2, int y2, {int durationMs = 300, String? mode}) =>
@@ -531,6 +639,9 @@ class VirtualDisplay {
     final command = 'F=$shotFile; rm -f \$F; echo "shot \$F$arg" >> $_cmdFile; '
         'i=0; while [ \$i -lt 40 ]; do [ -s \$F ] && break; sleep 0.03; i=\$((i+1)); done; '
         'base64 \$F 2>/dev/null; rm -f \$F';
+    // 只有在「shell 没跑到末尾的 rm」时才需要兜底清理（超时 / 异常 / 空输出）：
+    // 成功路径上那条 rm 已经在同一次 shell 里执行过了，不该再为它多跑一趟 Shizuku。
+    var needCleanup = true;
     try {
       final result = await _shell(command, timeoutMs: 8000, mode: mode);
       final text = (result['stdout'] ?? '').toString();
@@ -540,15 +651,19 @@ class VirtualDisplay {
         return null;
       }
       final bytes = base64Decode(clean);
-      return bytes.isEmpty ? null : bytes;
+      if (bytes.isEmpty) return null;
+      needCleanup = false;
+      return bytes;
     } catch (e) {
       logger.w('virtual display host shot failed', error: e);
       return null;
     } finally {
       // shell 超时 / 宿主未响应时兜底删掉本次临时文件，避免 /data/local/tmp 堆积孤儿截图
-      try {
-        await _shell('rm -f $shotFile', timeoutMs: 3000, mode: mode);
-      } catch (_) {}
+      if (needCleanup) {
+        try {
+          await _shell('rm -f $shotFile', timeoutMs: 3000, mode: mode);
+        } catch (_) {}
+      }
     }
   }
 
@@ -615,8 +730,7 @@ class VirtualDisplay {
   static Future<void> _stopOnce(int epoch, {String? mode}) async {
     if (epoch != _epoch) return;
     await VirtualDisplayStream.instance.close();
-    launchedPackage = null;
-    requestCount = 0;
+    clearTracking();
     _displayIdCache = null;
     _notifyStop();
     try {

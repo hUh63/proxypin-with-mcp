@@ -15,6 +15,7 @@
  */
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 
 import 'package:proxypin/network/util/logger.dart';
 
@@ -107,6 +108,11 @@ class _ToolStat {
   int _sampleCount = 0;
   int _sampleCursor = 0;
 
+  /// 排序后的样本缓存。旧实现每次取分位都要「拷一份 + 排序」，
+  /// 而 `toJson` / `_slowestTools` 一次序列化里会为同一个工具算好几遍
+  /// （p95 用于排序、p95 用于输出、p99 用于输出），N 个工具就排 N×3 次。
+  List<int>? _sorted;
+
   void record(int ms, bool ok) {
     calls++;
     if (!ok) failed++;
@@ -115,15 +121,25 @@ class _ToolStat {
     _samples[_sampleCursor] = ms;
     _sampleCursor = (_sampleCursor + 1) % kSampleSize;
     if (_sampleCount < kSampleSize) _sampleCount++;
+    _sorted = null; // 新样本进来才失效
   }
 
-  /// 最近样本的 [p] 分位耗时（毫秒）。没有样本时返回 0。
-  int percentile(double p) {
-    if (_sampleCount == 0) return 0;
+  /// 有效区间的样本（升序）。没有样本时返回空表。
+  List<int> _sortedSamples() {
+    final cached = _sorted;
+    if (cached != null) return cached;
     // 只对有效区间排序，避免把环形缓冲里的 0 也算进去。
     final list = <int>[
       for (var i = 0; i < _sampleCount; i++) _samples[i],
     ]..sort();
+    _sorted = list;
+    return list;
+  }
+
+  /// 最近样本的 [p] 分位耗时（毫秒）。没有样本时返回 0。
+  int percentile(double p) {
+    final list = _sortedSamples();
+    if (list.isEmpty) return 0;
     var idx = ((list.length - 1) * p / 100).round();
     if (idx < 0) idx = 0;
     if (idx >= list.length) idx = list.length - 1;
@@ -135,6 +151,7 @@ class _ToolStat {
         'failed': failed,
         'avg_ms': calls == 0 ? 0 : (totalMs / calls).round(),
         'p95_ms': percentile(95),
+        'p99_ms': percentile(99),
         'max_ms': maxMs,
         'samples': _sampleCount,
       };
@@ -165,11 +182,22 @@ class McpMetrics {
   int _sampleCount = 0;
   int _sampleCursor = 0;
 
-  int _percentile(double p) {
-    if (_sampleCount == 0) return 0;
+  /// 整机样本的排序缓存（recordCall / reset 时失效）。
+  List<int>? _sortedSamples;
+
+  List<int> _sorted() {
+    final cached = _sortedSamples;
+    if (cached != null) return cached;
     final list = <int>[
       for (var i = 0; i < _sampleCount; i++) _samples[i],
     ]..sort();
+    _sortedSamples = list;
+    return list;
+  }
+
+  int _percentile(double p) {
+    final list = _sorted();
+    if (list.isEmpty) return 0;
     var idx = ((list.length - 1) * p / 100).round();
     if (idx < 0) idx = 0;
     if (idx >= list.length) idx = list.length - 1;
@@ -193,6 +221,7 @@ class McpMetrics {
     _samples[_sampleCursor] = durationMs;
     _sampleCursor = (_sampleCursor + 1) % _kSampleSize;
     if (_sampleCount < _kSampleSize) _sampleCount++;
+    _sortedSamples = null; // 全局分位缓存失效
   }
 
   void recordRejected() => _rejectedCalls++;
@@ -215,20 +244,29 @@ class McpMetrics {
     _byTool.clear();
     _sampleCount = 0;
     _sampleCursor = 0;
+    _sortedSamples = null;
   }
 
   /// 按 p95 排的 Top 5 慢工具：让「哪个工具在拖后腿」自己浮出来，
   /// 不用挨个猜（调用少于 3 次的样本没统计意义，不参与排名）。
   List<Map<String, dynamic>> _slowestTools() {
-    final entries = _byTool.entries.where((e) => e.value.calls >= 3).toList()
-      ..sort((a, b) => b.value.percentile(95).compareTo(a.value.percentile(95)));
+    // 每条工具的分位只算一次：旧实现在 comparator 里反复调 percentile(95)，
+    // 排序时是 O(n log n) 次排序计算，算完还得再算一遍写进结果。
+    final scored = <({String tool, _ToolStat stat, int p95})>[];
+    for (final e in _byTool.entries) {
+      if (e.value.calls < 3) continue;
+      scored.add((tool: e.key, stat: e.value, p95: e.value.percentile(95)));
+    }
+    scored.sort((a, b) => b.p95.compareTo(a.p95));
     return [
-      for (final e in entries.take(5))
+      for (final s in scored.take(5))
         {
-          'tool': e.key,
-          'p95_ms': e.value.percentile(95),
-          'avg_ms': e.value.calls == 0 ? 0 : (e.value.totalMs / e.value.calls).round(),
-          'calls': e.value.calls,
+          'tool': s.tool,
+          'p95_ms': s.p95,
+          'avg_ms': s.stat.calls == 0
+              ? 0
+              : (s.stat.totalMs / s.stat.calls).round(),
+          'calls': s.stat.calls,
         }
     ];
   }
@@ -427,25 +465,42 @@ class McpToolRuntime {
 
   static final McpGate gate = McpGate();
 
-  /// `notifications/cancelled` 的 requestId → 取消令牌。
+  /// `notifications/cancelled` 的「作用域 + requestId」→ 取消令牌。
+  ///
   /// 客户端取消通知与正在执行的 tools/call 是两个独立的 HTTP 请求，
   /// 必须通过这张表把取消事件交到对应的工具调用上。
+  ///
+  /// 键必须是**组合键**：JSON-RPC id 只在单条连接/单个会话内唯一，
+  /// 两个客户端（或同一客户端的两条连接）都从 id=1 开始时，用全局 id 做键
+  /// 会让一方的 notifications/cancelled 掐掉另一方正在跑的工具调用。
   static final Map<String, McpCancelToken> _cancellations = {};
 
+  /// 取消登记表的组合键：作用域为空时退化为裸 id（进程内直调路径）。
+  static String cancelKey(String scope, String requestId) =>
+      scope.isEmpty ? requestId : '$scope|id:$requestId';
+
+  /// 当前登记表里的键数（仅用于测试/诊断）。
+  static int get pendingCancellations => _cancellations.length;
+
   /// 登记一个可被取消的调用；返回取消令牌与信号。
-  /// 同一 requestId 重复登记时先触发旧令牌，避免旧调用悬挂。
+  /// 同一键重复登记时先触发旧令牌，避免旧调用悬挂。
+  ///
+  /// [scope] 见 [cancelKey]：调用方（入口）负责把 sessionId + remoteAddress
+  /// 组合起来传进来，保证跨客户端不会互相取消。
   static ({String key, Future<void> signal, McpCancelToken token})
-      registerCancellation(String requestId) {
-    _cancellations.remove(requestId)?._fire();
+      registerCancellation(String requestId, {String scope = ''}) {
+    final key = cancelKey(scope, requestId);
+    _cancellations.remove(key)?._fire();
     final token = McpCancelToken();
-    _cancellations[requestId] = token;
-    return (key: requestId, signal: token.signal, token: token);
+    _cancellations[key] = token;
+    return (key: key, signal: token.signal, token: token);
   }
 
   /// 客户端发来 notifications/cancelled：中断对应调用（闸门在 finally 里立刻释放）。
-  static bool cancel(String? requestId) {
+  /// 必须用与登记时**同一个 scope** 查找，否则查不到（也就取消不到）。
+  static bool cancel(String? requestId, {String scope = ''}) {
     if (requestId == null || requestId.isEmpty) return false;
-    final token = _cancellations.remove(requestId);
+    final token = _cancellations.remove(cancelKey(scope, requestId));
     if (token == null) return false;
     token._fire();
     return true;
@@ -498,26 +553,18 @@ class McpToolRuntime {
     return total;
   }
 
-  /// 不分配字节数组地计算 String 的 UTF-8 编码长度。
+  /// 非 ASCII 字符探测（纯 ASCII 是抓包 body 之外最常见的情况）。
+  static final RegExp _nonAscii = RegExp(r'[^\x00-\x7F]');
+
+  /// String 的 UTF-8 编码长度。
+  ///
+  /// 旧实现在 Dart 里逐码元跑分支判断：HTTP body / base64 动辄几 MB，
+  /// 每次审计都要在 Dart 层走几百万次循环。现在纯 ASCII 直接等于
+  /// UTF-16 码元数（O(1)），含非 ASCII 时交给 native 的 utf8 编码器。
   static int _utf8Length(String s) {
-    var bytes = 0;
-    for (var i = 0; i < s.length; i++) {
-      final c = s.codeUnitAt(i);
-      if (c < 0x80) {
-        bytes += 1;
-      } else if (c < 0x800) {
-        bytes += 2;
-      } else if (c >= 0xd800 && c <= 0xdbff &&
-          i + 1 < s.length &&
-          s.codeUnitAt(i + 1) >= 0xdc00 &&
-          s.codeUnitAt(i + 1) <= 0xdfff) {
-        bytes += 4;
-        i++;
-      } else {
-        bytes += 3;
-      }
-    }
-    return bytes;
+    if (s.isEmpty) return 0;
+    if (!_nonAscii.hasMatch(s)) return s.length;
+    return utf8.encode(s).length;
   }
 
   /// 统一入口。
@@ -626,6 +673,35 @@ class McpToolRuntime {
   ///
   /// 只做**保守**校验：必填项、类型、enum、数值区间。
   /// 未在 schema 中声明的额外参数一律放行（向前兼容）。
+  /// 与 `mcpAsInt` 完全相同的归一规则（"50" → 50）。
+  /// 校验必须与工具实现同一口径，否则「实现里能吃下 "50"，校验却先把它拒了」。
+  static int? normalizeInt(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value.trim());
+    return null;
+  }
+
+  /// 与 `mcpAsBool` 完全相同的归一规则（"true" / "1" / "on" → true）。
+  static bool? normalizeBool(Object? value) {
+    if (value is bool) return value;
+    if (value is num) return value != 0;
+    if (value is String) {
+      final v = value.trim().toLowerCase();
+      if (v == 'true' || v == '1' || v == 'yes' || v == 'on') return true;
+      if (v == 'false' || v == '0' || v == 'no' || v == 'off') return false;
+    }
+    return null;
+  }
+
+  /// 与 `mcpAsDouble` 完全相同的归一规则（"0.5" → 0.5）。
+  static double? normalizeDouble(Object? value) {
+    if (value is double) return value;
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value.trim());
+    return null;
+  }
+
   static String? validateArguments(
       String tool, Map<String, dynamic> args, Map<String, dynamic> schema) {
     final type = schema['type'];
@@ -658,6 +734,11 @@ class McpToolRuntime {
     if (value == null) return null; // null 交给工具自己处理
 
     final type = spec['type'];
+    // 归一后的值参与 enum / 区间判断：校验与工具实现必须同一口径。
+    // 旧实现严格看 JSON 类型（value is! num / is! bool），可工具实现却用
+    // mcpAsInt / mcpAsBool 宽容解析 —— "50" / "true" 明明能跑，却在
+    // strictValidation 打开时先被校验拒掉，两套规则自相矛盾。
+    dynamic effective = value;
     switch (type) {
       case 'string':
         // 宽容：数字与布尔也接受，转成字符串由工具内部处理
@@ -666,16 +747,22 @@ class McpToolRuntime {
         }
         break;
       case 'integer':
-        if (value is! num) return 'parameter "$key" must be an integer';
-        if (value is double && value != value.roundToDouble()) {
+        final n = normalizeInt(value);
+        // 3.5 这类小数不是整数，也不能被 toInt() 悄悄截断成 3
+        if (n == null || (value is double && value != value.roundToDouble())) {
           return 'parameter "$key" must be an integer';
         }
+        effective = n;
         break;
       case 'number':
-        if (value is! num) return 'parameter "$key" must be a number';
+        final d = normalizeDouble(value);
+        if (d == null) return 'parameter "$key" must be a number';
+        effective = d;
         break;
       case 'boolean':
-        if (value is! bool) return 'parameter "$key" must be a boolean';
+        final b = normalizeBool(value);
+        if (b == null) return 'parameter "$key" must be a boolean';
+        effective = b;
         break;
       case 'array':
         if (value is! List) return 'parameter "$key" must be an array';
@@ -686,15 +773,20 @@ class McpToolRuntime {
     }
 
     final enums = spec['enum'];
-    if (enums is List && enums.isNotEmpty && !enums.contains(value)) {
-      return 'parameter "$key" must be one of ${enums.join("/")}';
+    if (enums is List && enums.isNotEmpty) {
+      // 归一后比较；再退一步按字符串比（enum 里写 1 而调用方传 "1"）。
+      final hit = enums.contains(effective) ||
+          enums.any((e) => e != null && '$e' == '$effective');
+      if (!hit) {
+        return 'parameter "$key" must be one of ${enums.join("/")}';
+      }
     }
 
-    if (value is num) {
+    if (effective is num) {
       final min = spec['minimum'];
       final max = spec['maximum'];
-      if (min is num && value < min) return 'parameter "$key" must be >= $min';
-      if (max is num && value > max) return 'parameter "$key" must be <= $max';
+      if (min is num && effective < min) return 'parameter "$key" must be >= $min';
+      if (max is num && effective > max) return 'parameter "$key" must be <= $max';
     }
     return null;
   }

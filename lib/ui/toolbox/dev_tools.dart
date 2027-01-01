@@ -1,6 +1,8 @@
 /*
  * 开发者小工具集：JWT 解码 · UUID 生成 · SHA 哈希 · Cron 表达式
  * 统一浅排版、跟随主题，移动端/桌面端均可直接导航打开。
+ *
+ * 外壳统一：ToolPillTabs 切页 + 每页一条 ToolActionBar + 每块内容一张 ToolSectionCard。
  */
 import 'dart:convert';
 import 'dart:math';
@@ -11,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 在工具箱展示的入口页：单页 Tab 形式，减少多页面跳转
@@ -23,46 +26,74 @@ class DevToolsPage extends StatefulWidget {
   State<StatefulWidget> createState() => _DevToolsPageState();
 }
 
-class _DevToolsPageState extends State<DevToolsPage>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
+class _DevToolsPageState extends State<DevToolsPage> {
+  late int _index;
+
+  static const List<IconData> _icons = [
+    Icons.schedule_outlined,
+    Icons.key_outlined,
+    Icons.fingerprint,
+    Icons.tag_outlined
+  ];
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this, initialIndex: widget.initialIndex.clamp(0, 3));
+    _index = widget.initialIndex.clamp(0, 3);
   }
 
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
+  /// 四个工具页的胶囊切换条：标签偏长时给有界宽度 + 横向滚动，
+  /// 避免在窄屏上被 Flexible 挤成一格（ToolPillTabs 在无界宽度下会报错）。
+  Widget _pillTabs(List<String> labels) {
+    return LayoutBuilder(builder: (context, constraints) {
+      const double minTabWidth = 128;
+      final double need = labels.length * minTabWidth;
+      if (need <= constraints.maxWidth) {
+        return ToolPillTabs(labels: labels, icons: _icons, index: _index, dense: true, onChanged: _select);
+      }
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(
+          width: need,
+          child: ToolPillTabs(
+            labels: labels,
+            icons: _icons,
+            index: _index,
+            dense: true,
+            expand: false,
+            onChanged: _select,
+          ),
+        ),
+      );
+    });
   }
+
+  void _select(int index) => setState(() => _index = index);
 
   @override
   Widget build(BuildContext context) {
+    final loc = AppLocalizations.of(context)!;
     return Scaffold(
       appBar: AppBar(
-        title: Text(AppLocalizations.of(context)!.toolboxDevTools, style: const TextStyle(fontSize: 16)),
+        title: Text(loc.toolboxDevTools, style: const TextStyle(fontSize: 16)),
         centerTitle: true,
-        bottom: TabBar(
-          controller: _tabController,
-          isScrollable: true,
-          tabAlignment: TabAlignment.start,
-          tabs: [
-            Tab(text: AppLocalizations.of(context)!.devToolCron),
-            Tab(text: AppLocalizations.of(context)!.devToolJwt),
-            const Tab(text: 'UUID'),
-            Tab(text: AppLocalizations.of(context)!.devToolSha),
-          ],
-        ),
       ),
-      body: TabBarView(controller: _tabController, children: const [
-        CronToolPage(),
-        JwtDecodePage(),
-        UuidToolPage(),
-        ShaHashPage(),
-      ]),
+      body: Column(
+        children: [
+          _pillTabs([loc.devToolCron, loc.devToolJwt, 'UUID', loc.devToolSha]),
+          Expanded(
+            child: IndexedStack(
+              index: _index,
+              children: const [
+                CronToolPage(),
+                JwtDecodePage(),
+                UuidToolPage(),
+                ShaHashPage(),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -104,6 +135,12 @@ class _CronToolPageState extends State<CronToolPage> {
     super.dispose();
   }
 
+  String _format(DateTime t) => '${t.year}-'
+      '${t.month.toString().padLeft(2, '0')}-'
+      '${t.day.toString().padLeft(2, '0')} '
+      '${t.hour.toString().padLeft(2, '0')}:'
+      '${t.minute.toString().padLeft(2, '0')}';
+
   void _evaluate(String input) {
     final cron = CronExpression(input);
     final times = <DateTime>[];
@@ -126,10 +163,17 @@ class _CronToolPageState extends State<CronToolPage> {
     });
   }
 
+  void _copyNextRuns() {
+    if (_nextTimes.isEmpty) return;
+    final loc = AppLocalizations.of(context)!;
+    Clipboard.setData(ClipboardData(text: _nextTimes.map(_format).join('\n')));
+    FlutterToastr.show(loc.copied, context);
+  }
 
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
     final fields = [
       (loc.devToolCronFieldMinute, '0-59'),
       (loc.devToolCronFieldHour, '0-23'),
@@ -140,85 +184,121 @@ class _CronToolPageState extends State<CronToolPage> {
     final input = _controller.text.trim();
     final parts = input.isEmpty ? <String>[] : input.split(RegExp(r'\s+'));
 
-    return ListView(
-      padding: const EdgeInsets.all(14),
-      children: [
-        TextField(
-          controller: _controller,
-          decoration: InputDecoration(
-            labelText: loc.devToolCron,
-            hintText: loc.devToolCronHint,
-            border: const OutlineInputBorder(),
-            suffixIcon: IconButton(
-              icon: const Icon(Icons.play_arrow, size: 20),
-              tooltip: loc.devToolCronParse,
-              onPressed: () => _evaluate(_controller.text),
-            ),
-          ),
-          onSubmitted: _evaluate,
+    return Column(children: [
+      ToolActionBar(children: [
+        ToolActionButton(
+          icon: Icons.play_arrow_rounded,
+          tooltip: loc.devToolCronParse,
+          onPressed: () => _evaluate(_controller.text),
         ),
-        const SizedBox(height: 6),
-        if (_error)
-          Text(loc.devToolCronParseError,
-              style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13)),
-        if (_nextTimes.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Text(loc.devToolCronNextRuns,
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.primary)),
-          const SizedBox(height: 6),
-          ..._nextTimes.map((t) => Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Row(children: [
-                  Icon(Icons.schedule, size: 15, color: Theme.of(context).colorScheme.outline),
-                  const SizedBox(width: 6),
-                  Text('${t.year}-'
-                      '${t.month.toString().padLeft(2, '0')}-'
-                      '${t.day.toString().padLeft(2, '0')} '
-                      '${t.hour.toString().padLeft(2, '0')}:'
-                      '${t.minute.toString().padLeft(2, '0')}',
-                      style: const TextStyle(fontSize: 14)),
-                ]),
-              )),
-        ],
-        const Divider(height: 28),
-        Text(loc.devToolCronFieldHelp, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.primary)),
-        const SizedBox(height: 6),
-        Table(
-          columnWidths: const {0: FlexColumnWidth(1.2), 1: FlexColumnWidth(1), 2: FlexColumnWidth(1.6)},
-          border: TableBorder.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.3), width: 0.5),
-          children: [
-            for (final (i, f) in fields.indexed)
-              TableRow(children: [
-                Padding(padding: const EdgeInsets.all(6), child: Text(f.$1, style: const TextStyle(fontSize: 13))),
-                Padding(padding: const EdgeInsets.all(6), child: Text(f.$2, style: const TextStyle(fontSize: 12, color: Colors.grey))),
-                Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Text(parts.length > i ? parts[i] : '-', style: const TextStyle(fontSize: 12))),
-              ]),
-          ],
+        ToolActionButton(
+          icon: ToolIcons.copy,
+          tooltip: loc.copy,
+          badge: _nextTimes.length,
+          onPressed: _nextTimes.isEmpty ? null : _copyNextRuns,
         ),
-        const SizedBox(height: 8),
-        Text(loc.devToolCronWildcardHint, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-        const Divider(height: 28),
-        Text(loc.devToolCronExamples, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.primary)),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
+      ]),
+      Expanded(
+        child: ListView(
+          padding: const EdgeInsets.only(top: 4, bottom: 14),
           children: [
-            for (final (expr, desc) in _examples(loc))
-              ActionChip(
-                label: Text(desc, style: const TextStyle(fontSize: 12)),
-                tooltip: expr,
-                onPressed: () {
-                  _controller.text = expr;
-                  _evaluate(expr);
-                },
+            ToolSectionCard(
+              title: loc.devToolCron,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: _controller,
+                    decoration: InputDecoration(
+                      labelText: loc.devToolCron,
+                      hintText: loc.devToolCronHint,
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                    ),
+                    onSubmitted: _evaluate,
+                  ),
+                  if (_error)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(loc.devToolCronParseError,
+                          style: TextStyle(color: cs.error, fontSize: 13)),
+                    ),
+                ],
               ),
+            ),
+            ToolSectionCard(
+              title: loc.devToolCronNextRuns,
+              child: _nextTimes.isEmpty
+                  ? Text(_error ? loc.devToolCronParseError : '—',
+                      style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant))
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final t in _nextTimes)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Row(children: [
+                              Icon(Icons.schedule, size: 15, color: cs.outline),
+                              const SizedBox(width: 6),
+                              Text(_format(t), style: const TextStyle(fontSize: 14, fontFamily: 'monospace')),
+                            ]),
+                          ),
+                      ],
+                    ),
+            ),
+            ToolSectionCard(
+              title: loc.devToolCronFieldHelp,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Table(
+                    columnWidths: const {
+                      0: FlexColumnWidth(1.2),
+                      1: FlexColumnWidth(1),
+                      2: FlexColumnWidth(1.6)
+                    },
+                    border: TableBorder.all(color: cs.outlineVariant.withValues(alpha: 0.6), width: 0.5),
+                    children: [
+                      for (final (i, f) in fields.indexed)
+                        TableRow(children: [
+                          Padding(padding: const EdgeInsets.all(6), child: Text(f.$1, style: const TextStyle(fontSize: 13))),
+                          Padding(
+                              padding: const EdgeInsets.all(6),
+                              child: Text(f.$2, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))),
+                          Padding(
+                              padding: const EdgeInsets.all(6),
+                              child: Text(parts.length > i ? parts[i] : '-',
+                                  style: const TextStyle(fontSize: 12, fontFamily: 'monospace'))),
+                        ]),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(loc.devToolCronWildcardHint, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                ],
+              ),
+            ),
+            ToolSectionCard(
+              title: loc.devToolCronExamples,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (expr, desc) in _examples(loc))
+                    ActionChip(
+                      label: Text(desc, style: const TextStyle(fontSize: 12)),
+                      tooltip: expr,
+                      onPressed: () {
+                        _controller.text = expr;
+                        _evaluate(expr);
+                      },
+                    ),
+                ],
+              ),
+            ),
           ],
         ),
-      ],
-    );
+      ),
+    ]);
   }
 }
 
@@ -281,8 +361,7 @@ class _JwtDecodePageState extends State<JwtDecodePage> {
     final t = DateTime.fromMillisecondsSinceEpoch(exp.toInt() * 1000);
     final expired = t.isBefore(DateTime.now());
     final loc = AppLocalizations.of(context)!;
-    return loc.devToolJwtExpiry('${t.toLocal()}',
-        expired ? loc.devToolJwtExpired : loc.devToolJwtValid);
+    return loc.devToolJwtExpiry('${t.toLocal()}', expired ? loc.devToolJwtExpired : loc.devToolJwtValid);
   }
 
   @override
@@ -291,73 +370,103 @@ class _JwtDecodePageState extends State<JwtDecodePage> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(14),
-      children: [
-        TextField(
-          controller: _controller,
-          maxLines: 5,
-          decoration: InputDecoration(
-            labelText: AppLocalizations.of(context)!.devToolJwtLabel,
-            hintText: AppLocalizations.of(context)!.devToolJwtHint,
-            border: const OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 10),
-        FilledButton.icon(
-          onPressed: () => _decode(AppLocalizations.of(context)!),
-          icon: const Icon(Icons.key, size: 18),
-          label: Text(AppLocalizations.of(context)!.decode),
-        ),
-        if (_error != null) ...[
-          const SizedBox(height: 10),
-          Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13)),
-        ],
-        if (_header != null) ...[
-          const SizedBox(height: 14),
-          _section(AppLocalizations.of(context)!.jwtHeader, _header!),
-        ],
-        if (_payload != null) ...[
-          const SizedBox(height: 12),
-          _section(AppLocalizations.of(context)!.jwtPayload, _payload!),
-        ],
-        if (_expText() != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(AppLocalizations.of(context)!.devToolJwtExpLabel(_expText()!),
-                style: const TextStyle(fontSize: 13)),
-          ),
-      ],
-    );
+  void _copy(String? body) {
+    if (body == null || body.isEmpty) return;
+    Clipboard.setData(ClipboardData(text: body));
+    FlutterToastr.show(AppLocalizations.of(context)!.aiCopied, context);
   }
 
-  Widget _section(String title, String body) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.primary)),
-        const Spacer(),
-        IconButton(
-          icon: const Icon(Icons.copy, size: 16),
-          tooltip: AppLocalizations.of(context)!.copy,
-          onPressed: () {
-            Clipboard.setData(ClipboardData(text: body));
-            FlutterToastr.show(AppLocalizations.of(context)!.aiCopied, context);
-          },
+  @override
+  Widget build(BuildContext context) {
+    final loc = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+    final exp = _expText();
+    return Column(children: [
+      ToolActionBar(children: [
+        ToolActionButton(icon: Icons.key_outlined, tooltip: loc.decode, onPressed: () => _decode(loc)),
+        ToolActionButton(
+          icon: ToolIcons.copy,
+          tooltip: '${loc.copy} ${loc.jwtPayload}',
+          onPressed: _payload == null ? null : () => _copy(_payload),
         ),
       ]),
-      Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: Theme.of(context).brightness == Brightness.dark ? Colors.black45 : const Color(0xFF1E1E1E),
-          borderRadius: BorderRadius.circular(8),
+      Expanded(
+        child: ListView(
+          padding: const EdgeInsets.only(top: 4, bottom: 14),
+          children: [
+            ToolSectionCard(
+              title: loc.devToolJwtLabel,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: _controller,
+                    maxLines: 5,
+                    decoration: InputDecoration(
+                      labelText: loc.devToolJwtLabel,
+                      hintText: loc.devToolJwtHint,
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(_error!, style: TextStyle(color: cs.error, fontSize: 13)),
+                    ),
+                ],
+              ),
+            ),
+            if (_header != null)
+              ToolSectionCard(
+                title: loc.jwtHeader,
+                trailing: ToolActionButton(
+                  icon: ToolIcons.copy,
+                  tooltip: loc.copy,
+                  onPressed: () => _copy(_header),
+                ),
+                child: _codeBox(context, _header!),
+              ),
+            if (_payload != null)
+              ToolSectionCard(
+                title: loc.jwtPayload,
+                trailing: ToolActionButton(
+                  icon: ToolIcons.copy,
+                  tooltip: loc.copy,
+                  onPressed: () => _copy(_payload),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _codeBox(context, _payload!),
+                    if (exp != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(loc.devToolJwtExpLabel(exp), style: const TextStyle(fontSize: 13)),
+                      ),
+                  ],
+                ),
+              ),
+          ],
         ),
-        child: SelectableText(body,
-            style: const TextStyle(fontSize: 13, fontFamily: 'monospace', color: Color(0xFFD4D4D4)), contextMenuBuilder: ui_cm.contextMenu),
       ),
     ]);
+  }
+
+  Widget _codeBox(BuildContext context, String body) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: cs.outlineVariant, width: 1),
+      ),
+      child: SelectableText(body,
+          style: TextStyle(fontSize: 13, fontFamily: 'monospace', color: cs.onSurface),
+          contextMenuBuilder: ui_cm.contextMenu),
+    );
   }
 }
 
@@ -388,71 +497,93 @@ class _UuidToolPageState extends State<UuidToolPage> {
       ..addAll(List.generate(_count.clamp(1, 50), (_) => _gen())));
   }
 
+  void _copyAll() {
+    if (_uuids.isEmpty) return;
+    final loc = AppLocalizations.of(context)!;
+    Clipboard.setData(ClipboardData(text: _uuids.join('\n')));
+    FlutterToastr.show(loc.devToolCopiedAll, context);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(14),
-      children: [
-        Row(children: [
-          Text(AppLocalizations.of(context)!.devToolUuidCount, style: const TextStyle(fontSize: 14)),
-          Expanded(
-            child: Slider(
-              value: _count.toDouble(),
-              min: 1,
-              max: 20,
-              divisions: 19,
-              label: '$_count',
-              onChanged: (v) => setState(() => _count = v.round()),
-            ),
-          ),
-          SwitchWidgetLite(
-            value: _uppercase,
-            label: AppLocalizations.of(context)!.devToolUuidUppercase,
-            onChanged: (v) => setState(() => _uppercase = v),
-          ),
-        ]),
-        FilledButton.icon(
+    final loc = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+    return Column(children: [
+      ToolActionBar(children: [
+        ToolActionButton(
+          icon: Icons.refresh,
+          tooltip: loc.devToolUuidGenerate,
           onPressed: _generate,
-          icon: const Icon(Icons.refresh, size: 18),
-          label: Text(AppLocalizations.of(context)!.devToolUuidGenerate),
+          badge: _uuids.isEmpty ? null : _uuids.length,
         ),
-        const SizedBox(height: 10),
-        if (_uuids.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 30),
-            child: Center(
-                child: Text(AppLocalizations.of(context)!.devToolUuidEmpty,
-                    style: TextStyle(color: Colors.grey.shade500))),
-          )
-        else
-          ..._uuids.map((u) => Card(
-                elevation: 0,
-                margin: const EdgeInsets.symmetric(vertical: 3),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  side: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.25)),
-                ),
-                child: ListTile(
-                  dense: true,
-                  title: Text(u, style: const TextStyle(fontSize: 13, fontFamily: 'monospace')),
-                  trailing: const Icon(Icons.copy, size: 16),
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: u));
-                    FlutterToastr.show(AppLocalizations.of(context)!.aiCopied, context);
-                  },
-                ),
-              )),
-        if (_uuids.isNotEmpty)
-          TextButton.icon(
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: _uuids.join('\n')));
-              FlutterToastr.show(AppLocalizations.of(context)!.devToolCopiedAll, context);
-            },
-            icon: const Icon(Icons.copy_all, size: 16),
-            label: Text(AppLocalizations.of(context)!.devToolCopyAll),
-          ),
-      ],
-    );
+        ToolActionButton(
+          icon: ToolIcons.copy,
+          tooltip: loc.devToolCopyAll,
+          onPressed: _uuids.isEmpty ? null : _copyAll,
+        ),
+      ]),
+      Expanded(
+        child: ListView(
+          padding: const EdgeInsets.only(top: 4, bottom: 14),
+          children: [
+            ToolSectionCard(
+              title: 'UUID',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [
+                    Text(loc.devToolUuidCount, style: const TextStyle(fontSize: 13)),
+                    Expanded(
+                      child: Slider(
+                        value: _count.toDouble(),
+                        min: 1,
+                        max: 20,
+                        divisions: 19,
+                        label: '$_count',
+                        onChanged: (v) => setState(() => _count = v.round()),
+                      ),
+                    ),
+                    SwitchWidgetLite(
+                      value: _uppercase,
+                      label: loc.devToolUuidUppercase,
+                      onChanged: (v) => setState(() => _uppercase = v),
+                    ),
+                  ]),
+                  if (_uuids.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 18),
+                      child: Center(
+                        child: Text(loc.devToolUuidEmpty,
+                            style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                      ),
+                    )
+                  else
+                    for (final u in _uuids)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () {
+                          Clipboard.setData(ClipboardData(text: u));
+                          FlutterToastr.show(loc.aiCopied, context);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
+                          child: Row(children: [
+                            Expanded(
+                              child: SelectableText(u,
+                                  style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
+                                  contextMenuBuilder: ui_cm.contextMenu),
+                            ),
+                            Icon(Icons.copy, size: 15, color: cs.onSurfaceVariant),
+                          ]),
+                        ),
+                      ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ]);
   }
 }
 
@@ -500,50 +631,72 @@ class _ShaHashPageState extends State<ShaHashPage> {
     super.dispose();
   }
 
+  void _copyAll() {
+    final loc = AppLocalizations.of(context)!;
+    final text = _hashes.entries.map((e) => '${e.key}: ${e.value}').join('\n');
+    Clipboard.setData(ClipboardData(text: text));
+    FlutterToastr.show(loc.copied, context);
+  }
+
+  void _copyOne(BuildContext context, String value) {
+    Clipboard.setData(ClipboardData(text: value));
+    FlutterToastr.show(AppLocalizations.of(context)!.aiCopied, context);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(14),
-      children: [
-        TextField(
-          controller: _controller,
-          maxLines: 4,
-          onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(
-            labelText: AppLocalizations.of(context)!.devToolShaInput,
-            border: const OutlineInputBorder(),
-          ),
+    final loc = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+    return Column(children: [
+      ToolActionBar(children: [
+        ToolActionButton(icon: ToolIcons.copy, tooltip: loc.copy, onPressed: _copyAll),
+        ToolActionButton(icon: ToolIcons.clear, tooltip: loc.clear, onPressed: () => _controller.clear()),
+      ]),
+      Expanded(
+        child: ListView(
+          padding: const EdgeInsets.only(top: 4, bottom: 14),
+          children: [
+            ToolSectionCard(
+              title: loc.devToolShaInput,
+              child: TextField(
+                controller: _controller,
+                maxLines: 4,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  labelText: loc.devToolShaInput,
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ),
+            for (final entry in _hashes.entries)
+              ToolSectionCard(
+                title: entry.key,
+                trailing: ToolActionButton(
+                  icon: ToolIcons.copy,
+                  tooltip: loc.copy,
+                  onPressed: () => _copyOne(context, entry.value),
+                ),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: cs.outlineVariant, width: 1),
+                  ),
+                  child: SelectableText(entry.value,
+                      style: TextStyle(fontSize: 12, fontFamily: 'monospace', color: cs.onSurface),
+                      contextMenuBuilder: ui_cm.contextMenu),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              child: Text(loc.devToolShaNote, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+            ),
+          ],
         ),
-        const SizedBox(height: 12),
-        for (final entry in _hashes.entries) ...[
-          Row(children: [
-            Text(entry.key,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.primary)),
-            const Spacer(),
-            IconButton(
-              icon: const Icon(Icons.copy, size: 16),
-              tooltip: AppLocalizations.of(context)!.copy,
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: entry.value));
-                FlutterToastr.show(AppLocalizations.of(context)!.aiCopied, context);
-              },
-            ),
-          ]),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: Theme.of(context).brightness == Brightness.dark ? Colors.black45 : Colors.grey.shade100,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: SelectableText(entry.value,
-                style: const TextStyle(fontSize: 12, fontFamily: 'monospace'), contextMenuBuilder: ui_cm.contextMenu),
-          ),
-          const SizedBox(height: 10),
-        ],
-        Text(AppLocalizations.of(context)!.devToolShaNote,
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-      ],
-    );
+      ),
+    ]);
   }
 }

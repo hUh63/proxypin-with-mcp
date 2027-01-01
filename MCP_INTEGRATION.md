@@ -26,9 +26,16 @@ ProxyPin 1.3.1 新增功能（已包含在本源码中）：
 历史上本仓库有两套 MCP：本 fork 自建的 `lib/network/mcp/**`，与上游 v1.3.2 官方新增的 `lib/mcp/**`。
 v1.24.5 起合流为一套：
 
-- **服务与协议**：只用自建的 `McpServer`（协议 `2026-07-28`，支持 Streamable HTTP / SSE / stateless，
-  自带自动化、规则引擎、调度器与设备自动化）。官方的 `mcp_service.dart` / `transport/mcp_http_server.dart` /
-  `protocol/mcp_server.dart` 已删除。
+- **服务与协议**：对外服务只用自建的 `McpServer`（协议 `2026-07-28`，支持 Streamable HTTP / SSE / h2c /
+  stateless，自带自动化、规则引擎、调度器与设备自动化）。
+- **官方那套协议栈（未删除，仍在用）**：`lib/mcp/mcp_service.dart`、`lib/mcp/transport/mcp_http_server.dart`、
+  `lib/mcp/protocol/mcp_server.dart` **不是死代码**，不能删：
+  - `mcp_service.dart` 被 `lib/ui/desktop/desktop.dart`、`lib/ui/mobile/mobile.dart` 引用，由
+    `Configuration.mcpLegacyStackEnabled` 控制，作为「上游协议栈端点」（默认端口 9127）的另一条监听；
+  - `protocol/mcp_server.dart` 的 `McpServer` 被 `protocol/mcp_actions.dart` 和
+    `test/mcp/protocol_tools_test.dart` 使用；
+  - `transport/mcp_http_server.dart` 只被 `mcp_service.dart` 使用。
+  删掉任一个都会让 UI 或测试编译失败，因此保留。
 - **工具**：官方那套的工具实现在 `lib/mcp/protocol/mcp_actions.dart`（`McpTool` 列表），作为「官方工具源」
   注册进自建服务，与自有工具合成同一张 `tools/list`。同名工具以自有实现为准。
 - **配置**：唯一真源是 network 层 `Configuration`（`mcpPort` / `mcpEnabled` / `mcpAutoStart` / `mcpAllowLan` /
@@ -85,94 +92,45 @@ device / security / runtime / server / meta
 
 | 文件 | 说明 |
 |------|------|
-| `lib/network/mcp/mcp_server.dart` | **新增** MCP Server（唯一服务主体），实现 JSON-RPC 协议与 **88 个工具**（自有 58 + 官方合流 30，另有 10 个与官方重叠的自有工具与 2 个语义重复的官方工具已退役） |
+| `lib/network/mcp/mcp_server.dart` | MCP Server（对外唯一服务主体），实现 JSON-RPC 协议；工具表由 `mcp_tools_defs.dart`（自有）+ 官方工具源合并而成，**具体条数以 `get_tool_catalog` / `tools/list` 的自描述为准**（不要在此处写死数字） |
 | `lib/network/mcp/mcp_bridge.dart` | **新增** 流量桥接器，连接 ProxyServer 和 McpServer |
 | `lib/native/mcp_screen.dart` | **新增** Dart 端 MethodChannel 桥接，封装设备控制 API |
 | `lib/network/bin/configuration.dart` | **修改** 添加 mcpPort 配置（默认 9010） |
 | `lib/ui/desktop/desktop.dart` | **修改** 桌面端 MCP 初始化和清理 |
 | `lib/ui/mobile/mobile.dart` | **修改** 移动端 MCP 初始化和清理 |
 
-### Python MCP Server
+### Python MCP Server（已不随仓库提供）
 
-| 文件 | 说明 |
-|------|------|
-| `mcp-server/proxypin_mcp_server.py` | **新增** Python FastMCP 服务器，对接外部 AI 代理 |
+历史文档提到的 `mcp-server/proxypin_mcp_server.py` 在当前仓库里**不存在**（`mcp-server/` 目录也没有）。
+要接外部 AI 客户端，走 Streamable HTTP（`/mcp`）或 `--mcp-stdio` 桥，见上面的「设置入口」。
 
-## MCP Server 工具列表
+## MCP Server 工具列表（自描述，不在此处维护清单）
 
-### 代理控制工具 (23 个)
+工具表已经长到一百多个，逐条写在这里一定会和代码走偏 —— 以前的这份清单里
+`search_requests` / `get_recent_requests` / `get_curl` / `compare_requests` / `find_similar_requests`
+等十来个工具**早就被合并掉了**（现在是 `flows` / `flow` / `inspect` / `compare` / `batch` 等入口 +
+`action` 参数），清单里却还列着。
 
-| 工具名 | 功能 |
+唯一真源是代码里的 `lib/network/mcp/mcp_tools_defs.dart`（自有工具）与
+`lib/mcp/protocol/mcp_actions.dart`（官方工具源），对外这样查：
+
+| 想干什么 | 怎么查 |
+|----------|--------|
+| 看有哪些工具、分几组 | `tools/call` → `get_tool_catalog`（返回 groups：capture / rules / breakpoint / scripts / ssl / environment / network_condition / websocket / quic / device / security / runtime / server / meta / analyze / mutate / history / diagnose / artex / other） |
+| 看某一组工具 | `tools/list` 带 `{"group": "<name>"}` |
+| 只看名字 + 一句话摘要 | `tools/list` 带 `{"compact": true}` |
+| 精确 schema | `tools/list` 带 `{"names": [...]}` |
+| 全量 schema | `tools/list` |
+
+每条工具的 `description` 都以 `[<分组>]` 开头；旧名字（`list_flows` / `search_flows` /
+`get_flow_detail` / `batch_call` / `diff_flows` …）一律不再暴露，调用会直接报 `Unknown tool`。
+
+### 两个入口型工具（v1.4.x 新增）
+
+| 工具名 | 作用 |
 |--------|------|
-| `set_config` | 设置系统代理和 SSL 抓包 |
-| `add_host_mapping` | 添加 Hosts 域名映射 |
-| `add_response_rewrite` | 添加响应重写规则 |
-| `add_request_rewrite` | 添加请求重写规则 |
-| `block_url` | 屏蔽 URL |
-| `update_script` | 创建/更新 JavaScript 脚本 |
-| `get_scripts` | 获取所有脚本 |
-| `search_requests` | 高级搜索请求 (支持 URL/方法/状态码/域名/Header/Body/耗时过滤) |
-| `get_recent_requests` | 最近请求列表（支持 `domain` / `since_time` / `end_time` / `page` 分页 / `compact` 精简，AI 友好） |
-| `get_request_details` | 获取请求详情 (含 Body 编码信息) |
-| `get_statistics` | 获取请求统计 |
-| `export_har` | 导出 HAR 文件 (支持指定 request_ids) |
-| `import_har` | 导入 HAR 文件 |
-| `generate_code` | 生成 Python/JS/cURL 代码 |
-| `get_curl` | 生成 cURL 命令 |
-| `replay_request` | 重放请求 |
-| `compare_requests` | 对比两个请求 (Header/Body 差异) |
-| `find_similar_requests` | 查找相似请求 |
-| `extract_api_endpoints` | 提取 API 端点 |
-| `start_proxy` | 启动代理服务器 |
-| `stop_proxy` | 停止代理服务器 |
-| `get_proxy_status` | 获取代理状态 |
-| `clear_requests` | 清空请求列表 |
-
-### 设备控制工具 (11 个, 仅 Android)
-
-| 工具名 | 功能 |
-|--------|------|
-| `get_device_info` | 获取设备信息 (型号/品牌/版本/IP/Root/无障碍状态) |
-| `get_current_activity` | 获取当前前台 Activity/包名 |
-| `dump_ui` | 导出 UI 层级为 JSON (支持 clickable_only/package_filter) |
-| `tap_screen` | 点击坐标 |
-| `long_press` | 长按坐标 (可指定时长) |
-| `swipe_screen` | 滑动手势 |
-| `key_event` | 按键事件 (HOME/BACK/RECENTS/POWER/MENU) |
-| `input_text` | 在焦点元素输入文本 |
-| `screenshot` | 截屏 (需 Root, 返回 Base64 PNG) |
-| `open_accessibility_settings` | 打开无障碍设置页面 |
-| `shell` | 执行 Shell 命令 (可选 Root, 可设超时) |
-
-### 断点调试工具 (4 个, 1.3.1+)
-
-| 工具名 | 功能 |
-|--------|------|
-| `add_breakpoint_rule` | 添加断点规则 (拦截请求/响应, 支持 URL 正则和 HTTP 方法过滤) |
-| `remove_breakpoint_rule` | 按 URL pattern 移除断点规则 |
-| `list_breakpoint_rules` | 列出所有断点规则及状态 |
-| `toggle_breakpoint` | 全局启用/禁用断点调试功能 |
-
-### 弱网络模拟工具 (5 个, 1.3.1+)
-
-| 工具名 | 功能 |
-|--------|------|
-| `add_weak_network_rule` | 添加弱网络规则 (绑定 URL 和预设方案) |
-| `add_custom_network_profile` | 创建自定义弱网络预设 (带宽/延迟/抖动/丢包/离线) |
-| `list_weak_network_rules` | 列出所有弱网络规则和预设方案 |
-| `remove_weak_network_rule` | 按 URL pattern 移除弱网络规则 |
-| `toggle_weak_network` | 全局启用/禁用弱网络模拟功能 |
-
-### 环境变量管理工具 (6 个, 1.3.1+)
-
-| 工具名 | 功能 |
-|--------|------|
-| `list_environments` | 列出所有环境及变量 (含当前生效变量映射) |
-| `set_environment_variable` | 设置/更新/删除环境变量 (支持 `{{name}}` 渲染) |
-| `create_environment` | 创建命名环境 (Dev/Staging/Prod) |
-| `set_active_environment` | 设置激活环境 (传空取消激活) |
-| `remove_environment` | 移除命名环境 (不能移除 Global) |
-| `toggle_environment_variables` | 全局启用/禁用环境变量功能 |
+| `config_transaction` | 把一批配置改动当成**一笔事务**：`ops` 顺序执行，任一失败回滚到快照，成功路径只 `flushConfig` 一次。`dry_run: true` 只校验并回报 before/after；`ops: []` 返回可写键清单。值会归一到与当前值同型（`"true"` → true、`"50"` → 50）。**不做**系统代理 / VPN 副作用 —— 那是 `set_config` 的活 |
+| `replay_matrix` | 同一条抓到的请求 + 多个 `variants` 一次重放完，返回每个变体的 status / 耗时 / 字节数 / 响应 `sha256`，以及相对 baseline 的 unified diff。并发有上限（默认 4，最大 8），避免把目标服务打挂 |
 
 ## Android 无障碍服务 MethodChannel 方法
 
@@ -210,7 +168,16 @@ python proxypin_mcp_server.py
 
 ### 配置
 
-MCP Server 默认仅监听 `127.0.0.1:9010`（`mcpAllowLan=false`）；如需局域网访问，在偏好设置中开启「允许局域网访问」（将改为监听 `0.0.0.0`，且无鉴权，请谨慎）。端口可在 `Configuration` 中修改 `mcpPort`。
+MCP Server 默认仅监听 `127.0.0.1:9010`（`mcpAllowLan=false`）。端口可在 `Configuration` 中修改 `mcpPort`。
+
+局域网（`mcpAllowLan=true`）鉴权的当前口径：
+
+- 监听 `0.0.0.0` 时**默认要求 Bearer token**：`Authorization: Bearer <token>` 或 `?token=<token>`，
+  token 由 `mcpToken` 提供，缺失时启动自动生成并回写配置（`McpServer.generateToken()`，48 位 hex）。
+- `mcpAuthEnabled=false` 可以关掉鉴权（UI 会红字警示「同网段任何人都能读流量」）；
+  若同时 `mcpAuthFallback=true`（默认），则**自动收回回环监听**，不会「无鉴权的 0.0.0.0」裸奔。
+- 免鉴权白名单只有探活端点：`/health` 与 `/healthz`（同一判断 `McpServer.isPublicEndpoint`），
+  `/metrics`、`/mcp`、`/messages`、`/sse`、`/mcp/setup.sh` 都要 token。
 
 Python Server 通过环境变量配置：
 - `PROXYPIN_HOST`: ProxyPin 主机 (默认 127.0.0.1)
@@ -241,10 +208,28 @@ Python Server 通过环境变量配置：
 21. **断点调试 MCP 适配**: 新增 4 个断点调试工具，支持通过 MCP 添加/移除/列出断点规则和全局开关
 22. **弱网络模拟 MCP 适配**: 新增 5 个弱网络工具，支持内置预设(2G/3G/4G/5G/WiFi)和自定义参数
 23. **环境变量 MCP 适配**: 新增 6 个环境变量工具，支持环境管理、变量 CRUD、激活切换和全局开关
-24. **资源 URI 扩展**: 新增 3 个 MCP 资源 URI (breakpoints/rules, network/conditions, environments/list)
+24. **资源 URI 扩展**: MCP 资源共 5 条（`McpServer.resourceUris`：requests/latest, config/current,
+    breakpoints/rules, network/conditions, environments/list），`resources/list`、`server/discover` 与
+    `resources/subscribe` 的校验共用这一份常量；`capabilities.resources.subscribe = true`，
+    命中时向订阅会话推 `notifications/resources/updated`，断连 / 会话过期时清理订阅
 25. **重写规则持久化**: `add_response_rewrite` 和 `add_request_rewrite` 添加 `flushRequestRewriteConfig()` 确保规则持久化
 26. **SSE 配置变更通知**: 1.3.1 新功能工具（断点/弱网络/环境变量）在配置变更后广播 `config_changed` SSE 事件，通知连接的 MCP 客户端刷新资源视图
 27. **环境变量安全校验**: `set_environment_variable` 在指定 `environment_id` 时严格校验环境是否存在，不存在时返回错误而非静默回退到 Global
+28. **畸形请求体 = 400 + -32700**: `/mcp`、`/messages`、Streamable HTTP 与 h2c 四个入口都由
+    `decodeRpcPayload` 严格解码（非法 UTF-8 与 JSON 语法错误都归一成 `McpBodyParseException`），
+    返回 `400 + JSON-RPC -32700`，而不是让 `FormatException` 掉进外层 catch 变成 500
+29. **取消令牌按作用域隔离**: 取消登记表的键是 `t:<传输>|s:<sessionId>|p:<peer>|id:<id>`（无 session 时
+    `s:-`，stdio 用固定前缀 `t:stdio`，进程内直调退化为裸 id）。旧实现用裸 JSON-RPC id 做全局键，
+    两个客户端都从 id=1 开始时，一方的 `notifications/cancelled` 会掐掉另一方的 `tools/call`
+30. **strictValidation 与宽容解析同口径**: `integer` / `number` / `boolean` 校验前先按
+    `mcpAsInt` / `mcpAsDouble` / `mcpAsBool` 的同一规则归一（`"50"` → 50、`"true"` → true），
+    enum 与区间判断都基于归一后的值 —— 以前「实现能吃下、校验先拒了」
+31. **观测**: `/health`（与 `/healthz`）新增 `sse_connections` / `sessions` / `gate.saturated`；
+    `/metrics?format=prometheus` 直接输出 Prometheus text 0.0.4（`proxypin_mcp_*`）
+32. **会话与开销**: 会话过期从「每会话一个 1h Timer、每请求重建」改成单周期清理 + 每会话 `lastUsed`；
+    SSE 广播的帧体在循环外编码一次；`_ToolStat` 的分位排序结果缓存（record 时失效）；
+    审计的 UTF-8 长度用纯 ASCII 快路径 + `utf8.encode` 取代 Dart 逐码元循环；
+    tools/list 的分组结果与官方工具 `toJson` 清单按启用指纹缓存
 
 ## 1.3.1 合并说明
 

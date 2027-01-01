@@ -49,6 +49,80 @@ class VdHeaderInvalid extends VdHeaderResult {
 /// 单帧载荷上限（防御错位时按垃圾长度一直等字节，32MB 足够 4K RGBA PNG）
 const int kVdMaxFrameBytes = 32 * 1024 * 1024;
 
+/// 宿主推送的**文本行**（与二进制帧共用同一条 socket，以 `\n` 分隔、UTF-8、恒为 ASCII）。
+///
+///  - `ack hello`（旧）/ `ack hello v2`（新）：握手成功；带版本号的宿主还会对每条控制命令回执；
+///  - `ok <op>`：命令执行成功（仅新版宿主）；
+///  - `err <msg>`：命令被拒绝/失败，例如 `err tap: INJECT_SKIP invalid displayId=-1`
+///    或 `err unknown foobar`（仅新版宿主）；
+///  - `size <w> <h>`：resize 之后虚拟屏的新逻辑尺寸（触摸坐标换算必须跟着换）；
+///  - 其它：调试日志（Dart 侧只记 logger）。
+class VdTextLine {
+  /// 原始文本（已 trim）
+  final String raw;
+
+  /// 握手回执（`ack hello` / `ack hello v2`）
+  final bool helloAck;
+
+  /// 该宿主是否会为控制命令回执（`ack hello v2` 起）。旧宿主为 false → Dart 不等待回执，绝不误报失败。
+  final bool hostAck;
+
+  /// 命令成功回执（`ok <op>`）
+  final bool commandOk;
+
+  /// 命令失败原因（`err <msg>`），非 null 即失败
+  final String? commandError;
+
+  /// `size <w> <h>` 解出的逻辑尺寸；不是尺寸行时为 0
+  final int sizeWidth;
+  final int sizeHeight;
+
+  const VdTextLine({
+    required this.raw,
+    this.helloAck = false,
+    this.hostAck = false,
+    this.commandOk = false,
+    this.commandError,
+    this.sizeWidth = 0,
+    this.sizeHeight = 0,
+  });
+
+  bool get hasSize => sizeWidth > 0 && sizeHeight > 0;
+
+  @override
+  String toString() => raw;
+}
+
+/// 解析一条宿主文本行。纯函数（可单测）。
+VdTextLine parseVdTextLine(String line) {
+  final raw = line.trim();
+  if (raw.isEmpty) return const VdTextLine(raw: '');
+  final lower = raw.toLowerCase();
+  if (lower.startsWith('ack hello')) {
+    // 带版本后缀（如 `ack hello v2`）说明宿主支持逐条命令回执
+    return VdTextLine(raw: raw, helloAck: true, hostAck: lower.length > 9);
+  }
+  if (lower == 'ok' || lower.startsWith('ok ')) {
+    return VdTextLine(raw: raw, commandOk: true);
+  }
+  if (lower == 'err') return VdTextLine(raw: raw, commandError: 'error');
+  if (lower.startsWith('err ')) {
+    final msg = raw.substring(4).trim();
+    return VdTextLine(raw: raw, commandError: msg.isEmpty ? 'error' : msg);
+  }
+  if (lower.startsWith('size ')) {
+    final parts = raw.split(RegExp(r'\s+'));
+    if (parts.length >= 3) {
+      final w = int.tryParse(parts[1]);
+      final h = int.tryParse(parts[2]);
+      if (w != null && h != null && w > 0 && h > 0) {
+        return VdTextLine(raw: raw, sizeWidth: w, sizeHeight: h);
+      }
+    }
+  }
+  return VdTextLine(raw: raw);
+}
+
 /// 从 [buf] 的 [offset] 开始解析帧头（调用方已确认 `buf[offset] == 0xFF`）。
 ///
 /// [end] 是有效数据结束位置（不含）：累积缓冲的容量通常大于已写入长度，

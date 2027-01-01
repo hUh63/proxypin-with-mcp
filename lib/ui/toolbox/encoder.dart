@@ -8,8 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/network/util/logger.dart';
-
-import '../component/buttons.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 
 ///编码类型
 enum EncoderType {
@@ -45,41 +44,44 @@ class EncoderWidget extends StatefulWidget {
   State<EncoderWidget> createState() => _EncoderState();
 }
 
-class _EncoderState extends State<EncoderWidget> with SingleTickerProviderStateMixin {
-  List<Tab> _tabs(AppLocalizations l) => [
-        const Tab(text: 'URL'),
-        const Tab(text: 'Base64'),
-        const Tab(text: 'Base32'),
-        const Tab(text: 'Hex'),
-        const Tab(text: 'Unicode'),
-        const Tab(text: 'HTML'),
-        const Tab(text: 'GZip'),
-        const Tab(text: 'Deflate'),
-        Tab(text: l.encoderParams),
-        const Tab(text: 'MD5'),
+class _EncoderState extends State<EncoderWidget> {
+  List<String> _labels(AppLocalizations l) => [
+        'URL',
+        'Base64',
+        'Base32',
+        'Hex',
+        'Unicode',
+        'HTML',
+        'GZip',
+        'Deflate',
+        l.encoderParams,
+        'MD5',
       ];
 
   late EncoderType type;
-  late TabController tabController;
+
+  /// 选中的编码类型下标（用 ToolPillTabs 的整块胶囊切换，不再用 TabBar/TabController）。
+  int _index = 0;
 
   AppLocalizations get localizations => AppLocalizations.of(context)!;
 
   String inputText = '';
+  final TextEditingController inputTextController = TextEditingController();
   TextEditingController outputTextController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     type = widget.type;
+    _index = type.index;
     inputText = widget.text ?? '';
-
-    tabController = TabController(initialIndex: type.index, length: EncoderType.values.length, vsync: this);
+    inputTextController.text = inputText;
     HardwareKeyboard.instance.addHandler(onKeyEvent);
   }
 
   @override
   void dispose() {
-    tabController.dispose();
+    inputTextController.dispose();
     // outputTextController 之前从未释放：反复打开编码/解码页（含桌面多窗口子窗口）
     // 每次都泄漏一个 controller 及其监听器。
     outputTextController.dispose();
@@ -91,7 +93,6 @@ class _EncoderState extends State<EncoderWidget> with SingleTickerProviderStateM
     if ((HardwareKeyboard.instance.isMetaPressed || HardwareKeyboard.instance.isControlPressed) &&
         event.logicalKey == LogicalKeyboardKey.keyW) {
       HardwareKeyboard.instance.removeHandler(onKeyEvent);
-      tabController.dispose();
       widget.windowController?.close();
       return true;
     }
@@ -99,69 +100,168 @@ class _EncoderState extends State<EncoderWidget> with SingleTickerProviderStateM
     return false;
   }
 
+  void _selectType(int index) {
+    setState(() {
+      _index = index;
+      type = EncoderType.values[index];
+      outputTextController.clear();
+    });
+  }
+
+  void _setInput(String text) {
+    inputTextController.text = text;
+    inputText = text;
+  }
+
+  Future<void> _paste() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text ?? '';
+    if (text.isEmpty) return;
+    setState(() => _setInput(text));
+  }
+
+  void _copyOutput() {
+    final text = outputTextController.text;
+    if (text.isEmpty) return;
+    Clipboard.setData(ClipboardData(text: text));
+    FlutterToastr.show(localizations.copied, context);
+  }
+
+  /// 交换输入/输出：把上一步结果再丢回输入区，方便连续编解码。
+  void _swap() {
+    final out = outputTextController.text;
+    if (out.isEmpty) return;
+    setState(() {
+      _setInput(out);
+      outputTextController.clear();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final labels = _labels(localizations);
     return Scaffold(
       resizeToAvoidBottomInset: true,
       appBar: AppBar(
-          title: Text('${type.name.toUpperCase()}${localizations.encode}', style: const TextStyle(fontSize: 16)),
-          centerTitle: true,
-          bottom: TabBar(
-            controller: tabController,
-            isScrollable: true,
-            tabs: _tabs(localizations),
-            onTap: (index) {
-              setState(() {
-                type = EncoderType.values[index];
-                outputTextController.clear();
-              });
-            },
-          )),
-      body: Container(
-        padding: const EdgeInsets.all(10),
-        child: ListView(
-          children: <Widget>[
-            Text(localizations.encodeInput),
-            const SizedBox(height: 5),
-            TextFormField(
-                initialValue: inputText,
-                minLines: 5,
-                maxLines: 10,
-                onChanged: (text) => inputText = text,
-                decoration: const InputDecoration(border: OutlineInputBorder())),
-            const SizedBox(height: 10),
-            Wrap(
-              alignment: WrapAlignment.center,
+        title: Text('${type.name.toUpperCase()}${localizations.encode}', style: const TextStyle(fontSize: 16)),
+        centerTitle: true,
+      ),
+      body: Column(
+        children: [
+          _pillTabs(labels),
+          ToolActionBar(
+            children: [
+              ToolActionButton(icon: ToolIcons.paste, tooltip: localizations.paste, onPressed: _paste),
+              ToolActionButton(icon: ToolIcons.copy, tooltip: localizations.copy, onPressed: _copyOutput),
+              ToolActionButton(
+                icon: ToolIcons.clear,
+                tooltip: localizations.clear,
+                onPressed: () => setState(() {
+                  _setInput('');
+                  outputTextController.clear();
+                }),
+              ),
+              ToolActionButton(
+                icon: Icons.swap_vert_outlined,
+                tooltip: localizations.encodeResult,
+                onPressed: _swap,
+              ),
+            ],
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.only(top: 4, bottom: 14),
               children: [
-                FilledButton(onPressed: encode, child: Text('${type.name.toUpperCase()}${localizations.encode}')),
-                const SizedBox(width: 20),
-                type == EncoderType.md5
-                    ? const SizedBox()
-                    : OutlinedButton(
-                        onPressed: decode, child: Text('${type.name.toUpperCase()}${localizations.decode}')),
+                ToolSectionCard(
+                  title: localizations.encodeInput,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextFormField(
+                        controller: inputTextController,
+                        minLines: 5,
+                        maxLines: 10,
+                        onTapOutside: (event) => FocusManager.instance.primaryFocus?.unfocus(),
+                        onChanged: (text) => inputText = text,
+                        decoration: const InputDecoration(border: OutlineInputBorder()),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 12,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                            onPressed: encode,
+                            label: Text('${type.name.toUpperCase()}${localizations.encode}'),
+                          ),
+                          if (type != EncoderType.md5)
+                            OutlinedButton.icon(
+                              icon: const Icon(Icons.arrow_downward_rounded, size: 18),
+                              onPressed: decode,
+                              label: Text('${type.name.toUpperCase()}${localizations.decode}'),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                ToolSectionCard(
+                  title: localizations.encodeResult,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: cs.outlineVariant, width: 1),
+                    ),
+                    child: TextFormField(
+                      controller: outputTextController,
+                      readOnly: true,
+                      minLines: 4,
+                      maxLines: 10,
+                      style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
+                      decoration: const InputDecoration(border: InputBorder.none, isDense: true),
+                    ),
+                  ),
+                ),
               ],
             ),
-            Text(localizations.encodeResult),
-            const SizedBox(height: 5),
-            TextFormField(
-              controller: outputTextController,
-              readOnly: true,
-              minLines: 5,
-              maxLines: 10,
-              decoration: const InputDecoration(border: OutlineInputBorder()),
-            ),
-            const SizedBox(height: 10),
-            FilledButton(
-                style: Buttons.buttonStyle,
-                child: Text(localizations.copy),
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: outputTextController.text));
-                  FlutterToastr.show(localizations.copied, context);
-                }),
-          ],
-        ),
+          ),
+        ],
       ),
     );
+  }
+
+  /// 10 个编码类型的横向滚动胶囊条。
+  ///
+  /// [ToolPillTabs] 在 expand=false 时按 Row + Flexible 均分宽度，直接塞进
+  /// 横向 SingleChildScrollView 会得到无界宽度而报错，因此这里按“标签数 × 单
+  /// 个最小宽度”给一个有界宽度，超出屏幕时整体横向滚动滚动。
+  Widget _pillTabs(List<String> labels) {
+    return LayoutBuilder(builder: (context, constraints) {
+      const double minTabWidth = 78;
+      final double need = labels.length * minTabWidth;
+      if (need <= constraints.maxWidth) {
+        return ToolPillTabs(labels: labels, index: _index, onChanged: _selectType, dense: true);
+      }
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(
+          width: need,
+          child: ToolPillTabs(
+            labels: labels,
+            index: _index,
+            onChanged: _selectType,
+            expand: false,
+            dense: true,
+            margin: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+          ),
+        ),
+      );
+    });
   }
 
   ///编码

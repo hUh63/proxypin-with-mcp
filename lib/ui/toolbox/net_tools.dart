@@ -23,14 +23,16 @@
 //   · 每个操作都能中途停止（扫描动辄几十秒，不能要求用户等）；
 //   · 结果边跑边出，不等到最后一次性刷出来；
 //   · 每个操作都记录耗时并支持复制整段报告。
-
-import 'dart:async';
+//
+// UI 统一：ToolPillTabs 切页 + 每页一条 ToolActionBar（运行/停止/复制/清空，
+// 命中数与耗时走角标）+ 结果落在一张 ToolSectionCard 里。
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/network/util/net_diagnostics.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 class NetToolsPage extends StatefulWidget {
@@ -40,109 +42,87 @@ class NetToolsPage extends StatefulWidget {
   State<NetToolsPage> createState() => _NetToolsPageState();
 }
 
-class _NetToolsPageState extends State<NetToolsPage> with SingleTickerProviderStateMixin {
-  late final TabController _tab = TabController(length: 5, vsync: this);
-
-  @override
-  void dispose() {
-    _tab.dispose();
-    super.dispose();
-  }
+class _NetToolsPageState extends State<NetToolsPage> {
+  int _index = 0;
 
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(loc.netTools),
-        bottom: TabBar(
-          controller: _tab,
-          isScrollable: true,
-          tabAlignment: TabAlignment.start,
-          tabs: [
-            Tab(text: loc.netPing),
-            Tab(text: loc.netDns),
-            Tab(text: loc.netPortScan),
-            Tab(text: loc.netHttp),
-            Tab(text: loc.netLanScan),
-          ],
-        ),
-      ),
-      body: TabBarView(
-        controller: _tab,
-        children: const [
-          _PingTab(),
-          _DnsTab(),
-          _PortScanTab(),
-          _HttpTab(),
-          _LanTab(),
+      appBar: AppBar(title: Text(loc.netTools)),
+      body: Column(
+        children: [
+          ToolPillTabs(
+            labels: [loc.netPing, loc.netDns, loc.netPortScan, loc.netHttp, loc.netLanScan],
+            index: _index,
+            onChanged: (i) => setState(() => _index = i),
+            dense: true,
+          ),
+          Expanded(
+            child: IndexedStack(
+              index: _index,
+              children: const [
+                _PingTab(),
+                _DnsTab(),
+                _PortScanTab(),
+                _HttpTab(),
+                _LanTab(),
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-/// 结果区的公共外壳：等宽滚动列表 + 右上角复制整段。
-class _ResultPane extends StatelessWidget {
+/// 结果卡片：统一 ToolSectionCard + 圆角等宽滚动区。
+class _ResultCard extends StatelessWidget {
+  final String title;
   final List<String> lines;
   final bool busy;
-  final VoidCallback? onStop;
 
-  const _ResultPane({required this.lines, this.busy = false, this.onStop});
+  const _ResultCard({required this.title, required this.lines, this.busy = false});
 
   @override
   Widget build(BuildContext context) {
-    final loc = AppLocalizations.of(context)!;
-    final theme = Theme.of(context);
+    final cs = Theme.of(context).colorScheme;
     final text = lines.join('\n');
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        border: Border.all(color: theme.dividerColor),
-        borderRadius: BorderRadius.circular(4),
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-      ),
-      child: Column(children: [
-        Row(children: [
-          if (busy) const Padding(
-            padding: EdgeInsets.only(right: 8),
-            child: SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2)),
-          ),
-          Text('${lines.length} ${loc.netLines}',
-              style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurfaceVariant)),
-          const Spacer(),
-          if (busy && onStop != null)
-            TextButton(
-              onPressed: onStop,
-              child: Text(loc.cancel, style: const TextStyle(fontSize: 12)),
-            ),
-          if (text.isNotEmpty)
-            IconButton(
-              tooltip: loc.copy,
-              iconSize: 16,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(),
-              icon: const Icon(Icons.copy_all_outlined),
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: text));
-                if (context.mounted) FlutterToastr.show(loc.copied, context, duration: 1);
-              },
-            ),
-        ]),
-        const SizedBox(height: 4),
-        Expanded(
-          child: SingleChildScrollView(
-            child: SelectableText(
-              text.isEmpty ? '—' : text,
-              style: const TextStyle(fontSize: 12, fontFamily: 'monospace', height: 1.35),
-              contextMenuBuilder: ui_cm.contextMenu,
-              ),
+    return ToolSectionCard(
+      title: title,
+      expand: true,
+      trailing: busy
+          ? const Padding(
+              padding: EdgeInsets.only(right: 4),
+              child: SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2)),
+            )
+          : null,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHighest.withValues(alpha: 0.35),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: cs.outlineVariant, width: 1),
+        ),
+        child: SingleChildScrollView(
+          child: SelectableText(
+            text.isEmpty ? '—' : text,
+            style: const TextStyle(fontSize: 12, fontFamily: 'monospace', height: 1.35),
+            contextMenuBuilder: ui_cm.contextMenu,
           ),
         ),
-      ]),
+      ),
     );
   }
+}
+
+/// 各 Tab 共用的输入行外壳。
+Widget _inputRow(List<Widget> children) {
+  return Padding(
+    padding: const EdgeInsets.fromLTRB(14, 8, 14, 2),
+    child: Row(children: children),
+  );
 }
 
 // ---------------- Ping ----------------
@@ -160,6 +140,8 @@ class _PingTabState extends State<_PingTab> {
   final List<String> _lines = [];
   bool _busy = false;
   bool _cancel = false;
+  int _hits = 0;
+  int _ms = 0;
 
   @override
   void dispose() {
@@ -174,77 +156,98 @@ class _PingTabState extends State<_PingTab> {
     final port = int.tryParse(_port.text.trim()) ?? 443;
     if (host.isEmpty || _busy) return;
     _cancel = false;
+    _hits = 0;
     setState(() {
       _busy = true;
       _lines
         ..clear()
         ..add('${loc.netPingTo} $host:$port');
     });
+    final watch = Stopwatch()..start();
     var ok = 0;
     var total = 0;
     await NetDiagnostics.pingSeries(host, port: port, count: 4, isCancelled: () => _cancel, onResult: (r) {
       total++;
       if (r.ok) ok++;
       if (!mounted) return;
-      setState(() => _lines.add(r.ok
-          ? '  ${r.ms} ms'
-          : '  ${loc.netFail} · ${r.ms} ms · ${r.error ?? ''}'));
+      setState(() {
+        _hits = ok;
+        _lines.add(r.ok ? '  ${r.ms} ms' : '  ${loc.netFail} · ${r.ms} ms · ${r.error ?? ''}');
+      });
     });
+    watch.stop();
     if (!mounted) return;
     setState(() {
       _busy = false;
+      _ms = watch.elapsedMilliseconds;
       _lines.add(_cancel ? loc.netStopped : '${loc.netPingDone} $ok/$total');
+    });
+  }
+
+  void _copy() {
+    if (_lines.isEmpty) return;
+    final loc = AppLocalizations.of(context)!;
+    Clipboard.setData(ClipboardData(text: _lines.join('\n')));
+    FlutterToastr.show(loc.copied, context, duration: 1);
+  }
+
+  void _clear() {
+    setState(() {
+      _lines.clear();
+      _hits = 0;
+      _ms = 0;
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-      child: Column(children: [
-        Row(children: [
-          Expanded(
-            flex: 3,
-            child: TextField(
-              controller: _host,
-              style: const TextStyle(fontSize: 13),
-              decoration: InputDecoration(
-                labelText: loc.netHost,
-                isDense: true,
-                border: const OutlineInputBorder(),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: TextField(
-              controller: _port,
-              keyboardType: TextInputType.number,
-              style: const TextStyle(fontSize: 13),
-              decoration: const InputDecoration(
-                labelText: 'Port',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          FilledButton(
-            onPressed: _busy ? null : _run,
-            child: Text(loc.netStart),
-          ),
-        ]),
-        const SizedBox(height: 8),
+    return Column(children: [
+      ToolActionBar(children: [
+        ToolActionButton(
+          icon: Icons.play_arrow_rounded,
+          tooltip: loc.netStart,
+          onPressed: _busy ? null : _run,
+          badge: _hits > 0 ? _hits : null,
+        ),
+        ToolActionButton(
+          icon: Icons.stop_rounded,
+          tooltip: loc.cancel,
+          onPressed: _busy ? () => setState(() => _cancel = true) : null,
+        ),
+        ToolActionButton(icon: ToolIcons.copy, tooltip: loc.copy, onPressed: _lines.isEmpty ? null : _copy),
+        ToolActionButton(icon: ToolIcons.clear, tooltip: loc.clear, onPressed: _busy ? null : _clear),
+        ToolActionButton(icon: Icons.timer_outlined, tooltip: '${_ms}ms', onPressed: null, badge: _ms > 0 ? _ms : null),
+      ]),
+      _inputRow([
         Expanded(
-          child: _ResultPane(
-            lines: _lines,
-            busy: _busy,
-            onStop: _busy ? () => setState(() => _cancel = true) : null,
+          flex: 3,
+          child: TextField(
+            controller: _host,
+            style: const TextStyle(fontSize: 13),
+            decoration: InputDecoration(
+              labelText: loc.netHost,
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: TextField(
+            controller: _port,
+            keyboardType: TextInputType.number,
+            style: const TextStyle(fontSize: 13),
+            decoration: const InputDecoration(
+              labelText: 'Port',
+              isDense: true,
+              border: OutlineInputBorder(),
+            ),
           ),
         ),
       ]),
-    );
+      Expanded(child: _ResultCard(title: '${_lines.length} ${loc.netLines}', lines: _lines, busy: _busy)),
+    ]);
   }
 }
 
@@ -261,6 +264,8 @@ class _DnsTabState extends State<_DnsTab> {
   final _host = TextEditingController();
   final List<String> _lines = [];
   bool _busy = false;
+  int _hits = 0;
+  int _ms = 0;
 
   @override
   void dispose() {
@@ -272,14 +277,19 @@ class _DnsTabState extends State<_DnsTab> {
     final loc = AppLocalizations.of(context)!;
     final host = _host.text.trim();
     if (host.isEmpty || _busy) return;
+    _hits = 0;
     setState(() {
       _busy = true;
       _lines.clear();
     });
+    final watch = Stopwatch()..start();
     final r = await NetDiagnostics.dnsLookup(host);
+    watch.stop();
     if (!mounted) return;
     setState(() {
       _busy = false;
+      _ms = watch.elapsedMilliseconds;
+      _hits = r.addresses.length;
       _lines.add('$host  (${r.ms} ms)');
       if (r.error != null) {
         _lines.add('  ${loc.netFail}: ${r.error}');
@@ -293,31 +303,52 @@ class _DnsTabState extends State<_DnsTab> {
     });
   }
 
+  void _copy() {
+    if (_lines.isEmpty) return;
+    final loc = AppLocalizations.of(context)!;
+    Clipboard.setData(ClipboardData(text: _lines.join('\n')));
+    FlutterToastr.show(loc.copied, context, duration: 1);
+  }
+
+  void _clear() {
+    setState(() {
+      _lines.clear();
+      _hits = 0;
+      _ms = 0;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-      child: Column(children: [
-        Row(children: [
-          Expanded(
-            child: TextField(
-              controller: _host,
-              style: const TextStyle(fontSize: 13),
-              decoration: InputDecoration(
-                labelText: loc.netHost,
-                isDense: true,
-                border: const OutlineInputBorder(),
-              ),
+    return Column(children: [
+      ToolActionBar(children: [
+        ToolActionButton(
+          icon: Icons.play_arrow_rounded,
+          tooltip: loc.netQuery,
+          onPressed: _busy ? null : _run,
+          badge: _hits > 0 ? _hits : null,
+        ),
+        ToolActionButton(icon: Icons.stop_rounded, tooltip: loc.cancel, onPressed: null),
+        ToolActionButton(icon: ToolIcons.copy, tooltip: loc.copy, onPressed: _lines.isEmpty ? null : _copy),
+        ToolActionButton(icon: ToolIcons.clear, tooltip: loc.clear, onPressed: _busy ? null : _clear),
+        ToolActionButton(icon: Icons.timer_outlined, tooltip: '${_ms}ms', onPressed: null, badge: _ms > 0 ? _ms : null),
+      ]),
+      _inputRow([
+        Expanded(
+          child: TextField(
+            controller: _host,
+            style: const TextStyle(fontSize: 13),
+            decoration: InputDecoration(
+              labelText: loc.netHost,
+              isDense: true,
+              border: const OutlineInputBorder(),
             ),
           ),
-          const SizedBox(width: 8),
-          FilledButton(onPressed: _busy ? null : _run, child: Text(loc.netQuery)),
-        ]),
-        const SizedBox(height: 8),
-        Expanded(child: _ResultPane(lines: _lines, busy: _busy)),
+        ),
       ]),
-    );
+      Expanded(child: _ResultCard(title: '${_lines.length} ${loc.netLines}', lines: _lines, busy: _busy)),
+    ]);
   }
 }
 
@@ -339,6 +370,8 @@ class _PortScanTabState extends State<_PortScanTab> {
   bool _cancel = false;
   int _done = 0;
   int _total = 1;
+  int _hits = 0;
+  int _ms = 0;
 
   @override
   void dispose() {
@@ -363,6 +396,7 @@ class _PortScanTabState extends State<_PortScanTab> {
     if (host.isEmpty || _busy) return;
     _cancel = false;
     _done = 0;
+    _hits = 0;
     _total = end - start + 1;
     setState(() {
       _busy = true;
@@ -370,6 +404,7 @@ class _PortScanTabState extends State<_PortScanTab> {
         ..clear()
         ..add('$host  $start-$end');
     });
+    final watch = Stopwatch()..start();
     await NetDiagnostics.scanPorts(
       host,
       start: start,
@@ -378,76 +413,98 @@ class _PortScanTabState extends State<_PortScanTab> {
       onResult: (r) {
         _done++;
         if (!mounted || !r.open) return;
-        setState(() => _lines.add('  ${r.port}  open  ${r.ms} ms'));
+        setState(() {
+          _hits++;
+          _lines.add('  ${r.port}  open  ${r.ms} ms');
+        });
       },
     );
+    watch.stop();
     if (!mounted) return;
     setState(() {
       _busy = false;
-      _lines.add(_cancel
-          ? '${loc.netStopped} $_done/$_total'
-          : '${loc.netScanDone} $_done/$_total');
+      _ms = watch.elapsedMilliseconds;
+      _lines.add(_cancel ? '${loc.netStopped} $_done/$_total' : '${loc.netScanDone} $_done/$_total');
+    });
+  }
+
+  void _copy() {
+    if (_lines.isEmpty) return;
+    final loc = AppLocalizations.of(context)!;
+    Clipboard.setData(ClipboardData(text: _lines.join('\n')));
+    FlutterToastr.show(loc.copied, context, duration: 1);
+  }
+
+  void _clear() {
+    setState(() {
+      _lines.clear();
+      _hits = 0;
+      _ms = 0;
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-      child: Column(children: [
-        Row(children: [
-          Expanded(
-            flex: 3,
-            child: TextField(
-              controller: _host,
-              style: const TextStyle(fontSize: 13),
-              decoration: InputDecoration(
-                labelText: loc.netHost,
-                isDense: true,
-                border: const OutlineInputBorder(),
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: TextField(
-              controller: _start,
-              keyboardType: TextInputType.number,
-              style: const TextStyle(fontSize: 13),
-              decoration: const InputDecoration(
-                labelText: 'From',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: TextField(
-              controller: _end,
-              keyboardType: TextInputType.number,
-              style: const TextStyle(fontSize: 13),
-              decoration: const InputDecoration(
-                labelText: 'To',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          FilledButton(onPressed: _busy ? null : _run, child: Text(loc.netStart)),
-        ]),
-        const SizedBox(height: 8),
+    return Column(children: [
+      ToolActionBar(children: [
+        ToolActionButton(
+          icon: Icons.play_arrow_rounded,
+          tooltip: loc.netStart,
+          onPressed: _busy ? null : _run,
+          badge: _hits > 0 ? _hits : null,
+        ),
+        ToolActionButton(
+          icon: Icons.stop_rounded,
+          tooltip: loc.cancel,
+          onPressed: _busy ? () => setState(() => _cancel = true) : null,
+        ),
+        ToolActionButton(icon: ToolIcons.copy, tooltip: loc.copy, onPressed: _lines.isEmpty ? null : _copy),
+        ToolActionButton(icon: ToolIcons.clear, tooltip: loc.clear, onPressed: _busy ? null : _clear),
+        ToolActionButton(icon: Icons.timer_outlined, tooltip: '${_ms}ms', onPressed: null, badge: _ms > 0 ? _ms : null),
+      ]),
+      _inputRow([
         Expanded(
-          child: _ResultPane(
-            lines: _lines,
-            busy: _busy,
-            onStop: _busy ? () => setState(() => _cancel = true) : null,
+          flex: 3,
+          child: TextField(
+            controller: _host,
+            style: const TextStyle(fontSize: 13),
+            decoration: InputDecoration(
+              labelText: loc.netHost,
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: TextField(
+            controller: _start,
+            keyboardType: TextInputType.number,
+            style: const TextStyle(fontSize: 13),
+            decoration: const InputDecoration(
+              labelText: 'From',
+              isDense: true,
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: TextField(
+            controller: _end,
+            keyboardType: TextInputType.number,
+            style: const TextStyle(fontSize: 13),
+            decoration: const InputDecoration(
+              labelText: 'To',
+              isDense: true,
+              border: OutlineInputBorder(),
+            ),
           ),
         ),
       ]),
-    );
+      Expanded(child: _ResultCard(title: '${_lines.length} ${loc.netLines}', lines: _lines, busy: _busy)),
+    ]);
   }
 }
 
@@ -464,6 +521,8 @@ class _HttpTabState extends State<_HttpTab> {
   final _url = TextEditingController(text: 'https://www.baidu.com');
   final List<String> _lines = [];
   bool _busy = false;
+  int _hits = 0;
+  int _ms = 0;
 
   @override
   void dispose() {
@@ -475,48 +534,74 @@ class _HttpTabState extends State<_HttpTab> {
     final loc = AppLocalizations.of(context)!;
     final url = _url.text.trim();
     if (url.isEmpty || _busy) return;
+    _hits = 0;
     setState(() {
       _busy = true;
       _lines.clear();
     });
+    final watch = Stopwatch()..start();
     final r = await NetDiagnostics.probeHttp(url);
+    watch.stop();
     if (!mounted) return;
     setState(() {
       _busy = false;
+      _ms = watch.elapsedMilliseconds;
       if (r.error != null) {
         _lines.add('${loc.netFail}: ${r.error}  (${r.ms} ms)');
         return;
       }
+      _hits = 1;
       _lines.add('HTTP ${r.status}  ·  ${r.ms} ms');
       r.headers.forEach((k, v) => _lines.add('  $k: $v'));
+    });
+  }
+
+  void _copy() {
+    if (_lines.isEmpty) return;
+    final loc = AppLocalizations.of(context)!;
+    Clipboard.setData(ClipboardData(text: _lines.join('\n')));
+    FlutterToastr.show(loc.copied, context, duration: 1);
+  }
+
+  void _clear() {
+    setState(() {
+      _lines.clear();
+      _hits = 0;
+      _ms = 0;
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-      child: Column(children: [
-        Row(children: [
-          Expanded(
-            child: TextField(
-              controller: _url,
-              style: const TextStyle(fontSize: 13),
-              decoration: const InputDecoration(
-                labelText: 'URL',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
+    return Column(children: [
+      ToolActionBar(children: [
+        ToolActionButton(
+          icon: Icons.play_arrow_rounded,
+          tooltip: loc.netCheck,
+          onPressed: _busy ? null : _run,
+          badge: _hits > 0 ? _hits : null,
+        ),
+        ToolActionButton(icon: Icons.stop_rounded, tooltip: loc.cancel, onPressed: null),
+        ToolActionButton(icon: ToolIcons.copy, tooltip: loc.copy, onPressed: _lines.isEmpty ? null : _copy),
+        ToolActionButton(icon: ToolIcons.clear, tooltip: loc.clear, onPressed: _busy ? null : _clear),
+        ToolActionButton(icon: Icons.timer_outlined, tooltip: '${_ms}ms', onPressed: null, badge: _ms > 0 ? _ms : null),
+      ]),
+      _inputRow([
+        Expanded(
+          child: TextField(
+            controller: _url,
+            style: const TextStyle(fontSize: 13),
+            decoration: const InputDecoration(
+              labelText: 'URL',
+              isDense: true,
+              border: OutlineInputBorder(),
             ),
           ),
-          const SizedBox(width: 8),
-          FilledButton(onPressed: _busy ? null : _run, child: Text(loc.netCheck)),
-        ]),
-        const SizedBox(height: 8),
-        Expanded(child: _ResultPane(lines: _lines, busy: _busy)),
+        ),
       ]),
-    );
+      Expanded(child: _ResultCard(title: '${_lines.length} ${loc.netLines}', lines: _lines, busy: _busy)),
+    ]);
   }
 }
 
@@ -534,6 +619,8 @@ class _LanTabState extends State<_LanTab> {
   final List<String> _lines = [];
   bool _busy = false;
   bool _cancel = false;
+  int _hits = 0;
+  int _ms = 0;
 
   @override
   void dispose() {
@@ -561,60 +648,85 @@ class _LanTabState extends State<_LanTab> {
     }
     if (subnet.split('.').length != 3 || _busy) return;
     _cancel = false;
+    _hits = 0;
     setState(() {
       _busy = true;
       _lines
         ..clear()
         ..add('$subnet.1 - $subnet.254');
     });
+    final watch = Stopwatch()..start();
     await NetDiagnostics.sweepLan(
       subnet,
       isCancelled: () => _cancel,
       onFound: (h) {
         if (!mounted) return;
-        setState(() => _lines.add('  ${h.ip}  ${h.openPorts.join(',')}  ${h.ms} ms'));
+        setState(() {
+          _hits++;
+          _lines.add('  ${h.ip}  ${h.openPorts.join(',')}  ${h.ms} ms');
+        });
       },
     );
+    watch.stop();
     if (!mounted) return;
     setState(() {
       _busy = false;
+      _ms = watch.elapsedMilliseconds;
       _lines.add(_cancel ? loc.netStopped : loc.netScanDone2('${_lines.length - 1}'));
+    });
+  }
+
+  void _copy() {
+    if (_lines.isEmpty) return;
+    final loc = AppLocalizations.of(context)!;
+    Clipboard.setData(ClipboardData(text: _lines.join('\n')));
+    FlutterToastr.show(loc.copied, context, duration: 1);
+  }
+
+  void _clear() {
+    setState(() {
+      _lines.clear();
+      _hits = 0;
+      _ms = 0;
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-      child: Column(children: [
-        Row(children: [
-          Expanded(
-            child: TextField(
-              controller: _subnet,
-              style: const TextStyle(fontSize: 13),
-              decoration: InputDecoration(
-                labelText: loc.netSubnet,
-                hintText: '192.168.1',
-                isDense: true,
-                border: const OutlineInputBorder(),
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          OutlinedButton(onPressed: _detect, child: Text(loc.netDetect)),
-          const SizedBox(width: 6),
-          FilledButton(onPressed: _busy ? null : _run, child: Text(loc.netScan)),
-        ]),
-        const SizedBox(height: 8),
+    return Column(children: [
+      ToolActionBar(children: [
+        ToolActionButton(
+          icon: Icons.play_arrow_rounded,
+          tooltip: loc.netScan,
+          onPressed: _busy ? null : _run,
+          badge: _hits > 0 ? _hits : null,
+        ),
+        ToolActionButton(
+          icon: Icons.stop_rounded,
+          tooltip: loc.cancel,
+          onPressed: _busy ? () => setState(() => _cancel = true) : null,
+        ),
+        ToolActionButton(icon: ToolIcons.detect, tooltip: loc.netDetect, onPressed: _detect),
+        ToolActionButton(icon: ToolIcons.copy, tooltip: loc.copy, onPressed: _lines.isEmpty ? null : _copy),
+        ToolActionButton(icon: ToolIcons.clear, tooltip: loc.clear, onPressed: _busy ? null : _clear),
+        ToolActionButton(icon: Icons.timer_outlined, tooltip: '${_ms}ms', onPressed: null, badge: _ms > 0 ? _ms : null),
+      ]),
+      _inputRow([
         Expanded(
-          child: _ResultPane(
-            lines: _lines,
-            busy: _busy,
-            onStop: _busy ? () => setState(() => _cancel = true) : null,
+          child: TextField(
+            controller: _subnet,
+            style: const TextStyle(fontSize: 13),
+            decoration: InputDecoration(
+              labelText: loc.netSubnet,
+              hintText: '192.168.1',
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
           ),
         ),
       ]),
-    );
+      Expanded(child: _ResultCard(title: '${_lines.length} ${loc.netLines}', lines: _lines, busy: _busy)),
+    ]);
   }
 }

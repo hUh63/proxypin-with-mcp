@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:io' as io;
 import 'dart:math' as math;
 
+import 'package:proxypin/native/rust_diff.dart';
 import 'package:proxypin/network/bin/configuration.dart';
 import 'package:proxypin/network/components/host_filter.dart';
 import 'package:proxypin/network/components/manager/hosts_manager.dart';
@@ -38,6 +39,7 @@ import 'package:proxypin/network/util/cert/ja3_registry.dart';
 import 'package:proxypin/network/util/crts.dart';
 import 'package:proxypin/utils/text_diff.dart';
 import 'package:proxypin/utils/share_devices.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:proxypin/native/virtual_display.dart';
 import 'package:proxypin/native/installed_apps.dart';
 import 'package:proxypin/native/vd_script.dart';
@@ -122,6 +124,89 @@ Map<String, dynamic>? mcpAsMap(Object? value) {
   return null;
 }
 
+/// 请求体解码失败：非法 UTF-8，或 JSON 语法错误。
+///
+/// 单独一个异常类型，是为了让每个入口都能把它翻译成
+/// `400 + JSON-RPC -32700`，而不是让它掉进外层 catch 变成 500。
+class McpBodyParseException implements Exception {
+  final String message;
+
+  McpBodyParseException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// 严格解码 JSON-RPC 请求体。
+///
+/// 旧实现直接 `jsonDecode`：畸形 JSON 抛 FormatException、非法 UTF-8 抛
+/// FormatException，两者都被外层 `catch (e)` 收成 500 + `{'error': '...'}`。
+/// 客户端既拿不到规范要求的 -32700，也分不清「我的 JSON 坏了」和「服务端炸了」。
+dynamic decodeRpcPayload(List<int> bytes) {
+  if (bytes.isEmpty) throw McpBodyParseException('empty request body');
+  final String text;
+  try {
+    // allowMalformed: false —— 非法字节序列直接报错，不再悄悄替换成 U+FFFD
+    text = utf8.decode(bytes);
+  } on FormatException catch (e) {
+    throw McpBodyParseException('request body is not valid UTF-8 (${e.message})');
+  }
+  if (text.trim().isEmpty) throw McpBodyParseException('empty request body');
+  try {
+    return jsonDecode(text);
+  } on FormatException catch (e) {
+    throw McpBodyParseException(e.message);
+  }
+}
+
+/// 一次 JSON-RPC 分派的**作用域**：谁发的这个请求。
+///
+/// 两处必须按作用域隔离，否则会串台：
+///   - 取消令牌（`notifications/cancelled` 按 id 找调用）—— 旧实现用裸 id
+///     做全局键，A 客户端的取消通知能把 B 客户端正在跑的工具调用掐掉；
+///   * 资源订阅（`resources/subscribe` 推送到哪个连接）。
+class McpRpcScope {
+  /// Streamable HTTP 会话 id（无会话 / 无状态模式为 null）
+  final String? sessionId;
+
+  /// 对端地址（`ip:port`），unix socket / 进程内直调时为 null
+  final String? peer;
+
+  /// 传输类型：http / unix / h2c / stdio / local
+  final String transport;
+
+  const McpRpcScope({this.sessionId, this.peer, this.transport = 'http'});
+
+  /// 进程内直调（UI 的 sendRequest / 单元测试）：没有网络上下文，
+  /// 取消键保持裸 id，行为与加作用域之前一致。
+  static const McpRpcScope local = McpRpcScope(transport: 'local');
+
+  /// 取消令牌的组合作用域前缀。
+  ///
+  /// - local：空（键 = 裸 id）
+  /// - stdio：固定前缀 `t:stdio` —— 桥进程只有一条 stdin 串行队列，
+  ///   id 在桥内唯一，但本机端口每次重启都会变，不能用 peer 当键
+  /// - 其余：`t:<传输>|s:<sessionId>|p:<peer>`，无 session 时 s 段写 `-`
+  String get cancelScope {
+    switch (transport) {
+      case 'local':
+        return '';
+      case 'stdio':
+        return 't:stdio';
+      default:
+        final sid = (sessionId == null || sessionId!.isEmpty) ? '-' : sessionId!;
+        return 't:$transport|s:$sid|p:${peer ?? '-'}';
+    }
+  }
+
+  /// 资源订阅的订阅者标识：会话内按 sessionId，无会话时退化为通配。
+  String get subscriberId {
+    final sid = sessionId;
+    if (sid != null && sid.isNotEmpty) return sid;
+    return McpServer.sseSubscriberWildcard;
+  }
+}
+
 /// 必填字符串参数：缺失时抛 [ToolException]（可读的工具错误），而不是 TypeError。
 String mcpRequireString(Object? value, String name) {
   final v = mcpAsString(value);
@@ -189,11 +274,39 @@ class McpServer {
   /// 内存中同时保留的 Streamable HTTP 会话上限
   static const int maxStreamSessions = 256;
 
+  /// 资源订阅表：resource uri → 订阅者 id 集合（会话 id 或 [sseSubscriberWildcard]）。
+  ///
+  /// MCP 的 `resources/subscribe` 让客户端不必轮询 resources/read：命中时
+  /// 服务端推 `notifications/resources/updated`。断连 / 会话过期时清理。
+  final Map<String, Set<String>> _resourceSubscriptions = {};
+
   // SSE 连接池 — 使用 List 的 copy-then-iterate 模式保证并发安全
   final List<io.HttpResponse> _sseConnections = [];
 
   /// SSE 连接数上限：防止（尤其开启局域网访问后）未认证客户端无限建连耗尽资源（DoS）。
   static const int maxSseConnections = 32;
+
+  /// 无会话（无状态模式）订阅资源时用的订阅者标识：推给所有 SSE 连接。
+  static const String sseSubscriberWildcard = '*';
+
+  /// 免鉴权端点白名单。/health 与 /healthz 必须同口径 ——
+  /// 旧实现只在 /health 上放行，/healthz 却要 token，客户端探活直接 401。
+  static bool isPublicEndpoint(String path) =>
+      path == '/health' || path == '/healthz';
+
+  /// 资源目录（uri + 人类可读名）。resources/list、server/discover 与
+  /// resources/subscribe 的校验共用同一份，避免三处手写清单各走一遍。
+  static const List<(String, String)> _resourceCatalog = <(String, String)>[
+    ('proxypin://requests/latest', 'Latest Requests'),
+    ('proxypin://config/current', 'Current Configuration'),
+    ('proxypin://breakpoints/rules', 'Breakpoint Rules'),
+    ('proxypin://network/conditions', 'Weak Network Configuration'),
+    ('proxypin://environments/list', 'Environment Variables'),
+  ];
+
+  /// 可订阅 / 可读的资源 URI。
+  static final List<String> resourceUris =
+      List<String>.unmodifiable(_resourceCatalog.map((e) => e.$1));
 
   /// 线程安全地添加 SSE 连接。超过上限时返回 false，调用方应主动关闭该连接。
   bool _addSseConnection(io.HttpResponse response) {
@@ -286,8 +399,8 @@ class McpServer {
       return;
     }
 
-    // 局域网模式鉴权（/health 放行，便于客户端探测存活）
-    if (request.uri.path != '/health' && !_authorized(request)) {
+    // 局域网模式鉴权（探活端点放行，口径见 isPublicEndpoint）
+    if (!McpServer.isPublicEndpoint(request.uri.path) && !_authorized(request)) {
       final unauthorized = request.response;
       unauthorized.statusCode = io.HttpStatus.unauthorized;
       unauthorized.headers.contentType = io.ContentType.json;
@@ -326,6 +439,7 @@ class McpServer {
       response.headers.contentType = io.ContentType.json;
       response.headers.add('Access-Control-Allow-Origin', '*');
       final m = McpMetrics.instance;
+      final gate = McpToolRuntime.gate;
       response.write(jsonEncode({
         'status': 'ok',
         'server': 'ProxyPin MCP',
@@ -334,13 +448,31 @@ class McpServer {
         'lan_mode': _lanMode,
         'auth_enabled': _authEnabled,
         'inflight': m.inflight,
+        // 水位一目了然：客户端/监控不用再单独拉一次 /metrics 才知道服务端挤不挤
+        'sse_connections': _sseConnections.length,
+        'sessions': _streamSessions.length,
+        'gate': {
+          'running': gate.running,
+          'queued': gate.queued,
+          'max_concurrent': gate.maxConcurrent,
+          'saturated': gate.isSaturated,
+        },
+        'gate.saturated': gate.isSaturated,
       }));
       response.close();
     } else if (path == '/metrics') {
       // 运行指标：供外部监控 / 排查「服务是否健康、哪个工具在拖后腿」
       final response = request.response;
-      response.headers.contentType = io.ContentType.json;
       response.headers.add('Access-Control-Allow-Origin', '*');
+      // ?format=prometheus：直接给 Prometheus / Grafana 抓，不用再加一层 exporter
+      if ((request.uri.queryParameters['format'] ?? '').toLowerCase() == 'prometheus') {
+        response.headers.contentType =
+            io.ContentType('text', 'plain', charset: 'utf-8');
+        response.write(_prometheusMetrics());
+        response.close();
+        return;
+      }
+      response.headers.contentType = io.ContentType.json;
       response.write(jsonEncode({
         'server': 'ProxyPin MCP',
         'version': appVersion,
@@ -446,11 +578,11 @@ class McpServer {
 
       // 监听 Bridge 的请求完成事件，推送到 SSE
       McpBridge().onRequestCompleted = (log) {
-        if (_sseConnections.isEmpty) return;
-        _broadcastEvent('resource', {
-          'uri': 'proxypin://requests/latest',
-          // 可以在这里推送增量更新
-        });
+        // 没人订阅、也没人连 SSE 时直接早退
+        if (_sseConnections.isEmpty && _resourceSubscriptions.isEmpty) return;
+        // 有订阅者的会话收 notifications/resources/updated（MCP 规范），
+        // 其余连接仍收老的 event: resource —— 见 notifyResourceUpdated
+        notifyResourceUpdated('proxypin://requests/latest');
       };
       // 启动 SSE 心跳保活（每 30 秒发送 ping）；无订阅者时直接跳过
       _heartbeatTimer?.cancel();
@@ -482,13 +614,14 @@ class McpServer {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
 
-    // 取消会话过期定时器并清理会话，避免服务停止后 Timer 仍在后台挂起（泄漏）
+    // 停掉周期清理器，并清空会话（旧的每会话 Timer 已改为单周期清理）
+    _sessionSweeper?.cancel();
+    _sessionSweeper = null;
     for (var session in _streamSessions.values) {
-      session.expiry?.cancel();
-      session.expiry = null;
       session.stream = null;
     }
     _streamSessions.clear();
+    _resourceSubscriptions.clear();
 
     // 关闭所有 SSE 连接（先取快照再遍历）
     for (var conn in _snapshotSseConnections()) {
@@ -583,7 +716,8 @@ class McpServer {
   /// h2c 请求入口：与 HTTP/1.1 共用 [_processJsonRpc]，只多一层路由与鉴权。
   Future<McpH2Response> _handleH2Request(McpH2Request req) async {
     final path = req.path.split('?').first;
-    if (req.method == 'GET' && (path == '/health' || path == '/healthz')) {
+    if (req.method == 'GET' && isPublicEndpoint(path)) {
+      final gate2 = McpToolRuntime.gate;
       return McpH2Response.json(
           200,
           jsonEncode({
@@ -592,6 +726,17 @@ class McpServer {
             'version': appVersion,
             'protocol_version': protocolVersion,
             'protocol': 'h2c',
+            // 与 HTTP/1.1 的 /health 同口径（客户端不必分辨走哪条传输）
+            'sse_connections': _sseConnections.length,
+            'sessions': _streamSessions.length,
+            'inflight': McpMetrics.instance.inflight,
+            'gate': {
+              'running': gate2.running,
+              'queued': gate2.queued,
+              'max_concurrent': gate2.maxConcurrent,
+              'saturated': gate2.isSaturated,
+            },
+            'gate.saturated': gate2.isSaturated,
           }));
     }
     if (req.method != 'POST') {
@@ -604,22 +749,46 @@ class McpServer {
     if (_lanMode && _authEnabled) {
       final token = _token;
       final auth = req.headers['authorization'] ?? '';
-      final query = req.path.contains('token=') ? req.path.split('token=').last : '';
+      // 必须用 Uri 解析 query：旧实现 `req.path.split('token=').last` 在
+      // `/mcp?a=1&token=xxx&b=2` 下取到的是 `xxx&b=2`（永远鉴权失败），
+      // 在 `/mcp?token=` 这种空值下又会把整条路径当 token 比。
+      final query = Uri.tryParse(req.path)?.queryParameters['token'] ?? '';
+      final bearer = auth.toLowerCase().startsWith('bearer ')
+          ? auth.substring(7).trim()
+          : auth.trim();
       final ok = token != null &&
           token.isNotEmpty &&
-          (_constantTimeEquals(auth, 'Bearer $token') ||
+          (_constantTimeEquals(bearer, token) ||
               _constantTimeEquals(query, token));
       if (!ok) {
         return McpH2Response.json(
             401, jsonEncode({'error': 'unauthorized: Bearer token required'}));
       }
     }
-    final body = utf8.decode(req.body, allowMalformed: true);
-    if (body.trim().isEmpty) {
-      return McpH2Response.json(400, jsonEncode({'error': 'empty request body'}));
+    // 畸形 JSON / 非法 UTF-8 → 400 + -32700（旧实现在这里 jsonDecode 抛异常，
+    // 掉进下面的 catch 变成 500，与 /mcp 的契约不一致）
+    final dynamic decoded;
+    try {
+      decoded = decodeRpcPayload(req.body);
+    } on McpBodyParseException catch (e) {
+      return McpH2Response.json(400, jsonEncode(parseErrorResponse(e.message)));
+    }
+    if (decoded is! Map && decoded is! List) {
+      return McpH2Response.json(
+          400,
+          jsonEncode({
+            'jsonrpc': '2.0',
+            'id': null,
+            'error': {'code': -32600, 'message': 'Invalid Request'},
+          }));
     }
     try {
-      final out = await _processBodyBytes(body);
+      final out = await _processBodyBytes(decoded,
+          scope: McpRpcScope(
+            sessionId: req.headers['mcp-session-id'],
+            peer: req.peer,
+            transport: 'h2c',
+          ));
       if (out == null) return McpH2Response(202, const <int>[]);
       return McpH2Response(200, out);
     } catch (e) {
@@ -627,13 +796,66 @@ class McpServer {
     }
   }
 
+  /// 400 + JSON-RPC -32700（Parse error）：所有入口共用同一份响应体。
+  static Map<String, dynamic> parseErrorResponse(String detail) => {
+        'jsonrpc': '2.0',
+        'id': null,
+        'error': {'code': -32700, 'message': 'Parse error: $detail'},
+      };
+
+  /// 读请求体字节（HttpRequest 本身就是字节流）。
+  static Future<List<int>> _readBodyBytes(io.HttpRequest request) async {
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in request) {
+      builder.add(chunk);
+    }
+    return builder.takeBytes();
+  }
+
+  /// 读 + 解码。error 非 null 时调用方回 400 + -32700。
+  Future<({dynamic value, String? error})> _decodeRpcRequest(
+      io.HttpRequest request) async {
+    final List<int> bytes;
+    try {
+      bytes = await _readBodyBytes(request);
+    } catch (e) {
+      return (value: null, error: 'cannot read request body: $e');
+    }
+    try {
+      return (value: decodeRpcPayload(bytes), error: null);
+    } on McpBodyParseException catch (e) {
+      return (value: null, error: e.message);
+    }
+  }
+
+  /// 请求 → 分派作用域（取消令牌 / 资源订阅都要靠它隔离）。
+  static McpRpcScope scopeOf(io.HttpRequest request, {String? sessionId}) {
+    // stdio 桥会在请求头里声明自己（Mcp-Transport: stdio），取消键用固定前缀
+    final declared = request.headers.value('mcp-transport');
+    final transport = (declared != null && declared.isNotEmpty)
+        ? declared.toLowerCase()
+        : (request.connectionInfo == null ? 'unix' : 'http');
+    String? peer;
+    try {
+      final info = request.connectionInfo;
+      if (info != null) peer = '${info.remoteAddress.address}:${info.remotePort}';
+    } catch (_) {
+      peer = null;
+    }
+    return McpRpcScope(
+      sessionId: sessionId ?? request.headers.value('Mcp-Session-Id'),
+      peer: peer,
+      transport: transport,
+    );
+  }
+
   /// 只处理「请求体 → 响应 JSON 文本」这一步，供 h2 路径复用。
   ///
   /// 不复用 `_handleHttpRequest` 是因为那条路径直接写 `HttpResponse`；
   /// 这里直接返回编码后的字节，走 [_encodeJsonCached]（工具表缓存命中）。
-  Future<List<int>?> _processBodyBytes(String content) async {
-    final decoded = jsonDecode(content);
-    final responses = await _processRpcBody(decoded);
+  Future<List<int>?> _processBodyBytes(dynamic decoded, {McpRpcScope? scope}) async {
+    final responses =
+        await _processRpcBody(decoded, scope: scope ?? McpRpcScope.local);
     if (responses == null || responses.isEmpty) return null;
     // 单条请求仍回单个对象，批量才回数组（与既有 h2 契约一致）
     return _encodeJsonCached(decoded is List ? responses : responses.first);
@@ -648,6 +870,7 @@ class McpServer {
   Future<List<Map<String, dynamic>>?> _processRpcBody(
     dynamic decoded, {
     Map<String, dynamic>? Function(Map<String, dynamic> jsonRpc)? preCheck,
+    McpRpcScope scope = McpRpcScope.local,
   }) async {
     Map<String, dynamic> invalidRequest() => {
           'jsonrpc': '2.0',
@@ -695,13 +918,13 @@ class McpServer {
           }
           if (chunk.isNotEmpty) {
             final done = await Future.wait(
-                chunk.map((j) => _processJsonRpc(entries[j]!)));
+                chunk.map((j) => _processJsonRpc(entries[j]!, scope: scope)));
             for (var k = 0; k < chunk.length; k++) {
               slots[chunk[k]] = done[k];
             }
           }
         } else {
-          slots[ri] = await _processJsonRpc(entry);
+          slots[ri] = await _processJsonRpc(entry, scope: scope);
           ri++;
         }
       }
@@ -715,7 +938,7 @@ class McpServer {
       final jsonRpc = Map<String, dynamic>.from(decoded);
       final pre = preCheck?.call(jsonRpc);
       if (pre != null) return [pre];
-      final r = await _processJsonRpc(jsonRpc);
+      final r = await _processJsonRpc(jsonRpc, scope: scope);
       return r == null ? null : [r];
     }
     return [invalidRequest()];
@@ -768,21 +991,20 @@ class McpServer {
     }
 
     try {
-      final content = await utf8.decoder.bind(request).join();
-      if (content.isEmpty) {
-        final response = request.response;
-        response.headers.add('Access-Control-Allow-Origin', '*');
-        response.statusCode = io.HttpStatus.badRequest;
-        response.close();
-        return;
-      }
-
       // 先设置 CORS 和 Content-Type，确保异常时响应也包含 CORS 头
       final response = request.response;
       response.headers.contentType = io.ContentType.json;
       response.headers.add('Access-Control-Allow-Origin', '*');
 
-      final decoded = jsonDecode(content);
+      // 畸形 JSON / 非法 UTF-8 → 400 + -32700（旧实现落进下面的 catch 变 500）
+      final body = await _decodeRpcRequest(request);
+      if (body.error != null) {
+        response.statusCode = io.HttpStatus.badRequest;
+        response.write(jsonEncode(parseErrorResponse(body.error!)));
+        await response.close();
+        return;
+      }
+      final decoded = body.value;
       if (decoded is! Map && decoded is! List) {
         response.statusCode = io.HttpStatus.badRequest;
         response.write(jsonEncode({
@@ -793,7 +1015,8 @@ class McpServer {
         response.close();
         return;
       }
-      final results = await _processRpcBody(decoded);
+      final results =
+          await _processRpcBody(decoded, scope: scopeOf(request));
       if (results == null || results.isEmpty) {
         response.statusCode = 202;
       } else if (decoded is List) {
@@ -856,22 +1079,21 @@ class McpServer {
     }
 
     try {
-      final content = await utf8.decoder.bind(request).join();
-      if (content.isEmpty) {
-        final response = request.response;
-        response.headers.add('Access-Control-Allow-Origin', '*');
-        response.statusCode = io.HttpStatus.badRequest;
-        response.close();
-        return;
-      }
-
       // 先设置 CORS 和 Content-Type，确保异常时响应也包含 CORS 头
       final response = request.response;
       response.headers.add('Access-Control-Allow-Origin', '*');
       response.headers.contentType = io.ContentType.json;
 
       // 支持批量请求（只读 tools/call 并发分派复用统一入口）
-      final decoded = jsonDecode(content);
+      // 畸形 JSON / 非法 UTF-8 → 400 + -32700
+      final body = await _decodeRpcRequest(request);
+      if (body.error != null) {
+        response.statusCode = io.HttpStatus.badRequest;
+        response.write(jsonEncode(parseErrorResponse(body.error!)));
+        await response.close();
+        return;
+      }
+      final decoded = body.value;
       if (decoded is! Map && decoded is! List) {
         response.statusCode = io.HttpStatus.badRequest;
         response.write(jsonEncode({
@@ -882,7 +1104,8 @@ class McpServer {
         response.close();
         return;
       }
-      final results = await _processRpcBody(decoded);
+      final results =
+          await _processRpcBody(decoded, scope: scopeOf(request));
       if (results == null || results.isEmpty) {
         // 纯通知批：按规范不返回响应体
         response.statusCode = 202;
@@ -936,19 +1159,20 @@ class McpServer {
     }
 
     try {
-      final content = await utf8.decoder.bind(request).join();
       final response = request.response;
       _setCorsHeaders(response);
       response.headers.contentType = io.ContentType.json;
 
-      if (content.trim().isEmpty) {
+      // 畸形 JSON / 非法 UTF-8 → 400 + -32700（旧实现 jsonDecode 抛
+      // FormatException 被外层 catch 收成 500）
+      final body = await _decodeRpcRequest(request);
+      if (body.error != null) {
         response.statusCode = io.HttpStatus.badRequest;
-        response.write(jsonEncode({'error': 'empty request body'}));
+        response.write(jsonEncode(parseErrorResponse(body.error!)));
         await response.close();
         return;
       }
-
-      final decoded = jsonDecode(content);
+      final decoded = body.value;
 
       // 2026-07-28 无状态模式：客户端通过 MCP-Protocol-Version 头声明协议版本
       // 无状态模式不使用会话，直接处理请求；复用统一批量分派（只读并发）
@@ -956,15 +1180,17 @@ class McpServer {
       final checkStateless = statelessEnabled &&
           clientProtocol != null &&
           clientProtocol != '2024-11-05';
+      final scope = scopeOf(request, sessionId: incomingSession);
       final responses = await _processRpcBody(
         decoded,
         preCheck: checkStateless
             ? (jsonRpc) => _applyStatelessHeaders(request, jsonRpc)
             : null,
+        scope: scope,
       );
 
-      // 每次使用都续期会话（1h 滑动过期，而非创建后固定 timer）
-      if (incomingSession != null) _touchSession(incomingSession);
+      // 会话续期只在 _getOrCreateSession 里做一次：旧实现在这里先 touch 一次、
+      // 进 _getOrCreateSession 又 touch 一次，同一个请求重置两遍 LRU 与过期窗口。
       // 会话建立：仅旧版（2024-11-05 等握手协议）在 initialize 成功后返回会话 ID
       // 无状态模式（2026-07-28）不创建会话
       final sessionId = _getOrCreateSession(request, decoded);
@@ -1058,18 +1284,52 @@ class McpServer {
     return null;
   }
 
-  /// 每次使用会话都重置 1 小时滑动过期定时器，并把它挪到 LRU 队尾。
+  /// 会话空闲上限（滑动过期）。
+  static const Duration sessionIdleTimeout = Duration(hours: 1);
+
+  /// 会话清理周期：一个 Timer 覆盖所有会话。
+  static const Duration sessionSweepInterval = Duration(minutes: 2);
+
+  /// 会话清理器（首次建会话时启动）。
+  Timer? _sessionSweeper;
+
+  /// 每次使用会话只做两件事：记 lastUsed、挪到 LRU 队尾。
+  ///
+  /// 旧实现给每个会话挂一个 1h Timer，每次 touch 都要 cancel + 新建 ——
+  /// 那是「每请求一次 Timer 分配」，而且 Timer 数随会话数增长。现在只有
+  /// 一个周期清理器，会话过期按 lastUsed 判定。
   void _touchSession(String sessionId) {
     final session = _streamSessions.remove(sessionId);
     if (session == null) return;
-    session.expiry?.cancel();
-    session.expiry = Timer(const Duration(hours: 1), () {
-      final current = _streamSessions[sessionId];
-      if (current != null && identical(current, session)) {
-        _streamSessions.remove(sessionId);
-      }
-    });
+    session.lastUsed = DateTime.now();
     _streamSessions[sessionId] = session;
+  }
+
+  void _ensureSessionSweeper() {
+    _sessionSweeper ??=
+        Timer.periodic(sessionSweepInterval, (_) => _sweepSessions());
+  }
+
+  /// 清理空闲超时的会话（连同它的 SSE 流与资源订阅）。
+  void _sweepSessions() {
+    if (_streamSessions.isEmpty) return;
+    final now = DateTime.now();
+    final dead = <String>[];
+    for (final entry in _streamSessions.entries) {
+      final last = entry.value.lastUsed;
+      if (last == null || now.difference(last) > sessionIdleTimeout) {
+        dead.add(entry.key);
+      }
+    }
+    for (final id in dead) {
+      final session = _streamSessions.remove(id);
+      final stream = session?.stream;
+      if (stream != null) {
+        unawaited(stream.close().catchError((_) {}));
+      }
+      _forgetSubscriptions(id);
+      logger.i('MCP streamable HTTP session expired: $id');
+    }
   }
 
   /// 根据请求提取或创建 Streamable HTTP 会话
@@ -1086,18 +1346,19 @@ class McpServer {
     if (!isInitialize) return null;
 
     final sessionId = _generateSessionId();
-    final session = _StreamableSession();
+    final session = _StreamableSession()..lastUsed = DateTime.now();
     _streamSessions[sessionId] = session;
-    _touchSession(sessionId);
+    // 一个周期清理器覆盖所有会话（原来每个会话一个 1h Timer）
+    _ensureSessionSweeper();
     // 数量上限：淘汰最早创建（最久未刷新）的会话，其 SSE 输出流一并关闭
     while (_streamSessions.length > maxStreamSessions) {
       final oldestId = _streamSessions.keys.first;
       final oldest = _streamSessions.remove(oldestId);
-      oldest?.expiry?.cancel();
       final stream = oldest?.stream;
       if (stream != null) {
         unawaited(stream.close().catchError((_) {}));
       }
+      _forgetSubscriptions(oldestId);
       logger.i('MCP streamable HTTP session evicted: $oldestId');
     }
     return sessionId;
@@ -1137,21 +1398,22 @@ class McpServer {
       response.close();
       return;
     }
-    response.done
-        .then((_) {
-          _removeSseConnection(response);
-          if (sessionId != null &&
-              _streamSessions[sessionId]?.stream == response) {
-            _streamSessions[sessionId]!.stream = null;
-          }
-        })
-        .catchError((_) {
-          _removeSseConnection(response);
-          if (sessionId != null &&
-              _streamSessions[sessionId]?.stream == response) {
-            _streamSessions[sessionId]!.stream = null;
-          }
-        });
+    void onGone() {
+      _removeSseConnection(response);
+      if (sessionId != null) {
+        if (_streamSessions[sessionId]?.stream == response) {
+          _streamSessions[sessionId]!.stream = null;
+        }
+        // 流断了就摘掉订阅，否则订阅表里会留下永远推不到的死会话
+        _forgetSubscriptions(sessionId);
+      }
+    }
+
+    response.done.then((_) {
+      onGone();
+    }).catchError((_) {
+      onGone();
+    });
   }
 
   /// 设置统一的 CORS 头
@@ -1175,13 +1437,15 @@ class McpServer {
   void _broadcastEvent(String event, Object data) {
     // 没有订阅者时早退：避免每 30 秒心跳/每次请求完成都做快照拷贝 + jsonEncode + flush
     if (_sseConnections.isEmpty) return;
+    // 帧体在循环外拼一次：旧实现在每个连接里重复 jsonEncode 同一个 payload，
+    // N 条连接就是 N 次编码 + 3N 次 write。编码与连接数无关，只该做一次。
+    final frame = 'event: $event\ndata: ${jsonEncode(data)}\n\n';
     var deadConnections = <io.HttpResponse>[];
     // 使用快照遍历，避免遍历期间被并发修改
     for (var conn in _snapshotSseConnections()) {
       try {
-        conn.write('event: $event\n');
-        conn.write('data: ${jsonEncode(data)}\n');
-        conn.write('\n');
+        // 单次 write 保证帧不撕裂（event/data 之间不会被其他广播插进来）
+        conn.write(frame);
         // 立即刷新确保数据及时发送，避免缓冲延迟
         conn.flush();
       } catch (e) {
@@ -1197,14 +1461,147 @@ class McpServer {
     }
   }
 
+  /// 向**订阅了 [uri] 的会话**推 `notifications/resources/updated`。
+  ///
+  /// 没有任何订阅者时退回旧的 `event: resource` 广播（老客户端只认这个），
+  /// 这样两类客户端都能收到更新，也不会对同一批连接重复推两种帧。
+  void notifyResourceUpdated(String uri) {
+    final subs = _resourceSubscriptions[uri];
+    final targets = <io.HttpResponse>{};
+    if (subs != null && subs.isNotEmpty) {
+      for (final id in subs.toList(growable: false)) {
+        if (id == McpServer.sseSubscriberWildcard) {
+          targets.addAll(_snapshotSseConnections());
+          continue;
+        }
+        final stream = _streamSessions[id]?.stream;
+        if (stream != null) targets.add(stream);
+      }
+    }
+    if (targets.isEmpty) {
+      _broadcastEvent('resource', {'uri': uri});
+      return;
+    }
+    final payload = jsonEncode({
+      'jsonrpc': '2.0',
+      'method': 'notifications/resources/updated',
+      'params': {'uri': uri},
+    });
+    final frame = 'event: notifications/resources/updated\ndata: $payload\n\n';
+    for (final conn in targets) {
+      try {
+        conn.write(frame);
+        conn.flush();
+      } catch (_) {
+        _removeSseConnection(conn);
+      }
+    }
+  }
+
+  /// `/metrics?format=prometheus` 的文本输出（Prometheus text 0.0.4）。
+  ///
+  /// 外部监控不用再加一层 exporter：`scrape_configs` 指到
+  /// `http://127.0.0.1:9010/metrics?format=prometheus` 就能直接抓。
+  String _prometheusMetrics() {
+    final m = McpMetrics.instance.toJson();
+    final gate = McpToolRuntime.gate;
+    final sb = StringBuffer();
+
+    void head(String name, String help, String type) {
+      sb.writeln('# HELP $name $help');
+      sb.writeln('# TYPE $name $type');
+    }
+
+    void scalar(String name, String help, String type, Object? value) {
+      head(name, help, type);
+      sb.writeln('$name ${value ?? 0}');
+    }
+
+    scalar('proxypin_mcp_calls_total', 'Total MCP tool calls', 'counter',
+        m['total_calls']);
+    scalar('proxypin_mcp_calls_failed_total', 'Failed MCP tool calls',
+        'counter', m['failed_calls']);
+    scalar('proxypin_mcp_calls_rejected_total', 'Calls rejected by the gate',
+        'counter', m['rejected_calls']);
+    scalar('proxypin_mcp_calls_timeout_total', 'Calls that timed out',
+        'counter', m['timeout_calls']);
+    scalar('proxypin_mcp_calls_invalid_total', 'Calls failing schema validation',
+        'counter', m['invalid_calls']);
+    scalar('proxypin_mcp_inflight', 'Tool calls in flight right now', 'gauge',
+        m['inflight']);
+    scalar('proxypin_mcp_inflight_peak', 'Peak concurrent tool calls', 'gauge',
+        m['peak_inflight']);
+    scalar('proxypin_mcp_uptime_seconds', 'Seconds since the MCP service started',
+        'gauge', m['uptime_seconds']);
+    scalar('proxypin_mcp_sessions', 'Live Streamable HTTP sessions', 'gauge',
+        _streamSessions.length);
+    scalar('proxypin_mcp_sse_connections', 'Live SSE connections', 'gauge',
+        _sseConnections.length);
+    scalar('proxypin_mcp_audit_buffered', 'Audit records in the ring buffer',
+        'gauge', McpAuditLog.instance.length);
+    scalar('proxypin_mcp_gate_running', 'Gate slots in use', 'gauge',
+        gate.running);
+    scalar('proxypin_mcp_gate_queued', 'Gate waiters queued', 'gauge',
+        gate.queued);
+    scalar('proxypin_mcp_gate_saturated', 'Gate saturated (1) or not (0)',
+        'gauge', gate.isSaturated ? 1 : 0);
+
+    void quantiles(String name, String help, Map<String, Object?> json) {
+      head(name, help, 'gauge');
+      for (final q in const [
+        ('0.5', 'p50_ms'),
+        ('0.95', 'p95_ms'),
+        ('0.99', 'p99_ms'),
+      ]) {
+        sb.writeln('${name}{quantile="${q.$1}"} ${json[q.$2] ?? 0}');
+      }
+    }
+
+    quantiles('proxypin_mcp_call_duration_ms',
+        'Tool call duration quantiles in ms (all tools)', m);
+
+    final byTool = m['by_tool'];
+    if (byTool is Map && byTool.isNotEmpty) {
+      head('proxypin_mcp_tool_calls_total', 'Tool calls per tool', 'counter');
+      for (final e in byTool.entries) {
+        final v = e.value is Map ? e.value as Map : const {};
+        sb.writeln('proxypin_mcp_tool_calls_total{tool="${e.key}"} '
+            '${v['calls'] ?? 0}');
+      }
+      head('proxypin_mcp_tool_failed_total', 'Failed calls per tool', 'counter');
+      for (final e in byTool.entries) {
+        final v = e.value is Map ? e.value as Map : const {};
+        sb.writeln('proxypin_mcp_tool_failed_total{tool="${e.key}"} '
+            '${v['failed'] ?? 0}');
+      }
+      head('proxypin_mcp_tool_duration_ms_p95', 'Per-tool p95 in ms', 'gauge');
+      for (final e in byTool.entries) {
+        final v = e.value is Map ? e.value as Map : const {};
+        sb.writeln('proxypin_mcp_tool_duration_ms_p95{tool="${e.key}"} '
+            '${v['p95_ms'] ?? 0}');
+      }
+    }
+    return sb.toString();
+  }
+
+  /// 把某个订阅者（会话 id / 通配）从所有订阅里摘掉（断连清理）。
+  void _forgetSubscriptions(String subscriberId) {
+    for (final set in _resourceSubscriptions.values) {
+      set.remove(subscriberId);
+    }
+    _resourceSubscriptions.removeWhere((_, v) => v.isEmpty);
+  }
+
   /// 配置变更时通知所有 SSE 客户端刷新
   void _notifyConfigChanged(String category, [Map<String, dynamic>? details]) {
-    if (_sseConnections.isEmpty) return;
+    if (_sseConnections.isEmpty && _resourceSubscriptions.isEmpty) return;
     _broadcastEvent('config_changed', {
       'category': category,
       'timestamp': DateTime.now().toIso8601String(),
       if (details != null) ...details,
     });
+    // 订阅了 config 资源的客户端按规范收 resources/updated
+    notifyResourceUpdated('proxypin://config/current');
   }
 
   /// 只读工具名判定（按前缀）。并发执行只对只读安全：写操作之间往往有因果
@@ -1391,13 +1788,26 @@ class McpServer {
     required String source,
   }) {
     final sw = Stopwatch()..start();
-    dynamic root;
-    try {
-      root = jsonDecode(raw);
-    } on FormatException catch (e) {
-      return {'error': 'body is not valid JSON: ${e.message}', 'source': source};
+    // Rust 内核：单遍扫描 + 只求值路径经过的分支，不建整棵对象树；
+    // 非法 JSON 返回 null，回退 Dart 以保留原有报错文案。
+    List<dynamic>? hits;
+    final slices = RustDiff.jsonPath(raw, path);
+    if (slices != null) {
+      try {
+        hits = [for (final s in slices) jsonDecode(s)];
+      } catch (_) {
+        hits = null;
+      }
     }
-    final hits = _jsonPathHits(root, path);
+    if (hits == null) {
+      dynamic root;
+      try {
+        root = jsonDecode(raw);
+      } on FormatException catch (e) {
+        return {'error': 'body is not valid JSON: ${e.message}', 'source': source};
+      }
+      hits = _jsonPathHits(root, path);
+    }
     sw.stop();
     return {
       'source': source,
@@ -1529,8 +1939,9 @@ class McpServer {
       io.Platform.numberOfProcessors.clamp(2, 8).toInt();
 
   Future<Map<String, dynamic>?> _processJsonRpc(
-    Map<String, dynamic> request,
-  ) async {
+    Map<String, dynamic> request, {
+    McpRpcScope scope = McpRpcScope.local,
+  }) async {
     final method = request['method'];
     final id = request['id'];
 
@@ -1566,7 +1977,8 @@ class McpServer {
             'protocolVersion': negotiated,
             'capabilities': {
               'tools': {'listChanged': false},
-              'resources': {},
+              // subscribe: true —— 本服务支持 resources/subscribe 推送
+              'resources': {'subscribe': true, 'listChanged': false},
               'prompts': {'listChanged': false},
               // 注意：roots 属于"客户端能力"（由服务端向客户端发起 roots/list），
               // 不应声明为服务端能力，故此处不再声明
@@ -1588,7 +2000,9 @@ class McpServer {
           final requestId = cancelParams is Map
               ? (cancelParams['requestId'] ?? cancelParams['id'])
               : null;
-          final cancelled = McpToolRuntime.cancel(requestId?.toString());
+          // 用与登记时同一个作用域查找：跨客户端不会互相取消
+          final cancelled = McpToolRuntime.cancel(requestId?.toString(),
+              scope: scope.cancelScope);
           logger.i('Received cancellation notification: '
               'requestId=$requestId, matched=$cancelled');
           return null;
@@ -1633,9 +2047,7 @@ class McpServer {
           // 工具后客户端仍会拿到上一份缓存（脏读）。
           final enabledKey = _enabledToolsKey;
           if (group is String && group.isNotEmpty) {
-            final filtered = tools
-                .where((t) => _toolGroup(t['name'] as String) == group)
-                .toList(growable: false);
+            final filtered = _toolsInGroup(group);
             return response(cacheable({
               'tools': filtered,
               'group': group,
@@ -1674,11 +2086,13 @@ class McpServer {
           final Map<String, dynamic> args =
               rawArgs is Map ? Map<String, dynamic>.from(rawArgs) : {};
           try {
-            // 按 JSON-RPC id 登记可取消信号，与 notifications/cancelled 配对
+            // 按「作用域 + JSON-RPC id」登记可取消信号，与
+            // notifications/cancelled 配对（id 只在单条连接内唯一，不能做全局键）
             final cancelKey = id?.toString();
             final reg = cancelKey == null || cancelKey.isEmpty
                 ? null
-                : McpToolRuntime.registerCancellation(cancelKey);
+                : McpToolRuntime.registerCancellation(cancelKey,
+                    scope: scope.cancelScope);
             try {
               // 统一入口：参数校验 → 并发闸 → per-tool 超时 → 指标与审计
               final result = await _runTool(name, args,
@@ -1711,32 +2125,15 @@ class McpServer {
 
         case 'resources/list':
           return response({
+            // URI 与标题共用同一份常量表：resources/list、server/discover 与
+            // resources/subscribe 的校验以前是三份手写清单，容易走偏。
             'resources': [
-              {
-                'uri': 'proxypin://requests/latest',
-                'name': 'Latest Requests',
-                'mimeType': 'application/json',
-              },
-              {
-                'uri': 'proxypin://config/current',
-                'name': 'Current Configuration',
-                'mimeType': 'application/json',
-              },
-              {
-                'uri': 'proxypin://breakpoints/rules',
-                'name': 'Breakpoint Rules',
-                'mimeType': 'application/json',
-              },
-              {
-                'uri': 'proxypin://network/conditions',
-                'name': 'Weak Network Configuration',
-                'mimeType': 'application/json',
-              },
-              {
-                'uri': 'proxypin://environments/list',
-                'name': 'Environment Variables',
-                'mimeType': 'application/json',
-              },
+              for (final r in _resourceCatalog)
+                {
+                  'uri': r.$1,
+                  'name': r.$2,
+                  'mimeType': 'application/json',
+                }
             ],
             // 资源清单是常量，允许客户端缓存 1 小时
             'ttlMs': 3600000,
@@ -1760,6 +2157,37 @@ class McpServer {
             ],
           });
 
+        case 'resources/subscribe':
+        case 'resources/unsubscribe': {
+          // 订阅推送：命中时向订阅会话发 notifications/resources/updated，
+          // 客户端不用再定时 resources/read 轮询「有没有新流量 / 配置变了没」。
+          final params = request['params'];
+          final uri = params is Map ? params['uri'] : null;
+          if (uri is! String || uri.trim().isEmpty) {
+            return error(-32602, 'Invalid params: uri is required');
+          }
+          final target = uri.trim();
+          final subscribe = method == 'resources/subscribe';
+          if (subscribe && !resourceUris.contains(target)) {
+            return error(
+                -32602, 'Unknown resource: $target (resources/list lists valid uris)');
+          }
+          final subscriber = scope.subscriberId;
+          final set = _resourceSubscriptions
+              .putIfAbsent(target, () => <String>{});
+          if (subscribe) {
+            set.add(subscriber);
+          } else {
+            set.remove(subscriber);
+            if (set.isEmpty) _resourceSubscriptions.remove(target);
+          }
+          return response({
+            'uri': target,
+            'subscribed': subscribe,
+            'subscribers': _resourceSubscriptions[target]?.length ?? 0,
+          });
+        }
+
         case 'ping':
           return response({});
 
@@ -1772,7 +2200,7 @@ class McpServer {
             'serverInfo': {'name': 'ProxyPin MCP', 'version': appVersion},
             'capabilities': {
               'tools': {'listChanged': false},
-              'resources': {'subscribe': false, 'listChanged': false},
+              'resources': {'subscribe': true, 'listChanged': false},
               'prompts': {'listChanged': false},
               'completions': {},
             },
@@ -1783,13 +2211,7 @@ class McpServer {
               'endpoint': '/mcp',
             },
             'toolCount': _enabledTools().length,
-            'resourceUris': const <String>[
-              'proxypin://requests/latest',
-              'proxypin://config/current',
-              'proxypin://breakpoints/rules',
-              'proxypin://network/conditions',
-              'proxypin://environments/list',
-            ],
+            'resourceUris': resourceUris,
             'promptNames':
                 _getPromptsList().map((p) => p['name']).toList(growable: false),
             'instructions': _serverInstructions(),
@@ -2254,14 +2676,35 @@ class McpServer {
             'sslInterception plus blacklist / whitelist, each with both rules and domains.',
   };
 
+  /// 官方工具源 → toJson 的产物缓存。
+  ///
+  /// 官方工具定义本身已有缓存，但 `toJson()` 每次都要把每条工具重新拼一遍
+  /// Map。这里把「过滤 + toJson」的结果一并缓存，启用集合变化时失效。
+  List<Map<String, dynamic>>? _officialToolsJsonCache;
+
+  /// 使工具派生缓存失效（启用集合变化 / 官方工具源重建时调用）。
+  void invalidateToolCaches() {
+    _officialToolsJsonCache = null;
+    _groupToolsCache.clear();
+    _groupToolsKey = null;
+    _catalogCache = null;
+    _catalogKey = null;
+    _briefToolsCache = null;
+    _briefToolsKey = null;
+  }
+
   List<Map<String, dynamic>> _officialToolsJson() {
+    final cached = _officialToolsJsonCache;
+    if (cached != null) return cached;
     try {
-      return _officialTools()
+      final built = _officialTools()
           .where((t) => !_nativeToolNames.contains(t.name))
           // 能力已被新形态承载的官方工具，不单列也不可调用。
           .where((t) => !_hiddenOfficialNames.contains(t.name))
           .map((t) => t.toJson())
           .toList();
+      _officialToolsJsonCache = built;
+      return built;
     } catch (e) {
       logger.w('MCP official tools unavailable: $e');
       return const [];
@@ -2365,8 +2808,41 @@ class McpServer {
     return mcpAsBool(v) ?? (v == true);
   }
 
+  /// `name → group` 的记忆化结果。分组判据全是纯字符串规则，与运行期状态
+  /// 无关，所以按 name 记一次就永远有效（catalog / tools/list?group /
+  /// 描述前缀都靠它，每次重建都是几十条 string.contains）。
+  final Map<String, String> _toolGroupMemo = {};
+
+  /// `tools/list?group=<name>` 的过滤结果缓存（按启用指纹失效）。
+  final Map<String, List<Map<String, dynamic>>> _groupToolsCache = {};
+  int? _groupToolsKey;
+
+  /// 某一组的工具（启用过滤 + 缓存）。
+  List<Map<String, dynamic>> _toolsInGroup(String group) {
+    final key = _enabledToolsKey;
+    if (_groupToolsKey != key) {
+      _groupToolsCache.clear();
+      _groupToolsKey = key;
+    }
+    final cached = _groupToolsCache[group];
+    if (cached != null) return cached;
+    final list = _enabledTools()
+        .where((t) => _toolGroup(t['name'] as String) == group)
+        .toList(growable: false);
+    _groupToolsCache[group] = list;
+    return list;
+  }
+
   /// 工具分组（用于 get_tool_catalog）：按能力归类，便于模型快速定位工具。
   String _toolGroup(String name) {
+    final memo = _toolGroupMemo[name];
+    if (memo != null) return memo;
+    final computed = _computeToolGroup(name);
+    _toolGroupMemo[name] = computed;
+    return computed;
+  }
+
+  String _computeToolGroup(String name) {
     if (name.startsWith('artex_')) return 'artex';
     // JA3 指纹与兼容链是一体的：放在 ssl 组里，模型看「证书/解密」时能一起找到
     if (name.contains('ja3')) return 'ssl';
@@ -2423,7 +2899,8 @@ class McpServer {
     if (name.startsWith('start_') ||
         name.startsWith('stop_') ||
         name.contains('proxy_status') ||
-        name.startsWith('set_config')) {
+        name.startsWith('set_config') ||
+        name == 'config_transaction') {
       return 'server';
     }
     if (name.contains('performance') || name.contains('diagnose') || name.contains('memory')) {
@@ -2840,6 +3317,9 @@ class McpServer {
     final key = (Configuration.loaded?.mcpToolsEnabled ?? const <String, bool>{}).hashCode;
     final cached = _enabledToolsCache;
     if (cached != null && _enabledToolsKey == key) return cached;
+    // 启用集合变了：所有「按启用指纹派生」的缓存一并失效（分组结果、简报、
+    // catalog、官方 toJson 清单），避免用户关掉工具后仍拿到旧表。
+    invalidateToolCaches();
     final list = _getToolsList()
         .where((t) => _isToolEnabled(t['name'] as String))
         .toList(growable: false);
@@ -3369,6 +3849,78 @@ class McpServer {
     return index;
   }
 
+  /// 校验 + 归一 `config_transaction` 的 ops（纯函数，无副作用，便于单测）。
+  ///
+  /// 返回 `(ops, error)`：error 非 null 时整笔事务不该开始。每个 op 是
+  /// `{"key": ..., "value": ...}`，value 会被归一到与当前值同型
+  /// （`"true"` → true、`"50"` → 50），类型对不上就拒绝。
+  static ({List<({String key, Object? before, Object? after})> ops, String? error})
+      planConfigOps(Map<String, dynamic> snapshot, List rawOps) {
+    final planned = <({String key, Object? before, Object? after})>[];
+    for (var i = 0; i < rawOps.length; i++) {
+      final entry = rawOps[i];
+      if (entry is! Map) {
+        return (
+          ops: const [],
+          error: 'ops[$i] must be an object {"key": ..., "value": ...}'
+        );
+      }
+      final key = mcpAsString(entry['key'])?.trim() ?? '';
+      if (key.isEmpty) return (ops: const [], error: 'ops[$i].key is required');
+      if (!snapshot.containsKey(key)) {
+        return (
+          ops: const [],
+          error: 'ops[$i]: unknown config key "$key" '
+              '(call config_transaction with {"ops": []} to list writable keys)'
+        );
+      }
+      final cur = snapshot[key];
+      final raw = entry['value'];
+      Object? val = raw;
+      if (cur is bool) {
+        final b = mcpAsBool(raw);
+        if (b == null) {
+          return (ops: const [], error: 'ops[$i]: "$key" expects a boolean, got $raw');
+        }
+        val = b;
+      } else if (cur is int) {
+        final n = mcpAsInt(raw);
+        if (n == null) {
+          return (ops: const [], error: 'ops[$i]: "$key" expects an integer, got $raw');
+        }
+        val = n;
+      } else if (cur is double) {
+        final d = mcpAsDouble(raw);
+        if (d == null) {
+          return (ops: const [], error: 'ops[$i]: "$key" expects a number, got $raw');
+        }
+        val = d;
+      } else if (cur is String) {
+        val = mcpAsString(raw) ?? '';
+      } else if (cur is List && raw is! List) {
+        return (ops: const [], error: 'ops[$i]: "$key" expects an array');
+      } else if (cur is Map && raw is! Map) {
+        return (ops: const [], error: 'ops[$i]: "$key" expects an object');
+      }
+      planned.add((key: key, before: cur, after: val));
+    }
+    return (ops: planned, error: null);
+  }
+
+  /// `replay_matrix` 的变体名 → 基准下标（纯函数，便于单测）。
+  ///
+  /// [names] 按变体顺序，[baseline] 可以是名字或下标；找不到就回落到 0。
+  static int pickBaseline(List<String> names, Object? baseline) {
+    if (baseline is String && baseline.isNotEmpty) {
+      final hit = names.indexOf(baseline);
+      if (hit >= 0) return hit;
+    } else if (baseline is num) {
+      final idx = baseline.toInt();
+      if (idx >= 0 && idx < names.length) return idx;
+    }
+    return 0;
+  }
+
   /// 全部工具调用的统一入口：Schema 校验 → 并发闸 → per-tool 超时 → 指标与审计。
   Future<dynamic> _runTool(String name, Map<String, dynamic> args,
       {String caller = 'http',
@@ -3525,6 +4077,231 @@ class McpServer {
           'results': results,
         };
       }
+      case 'config_transaction': {
+        // 事务型配置：ops 顺序执行，任一失败回滚到快照；成功路径只写盘一次。
+        // 一批改 5 个键时，旧做法是 5 次工具调用 + 5 次 flushConfig，
+        // 中途失败还会留下一半新一半旧的配置。
+        final config = await Configuration.instance;
+        final snapshot = Map<String, dynamic>.from(config.toJson());
+        final rawOps = args['ops'];
+        if (rawOps is! List) {
+          return {
+            'error': 'ops must be an array of {"key": "<config key>", "value": ...}'
+          };
+        }
+        if (rawOps.isEmpty) {
+          // 空 ops 当作「列出可写键」：模型不必先猜键名
+          final keys = snapshot.keys.toList(growable: false)..sort();
+          return {'keys': keys, 'count': keys.length};
+        }
+        final dryRun = mcpAsBool(args['dry_run']) ?? false;
+        // 校验与归一抽成纯函数（planConfigOps）：不依赖 Configuration 就能单测
+        final check = planConfigOps(snapshot, rawOps);
+        if (check.error != null) return {'error': check.error};
+        final planned = check.ops;
+        final ops = [
+          for (final p in planned)
+            {'key': p.key, 'before': p.before, 'after': p.after}
+        ];
+        if (dryRun) {
+          return {
+            'dry_run': true,
+            'ok': true,
+            'count': planned.length,
+            'ops': ops,
+            'flushed': false,
+            'note': 'dry_run 只校验键名与类型，不改内存配置、不写盘。',
+          };
+        }
+        var applied = 0;
+        try {
+          for (final p in planned) {
+            // 每条都「整体套用当前配置 + 这一个键」：applyJson 是唯一赋值入口，
+            // 手工挑字段的写法必然漏字段。
+            final next = Map<String, dynamic>.from(config.toJson());
+            next[p.key] = p.after;
+            config.applyJson(next);
+            applied++;
+          }
+          await config.flushConfig(); // 整笔事务只写盘一次
+        } catch (e) {
+          config.applyJson(snapshot); // 回滚到快照
+          await config.flushConfig(); // 回滚也要落盘，否则内存与磁盘不一致
+          return {
+            'error': 'config transaction failed at op $applied: $e',
+            'rolled_back': true,
+            'applied': applied,
+            'ops': ops,
+            'flushed': true,
+          };
+        }
+        return {
+          'status': 'success',
+          'applied': applied,
+          'ops': ops,
+          'flushed': true,
+        };
+      }
+
+      case 'replay_matrix': {
+        // 一次调用跑完「同一请求 + 多组变体」的对比：以前每个变体都要
+        // 改一遍配置 + replay_request + 手工比对，N 个变体 N 次往返。
+        final rawVariants = args['variants'];
+        if (rawVariants is! List || rawVariants.isEmpty) {
+          return {
+            'error': 'variants must be a non-empty array of '
+                '{name, method, url, headers, body, timeout_ms}'
+          };
+        }
+        final id = args['request_id'];
+        final historyId = mcpAsInt(args['history_id']);
+        late HttpRequest base;
+        try {
+          if (historyId != null) {
+            final fromHistory = await _getHistoryStore()
+                .historyGetById(historyId, id?.toString() ?? '');
+            if (fromHistory == null) {
+              return {'error': 'flow not found in history: $id'};
+            }
+            base = fromHistory;
+          } else {
+            base = McpBridge().sourceView.firstWhere((r) => r.requestId == id);
+          }
+        } catch (e) {
+          return {'error': 'flow not found: $id ($e)'};
+        }
+
+        final timeoutMs =
+            (mcpAsInt(args['timeout_ms']) ?? 30000).clamp(200, 120000).toInt();
+        // 并发受限：默认 4，最多 8 —— 重放是对**外部**服务发请求，
+        // 无上限并发会把目标打挂，也会把自己的并发闸占满。
+        final width = (mcpAsInt(args['concurrency']) ?? 4).clamp(1, 8).toInt();
+        final wantDiff = args['diff'] != false;
+        final maxDiffLines =
+            (mcpAsInt(args['max_diff_lines']) ?? 60).clamp(4, 400).toInt();
+
+        HttpRequest cloneFor(Map<String, dynamic> v) {
+          final methodName =
+              (mcpAsString(v['method']) ?? base.methodLabel).toUpperCase();
+          final m = HttpMethod.values.firstWhere(
+            (x) => x.name.toUpperCase() == methodName,
+            orElse: () => base.method,
+          );
+          final req = HttpRequest(
+            m,
+            mcpAsString(v['url']) ?? base.uri,
+            rawMethod: m == HttpMethod.unknown ? methodName : null,
+          );
+          base.headers.forEach((k, values) {
+            for (final val in values) {
+              req.headers.add(k, val);
+            }
+          });
+          // headers 覆盖：值 null 表示删掉这个头
+          final hs = v['headers'];
+          if (hs is Map) {
+            hs.forEach((k, val) {
+              if (val == null) {
+                req.headers.remove('$k');
+              } else {
+                req.headers.set('$k', '$val');
+              }
+            });
+          }
+          final bodyArg = v['body'];
+          final bodyText = bodyArg == null ? base.bodyAsString : '$bodyArg';
+          req.body = utf8.encode(bodyText);
+          return req;
+        }
+
+        final bodies = List<String?>.filled(rawVariants.length, null);
+        final results = List<Map<String, dynamic>?>.filled(rawVariants.length, null);
+
+        Future<Map<String, dynamic>> runOne(int index) async {
+          final entry = rawVariants[index];
+          final variant = entry is Map
+              ? Map<String, dynamic>.from(entry)
+              : <String, dynamic>{};
+          final name = mcpAsString(variant['name']) ?? 'variant_$index';
+          final sw = Stopwatch()..start();
+          try {
+            final response = await HttpClients.proxyRequest(
+              cloneFor(variant),
+              timeout: Duration(milliseconds: timeoutMs),
+            );
+            sw.stop();
+            final bodyBytes = response.body ?? const <int>[];
+            final text = response.bodyAsString;
+            bodies[index] = text;
+            return {
+              'index': index,
+              'name': name,
+              'ok': true,
+              'status': response.status.code,
+              'duration_ms': sw.elapsedMilliseconds,
+              'bytes': bodyBytes.length,
+              // 指纹：把「变体是否真的改了这一份响应」压成一次字符串比较
+              'sha256': sha256.convert(bodyBytes).toString(),
+            };
+          } catch (e) {
+            sw.stop();
+            return {
+              'index': index,
+              'name': name,
+              'ok': false,
+              'error': '$e',
+              'duration_ms': sw.elapsedMilliseconds,
+            };
+          }
+        }
+
+        // 并发受限地跑完所有变体
+        var cursor = 0;
+        Future<void> worker() async {
+          while (true) {
+            final i = cursor++;
+            if (i >= rawVariants.length) return;
+            results[i] = await runOne(i);
+          }
+        }
+
+        await Future.wait([for (var i = 0; i < width; i++) worker()]);
+
+        // 基准：baseline 可给 name 或下标，默认第一个
+        final names = [for (final r in results) (r?['name'] ?? '').toString()];
+        final baselineIndex = McpServer.pickBaseline(names, args['baseline']);
+        final baselineName = results[baselineIndex]?['name'];
+        final baselineBody = bodies[baselineIndex];
+
+        if (wantDiff && baselineBody != null) {
+          for (var i = 0; i < results.length; i++) {
+            final r = results[i];
+            if (r == null || r['ok'] != true) continue;
+            final body = bodies[i];
+            if (body == null) continue;
+            final diff = _textDiffPayload(
+              baselineBody,
+              body,
+              maxLines: maxDiffLines,
+              ignoreCase: false,
+              ignoreWhitespace: false,
+            );
+            r['identical'] = diff['identical'] == true;
+            r['diff_stats'] = diff['stats'];
+            if (diff['identical'] != true) r['diff'] = diff['patch'];
+          }
+        }
+
+        return {
+          'request_id': base.requestId,
+          'url': base.uri,
+          'baseline': baselineName,
+          'count': results.length,
+          'concurrency': width,
+          'responses': [for (final r in results) if (r != null) r],
+        };
+      }
+
       case 'set_config':
         var config = await Configuration.instance;
         var changed = false;
@@ -5361,7 +6138,8 @@ class McpServer {
             if (_vdBgRuns.length > 20) _vdBgRuns.removeRange(20, _vdBgRuns.length);
             unawaited(VdScriptRunner.run(parsed.steps,
                     timeout: Duration(milliseconds: timeoutMs),
-                    captured: () => _captureSince(bgBefore, limit: 40))
+                    progressId: runId,
+                    captured: () => _captureSince(bgBefore))
                 .then((r) {
               entry['running'] = false;
               entry['ok'] = r.ok;
@@ -5387,7 +6165,8 @@ class McpServer {
           final result = await VdScriptRunner.run(parsed.steps,
               timeout: Duration(milliseconds: timeoutMs),
               // expect_request 步骤的探针：只认虚拟屏里新增的请求，主屏上的同名请求不算
-              captured: () => _captureSince(sourceBefore, limit: 40));
+              // （不设固定 limit，避免请求多于一页时漏匹配）
+              captured: () => _captureSince(sourceBefore));
           final json = result.toJson();
           try {
             if (!json.containsKey('captured')) {
@@ -5403,7 +6182,19 @@ class McpServer {
           final id = mcpAsString(args['id']);
           if (id != null && id.isNotEmpty) {
             for (final r in _vdBgRuns) {
-              if (r['id'] == id) return Map<String, dynamic>.from(r);
+              if (r['id'] == id) {
+                final out = Map<String, dynamic>.from(r);
+                // 运行中合并实时进度（doneSteps / lastStep），不再只在结束时一次性写入
+                final prog = VdScriptRunner.progressOf(id);
+                if (prog != null) {
+                  out['doneSteps'] = prog.doneSteps;
+                  out['totalSteps'] = prog.totalSteps;
+                  out['running'] = prog.running;
+                  if (prog.lastStep != null) out['lastStep'] = prog.lastStep!.toJson();
+                  if (prog.error != null) out['error'] = prog.error;
+                }
+                return out;
+              }
             }
             return {'error': 'run not found: $id'};
           }
@@ -7048,8 +7839,8 @@ class ApiEndpoint {
 class _StreamableSession {
   io.HttpResponse? stream;
 
-  /// 会话过期定时器（保存引用，停止服务时统一取消，避免 Timer 泄漏）
-  Timer? expiry;
+  /// 最后一次使用时间（滑动过期的唯一依据，由周期清理器统一收割）
+  DateTime? lastUsed;
 }
 
 
