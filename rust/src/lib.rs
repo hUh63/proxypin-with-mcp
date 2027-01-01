@@ -2,8 +2,7 @@
 //!
 //! v1：文本对比的「相似度加权行配对」（v1 内核 `pp_pair_lines` 已退役为测试参考实现）。
 //! v1.2：`pp_diff_chars`；v1.3：`pp_diff_lines`；v1.4：HPACK Huffman 解码；v1.5：WebSocket 解掩码。
-//! v1.8：`pp_diff_lines` 支持「忽略行掩码」（Dart 的 ignoreLinePattern / 忽略区域下沉）；
-//! 行配对相似度改用位并行 LCS（`BitLcs`，O(m·n) → O(n)）。
+//! v1.8：行配对相似度改用位并行 LCS（`BitLcs`，O(m·n) → O(n)）。
 //!
 //! Dart 侧 `text_diff.dart` 的 `_pairLines` 在 20000 格（`_pairMaxCells`）以内，
 //! 每一格（删除行 × 新增行）都要算一次字符级 LCS 相似度（O(len²)），再做一次
@@ -839,12 +838,8 @@ const DIFF_FLAG_IGNORE_TRAILING_WS: i32 = 4;
 const DIFF_FLAG_IGNORE_BLANK: i32 = 8;
 const DIFF_FLAG_IGNORE_COMMENTS: i32 = 16;
 const DIFF_FLAG_IGNORE_NUMBERS: i32 = 32;
-/// 非 Dart 位：强制走「全 BOM 剥除」的慢路径（Dart 侧只要带了 ignore 开关就走慢路径，
-/// 只有「全部开关都关着」才走只剥行首 BOM 的快路径）。带掩码调用时置上这一位，
-/// 保证 `ignoreLinePattern` / 忽略区域 的 BOM 语义与它原来那套 Dart 实现逐条一致。
-const DIFF_FLAG_ALL_BOM: i32 = 64;
 /// 影响「键内容」的全部标志位（快路径的判定依据）。
-const DIFF_FLAG_FAST_MASK: i32 = 0x3F | DIFF_FLAG_ALL_BOM;
+const DIFF_FLAG_FAST_MASK: i32 = 0x3F;
 /// 与 Dart 侧 `_lookahead` 一致。
 const LOOKAHEAD: usize = 4;
 
@@ -963,31 +958,12 @@ struct Keys {
 
 impl Keys {
     fn build(lines: &[&str], flags: i32) -> Keys {
-        Keys::build_masked(lines, flags, None)
-    }
-
-    /// [mask] 每行一个字节，非 0 表示「这一行被忽略」（比较键按空串处理）。
-    ///
-    /// 覆盖 Dart 侧 `_normKey` 的 `ignoreLinePattern` 与「忽略区域」（begin/end）
-    /// 两条分支：两者都只做一件事 —— 命中行的键归一成空串，于是两侧同一段模板天然
-    /// 配成 equal、只有一侧有时才报增/删。正则匹配只能在 Dart 侧做（Rust 无正则依赖），
-    /// 但「之后的行级 Patience Diff + 锚点 + 相似度配对」全部留在内核里跑。
-    fn build_masked(lines: &[&str], flags: i32, mask: Option<&[u8]>) -> Keys {
         // 归一化后每行长度与原文同量级（忽略空白 / 注释只会更短），按原文总字节数一次
         // 预留够容量：几万行文件少掉十几次「扩容 + memcpy」。
         let mut buf: Vec<u8> = Vec::with_capacity(lines.iter().map(|s| s.len()).sum());
         let mut off: Vec<u32> = Vec::with_capacity(lines.len() + 1);
-        let m = mask.filter(|m| m.len() == lines.len());
-        // 有掩码 = 「忽略行正则 / 忽略区域」在用：Dart 那边这些分支一律走 `_normKey` 的
-        // 慢路径（行内所有 BOM 都剥掉）。带上这一位，内核的键就与它逐条一致。
-        let flags = if m.is_some() { flags | DIFF_FLAG_ALL_BOM } else { flags };
-        for (i, s) in lines.iter().enumerate() {
+        for s in lines {
             off.push(buf.len() as u32);
-            if let Some(m) = m {
-                if m[i] != 0 {
-                    continue;
-                }
-            }
             push_key(s, flags, &mut buf);
         }
         off.push(buf.len() as u32);
@@ -1334,21 +1310,9 @@ fn diff_range_range(ak: &Keys, ah: &[u64], bk: &Keys, bh: &[u64], out: &mut Vec<
 
 /// 行级 diff（Patience Diff + lookahead 兜底，与 Dart `diffLines` 的算法主体等价）。
 ///
-/// ```
-/// pp_diff_lines(left, left_len, right, right_len, flags,
-///               mask_left, mask_left_len, mask_right, mask_right_len,
-///               out, out_capacity)
-/// ```
-///
 /// 输出为三元组 `[type, aIdx, bIdx]`：type 0 = equal、1 = insert、2 = delete；
 /// 缺失的一侧为 -1。返回写入的三元组个数；-1 = 输入非法；-2 = 输出容量不足。
-/// `flags` 见 `DIFF_FLAG_*`。
-///
-/// `mask_*`（可空，长度 0 = 无掩码）每行一个字节，非 0 = 「忽略这一行」：比较键当空串。
-/// 这是 Dart `ignoreLinePattern` / 忽略区域（begin/end）两条分支的内核侧入口 —— 正则匹配
-/// 留在 Dart（Rust 无正则依赖），行键归一化之后的 Patience Diff / 锚点 / LIS / 相似度配对
-/// 全在内核里跑，不再整段回退 Dart。掩码长度与行数不符时按「无掩码」处理（不报错，
-/// 免得 Dart 侧因为一次参数笔误把内核永久标记为失败）。
+/// `flags` 见 `DIFF_FLAG_*`（`ignoreLinePattern` / 忽略区域由调用方回退 Dart）。
 #[no_mangle]
 pub extern "C" fn pp_diff_lines(
     left_ptr: *const u8,
@@ -1356,10 +1320,6 @@ pub extern "C" fn pp_diff_lines(
     right_ptr: *const u8,
     right_len: usize,
     flags: i32,
-    mask_left_ptr: *const u8,
-    mask_left_len: usize,
-    mask_right_ptr: *const u8,
-    mask_right_len: usize,
     out_ptr: *mut i32,
     out_capacity: usize,
 ) -> i32 {
@@ -1376,20 +1336,6 @@ pub extern "C" fn pp_diff_lines(
     } else {
         unsafe { slice::from_raw_parts(right_ptr, right_len) }
     };
-    let mask_a: Option<&[u8]> = if mask_left_len == 0 {
-        None
-    } else if mask_left_ptr.is_null() {
-        return -1;
-    } else {
-        Some(unsafe { slice::from_raw_parts(mask_left_ptr, mask_left_len) })
-    };
-    let mask_b: Option<&[u8]> = if mask_right_len == 0 {
-        None
-    } else if mask_right_ptr.is_null() {
-        return -1;
-    } else {
-        Some(unsafe { slice::from_raw_parts(mask_right_ptr, mask_right_len) })
-    };
     let a = match parse_lines(left_buf) {
         Some(v) => v,
         None => return -1,
@@ -1399,8 +1345,8 @@ pub extern "C" fn pp_diff_lines(
         None => return -1,
     };
 
-    let ak = Keys::build_masked(&a, flags, mask_a);
-    let bk = Keys::build_masked(&b, flags, mask_b);
+    let ak = Keys::build(&a, flags);
+    let bk = Keys::build(&b, flags);
     let ah: Vec<u64> = (0..a.len()).map(|i| fnv1a(ak.get(i))).collect();
     let bh: Vec<u64> = (0..b.len()).map(|i| fnv1a(bk.get(i))).collect();
 
@@ -3183,10 +3129,6 @@ mod tests {
             rb.as_ptr(),
             rb.len(),
             flags,
-            std::ptr::null(),
-            0,
-            std::ptr::null(),
-            0,
             out.as_mut_ptr(),
             cap,
         );
@@ -3830,10 +3772,6 @@ mod tests_anchor_fast_path {
             eb.as_ptr(),
             eb.len(),
             0,
-            std::ptr::null(),
-            0,
-            std::ptr::null(),
-            0,
             out.as_mut_ptr(),
             out.len() / 3,
         );
@@ -3877,9 +3815,9 @@ mod tests_anchor_fast_path {
     }
 }
 
-/// v1.8：位并行 LCS（`BitLcs`）与行掩码（`Keys::build_masked` / `pp_diff_lines` 掩码入参）。
+/// v1.8：位并行 LCS（`BitLcs`）。
 #[cfg(test)]
-mod tests_bitlcs_and_mask {
+mod tests_bitlcs {
     use super::*;
 
     fn encode_lines(lines: &[&str]) -> Vec<u8> {
@@ -4039,74 +3977,4 @@ mod tests_bitlcs_and_mask {
         assert!(scored > 50, "scored={scored}");
     }
 
-    /// 带掩码时走「全 BOM 剥除」的慢路径：与 Dart `_normKey` 在这条分支上的行为一致
-    /// （Dart 只要带了 ignore 开关/行正则就不走那个「只剥行首 BOM」的快路径）。
-    #[test]
-    fn mask_uses_slow_bom_path_like_dart() {
-        let lines = ["a\u{FEFF}b", "plain"];
-        let mask = [0u8, 0];
-        let k = Keys::build_masked(&lines, 0, Some(&mask));
-        assert_eq!(k.get(0), b"ab");
-        // 没有掩码、也没有任何 ignore 开关：保持快路径（只剥行首 BOM），别为了这个拖慢常规 diff。
-        let k2 = Keys::build_masked(&lines, 0, None);
-        assert_eq!(k2.get(0), "a\u{FEFF}b".as_bytes());
-        let k3 = Keys::build(&lines, DIFF_FLAG_IGNORE_CASE);
-        assert_eq!(k3.get(0), b"ab");
-    }
-
-    /// 掩码语义：掩码非 0 的行，键当空串 —— 与 Dart `_normKey` 返回 `''` 等价。
-    #[test]
-    fn mask_forces_empty_key() {
-        let lines = ["alpha", "ts=2026-01-01", "beta"];
-        let mask = [0u8, 1, 0];
-        let k = Keys::build_masked(&lines, 0, Some(&mask));
-        assert_eq!(k.get(0), b"alpha");
-        assert_eq!(k.get(1), b"");
-        assert_eq!(k.get(2), b"beta");
-        // 掩码长度不符时按「无掩码」处理（不 panic、不报错）
-        let k2 = Keys::build_masked(&lines, 0, Some(&mask[..2]));
-        assert_eq!(k2.get(1), b"ts=2026-01-01");
-    }
-
-    /// 掩码走内核：被忽略的行两侧配对成 equal（与 Dart 侧把键归一成 `''` 的结果一致）。
-    #[test]
-    fn diff_lines_with_mask_ignores_masked_lines() {
-        let a = ["alpha", "ts=111", "beta", "gamma"];
-        let b = ["alpha", "ts=222", "beta", "gamma", "delta"];
-        let ea = encode_lines(&a);
-        let eb = encode_lines(&b);
-        let ma = [0u8, 1, 0, 0];
-        let mb = [0u8, 1, 0, 0, 0];
-        let cap = a.len() + b.len() + 2;
-        let mut out = vec![0i32; cap * 3];
-        let n = pp_diff_lines(
-            ea.as_ptr(),
-            ea.len(),
-            eb.as_ptr(),
-            eb.len(),
-            0,
-            ma.as_ptr(),
-            ma.len(),
-            mb.as_ptr(),
-            mb.len(),
-            out.as_mut_ptr(),
-            cap,
-        );
-        assert!(n >= 0, "pp_diff_lines={n}");
-        let triples: Vec<(i32, i32, i32)> = (0..n as usize)
-            .map(|i| (out[i * 3], out[i * 3 + 1], out[i * 3 + 2]))
-            .collect();
-        // 4 行相等（含被掩码的 ts 行）+ 1 行新增
-        assert_eq!(
-            triples,
-            vec![
-                (0, 0, 0),
-                (0, 1, 1),
-                (0, 2, 2),
-                (0, 3, 3),
-                (1, -1, 4),
-            ],
-            "masked diff"
-        );
-    }
 }

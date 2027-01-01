@@ -1,4 +1,4 @@
-/// 文本计算的 Rust 内核（`rust/src/lib.rs` 的 `pp_*` 导出）。
+/// 文本对比「相似度加权行配对」的 Rust 内核（`rust/src/lib.rs` 的 `pp_pair_lines`）。
 ///
 /// 由 `hook/build.dart`（native_toolchain_rust）在各平台编译/打包为 code asset。
 /// 若某个环境没构建出这个 asset（例如构建钩子不可用）或调用出错，各静态方法
@@ -39,28 +39,14 @@ external int _ppDiffChars(
 );
 
 @ffi.Native<
-    ffi.Int32 Function(
-        ffi.Pointer<ffi.Uint8>,
-        ffi.Size,
-        ffi.Pointer<ffi.Uint8>,
-        ffi.Size,
-        ffi.Int32,
-        ffi.Pointer<ffi.Uint8>,
-        ffi.Size,
-        ffi.Pointer<ffi.Uint8>,
-        ffi.Size,
-        ffi.Pointer<ffi.Int32>,
-        ffi.Size)>(symbol: 'pp_diff_lines')
+    ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Int32,
+        ffi.Pointer<ffi.Int32>, ffi.Size)>(symbol: 'pp_diff_lines')
 external int _ppDiffLines(
   ffi.Pointer<ffi.Uint8> left,
   int leftLen,
   ffi.Pointer<ffi.Uint8> right,
   int rightLen,
   int flags,
-  ffi.Pointer<ffi.Uint8> maskLeft,
-  int maskLeftLen,
-  ffi.Pointer<ffi.Uint8> maskRight,
-  int maskRightLen,
   ffi.Pointer<ffi.Int32> out,
   int outCapacity,
 );
@@ -282,17 +268,11 @@ class RustDiff {
   ///
   /// [flags] 位：1=忽略大小写、2=忽略空白、4=忽略行尾空白、8=忽略空白行、
   /// 16=忽略注释、32=忽略数字（与 `rust/src/lib.rs` 的 `DIFF_FLAG_*` 对应）。
-  ///
-  /// [maskLeft] / [maskRight] 是可选「忽略行掩码」（每行 1 字节，非 0 表示该行的比较键
-  /// 当空串）：对应 Dart 侧「忽略行正则」与「忽略区域」两条分支 —— 正则匹配留在 Dart，
-  /// 之后的 Patience Diff / 锚点切分 / 相似度配对全在内核里跑。长度与行数不符时按无掩码处理。
-  ///
   /// 返回 null 表示不可用/失败，调用方应回退 Dart 实现。
-  static RustLineDiff? diffLines(List<String> left, List<String> right, int flags,
-      {Uint8List? maskLeft, Uint8List? maskRight}) {
+  static RustLineDiff? diffLines(List<String> left, List<String> right, int flags) {
     if (!available) return null;
     try {
-      return _callLines(left, right, flags, maskLeft, maskRight);
+      return _callLines(left, right, flags);
     } catch (_) {
       _failed = true;
       return null;
@@ -301,12 +281,9 @@ class RustDiff {
 
   static final _ReusableByteBuf _diffLeftBuf = _ReusableByteBuf();
   static final _ReusableByteBuf _diffRightBuf = _ReusableByteBuf();
-  static final _ReusableByteBuf _diffMaskLeftBuf = _ReusableByteBuf();
-  static final _ReusableByteBuf _diffMaskRightBuf = _ReusableByteBuf();
   static final _ReusableInt32Buf _diffOutBuf = _ReusableInt32Buf();
 
-  static RustLineDiff _callLines(
-      List<String> left, List<String> right, int flags, Uint8List? maskLeft, Uint8List? maskRight) {
+  static RustLineDiff _callLines(List<String> left, List<String> right, int flags) {
     final m = left.length;
     final n = right.length;
     if (m == 0 && n == 0) return RustLineDiff(Int32List(0));
@@ -319,15 +296,8 @@ class RustDiff {
     final outPtr = _diffOutBuf.ensure(outCap * 3);
     if (leftBytes.isNotEmpty) leftPtr.asTypedList(leftBytes.length).setAll(0, leftBytes);
     if (rightBytes.isNotEmpty) rightPtr.asTypedList(rightBytes.length).setAll(0, rightBytes);
-    // 掩码：长度必须与行数一致，否则当没有掩码（内核侧同样按无掩码处理）。
-    final ml = (maskLeft != null && maskLeft.length == m && m > 0) ? maskLeft : null;
-    final mr = (maskRight != null && maskRight.length == n && n > 0) ? maskRight : null;
-    final mlPtr = ml == null ? ffi.nullptr.cast<ffi.Uint8>() : _diffMaskLeftBuf.ensure(ml.length);
-    final mrPtr = mr == null ? ffi.nullptr.cast<ffi.Uint8>() : _diffMaskRightBuf.ensure(mr.length);
-    if (ml != null) mlPtr.asTypedList(ml.length).setAll(0, ml);
-    if (mr != null) mrPtr.asTypedList(mr.length).setAll(0, mr);
-    final written = _ppDiffLines(leftPtr, leftBytes.length, rightPtr, rightBytes.length, flags,
-        mlPtr, ml == null ? 0 : ml.length, mrPtr, mr == null ? 0 : mr.length, outPtr, outCap);
+    final written =
+        _ppDiffLines(leftPtr, leftBytes.length, rightPtr, rightBytes.length, flags, outPtr, outCap);
     if (written < 0) {
       throw StateError('pp_diff_lines returned $written');
     }

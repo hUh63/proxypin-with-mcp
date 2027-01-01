@@ -10,10 +10,9 @@
 - 虚拟屏删旧宿主兼容：13 字节 v1 帧头分支、`hostAck`/`_hostAcks` 旁路、`port<=0` 特判；`VdHost` 删两个无调用函数（`frameHashRgba` / `topActivityPackageOnDisplay`）
 - `MCP_INTEGRATION.md` 同步：旧栈章节改为「已删除」
 
-### Rust 内核：位并行 LCS + 忽略行掩码下沉
+### Rust 内核：位并行 LCS（行配对热路径）
 - 行配对热路径 `pair_block_dp` 的字符级 LCS 改位并行（Hyyrö/Allison–Dix，`u64` 一次 64 列，表按行复用，非 ASCII/>64 回退原 DP 且结果逐位一致）：**120×120 稠密块 27.25ms → 1.06ms（≈25.7×）、300×300 带状块 134.3ms → 5.18ms（≈25.9×）**，同进程对拍 43.5×
-- `pp_diff_lines` 支持「忽略行掩码」：忽略行正则 / 忽略区域下沉到 Rust 内核（此前这两条走 Dart 的 O(n·m) 慢路径）；掩码行的键归一语义与 Dart `_normKey` 逐条一致（新增 `DIFF_FLAG_ALL_BOM` 对齐行内 BOM 剥除）
-- Rust 单测 41 → 53 项（位并行 LCS 穷举/随机对拍、掩码语义、`diff_lines_with_mask`），新增 `rust/src/bench.rs` 6 个基准
+- Rust 单测 41 → 49 项（位并行 LCS 穷举/随机对拍），新增 `rust/src/bench.rs` 5 个基准（`cargo test --release -- bench_ --nocapture` 可复现）
 - 文本对比：`alignedDiffRows(alignByLine: true)` 与 isolate 路径补齐 `ignoreRegionBegin/End`（此前按行号对齐时「忽略区域」静默失效）
 
 ### 虚拟屏（真 bug 修复）

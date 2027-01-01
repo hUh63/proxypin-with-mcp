@@ -61,10 +61,6 @@ fn diff_lines_call(a: &[u8], b: &[u8], flags: i32, out: &mut Vec<i32>) -> usize 
         b.as_ptr(),
         b.len(),
         flags,
-        std::ptr::null(),
-        0,
-        std::ptr::null(),
-        0,
         out.as_mut_ptr(),
         out.len(),
     );
@@ -85,44 +81,6 @@ fn bench_diff_lines_20k() {
         triples = diff_lines_call(&ab, &bb, 0, &mut out);
     });
     eprintln!("bench_diff_lines_20k: {:?} (triples={})", d, triples);
-}
-
-/// 与上面同一份输入，但每 10 行有 1 行「被忽略」（掩码），且两侧被忽略行的内容不同
-/// —— 这就是 Dart 侧 `ignoreLinePattern` / 忽略区域现在的走法。
-#[test]
-fn bench_diff_lines_20k_masked() {
-    let (a, mut b) = source_lines(20000);
-    let mut mask_a = vec![0u8; a.len()];
-    let mut mask_b = vec![0u8; b.len()];
-    for i in (0..a.len()).step_by(10) {
-        mask_a[i] = 1;
-        mask_b[i] = 1;
-        b[i] = format!("  // ts={} 被忽略的一行", i * 13);
-    }
-    let av: Vec<&str> = a.iter().map(|s| s.as_str()).collect();
-    let bv: Vec<&str> = b.iter().map(|s| s.as_str()).collect();
-    let ab = encode_lines(&av);
-    let bb = encode_lines(&bv);
-    let mut out = vec![0i32; (av.len() + bv.len()) * 3];
-    let mut triples = 0usize;
-    let d = min_of(10, || {
-        let n = pp_diff_lines(
-            ab.as_ptr(),
-            ab.len(),
-            bb.as_ptr(),
-            bb.len(),
-            0,
-            mask_a.as_ptr(),
-            mask_a.len(),
-            mask_b.as_ptr(),
-            mask_b.len(),
-            out.as_mut_ptr(),
-            out.len(),
-        );
-        assert!(n >= 0);
-        triples = n as usize;
-    });
-    eprintln!("bench_diff_lines_20k_masked: {:?} (triples={})", d, triples);
 }
 
 /// 稠密相似块：`m×n ≤ PAIR_MAX_CELLS`（走 pair_block_dp），每一格都要算一次字符级 LCS。
