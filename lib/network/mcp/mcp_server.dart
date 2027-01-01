@@ -5059,7 +5059,7 @@ class McpServer {
           if (label == null || label.trim().isEmpty) return {'error': 'text is required'};
           final timeoutMs = mcpAsInt(args['timeout_ms']) ?? 8000;
           final gone = action == 'wait_gone_text';
-          final r = await VdScript.waitForText(label, timeoutMs: timeoutMs, gone: gone);
+          final r = await VdScriptRunner.waitForText(label, timeoutMs: timeoutMs, gone: gone);
           return {
             'ok': r.ok,
             if (gone) 'gone': r.ok else 'found': r.ok,

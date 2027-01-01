@@ -58,7 +58,6 @@ class VdParseResult {
 
 class VdScript {
   /// 空白切分（静态复用，解析/等待参数时每行都要用，别每次 new）
-  static final RegExp _wsRun = RegExp(r'\s+');
   static final RegExp _wsOne = RegExp(r'\s');
 
   /// 允许的步骤名（未知步骤在解析时就报错，而不是执行到一半才失败）
@@ -185,6 +184,10 @@ class VdScriptRunResult {
 /// 每一步失败即中止 —— 后面的步骤基本都依赖前一步的界面状态，硬跑下去只会产生一串假失败。
 /// 总时长有上限（默认 120 秒）：脚本里写了死循环 / 页面一直不出现时不能把宿主和 App 拖住。
 class VdScriptRunner {
+  /// 空白切分（静态复用：等待参数 / 坐标解析每步都要用）
+  static final RegExp _wsRun = RegExp(r'\s+');
+  static final RegExp _wsOne = RegExp(r'\s');
+
   /// 虚拟屏里的新增请求（fromIndex 之后、`virtualDisplay` 标记的），最新在前。
   ///
   /// 走 `McpBridge.sourceAt` 零拷贝读：每 300ms 轮询一次不能每次把整张列表拷一份。

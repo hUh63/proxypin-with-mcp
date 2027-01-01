@@ -1445,7 +1445,7 @@ class McpActions {
             case 'wait_gone_text':
               final text = a['text']?.toString().trim() ?? '';
               if (text.isEmpty) throw ToolException('text is required for $action');
-              final r = await VdScript.waitForText(text,
+              final r = await VdScriptRunner.waitForText(text,
                   timeoutMs: _int(a['timeout_ms']) ?? 8000, gone: action == 'wait_gone_text');
               return {
                 'ok': r.ok,
@@ -1454,7 +1454,7 @@ class McpActions {
                 if (r.message != null) 'message': r.message,
               };
             case 'wait_change':
-              final r = await VdScript.waitForChange(timeoutMs: _int(a['timeout_ms']) ?? 5000);
+              final r = await VdScriptRunner.waitForChange(timeoutMs: _int(a['timeout_ms']) ?? 5000);
               return {'ok': r.ok, 'elapsedMs': r.elapsedMs, if (r.message != null) 'message': r.message};
             case 'screenshot':
               final id = await VirtualDisplay.currentDisplayId();
