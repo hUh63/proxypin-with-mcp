@@ -42,10 +42,14 @@ import java.net.Socket;
  *   <li>{@code launch <pkg> [activity]} —— 把应用启动到虚拟屏（activity 可省）</li>
  *   <li>{@code takeover <pkg>} —— 把应用拉回主屏（用户接管）</li>
  *   <li>{@code resize <w> <h> <dpi>} —— 重建虚拟屏（任务会重建，App 需要重新 launch）</li>
- *   <li>{@code tap x y} / {@code longpress x y} / {@code swipe x1 y1 x2 y2} /
- *       {@code key <code>} / {@code text <s>}</li>
+ *   <li>{@code tap x y} / {@code double_tap x y} / {@code longpress x y} /
+ *       {@code swipe x1 y1 x2 y2} / {@code key <code>} / {@code text <s>}</li>
  *   <li>{@code stop} —— 释放虚拟屏并退出</li>
  * </ul>
+ * 走画面 socket 下发的命令还会收到一行回执：{@code ok <op>} 或 {@code err <原因>}
+ * （未知命令 `err unknown <op>`、displayId<=0 时注入被拦 `err tap: INJECT_SKIP ...`）；
+ * 握手回执带版本号 `ack hello v2` 用来声明宿主支持回执，旧宿主不回执也不影响。
+ * resize 成功后还会向所有画面客户端推一行 `size W H`（Dart / 悬浮窗据此刷新触摸坐标映射）。
  * 选文件而不是 socket：命令文件由 shell 侧用 echo 写入，App 侧不需要长连接、不担心断线重连。
  *
  * <p>注意：本类运行在独立的 app_process 进程里，进程内没有 Flutter、没有 Application 初始化，
@@ -79,7 +83,6 @@ public final class VdHost {
     private static final Object clientsLock = new Object();
     private static final java.util.ArrayList<StreamClient> streamClients = new java.util.ArrayList<>();
     private static final int MAX_STREAM_CLIENTS = 4;
-    private static int lastFrameHash = 0;
     private static int lastFrameW = 0;
     private static int lastFrameH = 0;
     private static boolean forceFramePublish = true;
@@ -166,6 +169,8 @@ public final class VdHost {
     private static volatile String trackedPackage;
     /** 交互后的一小段时间内密集检查「投屏 App 是否被系统弹到主屏」，平时低频兜底 */
     private static volatile long checkEscapedUntil = 0L;
+    /** 跟踪到期时刻（launch 后 60 秒）：到期即清掉 trackedPackage，不再轮询 dumpsys */
+    private static volatile long trackExpireAt = 0L;
 
     public static void main(String[] args) {
         try {
@@ -290,18 +295,24 @@ public final class VdHost {
             // 「投屏 App 被弹到主屏」检测：交互后 6 秒内每 ~0.7s 查一次（点击触发的
             // startActivity 抢主屏能在半秒级被拉回），平时每 6 秒兜底一次
             if (trackedPackage != null) {
-                final boolean burst = android.os.SystemClock.uptimeMillis() < checkEscapedUntil;
-                if (tick % (burst ? 25 : 100) == 0) {
-                    worker.execute(new Runnable() {
-                        @Override
-                        public void run() {
-                            try {
-                                recoverIfEscaped(ctx);
-                            } catch (Throwable t) {
-                                System.out.println("RECOVER_FAIL " + t);
+                final long nowMs = android.os.SystemClock.uptimeMillis();
+                if (nowMs >= trackExpireAt) {
+                    // 跟踪窗口已过：不再周期性 dumpsys，也不再抢回主屏
+                    trackedPackage = null;
+                } else {
+                    final boolean burst = nowMs < checkEscapedUntil;
+                    if (tick % (burst ? 25 : 100) == 0) {
+                        worker.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    recoverIfEscaped(ctx);
+                                } catch (Throwable t) {
+                                    System.out.println("RECOVER_FAIL " + t);
+                                }
                             }
-                        }
-                    });
+                        });
+                    }
                 }
             }
             if (!cmd.exists()) continue;
@@ -318,7 +329,7 @@ public final class VdHost {
                 worker.execute(new Runnable() {
                     @Override
                     public void run() {
-                        handleCommand(ctx, line, stateFileFinal);
+                        handleCommand(ctx, line, stateFileFinal, null);
                     }
                 });
             }
@@ -382,10 +393,10 @@ public final class VdHost {
             Thread.sleep(120);
             boolean ok = keyDirect(279);
             if (!ok) {
-                shell("input -d " + displayId + " keyevent 279");
-                ok = true;
+                ok = runShell("input -d " + displayId + " keyevent 279", 4000L) != null;
             }
-            Thread.sleep(180);
+            // 粘贴事件由目标 App 异步处理，等它读完剪贴板再进入 finally 还原
+            Thread.sleep(450);
             return ok;
         } catch (Throwable t) {
             System.out.println("PASTE_FAIL " + t);
@@ -393,15 +404,21 @@ public final class VdHost {
         } finally {
             if (cm != null && setClip) {
                 try {
-                    if (prev != null) {
-                        cm.setPrimaryClip(prev);
-                    } else {
-                        // 原来剪贴板是空的：必须清掉刚写进去的文本，不能把用户输入的内容
-                        // （可能是密码/验证码）留在系统剪贴板里
-                        if (android.os.Build.VERSION.SDK_INT >= 28) {
-                            cm.clearPrimaryClip();
+                    // 只有剪贴板仍是我们写入的那份文本时才还原，避免覆盖用户/目标 App 的新剪贴板
+                    ClipData cur = cm.getPrimaryClip();
+                    boolean ours = cur != null && cur.getItemCount() > 0
+                            && text.contentEquals(cur.getItemAt(0).getText());
+                    if (ours) {
+                        if (prev != null) {
+                            cm.setPrimaryClip(prev);
                         } else {
-                            cm.setPrimaryClip(ClipData.newPlainText("", ""));
+                            // 原来剪贴板是空的：必须清掉刚写进去的文本，不能把用户输入的内容
+                            // （可能是密码/验证码）留在系统剪贴板里
+                            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                                cm.clearPrimaryClip();
+                            } else {
+                                cm.setPrimaryClip(ClipData.newPlainText("", ""));
+                            }
                         }
                     }
                 } catch (Throwable ignored) {
@@ -410,73 +427,184 @@ public final class VdHost {
         }
     }
 
-    /** 执行一条命令（在单线程 worker 上按到达顺序串行执行）。 */
-    private static void handleCommand(Context ctx, String line, String stateFile) {
+    /** 纯函数：整帧 RGBA（含 alpha）FNV-1a 32 位哈希；任意单字节变化都会改变结果。
+     *  保留给外部/历史调用点，采集线程已改用更快且语义相同的 {@link #frameDiffers}。 */
+    public static int frameHashRgba(byte[] rgba, int len) {
+        int h = 0x811c9dc5;
+        for (int i = 0; i < len; i++) {
+            h = (h ^ (rgba[i] & 0xff)) * 0x01000193;
+        }
+        return h;
+    }
+
+    /** 两帧缓冲是否有差异：按 8 字节 long 先比，首个不同立即返回 true（静态帧常见路径）。
+     *  语义与整帧 FNV 哈希一致：**任意单字节变化**都会返回 true（帧推进 frameSeq）。 */
+    public static boolean frameDiffers(byte[] cur, byte[] prev, int len) {
+        if (cur == null || prev == null) return true;
+        if (cur.length < len || prev.length < len) return true;
+        java.nio.ByteBuffer a = java.nio.ByteBuffer.wrap(cur);
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(prev);
+        int i = 0;
+        for (; i + 8 <= len; i += 8) {
+            if (a.getLong(i) != b.getLong(i)) return true;
+        }
+        for (; i < len; i++) {
+            if (cur[i] != prev[i]) return true;
+        }
+        return false;
+    }
+
+    /** 命令回执：只写给发起命令的那个 socket 客户端（写在同一把客户端锁上，不会和帧字节交错）。
+     *  旧宿主没有这套回执，Dart 侧按 `ack hello` 有无版本后缀决定是否等待，绝不误报失败。 */
+    private static void reply(StreamClient c, String line) {
+        if (c == null || c.closed) return;
+        synchronized (c) {
+            try {
+                c.out.write((line + "\n").getBytes("UTF-8"));
+                c.out.flush();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** 把一行文本推给所有画面客户端（如 resize 之后的 `size W H`）。 */
+    private static void broadcastText(String line) {
+        StreamClient[] snapshot;
+        synchronized (clientsLock) {
+            snapshot = streamClients.toArray(new StreamClient[0]);
+        }
+        for (StreamClient sc : snapshot) {
+            reply(sc, line);
+        }
+    }
+
+    /** 需要往虚拟屏注入输入的命令：displayId<=0 时一律拒绝并回执，绝不让调用方以为成功了。 */
+    private static final java.util.HashSet<String> INJECT_OPS = new java.util.HashSet<>(
+            java.util.Arrays.asList("tap", "double_tap", "longpress", "swipe", "key",
+                    "back", "home", "recents", "scroll", "text", "open_url"));
+
+    /** handler 认识的全部命令（不认识的才回 `err unknown <op>`，参数不对回 `err <op>: bad arguments`）。 */
+    private static final java.util.HashSet<String> KNOWN_OPS = new java.util.HashSet<>(
+            java.util.Arrays.asList("stop", "launch", "takeover", "resize", "state", "shot", "tap",
+                    "double_tap", "longpress", "swipe", "key", "back", "home", "recents", "scroll",
+                    "text", "open_url"));
+
+    private static void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** 单次点击（直注优先，反射不可用回退 `input -d`）。双击命令连调两次用。 */
+    private static void tapOnce(int tx, int ty, String rawX, String rawY) {
+        if (!gestureDirect(tx, ty, tx, ty, 60)) {
+            shell("input -d " + displayId + " tap " + rawX + " " + rawY);
+        }
+    }
+
+    /** 执行一条命令（在单线程 worker 上按到达顺序串行执行）。
+     *  [replyTo] 非 null 表示命令来自画面 socket：执行结果用 `ok <op>` / `err <原因>`
+     *  回执给调用方（未知命令、displayId<=0 的注入以前都是静默 no-op）。 */
+    private static void handleCommand(Context ctx, String line, String stateFile, StreamClient replyTo) {
         if (stopped || line.isEmpty()) return;
         System.out.println("CMD " + line);
         String[] p = line.split("\\s+");
+        String op = p[0];
         try {
-            String op = p[0];
             // 点击/拖动/按键等交互后可能诱发 App 内 startActivity 抢主屏：进入密集检测窗口
-            if ("tap".equals(op) || "longpress".equals(op) || "swipe".equals(op) || "key".equals(op)
-                    || "back".equals(op) || "home".equals(op) || "recents".equals(op)
-                    || "scroll".equals(op) || "text".equals(op) || "open_url".equals(op)) {
+            if (INJECT_OPS.contains(op)) {
                 checkEscapedUntil = android.os.SystemClock.uptimeMillis() + 4000L;
             }
+            // 统一兜底：displayId<=0（例如 resize 建屏失败）时注入类命令一律拒绝并回执错误
+            if (INJECT_OPS.contains(op) && !injectAllowed()) {
+                reply(replyTo, "err " + op + ": INJECT_SKIP invalid displayId=" + displayId);
+                return;
+            }
+            boolean handled = false;
             if ("stop".equals(op)) {
                 stopped = true;
+                handled = true;
             } else if ("launch".equals(op) && p.length >= 2) {
-                launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, displayId);
+                handled = true;
+                // displayId<=0（例如 resize 建屏失败）时 launchToDisplay 会把 <0 当 takeover，
+                // 直接把 App 投到用户主屏 —— 必须在 launch 前拦住
+                if (displayId <= 0) {
+                    System.out.println("LAUNCH_FAIL invalid displayId=" + displayId);
+                    reply(replyTo, "err launch: INJECT_SKIP invalid displayId=" + displayId);
+                } else {
+                    launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, displayId);
+                }
             } else if ("takeover".equals(op) && p.length >= 2) {
+                handled = true;
                 // 拉回主屏：不指定 display，用户就能直接接管这个 App
                 launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, -1);
             } else if ("resize".equals(op) && p.length >= 4) {
-                resize(ctx, parseInt(p[1], width), parseInt(p[2], height), parseInt(p[3], dpi), stateFile);
+                handled = true;
+                int nw = parseInt(p[1], width), nh = parseInt(p[2], height), nd = parseInt(p[3], dpi);
+                boolean ok = resize(ctx, nw, nh, nd, stateFile);
+                reply(replyTo, ok ? ("ok resize " + width + " " + height + " " + dpi)
+                        : ("err resize failed (kept " + width + "x" + height + ")"));
             } else if ("state".equals(op)) {
+                handled = true;
                 // 重新写 state（锁屏状态会变；Dart 解锁后发一条让它刷新）
                 writeState(stateFile);
             } else if ("tap".equals(op) && p.length >= 3) {
+                handled = true;
                 // 先试直注（不 fork 进程，快 100~300ms）；反射不可用再回退 `input -d`
-                int tx = parseInt(p[1], 0), ty = parseInt(p[2], 0);
-                if (injectAllowed() && !gestureDirect(tx, ty, tx, ty, 60)) {
-                    shell("input -d " + displayId + " tap " + p[1] + " " + p[2]);
-                }
+                tapOnce(parseInt(p[1], 0), parseInt(p[2], 0), p[1], p[2]);
+            } else if ("double_tap".equals(op) && p.length >= 3) {
+                handled = true;
+                // 双击 = 同一坐标连发两次 tap，间隔 ~90ms：两条 tap 命令之间可能被别的
+                // 命令插队（双击就散了），所以放在同一条命令里按序连发
+                int dx = parseInt(p[1], 0), dy = parseInt(p[2], 0);
+                tapOnce(dx, dy, p[1], p[2]);
+                sleepQuietly(90);
+                tapOnce(dx, dy, p[1], p[2]);
             } else if ("longpress".equals(op) && p.length >= 3) {
+                handled = true;
                 int tx = parseInt(p[1], 0), ty = parseInt(p[2], 0);
-                if (injectAllowed() && !gestureDirect(tx, ty, tx, ty, 600)) {
+                if (!gestureDirect(tx, ty, tx, ty, 600)) {
                     shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[1] + " " + p[2] + " 600");
                 }
             } else if ("swipe".equals(op) && p.length >= 5) {
+                handled = true;
                 // 可选第 5 个参数是时长（毫秒）：用户在预览上拖动时按滑动距离给时长，
                 // 短拖是点拖、长拖是快滑，手感才对
                 String durArg = p.length >= 6 ? (" " + p[5]) : "";
                 int sx = parseInt(p[1], 0), sy = parseInt(p[2], 0);
                 int ex = parseInt(p[3], 0), ey = parseInt(p[4], 0);
                 int dur = p.length >= 6 ? parseInt(p[5], 300) : 300;
-                if (injectAllowed() && !gestureDirect(sx, sy, ex, ey, dur)) {
+                if (!gestureDirect(sx, sy, ex, ey, dur)) {
                     shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[3] + " " + p[4] + durArg);
                 }
             } else if ("key".equals(op) && p.length >= 2) {
-                if (injectAllowed() && !keyDirect(parseInt(p[1], 0))) {
+                handled = true;
+                if (!keyDirect(parseInt(p[1], 0))) {
                     shell("input -d " + displayId + " keyevent " + p[1]);
                 }
             } else if ("back".equals(op)) {
-                if (injectAllowed() && !keyDirect(4)) shell("input -d " + displayId + " keyevent 4");
+                handled = true;
+                if (!keyDirect(4)) shell("input -d " + displayId + " keyevent 4");
             } else if ("home".equals(op)) {
-                if (injectAllowed() && !keyDirect(3)) shell("input -d " + displayId + " keyevent 3");
+                handled = true;
+                if (!keyDirect(3)) shell("input -d " + displayId + " keyevent 3");
             } else if ("recents".equals(op)) {
-                if (injectAllowed() && !keyDirect(187)) shell("input -d " + displayId + " keyevent 187");
+                handled = true;
+                if (!keyDirect(187)) shell("input -d " + displayId + " keyevent 187");
             } else if ("open_url".equals(op) && line.length() > 9) {
-                if (injectAllowed()) {
-                    String url = line.substring(9).trim().replace("'", "'\\''");
-                    shell("am start -a android.intent.action.VIEW -d '" + url + "' -f 0x18000000 --display " + displayId);
-                }
+                handled = true;
+                String url = line.substring(9).trim().replace("'", "'\\''");
+                shell("am start -a android.intent.action.VIEW -d '" + url + "' -f 0x18000000 --display " + displayId);
             } else if ("shot".equals(op)) {
+                handled = true;
                 // shot <path> [maxWidth]：maxWidth>0 时先缩到该宽度再编码，
                 // 传输体积按平方下降（预览每 1.2s 一帧，720 宽改 540 宽 base64 小近一半）
                 int maxW = p.length >= 3 ? parseInt(p[2], 0) : 0;
                 shoot(p.length >= 2 ? p[1] : DEFAULT_SHOT, maxW);
             } else if ("scroll".equals(op) && p.length >= 2) {
+                handled = true;
                 // 以屏幕中心为基准的整屏滑动：down = 内容上移（看后面的内容）
                 int cx = width / 2, cy = height / 2;
                 String dir = p[1];
@@ -486,21 +614,33 @@ public final class VdHost {
                 else if ("up".equals(dir)) { fromY = cy - delta; toY = cy + delta; }
                 else if ("right".equals(dir)) { fromX = cx + (int) (width * 0.3); toX = cx - (int) (width * 0.3); }
                 else if ("left".equals(dir)) { fromX = cx - (int) (width * 0.3); toX = cx + (int) (width * 0.3); }
-                if (injectAllowed() && !gestureDirect(fromX, fromY, toX, toY, 260)) {
+                if (!gestureDirect(fromX, fromY, toX, toY, 260)) {
                     shell("input -d " + displayId + " swipe " + fromX + " " + fromY + " " + toX + " " + toY + " 260");
                 }
             } else if ("text".equals(op) && line.length() > 5) {
-                if (injectAllowed()) {
-                    String txt = line.substring(5);
-                    boolean done = false;
-                    if (!isAscii(txt)) done = pasteText(ctx, txt);
-                    if (!done) {
-                        shell("input -d " + displayId + " text '" + txt.replace("'", "'\\''") + "'");
-                    }
+                handled = true;
+                String txt = line.substring(5);
+                boolean done = false;
+                if (!isAscii(txt)) done = pasteText(ctx, txt);
+                if (!done) {
+                    shell("input -d " + displayId + " text '" + txt.replace("'", "'\\''") + "'");
                 }
             }
+            if (!handled) {
+                // 兜底：以前未知命令直接落到 if 链末尾，什么也不做也不回声 ——
+                // Dart 只看到「命令已写入 socket」就当成功了
+                if (KNOWN_OPS.contains(op)) {
+                    reply(replyTo, "err " + op + ": bad arguments");
+                } else {
+                    System.out.println("CMD_UNKNOWN " + line);
+                    reply(replyTo, "err unknown " + op);
+                }
+                return;
+            }
+            reply(replyTo, "ok " + op);
         } catch (Throwable t) {
             System.out.println("CMD_FAIL " + t);
+            reply(replyTo, "err " + op + ": " + t);
         }
     }
 
@@ -577,18 +717,21 @@ public final class VdHost {
                 }
             }
         }
-        // 采样哈希（每 4 个像素取一个 + 最后一个字节）：内容没变就不涨 frameSeq，
-        // 推送线程不会重复编码/发送同一帧 —— 静态界面下 CPU/带宽/电量几乎归零
-        int hash = 1;
-        for (int i = 0; i < need; i += 16) {
-            hash = 31 * hash + ((dst[i] & 0xff) << 16 | (dst[i + 1] & 0xff) << 8 | (dst[i + 2] & 0xff));
+        // 与上一帧缓冲直接比较（按 long 批比、首个不同即 break）：旧实现每帧都对
+        // 3.7MB 缓冲跑一遍全量 FNV-1a（每字节一次乘法的串行依赖链），静止画面时
+        // 采集线程 CPU 大头全花在这。语义不变：任意单字节变化都会推进 frameSeq。
+        byte[] prevFrameBytes;
+        synchronized (frameLock) {
+            FrameBuf pf = publishedFrame;
+            prevFrameBytes = pf == null ? null : pf.data;
         }
-        hash = 31 * hash + (dst[need - 1] & 0xff);
+        boolean differs = w != lastFrameW || h != lastFrameH
+                || prevFrameBytes == null || prevFrameBytes == dst
+                || frameDiffers(dst, prevFrameBytes, need);
         boolean published = false;
         synchronized (frameLock) {
-            if (forceFramePublish || hash != lastFrameHash || w != lastFrameW || h != lastFrameH) {
+            if (forceFramePublish || differs || w != lastFrameW || h != lastFrameH) {
                 forceFramePublish = false;
-                lastFrameHash = hash;
                 lastFrameW = w;
                 lastFrameH = h;
                 FrameBuf previous = publishedFrame;
@@ -786,11 +929,12 @@ public final class VdHost {
         displayId = -1;
     }
 
-    /** 切换分辨率：release 后重建（屏上的任务会随之销毁，需要重新 launch） */
-    private static void resize(Context ctx, int w, int h, int d, String stateFile) {
+    /** 切换分辨率：release 后重建（屏上的任务会随之销毁，需要重新 launch）。
+     *  返回 true 只有「新尺寸真的建成了」；回滚到旧尺寸 / 停机都返回 false（由调用方回执 err）。 */
+    private static boolean resize(Context ctx, int w, int h, int d, String stateFile) {
         if (w <= 0 || h <= 0 || d <= 0) {
             System.out.println("RESIZE_FAIL invalid args");
-            return;
+            return false;
         }
         final int oldW = width, oldH = height, oldDpi = dpi;
         releaseDisplay();
@@ -804,13 +948,28 @@ public final class VdHost {
             height = oldH;
             dpi = oldDpi;
             if (!createDisplay()) {
-                writeState(stateFile);
-                System.out.println("RESIZE_FAIL rollback failed");
-                return;
+                // 新尺寸和旧尺寸都建不出来：立即停机并删 state，
+                // 绝不 writeState 留下 display=-1 但 pid 存活、Dart status 报 alive 的僵尸
+                System.out.println("RESIZE_FAIL rollback failed, stopping host");
+                releaseDisplay();
+                stopped = true;
+                try {
+                    new File(stateFile).delete();
+                } catch (Throwable ignored) {
+                }
+                return false;
             }
+            writeState(stateFile);
+            // 回滚后尺寸是旧的：把真实尺寸推给已连接的客户端，调用方也能据此判失败
+            broadcastText("size " + width + " " + height);
+            return false;
         }
         writeState(stateFile);
+        // 尺寸推给所有画面客户端：Dart 悬浮小窗 / 原生悬浮窗的触摸坐标映射要跟着换，
+        // 否则还按旧宽高换算（点哪儿都不对）
+        broadcastText("size " + width + " " + height);
         System.out.println("VD_RESIZED display=" + displayId + " " + width + "x" + height + "@" + dpi);
+        return true;
     }
 
     /**
@@ -842,12 +1001,15 @@ public final class VdHost {
                 Bundle options = ActivityOptions.makeBasic().setLaunchDisplayId(targetDisplay).toBundle();
                 ctx.startActivity(intent, options);
                 trackedPackage = pkg;
+                trackExpireAt = android.os.SystemClock.uptimeMillis() + 60000L;
                 checkEscapedUntil = android.os.SystemClock.uptimeMillis() + 10000L;
                 System.out.println("LAUNCH_OK " + pkg + " display=" + targetDisplay);
             } else {
                 ctx.startActivity(intent);
                 // 用户主动拉回主屏：不再自动抢回来
                 trackedPackage = null;
+                trackExpireAt = 0L;
+                checkEscapedUntil = 0L;
                 System.out.println("TAKEOVER_OK " + pkg);
             }
         } catch (Throwable t) {
@@ -861,10 +1023,13 @@ public final class VdHost {
                 shell("am start" + displayArg + " -n " + pkg + "/" + comp);
                 if (targetDisplay >= 0) {
                     trackedPackage = pkg;
+                    trackExpireAt = android.os.SystemClock.uptimeMillis() + 60000L;
                     checkEscapedUntil = android.os.SystemClock.uptimeMillis() + 10000L;
                 } else {
                     // 用户主动拉回主屏：不跟踪、不抢回
                     trackedPackage = null;
+                    trackExpireAt = 0L;
+                    checkEscapedUntil = 0L;
                 }
                 System.out.println("LAUNCH_AM_OK " + pkg + "/" + comp);
             }
@@ -873,29 +1038,20 @@ public final class VdHost {
 
     /** `cmd package resolve-activity --brief <pkg>` → "pkg/Activity" 取后半段 */
     private static String resolveLauncherActivity(String pkg) {
-        try {
-            Process process = Runtime.getRuntime()
-                    .exec(new String[]{"sh", "-c", "cmd package resolve-activity --brief " + pkg + " | tail -n1"});
-            java.io.BufferedReader reader =
-                    new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream()));
-            String last = null;
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (!line.trim().isEmpty()) last = line.trim();
-            }
-            reader.close();
-            process.waitFor();
-            if (last == null) return null;
-            int slash = last.indexOf('/');
-            if (slash < 0 || slash == last.length() - 1) return null;
-            String comp = last.substring(slash + 1);
-            // `resolve-activity --brief` 常见输出是 `pkg/.MainActivity`（短横线写法）：
-            // Intent.setClassName(pkg, ".MainActivity") 不会自动补包名，必须展开成全类名
-            if (comp.startsWith(".")) comp = last.substring(0, slash) + comp;
-            return comp;
-        } catch (Throwable t) {
-            return null;
+        String out = runShell("cmd package resolve-activity --brief " + pkg + " | tail -n1", 5000L);
+        if (out == null) return null;
+        String last = null;
+        for (String line : out.split("\n")) {
+            if (!line.trim().isEmpty()) last = line.trim();
         }
+        if (last == null) return null;
+        int slash = last.indexOf('/');
+        if (slash < 0 || slash == last.length() - 1) return null;
+        String comp = last.substring(slash + 1);
+        // `resolve-activity --brief` 常见输出是 `pkg/.MainActivity`（短横线写法）：
+        // Intent.setClassName(pkg, ".MainActivity") 不会自动补包名，必须展开成全类名
+        if (comp.startsWith(".")) comp = last.substring(0, slash) + comp;
+        return comp;
     }
 
     /**
@@ -909,6 +1065,10 @@ public final class VdHost {
     private static void recoverIfEscaped(Context ctx) {
         final String pkg = trackedPackage;
         if (pkg == null || displayId <= 0) return;
+        if (android.os.SystemClock.uptimeMillis() >= trackExpireAt) {
+            trackedPackage = null;
+            return;
+        }
         final String[] top = resumedInfoOnDisplay(0);
         if (top == null || top[0] == null || !top[0].equals(pkg)) return;
         System.out.println("RECOVER " + pkg + " task=" + top[1]);
@@ -924,6 +1084,7 @@ public final class VdHost {
         // 搬不动才退回：只对主屏发 HOME（不带 -d 会同时发给当前焦点屏，
         // 虚拟屏若是焦点会把虚拟屏 App 也退掉）
         shell("input -d 0 keyevent 3");
+        if (displayId <= 0) return;
         launchToDisplay(ctx, pkg, null, displayId);
     }
 
@@ -963,187 +1124,140 @@ public final class VdHost {
         return null;
     }
 
-    /** 跑 shell 并把合并后的输出带回来（用于需要看命令结果的场景）。 */
+    /** 跑 shell 并把合并后的输出带回来（超时强杀子进程，绝不卡死单线程 worker）。 */
     private static String shellOutput(String command) {
-        Process process = null;
-        BufferedReader reader = null;
+        return runShell(command, 8000L);
+    }
+
+    /**
+     * 统一的 shell 执行器：独立排空线程读干净 stdout/stderr（避免管道满卡死），
+     * 调用线程用 waitFor(timeout) 限时；超时立即 destroyForcibly 强杀子进程。
+     * 返回合并输出；超时或启动失败返回 null。
+     */
+    private static String runShell(String command, long timeoutMs) {
+        Process p = null;
+        Thread drainer = null;
         try {
             ProcessBuilder pb = new ProcessBuilder("sh", "-c", command);
             pb.redirectErrorStream(true);
-            process = pb.start();
-            reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (sb.length() < 8192) sb.append(line).append('\n');
+            p = pb.start();
+            final StringBuilder sb = new StringBuilder();
+            final BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            drainer = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    String line;
+                    try {
+                        while ((line = reader.readLine()) != null) {
+                            if (!line.isEmpty() && line.startsWith("Error")) {
+                                System.out.println("SHELL_ERR " + line + " · " + command);
+                            }
+                            if (sb.length() < 32768) sb.append(line).append('\n');
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        try {
+                            reader.close();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }, "vd-shell-drain");
+            drainer.setDaemon(true);
+            drainer.start();
+            if (!p.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                System.out.println("SHELL_TIMEOUT " + timeoutMs + "ms · " + command);
+                try {
+                    p.destroy();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    p.destroyForcibly();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    drainer.join(300);
+                } catch (Throwable ignored) {
+                }
+                return null;
             }
-            reader.close();
-            process.waitFor();
+            try {
+                drainer.join(500);
+            } catch (Throwable ignored) {
+            }
+            int code = p.exitValue();
+            if (code != 0) System.out.println("SHELL_EXIT " + code + " · " + command);
             return sb.toString();
         } catch (Throwable t) {
-            return null;
-        } finally {
-            try {
-                if (reader != null) reader.close();
-            } catch (Throwable ignored) {
-            }
-            try {
-                if (process != null) process.destroy();
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    /**
-     * 指定屏幕 resumed 的 {包名, 所在 taskId}；taskId 解析不到时为 null。
-     * 解析 `dumpsys activity activities`：按 `Display #N` / `mDisplayId=N` 分段，
-     * 记录当前 `Task{...#id}`，再在 ResumedActivity 行里取包名。
-     */
-    private static String[] resumedInfoOnDisplay(int targetDisplay) {
-        Process process = null;
-        BufferedReader reader = null;
-        try {
-            ProcessBuilder pb = new ProcessBuilder("sh", "-c", "dumpsys activity activities");
-            pb.redirectErrorStream(true);
-            process = pb.start();
-            reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            java.util.regex.Pattern displayNum =
-                    java.util.regex.Pattern.compile("Display #(\\d+)|mDisplayId=(\\d+)");
-            java.util.regex.Pattern pkgPattern = java.util.regex.Pattern.compile("u\\d+\\s+([^/\\s]+)/");
-            java.util.regex.Pattern taskPat =
-                    java.util.regex.Pattern.compile("(?:Task|RootTask|ActivityStack)\\{[^}]*#(\\d+)");
-            String line;
-            int curDisplay = -1;
-            boolean sawDisplayHeader = false;
-            String curTask = null;
-            String[] result = null;
-            while ((line = reader.readLine()) != null) {
-                java.util.regex.Matcher dm = displayNum.matcher(line);
-                if (dm.find()) {
-                    sawDisplayHeader = true;
-                    String g = dm.group(1) != null ? dm.group(1) : dm.group(2);
-                    try {
-                        curDisplay = Integer.parseInt(g);
-                    } catch (Throwable ignored) {
-                    }
-                    curTask = null;
-                    continue;
-                }
-                java.util.regex.Matcher tm = taskPat.matcher(line);
-                if (tm.find()) {
-                    curTask = tm.group(1);
-                }
-                if (!line.contains("ResumedActivity")) continue;
-                java.util.regex.Matcher pm = pkgPattern.matcher(line);
-                if (!pm.find()) continue;
-                if (curDisplay == targetDisplay) {
-                    result = new String[]{pm.group(1), curTask};
-                    break;
-                }
-                // 老系统没有 Display 分段：把第一条当成主屏的
-                if (!sawDisplayHeader && targetDisplay == 0 && result == null) {
-                    result = new String[]{pm.group(1), curTask};
-                }
-            }
-            return result;
-        } catch (Throwable t) {
-            return null;
-        } finally {
-            try {
-                if (reader != null) reader.close();
-            } catch (Throwable ignored) {
-            }
-            try {
-                if (process != null) process.destroy();
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    /**
-     * 指定屏幕上 resumed 的包名（兼容旧调用）。
-     */
-    /**
-     * 指定屏幕上 resumed 的包名。
-     * 解析 `dumpsys activity activities`：按 `Display #N` / `mDisplayId=N` 分段，
-     * 每段里找 `mResumedActivity` / `topResumedActivity` / `ResumedActivity` 行取
-     * `u0 com.pkg/.Main` 里的包名；老系统输出没有 Display 头时退回「第一条」。
-     */
-    private static String topActivityPackageOnDisplay(int targetDisplay) {
-        Process process = null;
-        BufferedReader reader = null;
-        try {
-            ProcessBuilder pb = new ProcessBuilder("sh", "-c", "dumpsys activity activities");
-            pb.redirectErrorStream(true);
-            process = pb.start();
-            reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            java.util.regex.Pattern displayNum =
-                    java.util.regex.Pattern.compile("Display #(\\d+)|mDisplayId=(\\d+)");
-            java.util.regex.Pattern pkgPattern = java.util.regex.Pattern.compile("u\\d+\\s+([^/\\s]+)/");
-            String line;
-            int curDisplay = -1;
-            boolean sawDisplayHeader = false;
-            String result = null;
-            while ((line = reader.readLine()) != null) {
-                java.util.regex.Matcher dm = displayNum.matcher(line);
-                if (dm.find()) {
-                    sawDisplayHeader = true;
-                    String g = dm.group(1) != null ? dm.group(1) : dm.group(2);
-                    try {
-                        curDisplay = Integer.parseInt(g);
-                    } catch (Throwable ignored) {
-                    }
-                    continue;
-                }
-                if (!line.contains("ResumedActivity")) continue;
-                java.util.regex.Matcher pm = pkgPattern.matcher(line);
-                if (!pm.find()) continue;
-                if (curDisplay == targetDisplay) {
-                    result = pm.group(1);
-                    break;
-                }
-                // 老系统没有 Display 分段：把第一条当成主屏的
-                if (!sawDisplayHeader && targetDisplay == 0 && result == null) {
-                    result = pm.group(1);
-                }
-            }
-            return result;
-        } catch (Throwable t) {
-            return null;
-        } finally {
-            try {
-                if (reader != null) reader.close();
-            } catch (Throwable ignored) {
-            }
-            try {
-                if (process != null) process.destroy();
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    /**
-     * 跑一条 shell 命令。必须把 stdout/stderr 读干净再 waitFor：
-     * 只 waitFor 不读管道，输出超过管道缓冲（64KB）时子进程会卡在 write 上永不退出。
-     */
-    private static void shell(String command) {
-        try {
-            ProcessBuilder pb = new ProcessBuilder("sh", "-c", command);
-            pb.redirectErrorStream(true);
-            Process p = pb.start();
-            BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (!line.isEmpty() && line.startsWith("Error")) {
-                    System.out.println("SHELL_ERR " + line + " · " + command);
-                }
-            }
-            reader.close();
-            int code = p.waitFor();
-            if (code != 0) System.out.println("SHELL_EXIT " + code + " · " + command);
-        } catch (Throwable t) {
             System.out.println("SHELL_FAIL " + t);
+            return null;
+        } finally {
+            if (p != null) {
+                try {
+                    p.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
         }
+    }
+
+    /** 指定屏幕 resumed 的 {包名, 所在 taskId}；只跑一次 dumpsys（不再重复解析）。 */
+    private static String[] resumedInfoOnDisplay(int targetDisplay) {
+        String dump = runShell("dumpsys activity activities", 8000L);
+        return dump == null ? null : parseResumedInfo(dump, targetDisplay);
+    }
+
+    /** 纯函数：解析 `dumpsys activity activities` 文本里指定屏 resumed 的包名与 taskId。 */
+    public static String[] parseResumedInfo(String dump, int targetDisplay) {
+        java.util.regex.Pattern displayNum =
+                java.util.regex.Pattern.compile("Display #(\\d+)|mDisplayId=(\\d+)");
+        java.util.regex.Pattern pkgPattern = java.util.regex.Pattern.compile("u\\d+\\s+([^/\\s]+)/");
+        java.util.regex.Pattern taskPat =
+                java.util.regex.Pattern.compile("(?:Task|RootTask|ActivityStack)\\{[^}]*#(\\d+)");
+        int curDisplay = -1;
+        boolean sawDisplayHeader = false;
+        String curTask = null;
+        String[] result = null;
+        for (String line : dump.split("\n")) {
+            java.util.regex.Matcher dm = displayNum.matcher(line);
+            if (dm.find()) {
+                sawDisplayHeader = true;
+                String g = dm.group(1) != null ? dm.group(1) : dm.group(2);
+                try {
+                    curDisplay = Integer.parseInt(g);
+                } catch (Throwable ignored) {
+                }
+                curTask = null;
+                continue;
+            }
+            java.util.regex.Matcher tm = taskPat.matcher(line);
+            if (tm.find()) {
+                curTask = tm.group(1);
+            }
+            if (!line.contains("ResumedActivity")) continue;
+            java.util.regex.Matcher pm = pkgPattern.matcher(line);
+            if (!pm.find()) continue;
+            if (curDisplay == targetDisplay) {
+                result = new String[]{pm.group(1), curTask};
+                break;
+            }
+            // 老系统没有 Display 分段：把第一条当成主屏的
+            if (!sawDisplayHeader && targetDisplay == 0 && result == null) {
+                result = new String[]{pm.group(1), curTask};
+            }
+        }
+        return result;
+    }
+
+    /** 指定屏幕上 resumed 的包名（兼容旧调用）：复用同一份 dumpsys 解析。 */
+    private static String topActivityPackageOnDisplay(int targetDisplay) {
+        String[] info = resumedInfoOnDisplay(targetDisplay);
+        return info == null ? null : info[0];
+    }
+
+    /** 跑一条不关心输出的 shell 命令（带超时保护）。 */
+    private static void shell(String command) {
+        runShell(command, 8000L);
     }
 
     private static boolean isKeyguardLocked() {
@@ -1159,6 +1273,14 @@ public final class VdHost {
     }
 
     private static void writeState(String path) {
+        // 没有有效虚拟屏时禁止写出 display=-1 的「假 alive」状态；删掉旧 state 让 Dart 侧立刻看到停机
+        if (displayId <= 0) {
+            try {
+                new File(path).delete();
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
         // 先写 .tmp 再 rename：App 侧 status() 是「cat 这个文件」，直接覆盖写会被读到半截
         // （display= 那行还没落盘 → 误判成「没在运行」）
         final boolean lockedNow = isKeyguardLocked();
@@ -1388,7 +1510,10 @@ public final class VdHost {
                 // 按住不动：不发 MOVE，直接等够时长再抬（长按识别要求按下后无移动）
                 Thread.sleep(dur);
                 long up = android.os.SystemClock.uptimeMillis();
-                if (!sendMotion(android.view.MotionEvent.ACTION_UP, x1, y1, down, up)) return true;
+                if (!sendMotion(android.view.MotionEvent.ACTION_UP, x1, y1, down, up)) {
+                    sendMotion(android.view.MotionEvent.ACTION_CANCEL, x1, y1, down, up + 1);
+                    return false;
+                }
                 return true;
             }
             int steps = Math.max(2, dur / 16);
@@ -1401,13 +1526,24 @@ public final class VdHost {
                 int action = i == steps ? android.view.MotionEvent.ACTION_UP : android.view.MotionEvent.ACTION_MOVE;
                 long now = android.os.SystemClock.uptimeMillis();
                 if (!sendMotion(action, x, y, down, now)) {
-                    // 中途失败：补一个 UP 收尾，别让界面卡在「按下」状态
-                    sendMotion(android.view.MotionEvent.ACTION_UP, x, y, down, android.os.SystemClock.uptimeMillis());
-                    return true;
+                    // 中途失败：补 ACTION_CANCEL 取消这次直注手势，再返回 false 让调用方
+                    // 完整回退 `input -d`，避免既点了「按下」又跳过「抬起」导致界面卡住
+                    sendMotion(android.view.MotionEvent.ACTION_CANCEL, x, y, down, now + 1);
+                    return false;
                 }
             }
         } catch (InterruptedException e) {
-            sendMotion(android.view.MotionEvent.ACTION_CANCEL, x2, y2, down, android.os.SystemClock.uptimeMillis());
+            // shutdownNow 会中断 worker：发 CANCEL 收尾并返回 false 触发回退，同时保留中断标记
+            sendMotion(android.view.MotionEvent.ACTION_CANCEL, x2, y2, down,
+                    android.os.SystemClock.uptimeMillis());
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Throwable t) {
+            inputDirectBroken = true;
+            System.out.println("INPUT_DIRECT_FAIL " + t);
+            sendMotion(android.view.MotionEvent.ACTION_CANCEL, x2, y2, down,
+                    android.os.SystemClock.uptimeMillis());
+            return false;
         }
         return true;
     }
@@ -1568,6 +1704,17 @@ public final class VdHost {
                                     }
                                 }
                                 if (rejected) break;
+                                // 握手成功回一条文本 ack：客户端只有在收到它之后才把连接标为
+                                // connected 并下发 stream start / 控制命令（避免命令抢在认证前丢失）
+                                synchronized (sc) {
+                                    try {
+                                        // v2 后缀 = 本宿主会为每条控制命令回 ok/err（Dart 侧据此决定是否等回执）
+                                        sc.out.write("ack hello v2\n".getBytes("UTF-8"));
+                                        sc.out.flush();
+                                    } catch (Throwable e) {
+                                        break;
+                                    }
+                                }
                                 System.out.println("VD_STREAM_CLIENT");
                                 startClientSender(sc);
                             } else {
@@ -1600,7 +1747,7 @@ public final class VdHost {
                         w.execute(new Runnable() {
                             @Override
                             public void run() {
-                                handleCommand(hostCtx, cmd, activeStateFile);
+                                handleCommand(hostCtx, cmd, activeStateFile, sc);
                             }
                         });
                     }

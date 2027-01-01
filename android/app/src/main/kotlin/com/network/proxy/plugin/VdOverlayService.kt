@@ -75,6 +75,12 @@ class VdOverlayService : Service() {
     /** 最近一帧的 Bitmap 引用：换新帧时 recycle 旧的，避免高帧率下每帧一张原生位图堆积 */
     private var currentBmp: android.graphics.Bitmap? = null
 
+    /** 单槽最新帧 + 合并 posting：读帧线程绝不每帧 handler.post，避免 UI 消息队列被帧淹没 */
+    private val frameLock = Any()
+    private var pendingBmp: android.graphics.Bitmap? = null
+    @Volatile
+    private var framePosted = false
+
     /** 展开态窗口宽高（px）：折叠成单行标题栏时用它还原 */
     private var winW = 0
     private var winH = 0
@@ -102,6 +108,25 @@ class VdOverlayService : Service() {
 
     @Volatile
     private var displayH = 0
+
+    private val flushFrame = Runnable {
+        framePosted = false
+        val bmp = synchronized(frameLock) {
+            val b = pendingBmp
+            pendingBmp = null
+            b
+        } ?: return@Runnable
+        if (!running) {
+            bmp.recycle()
+            return@Runnable
+        }
+        val prev = currentBmp
+        imageView?.setImageBitmap(bmp)
+        currentBmp = bmp
+        if (prev != null && prev !== bmp && !prev.isRecycled) {
+            prev.recycle()
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -194,6 +219,18 @@ class VdOverlayService : Service() {
         }
         stopNetwork()
         handler.removeCallbacksAndMessages(null)
+        framePosted = false
+        val pending = synchronized(frameLock) {
+            val b = pendingBmp
+            pendingBmp = null
+            b
+        }
+        if (pending != null && !pending.isRecycled) {
+            try {
+                pending.recycle()
+            } catch (_: Throwable) {
+            }
+        }
         val last = currentBmp
         currentBmp = null
         if (last != null && !last.isRecycled) {
@@ -556,10 +593,12 @@ class VdOverlayService : Service() {
         return Pair(px, py)
     }
 
-    // 命令发送队列：触摸回调/主线程绝不能直接写 socket
+    // 命令队列：触摸回调/主线程绝不能直接写 socket
     // （Android 9+ 主线程做网络 IO 抛 NetworkOnMainThreadException，且对端不读时
     //  synchronized(sockLock) 会卡住 UI 线程 → 点一下悬浮窗界面就卡死/崩）
-    private val cmdQueue = ArrayDeque<String>()
+    // 控制命令（stream start/stop）单独排队且只合并同类最新一条，绝不被触摸命令挤掉。
+    private val ctrlQueue = ArrayDeque<String>()
+    private val streamQueue = ArrayDeque<String>()
     private val cmdLock = java.lang.Object()
     @Volatile
     private var destroyed = false
@@ -567,8 +606,17 @@ class VdOverlayService : Service() {
 
     private fun sendCmd(line: String) {
         synchronized(cmdLock) {
-            if (cmdQueue.size >= 128) cmdQueue.removeFirst()
-            cmdQueue.addLast(line)
+            if (line.startsWith("stream start")) {
+                // 窗口 resize / fps 变更连续触发时只保留最新的一次 stream start
+                streamQueue.clear()
+                streamQueue.addLast(line)
+            } else if (line.startsWith("stream ") || line.startsWith("hello ")) {
+                streamQueue.addLast(line)
+            } else {
+                // 触摸命令队列满时丢最旧的一条，绝不丢 stream start 等控制命令
+                if (ctrlQueue.size >= 256) ctrlQueue.removeFirst()
+                ctrlQueue.addLast(line)
+            }
             cmdLock.notifyAll()
         }
     }
@@ -579,13 +627,14 @@ class VdOverlayService : Service() {
             while (!destroyed) {
                 var line: String? = null
                 synchronized(cmdLock) {
-                    if (cmdQueue.isEmpty()) {
+                    if (streamQueue.isEmpty() && ctrlQueue.isEmpty()) {
                         try {
                             cmdLock.wait(200)
                         } catch (_: InterruptedException) {
                         }
                     }
-                    if (cmdQueue.isNotEmpty()) line = cmdQueue.removeFirst()
+                    if (streamQueue.isNotEmpty()) line = streamQueue.removeFirst()
+                    else if (ctrlQueue.isNotEmpty()) line = ctrlQueue.removeFirst()
                 }
                 val l = line ?: continue
                 synchronized(sockLock) {
@@ -606,7 +655,8 @@ class VdOverlayService : Service() {
     private fun stopNetwork() {
         running = false
         synchronized(cmdLock) {
-            cmdQueue.clear()
+            streamQueue.clear()
+            ctrlQueue.clear()
         }
         val s: Socket?
         synchronized(sockLock) {
@@ -617,6 +667,22 @@ class VdOverlayService : Service() {
         try {
             s?.close()
         } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * 宿主推的文本行：目前只有 `size <w> <h>` 对悬浮窗有意义 —— resize 之后虚拟屏逻辑尺寸
+     * 会变，触摸坐标映射必须跟着换（否则还是按旧宽高换算，点哪儿都不对）。
+     */
+    private fun handleTextLine(line: String) {
+        if (!line.startsWith("size ")) return
+        val p = line.split(' ')
+        if (p.size < 3) return
+        val w = p[1].toIntOrNull() ?: return
+        val h = p[2].toIntOrNull() ?: return
+        if (w > 0 && h > 0) {
+            displayW = w
+            displayH = h
         }
     }
 
@@ -652,9 +718,21 @@ class VdOverlayService : Service() {
                     sendCmd("stream start $maxWidth $fps")
                     delay = 400L
                     val din = DataInputStream(s.getInputStream())
+                    val lineBuf = StringBuilder()
                     while (running) {
-                        val magic = din.readUnsignedByte()
-                        if (magic != 0xFF) continue
+                        val b = din.readUnsignedByte()
+                        if (b != 0xFF) {
+                            // 0xFF 开头是二进制帧，其余是宿主推的文本行（ack hello / ok / err /
+                            // size W H）。文本行恒为 ASCII（< 0x80），不可能含 0xFF，按行收完再解析。
+                            if (b == '\n'.code) {
+                                val line = lineBuf.toString().trim()
+                                lineBuf.setLength(0)
+                                if (line.isNotEmpty) handleTextLine(line)
+                            } else if (b != '\r'.code && lineBuf.length < 256) {
+                                lineBuf.append(b.toChar())
+                            }
+                            continue
+                        }
                         val fmt = din.readUnsignedByte()
                         if (fmt != 1 && fmt != 2) continue
                         val w = din.readInt()
@@ -671,22 +749,18 @@ class VdOverlayService : Service() {
                             null
                         }
                         if (bmp != null) {
-                            // 没拿到虚拟屏真实尺寸时退回帧尺寸（老调用方）
-                            if (displayW <= 0 || displayH <= 0) {
-                                displayW = w
-                                displayH = h
+                            // 显示/触摸的真实物理尺寸只认 Intent 传来的 state（virtualW/virtualH）
+                            // 和宿主 resize 后推的 `size W H` 文本行：流里的 w/h 是按 maxWidth
+                            // 缩放后的帧尺寸，拿它当物理尺寸会导致触摸错位。
+                            synchronized(frameLock) {
+                                val prev = pendingBmp
+                                pendingBmp = bmp
+                                if (prev != null && !prev.isRecycled) prev.recycle()
                             }
-                            handler.post {
-                                if (!running) {
-                                    bmp.recycle()
-                                    return@post
-                                }
-                                val prev = currentBmp
-                                imageView?.setImageBitmap(bmp)
-                                currentBmp = bmp
-                                if (prev != null && prev !== bmp && !prev.isRecycled) {
-                                    prev.recycle()
-                                }
+                            // 单槽合并：同一时刻最多排一个 flush 回调，绝不每帧 post 一次
+                            if (!framePosted) {
+                                framePosted = true
+                                handler.post(flushFrame)
                             }
                         }
                     }
