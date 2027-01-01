@@ -24,6 +24,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/network/util/cert/x509.dart';
 import 'package:proxypin/ui/component/buttons.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import 'package:proxypin/ui/component/text_field.dart';
 import 'package:proxypin/utils/platform.dart';
 
@@ -77,68 +78,69 @@ class _CertHashPageState extends State<CertHashPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-        appBar: AppBar(title: Text(localizations.systemCertName, style: TextStyle(fontSize: 16)), centerTitle: true),
-        resizeToAvoidBottomInset: false,
-        body: ListView(children: [
-          Wrap(alignment: WrapAlignment.end, children: [
-            ElevatedButton.icon(
-                onPressed: () async {
-                  final picked = await FilePicker.pickFile(
-                      type: FileType.custom, allowedExtensions: ['crt', 'pem', 'cer', 'der']);
-                  if (picked == null) return;
+      appBar: AppBar(
+          title: Text(localizations.systemCertName,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
+          centerTitle: true),
+      body: Column(children: [
+        ToolActionBar(children: [
+          ToolActionButton(
+              icon: ToolIcons.openFile,
+              tooltip: localizations.commonFile,
+              onPressed: _pickCert),
+          ToolActionButton(
+              icon: ToolIcons.clear,
+              tooltip: localizations.clear,
+              onPressed: input.clear),
+          ToolActionButton(
+              icon: Icons.play_arrow_rounded,
+              tooltip: localizations.commonRun,
+              onPressed: () {
+                getSubjectName();
+                FocusScope.of(context).unfocus();
+              }),
+        ]),
+        Expanded(
+            child: Column(children: [
+          SizedBox(
+              height: 260,
+              child: ToolSectionCard(
+                  title: localizations.inputContent,
+                  child: TextFormField(
+                      maxLines: null,
+                      expands: true,
+                      controller: input,
+                      onTapOutside: (event) =>
+                          FocusManager.instance.primaryFocus?.unfocus(),
+                      keyboardType: TextInputType.text,
+                      decoration: decoration(context, label: localizations.inputContent)))),
+          Expanded(
+              child: ToolSectionCard(
+                  expand: true,
+                  title: '${localizations.output} · Android ${localizations.systemCertName}',
+                  child: TextFormField(
+                      maxLines: null,
+                      expands: true,
+                      readOnly: true,
+                      controller: decodeData,
+                      decoration: decoration(
+                          context, label: 'Android ${localizations.systemCertName}')))),
+        ])),
+      ]),
+    );
+  }
 
-                  File file = File(picked.path!);
-                  var bytes = await file.readAsBytes();
-                  // 文件选择器是另一个窗口/Activity，返回时本页可能已被关闭：
-                  // 对已 dispose 的 controller 赋值会抛异常。
-                  if (!mounted) return;
-                  input.text = tryDerFormat(bytes) ?? String.fromCharCodes(bytes);
-                  getSubjectName();
-                },
-                style: Buttons.buttonStyle,
-                icon: const Icon(Icons.folder_open),
-                label: Text(localizations.commonFile)),
-            const SizedBox(width: 15),
-            ElevatedButton.icon(
-                onPressed: () => input.clear(),
-                style: Buttons.buttonStyle,
-                icon: const Icon(Icons.clear),
-                label: Text(localizations.clear)),
-            const SizedBox(width: 15),
-            FilledButton.icon(
-                onPressed: () {
-                  getSubjectName();
-                  FocusScope.of(context).unfocus();
-                },
-                style: Buttons.buttonStyle,
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: Text(localizations.commonRun)),
-            const SizedBox(width: 15),
-          ]),
-          const SizedBox(width: 10),
-          Container(
-              padding: const EdgeInsets.all(10),
-              height: 350,
-              child: TextFormField(
-                  maxLines: 50,
-                  controller: input,
-                  onTapOutside: (event) => FocusManager.instance.primaryFocus?.unfocus(),
-                  keyboardType: TextInputType.text,
-                  decoration: decoration(context, label: localizations.inputContent))),
-          Align(
-              alignment: Alignment.bottomLeft,
-              child: TextButton(
-                  onPressed: () {}, child: Text("${localizations.output}:", style: TextStyle(fontSize: 16)))),
-          Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              height: 150,
-              child: TextFormField(
-                  maxLines: 30,
-                  readOnly: true,
-                  controller: decodeData,
-                  decoration: decoration(context, label: 'Android ${localizations.systemCertName}'))),
-        ]));
+  Future<void> _pickCert() async {
+    final picked = await FilePicker.pickFile(
+        type: FileType.custom, allowedExtensions: ['crt', 'pem', 'cer', 'der']);
+    if (picked == null) return;
+    File file = File(picked.path!);
+    var bytes = await file.readAsBytes();
+    // 文件选择器是另一个窗口/Activity，返回时本页可能已被关闭：
+    // 对已 dispose 的 controller 赋值会抛异常。
+    if (!mounted) return;
+    input.text = tryDerFormat(bytes) ?? String.fromCharCodes(bytes);
+    getSubjectName();
   }
 
   void getSubjectName() {
