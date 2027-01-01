@@ -22,6 +22,8 @@ Future<ServerSocket> _fakeHost(
 }) async {
   final server = await ServerSocket.bind('127.0.0.1', 0);
   server.listen((socket) {
+    // 客户端主动关闭可能让 socket.add 报 RST，错误经 socket.done 冒泡；吞掉避免测试被未处理异常打断
+    socket.done.catchError((Object _) {});
     socket.listen((chunk) {
       for (final line in utf8.decode(chunk).split('\n')) {
         if (line.isEmpty) continue;

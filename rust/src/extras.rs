@@ -683,7 +683,8 @@ fn p_emit_length_delimited(base: usize, depth: usize, number: i32, b: &[u8], out
             return;
         }
     }
-    out.push([depth as i32, number, 2, PK_BYTES, 0, b.len() as i32]);
+    let off = (b.as_ptr() as usize).wrapping_sub(base) as i32;
+    out.push([depth as i32, number, 2, PK_BYTES, off, b.len() as i32]);
 }
 
 /// protobuf 盲解：输出扁平节点流，每节点 6 个 i32：
@@ -852,6 +853,9 @@ mod tests {
         buf2.extend_from_slice(&raw);
         let (_, nodes2) = proto_dump(&buf2, 0, 8);
         assert_eq!(nodes2[0][..4], [0, 9, 2, PK_BYTES]);
+        let off = nodes2[0][4] as usize;
+        let len = nodes2[0][5] as usize;
+        assert_eq!(&buf2[off..off + len], &raw[..]);
 
         // 截断：读完的字段保留，坏字段丢弃
         let mut cut = buf.clone();

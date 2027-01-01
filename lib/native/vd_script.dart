@@ -292,7 +292,13 @@ class VdCaptureCursor {
 
   /// 直接从抓包桥喂一条命中项（跳过 McpBridge：单测与外部注入用）。
   void debugSeed(int index, Map<String, dynamic> data) {
-    _hits.insert(0, VdCaptureHit(index, data));
+    final hit = VdCaptureHit(index, data);
+    // 与生产 poll() 一致：始终按 index 降序（最新在前）
+    var pos = 0;
+    while (pos < _hits.length && _hits[pos].index > index) {
+      pos++;
+    }
+    _hits.insert(pos, hit);
   }
 
   static Map<String, dynamic> _summarize(HttpRequest request) {
