@@ -216,6 +216,9 @@ class VdScriptRunner {
     }
   }
 
+  static final RegExp _statusDigits = RegExp(r'^\d{3}$');
+  static final RegExp _statusClass = RegExp(r'^[1-5]xx$');
+
   static Future<VdScriptRunResult> run(
     List<VdStep> steps, {
     Duration timeout = const Duration(seconds: 120),
@@ -313,9 +316,9 @@ class VdScriptRunner {
     final spec = parts.first.toLowerCase();
     int? exact;
     String? cls;
-    if (RegExp(r'^\d{3}$').hasMatch(spec)) {
+    if (_statusDigits.hasMatch(spec)) {
       exact = int.parse(spec);
-    } else if (RegExp(r'^[1-5]xx$').hasMatch(spec)) {
+    } else if (_statusClass.hasMatch(spec)) {
       cls = spec.substring(0, 1);
     } else {
       return (false, 'status must be a 3-digit code or Nxx, got "$spec"');
@@ -465,9 +468,19 @@ class VdScriptRunner {
         if (p == null) return (false, 'longpress needs x y');
         return (await VirtualDisplay.longPress(p[0], p[1]), null);
       case 'swipe':
-        final p = _ints(arg, 4);
-        if (p == null) return (false, 'swipe needs x1 y1 x2 y2');
-        return (await VirtualDisplay.swipe(p[0], p[1], p[2], p[3]), null);
+        // 可选第 5 个参数为时长（与 VirtualDisplay.swipe / VdHost 协议一致）
+        final parts = arg.split(_wsRun).where((e) => e.isNotEmpty).toList();
+        final p = parts.length >= 4 ? _ints(parts.sublist(0, 4).join(' '), 4) : null;
+        if (p == null) return (false, 'swipe needs x1 y1 x2 y2 [durationMs]');
+        int? durationMs;
+        if (parts.length >= 5) {
+          durationMs = int.tryParse(parts[4]);
+          if (durationMs == null || durationMs < 30) {
+            return (false, 'swipe duration must be >= 30ms');
+          }
+        }
+        return (await VirtualDisplay.swipe(p[0], p[1], p[2], p[3],
+            durationMs: durationMs ?? 300), null);
       case 'text':
         return (await VirtualDisplay.text(arg), null);
       case 'key':

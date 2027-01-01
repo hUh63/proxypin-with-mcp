@@ -51,6 +51,15 @@ external int _ppDiffLines(
 );
 
 @ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>, ffi.Size)>(
+    symbol: 'pp_hex_decode')
+external int _ppHexDecode(
+  ffi.Pointer<ffi.Uint8> input,
+  int inLen,
+  ffi.Pointer<ffi.Uint8> out,
+  int outCapacity,
+);
+
+@ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>, ffi.Size)>(
     symbol: 'pp_hex_encode')
 external int _ppHexEncode(
   ffi.Pointer<ffi.Uint8> input,
@@ -436,6 +445,37 @@ class RustDiff {
       final n = _ppHexEncodeSep(inPtr, len, sep & 0xff, outPtr, outCap);
       if (n < 0) throw StateError('pp_hex_encode_sep returned $n');
       return String.fromCharCodes(outPtr.asTypedList(n));
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  static final _ReusableByteBuf _hexDecInBuf = _ReusableByteBuf();
+  static final _ReusableByteBuf _hexDecOutBuf = _ReusableByteBuf();
+
+  /// 十六进制字符串 → 字节（与 `HexUtils.decode` 语义完全一致：忽略空格、
+  /// 大小写不敏感、奇数长度前补 0）。
+  ///
+  /// 返回 null 表示内核不可用或含非法字符，调用方回退 Dart（由 Dart 抛 FormatException）。
+  static Uint8List? hexDecode(String hex) {
+    if (!available) return null;
+    try {
+      final units = hex.codeUnits;
+      final len = units.length;
+      if (len == 0) return Uint8List(0);
+      final inPtr = _hexDecInBuf.ensure(len);
+      final src = inPtr.asTypedList(len);
+      for (var i = 0; i < len; i++) {
+        final c = units[i];
+        if (c > 127) return null; // 非 ASCII：交给 Dart 抛 FormatException
+        src[i] = c;
+      }
+      final outCap = (len + 1) ~/ 2;
+      final outPtr = _hexDecOutBuf.ensure(outCap);
+      final n = _ppHexDecode(inPtr, len, outPtr, outCap);
+      if (n < 0) return null;
+      return Uint8List.fromList(outPtr.asTypedList(n));
     } catch (_) {
       _failed = true;
       return null;

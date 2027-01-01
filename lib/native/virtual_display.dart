@@ -71,7 +71,9 @@ class VirtualDisplay {
     final state = await status();
     final id = state?.displayId;
     _displayIdCache = id;
-    _displayIdAt = now;
+    // 未运行时不做 3 秒负缓存：外部（另一脚本 / MCP）在这期间启动宿主时，
+    // dumpUi 会连续 3 秒拿不到 displayId；只在 300ms 内短暂抑制重复 status 查询。
+    _displayIdAt = id == null ? now.subtract(const Duration(milliseconds: 2700)) : now;
     return id;
   }
 
@@ -264,6 +266,9 @@ class VirtualDisplay {
     return _sendCommand('scroll $dir', mode: mode);
   }
 
+  static final RegExp _newlines = RegExp(r'[\r\n]+');
+  static final RegExp _base64Whitespace = RegExp(r'\s+');
+
   /// 往虚拟屏的输入框写文字。
   ///
   /// 先走无障碍（`ACTION_SET_TEXT`，支持中文/emoji），失败再退回 `input text`（只支持 ASCII）。
@@ -277,7 +282,7 @@ class VirtualDisplay {
       }
     }
     // shell 回退走「一行一条命令」的文件协议，换行会把命令写坏成两条
-    final singleLine = value.replaceAll(RegExp(r'[\r\n]+'), ' ');
+    final singleLine = value.replaceAll(_newlines, ' ');
     return _sendCommand('text $singleLine', mode: mode);
   }
 
@@ -466,7 +471,7 @@ class VirtualDisplay {
     try {
       final result = await _shell(command, timeoutMs: 8000, mode: mode);
       final text = (result['stdout'] ?? '').toString();
-      final clean = text.replaceAll(RegExp(r'\s+'), '');
+      final clean = text.replaceAll(_base64Whitespace, '');
       if (clean.isEmpty) {
         logger.w('virtual display host shot empty: ${(result['stderr'] ?? '').toString().trim()}');
         return null;

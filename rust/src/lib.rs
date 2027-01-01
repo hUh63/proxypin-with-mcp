@@ -1900,6 +1900,157 @@ pub extern "C" fn pp_hex_encode(
     w as i32
 }
 
+#[inline]
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// 十六进制字符串 → 字节（与 Dart `HexUtils.decode` 语义一致：忽略 ASCII 空格、
+/// 大小写不敏感、奇数长度视为高位补 0）。
+///
+/// `pp_hex_decode(input_ptr, len, out_ptr, out_capacity)`
+/// 返回写入的字节数；-1 = 参数非法或出现非十六进制字符；-2 = 输出缓冲区不足。
+#[no_mangle]
+pub extern "C" fn pp_hex_decode(
+    input_ptr: *const u8,
+    len: usize,
+    out_ptr: *mut u8,
+    out_capacity: usize,
+) -> i32 {
+    if out_ptr.is_null() || (input_ptr.is_null() && len > 0) {
+        return -1;
+    }
+    if len == 0 {
+        return 0;
+    }
+    let input = unsafe { slice::from_raw_parts(input_ptr, len) };
+    let digits = input.iter().filter(|&&b| b != b' ').count();
+    let need = (digits + 1) / 2;
+    if need > out_capacity {
+        return -2;
+    }
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, need) };
+    let mut w = 0usize;
+    // Dart 对奇数长度是 `"0" + str`（前补 0），即第一个十六进制数字是**低位**，
+    // 所以预置 hi=0 让首个字符与之组合成单字节。
+    let mut hi: Option<u8> = if digits % 2 == 1 { Some(0) } else { None };
+    for &b in input {
+        if b == b' ' {
+            continue;
+        }
+        let v = match hex_nibble(b) {
+            Some(v) => v,
+            None => return -1,
+        };
+        match hi.take() {
+            None => hi = Some(v),
+            Some(h) => {
+                out[w] = (h << 4) | v;
+                w += 1;
+            }
+        }
+    }
+    if let Some(h) = hi {
+        out[w] = h << 4;
+        w += 1;
+    }
+    w as i32
+}
+
+#[cfg(test)]
+mod tests_hex_decode {
+    use super::*;
+
+    fn decode(s: &str, cap: usize) -> (i32, Vec<u8>) {
+        let mut out = vec![0u8; cap];
+        let n = pp_hex_decode(s.as_ptr(), s.len(), out.as_mut_ptr(), out.len());
+        (n, out)
+    }
+
+    fn dart_reference(s: &str) -> Vec<u8> {
+        let mut clean: String = s.replace(' ', "").to_lowercase();
+        if clean.len() % 2 != 0 {
+            clean.insert(0, '0');
+        }
+        clean
+            .as_bytes()
+            .chunks(2)
+            .map(|c| {
+                let h = hex_nibble(c[0]).unwrap();
+                let l = hex_nibble(c[1]).unwrap();
+                (h << 4) | l
+            })
+            .collect()
+    }
+
+    #[test]
+    fn roundtrip_all_byte_values() {
+        let bytes: Vec<u8> = (0..=255u8).collect();
+        let mut hex_str = String::new();
+        for &b in &bytes {
+            hex_str.push_str(&format!("{:02x}", b));
+        }
+        let (n, out) = decode(&hex_str, bytes.len());
+        assert_eq!(n, 256);
+        assert_eq!(&out[..n as usize], &bytes[..]);
+    }
+
+    #[test]
+    fn matches_dart_reference_on_varied_inputs() {
+        let cases = [
+            "", "0", "f", "A", "0a", "FF", "06 0A 2A 86", "a b c", "  0 1  2 3  ",
+            "123456789abcdef", "DE AD BE EF", "00 00 00 80",
+        ];
+        for c in cases {
+            let expected = dart_reference(c);
+            let (n, out) = decode(c, expected.len() + 2);
+            assert_eq!(n as usize, expected.len(), "case: {:?}", c);
+            assert_eq!(&out[..n as usize], &expected[..], "case: {:?}", c);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_chars_and_bad_args() {
+        let mut out = [0u8; 8];
+        assert_eq!(pp_hex_decode(b"0g".as_ptr(), 2, out.as_mut_ptr(), 8), -1);
+        assert_eq!(pp_hex_decode(b"zz".as_ptr(), 2, out.as_mut_ptr(), 8), -1);
+        assert_eq!(pp_hex_decode(std::ptr::null(), 2, out.as_mut_ptr(), 8), -1);
+        assert_eq!(pp_hex_decode(b"00".as_ptr(), 2, std::ptr::null_mut(), 8), -1);
+        assert_eq!(pp_hex_decode(b"aabbcc".as_ptr(), 6, out.as_mut_ptr(), 2), -2);
+    }
+
+    #[test]
+    fn random_parity_with_dart_reference() {
+        let mut state = 0x1234_5678_9abc_def0u64;
+        for _ in 0..500 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let len = (state as usize) % 97;
+            let mut s = String::new();
+            for i in 0..len {
+                let b = ((state >> (i % 56)) & 0xff) as u8;
+                s.push_str(&format!("{:02x}", b));
+                if i % 7 == 0 {
+                    s.push(' ');
+                }
+            }
+            if len % 3 == 0 && !s.is_empty() {
+                s.remove(s.len() - 1); // 制造奇数个十六进制数字
+            }
+            let expected = dart_reference(&s);
+            let (n, out) = decode(&s, expected.len());
+            assert_eq!(n as usize, expected.len());
+            assert_eq!(&out[..n as usize], &expected[..]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests_v16 {
     use super::*;

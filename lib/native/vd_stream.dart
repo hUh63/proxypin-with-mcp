@@ -95,8 +95,9 @@ class VirtualDisplayStream {
     _port = port;
     try {
       final socket = await Socket.connect('127.0.0.1', port, timeout: const Duration(seconds: 2));
-      if (seq != _connSeq || !_wantConnected) {
-        // 期间又换了连接/已关闭：丢弃这次结果
+      // 期间又换了连接/已关闭：丢弃这次结果（close() 会递增 _connSeq，
+      // 因此不能拿 _wantConnected 判断：autoReconnect=false 单独 connect 时它为 false）
+      if (seq != _connSeq) {
         try {
           socket.destroy();
         } catch (_) {}

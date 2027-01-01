@@ -53,4 +53,11 @@ void main() {
     expect(r.steps.single.arg, '消息 500');
     expect(VdScript.parse('longpress_text').ok, false);
   });
+
+  test('keeps optional swipe duration argument intact', () {
+    final r = VdScript.parse('swipe 10 20 300 400 900');
+    expect(r.ok, true);
+    expect(r.steps.single.op, 'swipe');
+    expect(r.steps.single.arg, '10 20 300 400 900');
+  });
 }

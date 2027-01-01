@@ -56,6 +56,10 @@ class HexUtils {
   }
 
   static Uint8List decode(String hex) {
+    // 原实现逐两位 substring + int.parse，且每次都分配去空格/小写两份字符串；
+    // 优先走 Rust 内核，非法输入由内核返回 null 回退 Dart 抛同样的 FormatException。
+    final fast = RustDiff.hexDecode(hex);
+    if (fast != null) return fast;
     var str = hex.replaceAll(" ", "");
     str = str.toLowerCase();
     if (str.length % 2 != 0) {
