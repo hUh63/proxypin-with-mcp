@@ -131,7 +131,7 @@ void main() {
         const {},
         () => never.future,
         cancelSignal: reg.signal,
-        cancelKey: reg.key,
+        cancelToken: reg.token,
       );
       await Future<void>.delayed(const Duration(milliseconds: 30));
       expect(McpToolRuntime.gate.running, before + 1);
@@ -169,7 +169,7 @@ void main() {
       );
     });
 
-    test('batch 的 $step 解析失败中止该步并明确回报，不把 error 当 args', () async {
+    test('batch 的 \$step 解析失败中止该步并明确回报，不把 error 当 args', () async {
       final res = await server.executeTool('batch', {
         'steps': [
           {'tool': 'get_tool_catalog', 'args': {}},

@@ -72,6 +72,7 @@ void main() {
     expect(await stream.connect(server.port, token: 'tok1', autoReconnect: false), isTrue);
     expect(stream.isConnected, isTrue);
     expect(received.first, 'hello tok1');
+    await Future<void>.delayed(const Duration(milliseconds: 40));
     expect(received, contains('stream start 360 60 0'));
 
     // 端口没变但宿主换了 token：必须断开重握手，不能复用旧 socket

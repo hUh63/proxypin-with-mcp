@@ -680,7 +680,19 @@ List<({int left, int right})> _pairLinesFallback(
   for (var k = suffix - 1; k >= 0; k--) {
     pairs.add((left: aend + k, right: bend + k));
   }
-  return pairs;
+  // 相邻对角带可能给同一行多个候选：贪心保留严格递增的一对一配对。
+  pairs.sort((x, y) => x.left == y.left ? x.right.compareTo(y.right) : x.left.compareTo(y.left));
+  final oneToOne = <({int left, int right})>[];
+  var lastL = -1;
+  var lastR = -1;
+  for (final p in pairs) {
+    if (p.left > lastL && p.right > lastR) {
+      oneToOne.add(p);
+      lastL = p.left;
+      lastR = p.right;
+    }
+  }
+  return oneToOne;
 }
 
 List<({int left, int right})> _pairBlockDart(List<String> lk, List<String> rk,

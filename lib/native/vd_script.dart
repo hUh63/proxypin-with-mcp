@@ -515,10 +515,12 @@ class VdScriptRunner {
       case 'wait':
         final ms = int.tryParse(arg) ?? 0;
         if (ms <= 0) return (false, 'wait needs milliseconds');
-        // 总超时下沉到 wait：脚本剩余预算耗尽即结束，不会继续睡完整个 ms
+        // 总超时下沉到 wait：预算不足以完成步骤时，步骤本身也必须报超时失败，
+        // 不能「睡了 250ms 却标成功」让调用方误以为整段等待已完成。
         final budget = _remainingMs(deadline, ms);
         if (budget <= 0) return (false, 'script timeout');
         await _delayCancellable(budget, ctx.check);
+        if (budget < ms) return (false, 'script timeout');
         return (true, null);
       case 'wait_text':
         return await _waitText(arg, ctx: ctx, deadline: deadline);
@@ -618,26 +620,30 @@ class VdScriptRunner {
     DateTime? deadline,
     void Function()? isCancelled,
   }) async {
-    isCancelled?.call();
-    final effective = _remainingMs(deadline, timeoutMs);
-    if (effective <= 0) {
-      return (ok: false, elapsedMs: 0, message: 'script timeout');
-    }
-    final before = await VirtualDisplay.dumpUi(compact: true);
-    isCancelled?.call();
-    if (before == null) {
-      return (ok: false, elapsedMs: 0, message: 'virtual display is not running, or accessibility is off');
-    }
-    final sw = Stopwatch()..start();
-    while (sw.elapsedMilliseconds < effective) {
-      final left = effective - sw.elapsedMilliseconds;
-      await _delayCancellable(left < 250 ? left : 250, isCancelled);
-      final now = await VirtualDisplay.dumpUi(compact: true);
-      if (now != null && now != before) {
-        return (ok: true, elapsedMs: sw.elapsedMilliseconds, message: null);
+    try {
+      isCancelled?.call();
+      final effective = _remainingMs(deadline, timeoutMs);
+      if (effective <= 0) {
+        return (ok: false, elapsedMs: 0, message: 'script timeout');
       }
+      final before = await VirtualDisplay.dumpUi(compact: true);
+      isCancelled?.call();
+      if (before == null) {
+        return (ok: false, elapsedMs: 0, message: 'virtual display is not running, or accessibility is off');
+      }
+      final sw = Stopwatch()..start();
+      while (sw.elapsedMilliseconds < effective) {
+        final left = effective - sw.elapsedMilliseconds;
+        await _delayCancellable(left < 250 ? left : 250, isCancelled);
+        final now = await VirtualDisplay.dumpUi(compact: true);
+        if (now != null && now != before) {
+          return (ok: true, elapsedMs: sw.elapsedMilliseconds, message: null);
+        }
+      }
+      return (ok: false, elapsedMs: sw.elapsedMilliseconds, message: 'no change in ${effective}ms');
+    } on VdScriptCanceled catch (_) {
+      return (ok: false, elapsedMs: 0, message: 'cancelled: virtual display stopped');
     }
-    return (ok: false, elapsedMs: sw.elapsedMilliseconds, message: 'no change in ${effective}ms');
   }
 
   /// `wait_text <label> [timeoutMs]`：轮询无障碍树，直到某个文字出现；
@@ -683,6 +689,7 @@ class VdScriptRunner {
     if (effective <= 0) {
       return (ok: false, elapsedMs: 0, message: 'script timeout');
     }
+    try {
     isCancelled?.call();
     final sw = Stopwatch()..start();
     var readable = false;
@@ -717,6 +724,9 @@ class VdScriptRunner {
           ? 'timeout waiting for "$needle" to disappear (${effective}ms)'
           : 'timeout waiting for "$needle" (${effective}ms)'
     );
+    } on VdScriptCanceled catch (_) {
+      return (ok: false, elapsedMs: 0, message: 'cancelled: virtual display stopped');
+    }
   }
 
   static List<int>? _ints(String arg, int count) {

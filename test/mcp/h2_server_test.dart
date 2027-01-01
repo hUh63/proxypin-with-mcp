@@ -174,7 +174,7 @@ void main() {
       ..._literal('content-type', 'application/json'),
     ];
     final cut = headers.length ~/ 2;
-    ctx.socket.add(_frame(0x1, 0x1, sid, headers.sublist(0, cut))); // HEADERS, 无 END_HEADERS
+    ctx.socket.add(_frame(0x1, 0x0, sid, headers.sublist(0, cut))); // HEADERS, 无 END_HEADERS / 无 END_STREAM
     ctx.socket.add(_frame(0x9, 0x4, sid, headers.sublist(cut))); // CONTINUATION + END_HEADERS
     ctx.socket.add(_frame(0x0, 0x1, sid, utf8.encode('{"jsonrpc":"2.0"}')));
     await ctx.socket.flush();

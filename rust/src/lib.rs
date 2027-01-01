@@ -480,6 +480,22 @@ fn pair_range_v2(
     }
 }
 
+/// 保证配对一对一且严格递增（保序不交叉）。
+fn enforce_one_to_one(pairs: &mut Vec<(i32, i32)>) {
+    pairs.sort_unstable();
+    let mut last_l = -1i32;
+    let mut last_r = -1i32;
+    pairs.retain(|&(l, r)| {
+        if l > last_l && r > last_r {
+            last_l = l;
+            last_r = r;
+            true
+        } else {
+            false
+        }
+    });
+}
+
 /// 相似度加权行配对的 v2 内核：`pp_pair_lines` 的语义等价升级版。
 ///
 /// 与 v1 的区别：
@@ -539,8 +555,10 @@ pub extern "C" fn pp_pair_lines_v2(
     pair_range_v2(
         &lbuf, &loff, &rbuf, &roff, &ak, &bk, &ah, &bh, 0, m, 0, n, similarity, &mut pairs,
     );
+    // 相邻对角带可能对同一行给出不同候选：按 (left, right) 字典序贪心，
+    // 只保留严格递增的配对，保证「一对一 + 保序不交叉」。
     pairs.sort_unstable();
-    pairs.dedup();
+    enforce_one_to_one(&mut pairs);
     let triples = pairs.len() * 2;
     if triples > out_capacity || out_ptr.is_null() {
         return -2;
@@ -3438,3 +3456,4 @@ mod tests_pair_v2 {
         assert!(elapsed.as_millis() < 200, "too slow: {:?}", elapsed);
     }
 }
+
