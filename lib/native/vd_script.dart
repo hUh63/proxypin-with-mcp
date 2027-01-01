@@ -228,7 +228,10 @@ class VdCaptureHit {
 ///    现在起点固定在脚本起点（[base]），只有 `expect_*` 命中后才推进到命中项之后，
 ///    步与步之间不动。
 class VdCaptureCursor {
-  VdCaptureCursor({required this.base, int? scanFrom}) : _scanCursor = scanFrom ?? base;
+  VdCaptureCursor({required int base, int? scanFrom})
+      : base = base,
+        sinceIndex = base,
+        _scanCursor = scanFrom ?? base;
 
   /// 断言起点初值（脚本起点时的抓包桥长度），全程不变
   final int base;
@@ -628,7 +631,8 @@ class VdScriptRunner {
     return (
       false,
       'no request matching "$pattern" got $spec in ${clock.elapsedMilliseconds}ms'
-          ' ($seen seen${lastStatus > 0 ? ', last status $lastStatus' : ''})'
+          ' ($seen seen${lastStatus > 0 ? ', last status $lastStatus' : ''})',
+      null
     );
   }
 
@@ -1045,9 +1049,9 @@ key 66
 # expect_status 200 example.com 8000
 # 从响应里抠出验证码/令牌，直接写进当前输入框：
 # text_from_request /sms/code (\d{6})
-# 或者先存进变量，后面多个步骤复用（$code 会被展开成变量值）：
+# 或者先存进变量，后面多个步骤复用（\$code 会被展开成变量值）：
 # set code /sms/code (\d{6})
-# text $code
+# text \$code
 # 断言界面里确实出现了这段文字（立刻判定，区分「树读不到」与「不存在」）：
 # assert_text 首页
 # 双击（放大手势 / 点赞）：宿主连发两次 tap，间隔约 90ms
