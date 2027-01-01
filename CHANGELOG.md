@@ -1,3 +1,22 @@
+## v1.69.194 (1.4.2+715)
+
+### 虚拟屏：bug 根因修复与脚本能力补齐
+- 修复 `VirtualDisplayStream.connect(autoReconnect: false)` 单独调用必失败：旧实现用 `_wantConnected` 判定新 socket 是否被取消，与「本次不启用自动重连」语义混淆；改为只用 `_connSeq` 判定并发 close 竞态
+- 修复 displayId 3 秒负缓存：虚拟屏未运行时 `currentDisplayId` 缓存 null 达 3 秒，外部启动宿主后 `dumpUi` 连续读不到无障碍树；改为 null 只做 300ms 短暂抑制
+- 脚本 `swipe x1 y1 x2 y2 [durationMs]` 补齐可选时长参数，与 `VirtualDisplay.swipe` / VdHost 协议一致
+- 虚拟屏热路径预编译正则（`text` 换行、`_shotViaHost` base64 清理、`expect_status` 状态码匹配），消除每 250ms 轮询的重复分配
+
+### MCP：工具表去重
+- `virtual_display` 不再由 `McpActions.tools()` 重复产出，改为新 `/mcp` 协议栈单独注入 `McpActions.virtualDisplayTool()`；旧栈原生实现与新栈各恰好一份，消除 `tools/list` 重名
+
+### Rust 内核与性能
+- 新增 `pp_hex_decode` 解码内核并接入 `HexUtils.decode`：与 Dart 旧实现语义等价（忽略空格、大小写不敏感、奇数字节前补 0、非法字符回退 Dart 抛 FormatException）；64KiB 基准 82.8ms → 16.0ms（5.17x）
+- 已有 `pp_hex_encode` / `pp_hex_encode_sep` 基准：编码 34.95x、formatHex 2.98x、diffChars 6.89x
+- 预编译文本编辑器 / 文本对比 / WAF 绕过 / 进程信息中逐字符与逐行热路径的 RegExp
+
+### 测试
+- Rust 28 项单测全绿；新增 `test/rust_hex_test.dart` 解码对拍与基准、`test/virtual_display_fixes_test.dart` 回环 socket 与树快路径回归、`test/vd_script_parse_test.dart` swipe 时长解析
+
 ## v1.69.193 (1.4.2+714)
 
 ### 虚拟屏：新动作 + 等待逻辑修复
