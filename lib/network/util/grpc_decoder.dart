@@ -222,9 +222,10 @@ class GrpcDecoder {
     final open = <int, List<ProtoField>>{baseDepth: root};
     for (var k = 0; k + 5 < nodes.length; k += 6) {
       final d = nodes[k];
-      final number = nodes[k + 1];
-      final wire = nodes[k + 2];
-      final kind = nodes[k + 3];
+      final number = (nodes[k + 1] & 0xffffffff) + ((nodes[k + 2] & 0xffffffff) << 32);
+      final wireKind = nodes[k + 3];
+      final wire = wireKind & 0xf;
+      final kind = wireKind >> 4;
       final lo = nodes[k + 4];
       final hi = nodes[k + 5];
       final list = open[d];

@@ -592,7 +592,20 @@ fn p_as_text(b: &[u8]) -> bool {
     printable * 10 >= total * 9
 }
 
-type PNode = [i32; 6]; // depth, field_no, wire_type, kind, lo, hi
+type PNode = [i32; 6]; // depth, field_lo, field_hi, wire|kind<<4, lo, hi
+
+/// 写一个节点：字段号按 64 位位模式拆成两半（与 Dart `tag.value >> 3` 的算术右移位模式一致），
+/// wire_type 与 kind 打包进一个 i32（wire 占低 4 位、kind 占高位）。
+fn push_node(out: &mut Vec<PNode>, depth: usize, number: i64, wire: i32, kind: i32, lo: i32, hi: i32) {
+    out.push([
+        depth as i32,
+        number as i32,
+        (number >> 32) as i32,
+        wire | (kind << 4),
+        lo,
+        hi,
+    ]);
+}
 
 /// 递归导出一个消息的节点流；`depth` 对应 Dart parseProto 的 depth 参数。
 fn p_dump(b: &[u8], base: usize, depth: usize, out: &mut Vec<PNode>) {
@@ -607,7 +620,8 @@ fn p_dump(b: &[u8], base: usize, depth: usize, out: &mut Vec<PNode>) {
             None => break,
         };
         i = tag.1;
-        let number = (tag.0 >> 3) as i32;
+        // 与 Dart int（64 位有符号）`tag.value >> 3` 的位模式保持一致
+        let number = ((tag.0 as i64) >> 3) as i64;
         let wire = (tag.0 & 0x7) as i32;
         if number == 0 {
             break;
@@ -619,7 +633,7 @@ fn p_dump(b: &[u8], base: usize, depth: usize, out: &mut Vec<PNode>) {
                     None => return,
                 };
                 i = v.1;
-                out.push([depth as i32, number, wire, PK_VARINT, v.0 as i32, (v.0 >> 32) as i32]);
+                push_node(out, depth, number, wire, PK_VARINT, v.0 as i32, (v.0 >> 32) as i32);
                 count += 1;
             }
             1 => {
@@ -630,7 +644,7 @@ fn p_dump(b: &[u8], base: usize, depth: usize, out: &mut Vec<PNode>) {
                 arr.copy_from_slice(&b[i..i + 8]);
                 let v = u64::from_le_bytes(arr);
                 i += 8;
-                out.push([depth as i32, number, wire, PK_FIXED64, v as i32, (v >> 32) as i32]);
+                push_node(out, depth, number, wire, PK_FIXED64, v as i32, (v >> 32) as i32);
                 count += 1;
             }
             2 => {
@@ -655,7 +669,7 @@ fn p_dump(b: &[u8], base: usize, depth: usize, out: &mut Vec<PNode>) {
                 }
                 let v = u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
                 i += 4;
-                out.push([depth as i32, number, wire, PK_FIXED32, v as i32, 0]);
+                push_node(out, depth, number, wire, PK_FIXED32, v as i32, 0);
                 count += 1;
             }
             _ => return,
@@ -664,31 +678,31 @@ fn p_dump(b: &[u8], base: usize, depth: usize, out: &mut Vec<PNode>) {
 }
 
 /// length-delimited 判定：可打印文本 → 嵌套消息（严格吃完整段）→ 原始字节。
-fn p_emit_length_delimited(base: usize, depth: usize, number: i32, b: &[u8], out: &mut Vec<PNode>) {
+fn p_emit_length_delimited(base: usize, depth: usize, number: i64, b: &[u8], out: &mut Vec<PNode>) {
     if b.is_empty() {
-        out.push([depth as i32, number, 2, PK_MESSAGE, 0, 0]);
+        push_node(out, depth, number, 2, PK_MESSAGE, 0, 0);
         return;
     }
     if p_as_text(b) {
         let off = (b.as_ptr() as usize).wrapping_sub(base) as i32;
-        out.push([depth as i32, number, 2, PK_STRING, off, b.len() as i32]);
+        push_node(out, depth, number, 2, PK_STRING, off, b.len() as i32);
         return;
     }
     if depth < PROTO_MAX_DEPTH {
         let mut nested: Vec<PNode> = Vec::new();
         p_dump(b, base, depth + 1, &mut nested);
         if !nested.is_empty() && p_consumes_all(b) {
-            out.push([depth as i32, number, 2, PK_MESSAGE, 0, 0]);
+            push_node(out, depth, number, 2, PK_MESSAGE, 0, 0);
             out.extend(nested);
             return;
         }
     }
     let off = (b.as_ptr() as usize).wrapping_sub(base) as i32;
-    out.push([depth as i32, number, 2, PK_BYTES, off, b.len() as i32]);
+    push_node(out, depth, number, 2, PK_BYTES, off, b.len() as i32);
 }
 
 /// protobuf 盲解：输出扁平节点流，每节点 6 个 i32：
-/// `[depth, field_no, wire_type, kind, lo, hi]`。
+/// `[depth, field_lo, field_hi, wire|(kind<<4), lo, hi]`（field 号拆两半以容纳 64 位位模式）。
 /// - kind: 0=varint（lo/hi 拼 u64）、1=fixed64（lo/hi）、2=fixed32（lo）、
 ///   3=string（lo=相对调用方 data 的偏移，hi=长度）、4=message（lo=hi=0）、5=bytes（lo/hi 为相对调用方 data 的偏移与长度）
 /// - 返回节点数（≥0）；-1 = 参数非法；-2 = 输出容量不足（out_capacity 以**节点数**计）。
@@ -834,15 +848,23 @@ mod tests {
 
         let (n, nodes) = proto_dump(&buf, 0, 32);
         assert_eq!(n, 5, "{:?}", nodes);
-        assert_eq!(nodes[0][..4], [0, 1, 0, PK_VARINT]);
+        let wire_kind = |w: i32, k: i32| w | (k << 4);
+        assert_eq!(nodes[0][0], 0);
+        assert_eq!(nodes[0][1], 1);
+        assert_eq!(nodes[0][3], wire_kind(0, PK_VARINT));
         assert_eq!(nodes[0][4], 150);
-        assert_eq!(nodes[1][..4], [0, 2, 2, PK_STRING]);
+        assert_eq!(nodes[1][1], 2);
+        assert_eq!(nodes[1][3], wire_kind(2, PK_STRING));
         assert_eq!(nodes[1][4], 5); // offset of "hi" in buf
         assert_eq!(nodes[1][5], 2);
-        assert_eq!(nodes[2][..4], [0, 3, 2, PK_MESSAGE]);
-        assert_eq!(nodes[3][..4], [1, 4, 0, PK_VARINT]);
+        assert_eq!(nodes[2][1], 3);
+        assert_eq!(nodes[2][3], wire_kind(2, PK_MESSAGE));
+        assert_eq!(nodes[3][0], 1);
+        assert_eq!(nodes[3][1], 4);
+        assert_eq!(nodes[3][3], wire_kind(0, PK_VARINT));
         assert_eq!(nodes[3][4], 7);
-        assert_eq!(nodes[4][..4], [0, 5, 5, PK_FIXED32]);
+        assert_eq!(nodes[4][1], 5);
+        assert_eq!(nodes[4][3], wire_kind(5, PK_FIXED32));
         assert_eq!(nodes[4][4], 0x01020304u32 as i32);
 
         // bytes：非文本且不能干净解析
@@ -852,7 +874,8 @@ mod tests {
         buf2.extend(varint(raw.len() as u64));
         buf2.extend_from_slice(&raw);
         let (_, nodes2) = proto_dump(&buf2, 0, 8);
-        assert_eq!(nodes2[0][..4], [0, 9, 2, PK_BYTES]);
+        assert_eq!(nodes2[0][1], 9);
+        assert_eq!(nodes2[0][3], wire_kind(2, PK_BYTES));
         let off = nodes2[0][4] as usize;
         let len = nodes2[0][5] as usize;
         assert_eq!(&buf2[off..off + len], &raw[..]);
@@ -862,7 +885,7 @@ mod tests {
         cut.truncate(cut.len() - 3);
         let (n3, nodes3) = proto_dump(&cut, 0, 32);
         assert!(n3 >= 3);
-        assert_eq!(nodes3[2][3], PK_MESSAGE);
+        assert_eq!(nodes3[2][3] >> 4, PK_MESSAGE);
         assert_eq!(nodes3[3][4], 7);
     }
 }
