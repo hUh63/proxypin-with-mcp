@@ -15,6 +15,9 @@
  */
 
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'dart:isolate';
 
 /// 一条「目录对比」的结果。
@@ -167,8 +170,9 @@ class DirDiff {
       final pair = await Isolate.run(() => _scanBoth(left, right, skip, maxFiles));
       leftMap = Map<String, int>.from(pair[0]);
       rightMap = Map<String, int>.from(pair[1]);
-    } catch (_) {
-      // isolate 不可用时退回同步扫描（结果一样，只是会卡一下）
+    } catch (e) {
+      // isolate 不可用时退回同步扫描；记录原因，不再静默吞掉真实错误。
+      debugPrint('DirDiff: Isolate.run failed, fallback to sync scan: $e');
       leftMap = _scanSync(left, skipDirs, maxFiles);
       rightMap = _scanSync(right, skipDirs, maxFiles);
     }
@@ -230,8 +234,10 @@ class DirDiff {
       try {
         final lf = File('$left/$p');
         final rf = File('$right/$p');
-        final binary = await _looksBinary(lf) || await _looksBinary(rf);
-        final same = await _sameContent(lf, rf);
+        // 两侧各只打开一次：首块同时完成二进制嗅探与内容比较，消除双倍磁盘 IO。
+        final res = await _compareFilePair(lf, rf);
+        final binary = res.binary;
+        final same = res.same;
         entries.add(DirDiffEntry(
           relativePath: p,
           status: same
@@ -364,5 +370,51 @@ class DirDiff {
         await fb?.close();
       } catch (_) {}
     }
+  }
+}
+
+/// 一次打开左右文件完成「二进制嗅探 + 全量内容比较」，消除双倍打开与重复 IO。
+Future<({bool binary, bool same})> _compareFilePair(File left, File right) async {
+  RandomAccessFile? lr;
+  RandomAccessFile? rr;
+  try {
+    lr = await left.open();
+    rr = await right.open();
+    final head = await Future.wait<Uint8List>([lr.read(4096), rr.read(4096)]);
+    final lb = head[0];
+    final rb = head[1];
+    final binary = lb.contains(0) || rb.contains(0);
+    if (lb.length != rb.length) return (binary: binary, same: false);
+    for (var i = 0; i < lb.length; i++) {
+      if (lb[i] != rb[i]) return (binary: binary, same: false);
+    }
+    if (lb.isEmpty) return (binary: binary, same: true);
+    const chunk = 64 * 1024;
+    final ta = Uint8List(chunk);
+    final tb = Uint8List(chunk);
+    while (true) {
+      var an = 0;
+      var bn = 0;
+      while (an < chunk) {
+        final n = await lr.readInto(ta, an, chunk - an);
+        if (n <= 0) break;
+        an += n;
+      }
+      while (bn < chunk) {
+        final n = await rr.readInto(tb, bn, chunk - bn);
+        if (n <= 0) break;
+        bn += n;
+      }
+      if (an != bn) return (binary: binary, same: false);
+      if (an == 0) return (binary: binary, same: true);
+      for (var i = 0; i < an; i++) {
+        if (ta[i] != tb[i]) return (binary: binary, same: false);
+      }
+    }
+  } catch (_) {
+    return (binary: false, same: false);
+  } finally {
+    await lr?.close();
+    await rr?.close();
   }
 }

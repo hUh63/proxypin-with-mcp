@@ -26,6 +26,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import 'package:proxypin/ui/component/tool_kit.dart';
 import 'package:proxypin/utils/smali_tool.dart';
 import 'package:proxypin/ui/component/utils.dart' as ui_cm;
@@ -131,145 +132,176 @@ class _CrcPageState extends State<CrcPage> {
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
-    final theme = Theme.of(context);
+    final cs = Theme.of(context).colorScheme;
     final entries = _entries;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('CRC32'),
-        actions: [
-          if (_bytes != null)
-            IconButton(
-              tooltip: loc.saveAs,
-              icon: Icon(Icons.save_alt, color: _dirty ? theme.colorScheme.primary : null),
-              onPressed: _saveAs,
-            ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
-        children: [
-          ToolIntro(
-            margin: EdgeInsets.zero,
-            text: '算文件 CRC32、看 zip/apk 里每个条目的 CRC，必要时只改那 4 个字节（不重新打包）。',
-            input: '选一个文件（任意文件算整体 CRC；zip/apk 额外列出条目）',
-            output: '整体 CRC32 + 条目表；选中条目可改成指定值并另存',
-            help: '常见用法：服务端/校验工具只比对条目 CRC 时，验证「改内容不改 CRC」是否被放行。'
-                '改写只动中央目录里的 4 字节，文件其余部分完全不变；改完用右上角另存，不覆盖原文件。',
+      appBar: AppBar(title: const Text('CRC32')),
+      body: Column(children: [
+        ToolActionBar(
+          leading: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 180),
+            child: Text(_path.isEmpty ? 'CRC32' : _path,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
           ),
-          const SizedBox(height: 6),
-          Row(children: [
-            FilledButton.tonalIcon(
-              onPressed: _pick,
-              icon: const Icon(Icons.folder_open, size: 16),
-              label: Text(loc.crcPickFile, style: const TextStyle(fontSize: 13)),
-            ),
-            const SizedBox(width: 8),
-            if (_path.isNotEmpty)
-              Expanded(
-                child: Text(_path,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
+          children: [
+            if (_bytes != null)
+              ToolActionButton(
+                icon: ToolIcons.download,
+                tooltip: loc.saveAs,
+                accent: _dirty ? cs.primary : null,
+                onPressed: _saveAs,
               ),
-          ]),
-          if (_bytes != null) ...[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                border: Border.all(color: theme.dividerColor),
-                borderRadius: BorderRadius.circular(8),
-                color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+          ],
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.only(bottom: 20),
+            children: [
+              ToolIntro(
+                margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                text: '算文件 CRC32、看 zip/apk 里每个条目的 CRC，必要时只改那 4 个字节（不重新打包）。',
+                input: '选一个文件（任意文件算整体 CRC；zip/apk 额外列出条目）',
+                output: '整体 CRC32 + 条目表；选中条目可改成指定值并另存',
+                help: '常见用法：服务端/校验工具只比对条目 CRC 时，验证「改内容不改 CRC」是否被放行。'
+                    '改写只动中央目录里的 4 字节，文件其余部分完全不变；改完用右上角另存，不覆盖原文件。',
               ),
-              child: Row(children: [
-                Text('${loc.crcWholeFile}: ', style: const TextStyle(fontSize: 12)),
-                SelectableText(Crc32Tool.hex(_fileCrc),
-                    style: const TextStyle(fontSize: 13, fontFamily: 'monospace'), contextMenuBuilder: ui_cm.contextMenu),
-                const SizedBox(width: 12),
-                Text('${_bytes!.length} B',
-                    style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurfaceVariant)),
-                const Spacer(),
-                IconButton(
-                  tooltip: loc.copy,
-                  iconSize: 15,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                  icon: const Icon(Icons.copy_all_outlined),
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: Crc32Tool.hex(_fileCrc)));
-                    _toast(loc.copied);
-                  },
-                ),
-              ]),
-            ),
-            if (entries != null) ...[
-              const SizedBox(height: 12),
-              Text('${loc.crcEntries} (${entries.length})',
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 4),
-              Container(
-                decoration: BoxDecoration(border: Border.all(color: theme.dividerColor)),
-                child: Column(children: [
-                  for (var i = 0; i < entries.length; i++)
-                    InkWell(
-                      onTap: () => setState(() {
-                        _selected = i;
-                        _newCrc.text = Crc32Tool.hex(entries[i].crc);
-                      }),
-                      child: Container(
-                        color: _selected == i
-                            ? theme.colorScheme.primary.withValues(alpha: 0.12)
-                            : null,
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                        child: Row(children: [
-                          Expanded(
-                            child: Text(entries[i].name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(Crc32Tool.hex(entries[i].crc),
-                              style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace')),
-                          const SizedBox(width: 8),
-                          SizedBox(
-                            width: 62,
-                            child: Text('${entries[i].uncompressedSize}',
-                                textAlign: TextAlign.right,
-                                style: TextStyle(
-                                    fontSize: 11, color: theme.colorScheme.onSurfaceVariant)),
-                          ),
-                        ]),
-                      ),
+              ToolSectionCard(
+                title: loc.crcPickFile,
+                child: Row(children: [
+                  FilledButton.icon(
+                    onPressed: _pick,
+                    icon: const Icon(ToolIcons.openFile, size: 17),
+                    label: Text(loc.crcPickFile, style: const TextStyle(fontSize: 12.5)),
+                    style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        minimumSize: const Size(0, 36)),
+                  ),
+                  const SizedBox(width: 8),
+                  if (_path.isNotEmpty)
+                    Expanded(
+                      child: Text(_path,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant, fontFamily: 'monospace')),
                     ),
                 ]),
               ),
-              const SizedBox(height: 10),
-              Row(children: [
-                Expanded(
-                  child: TextField(
-                    controller: _newCrc,
-                    style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
-                    decoration: InputDecoration(
-                      labelText: loc.crcNewValue,
-                      hintText: 'DEADBEEF',
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                    ),
+              if (_bytes != null)
+                ToolSectionCard(
+                  title: loc.crcWholeFile,
+                  trailing: ToolActionButton(
+                    icon: ToolIcons.copy,
+                    tooltip: loc.copy,
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: Crc32Tool.hex(_fileCrc)));
+                      _toast(loc.copied);
+                    },
+                  ),
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      SelectableText(Crc32Tool.hex(_fileCrc),
+                          style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
+                          contextMenuBuilder: ui_cm.contextMenu),
+                      Text('${_bytes!.length} B',
+                          style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 6),
-                OutlinedButton(onPressed: _randomize, child: Text(loc.crcRandom)),
-                const SizedBox(width: 6),
-                FilledButton(onPressed: _applyToSelected, child: Text(loc.crcApply)),
-              ]),
-              const SizedBox(height: 6),
-              Text(loc.crcWarn,
-                  style: TextStyle(fontSize: 11, color: theme.colorScheme.error)),
+              if (entries != null)
+                ToolSectionCard(
+                  title: '${loc.crcEntries} (${entries.length})',
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Container(
+                      decoration: BoxDecoration(
+                        border: Border.all(color: cs.outlineVariant),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(children: [
+                        for (var i = 0; i < entries.length; i++)
+                          InkWell(
+                            onTap: () => setState(() {
+                              _selected = i;
+                              _newCrc.text = Crc32Tool.hex(entries[i].crc);
+                            }),
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: _selected == i ? cs.secondaryContainer : null,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                              child: Row(children: [
+                                Expanded(
+                                  child: Text(entries[i].name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          fontFamily: 'monospace',
+                                          color: _selected == i ? cs.onSecondaryContainer : cs.onSurface)),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(Crc32Tool.hex(entries[i].crc),
+                                    style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace')),
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  width: 62,
+                                  child: Text('${entries[i].uncompressedSize}',
+                                      textAlign: TextAlign.right,
+                                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+                                ),
+                              ]),
+                            ),
+                          ),
+                      ]),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _newCrc,
+                          style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
+                          decoration: InputDecoration(
+                            labelText: loc.crcNewValue,
+                            hintText: 'DEADBEEF',
+                            isDense: true,
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 8),
+                    Wrap(spacing: 8, runSpacing: 6, children: [
+                      OutlinedButton.icon(
+                        onPressed: _randomize,
+                        icon: const Icon(Icons.shuffle, size: 16),
+                        label: Text(loc.crcRandom, style: const TextStyle(fontSize: 12.5)),
+                        style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            minimumSize: const Size(0, 36)),
+                      ),
+                      FilledButton.icon(
+                        onPressed: _applyToSelected,
+                        icon: const Icon(Icons.check, size: 16),
+                        label: Text(loc.crcApply, style: const TextStyle(fontSize: 12.5)),
+                        style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            minimumSize: const Size(0, 36)),
+                      ),
+                    ]),
+                    const SizedBox(height: 6),
+                    Text(loc.crcWarn, style: TextStyle(fontSize: 11, color: cs.error)),
+                  ]),
+                ),
             ],
-          ],
-        ],
-      ),
+          ),
+        ),
+      ]),
     );
   }
 }

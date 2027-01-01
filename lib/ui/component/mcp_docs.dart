@@ -15,13 +15,27 @@
  */
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter_toastr/flutter_toastr.dart';
+import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// MCP 集成文档地址（桌面面板与手机设置页共用），按界面语言区分中/英文页面。
 Future<void> openMcpDoc(BuildContext context) async {
-  var zh = Localizations.localeOf(context).languageCode == 'zh';
-  var url = zh
+  final zh = Localizations.localeOf(context).languageCode == 'zh';
+  final uri = Uri.parse(zh
       ? 'https://github.com/wanghongenpin/proxypin/wiki/MCP%E6%9C%8D%E5%8A%A1'
-      : 'https://github.com/wanghongenpin/proxypin/wiki/MCP';
-  await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      : 'https://github.com/wanghongenpin/proxypin/wiki/MCP');
+  final l10n = AppLocalizations.of(context);
+  try {
+    if (!await canLaunchUrl(uri) ||
+        !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      if (context.mounted && l10n != null) {
+        FlutterToastr.show(l10n.openInBrowserFailed, context);
+      }
+    }
+  } catch (_) {
+    if (context.mounted && l10n != null) {
+      FlutterToastr.show(l10n.openInBrowserFailed, context);
+    }
+  }
 }

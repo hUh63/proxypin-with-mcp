@@ -21,6 +21,7 @@ import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/ui/component/buttons.dart';
 import 'package:proxypin/ui/component/snippet_manager.dart';
 import 'package:proxypin/ui/component/text_field.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import 'package:proxypin/ui/toolbox/regexp_help.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/utils/platform.dart';
@@ -213,154 +214,149 @@ class _RegExpPageState extends State<RegExpPage> {
 
   @override
   Widget build(BuildContext context) {
-    Color primaryColor = Theme.of(context).colorScheme.primary;
-
+    final cs = Theme.of(context).colorScheme;
     return Scaffold(
         appBar: PreferredSize(
             preferredSize: const Size.fromHeight(50),
             child: AppBar(
                 title: Text(localizations.regExp, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
-                centerTitle: true,
-                actions: [
-                  IconButton(
-                    icon: const Icon(Icons.menu_book_outlined, size: 20),
-                    tooltip: localizations.regexpHelp,
-                    onPressed: () => Navigator.of(context)
-                        .push(MaterialPageRoute(builder: (context) => const RegexpHelpPage())),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.tune, size: 20),
-                    tooltip: localizations.snippetManagerTitle,
-                    onPressed: _manageSnippets,
-                  ),
-                ])),
+                centerTitle: true)),
         resizeToAvoidBottomInset: false,
-        body: ListView(padding: const EdgeInsets.all(10), children: [
-          TextField(
-            controller: pattern,
-            minLines: 1,
-            maxLines: 3,
-            onTapOutside: (event) => FocusManager.instance.primaryFocus?.unfocus(),
-            decoration: decoration(context,
-                label: localizations.regexpPattern,
-                hintText: localizations.regexpPatternHint,
-                suffixIcon: IconButton(tooltip: localizations.clear, icon: const Icon(Icons.clear), onPressed: () => pattern.clear())),
-          ),
-          const SizedBox(height: 6),
-          _modifierRow(primaryColor),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            children: [
-              TextButton(
-                onPressed: () => _insertInto(pattern, r'\d+'), // Only digits
-                child: Text(localizations.regexpDigits),
-              ),
-              TextButton(
-                onPressed: () => _insertInto(pattern, r'[a-zA-Z]+'), // Only letters
-                child: Text(localizations.regexpLetters),
-              ),
-              TextButton(
-                onPressed: () => _insertInto(pattern, r'[a-zA-Z0-9]+'), // Alphanumeric
-                child: Text(localizations.regexpAlphanumeric),
-              ),
-              TextButton(
-                onPressed: () => _insertInto(pattern, r'\w+@\w+\.\w+'), // Email
-                child: Text(localizations.regexpEmail),
-              ),
-              TextButton(
-                onPressed: () => _insertInto(pattern, r'(https?|ftp)://[^\s/$.?#].[^\s]*'), // URL
-                child: const Text('URL'),
-              ),
-              TextButton(
-                onPressed: () => _insertInto(pattern, r'\d{4}-\d{2}-\d{2}'), // Date (YYYY-MM-DD)
-                child: Text(localizations.regexpDate),
-              ),
-            ],
-          ),
-          _snippetBar(primaryColor),
-          const SizedBox(height: 8),
-          _matchStatus(primaryColor),
-          const SizedBox(height: 6),
-          TextField(
-            controller: input,
-            minLines: 5,
-            maxLines: 8,
-            onTapOutside: (event) => FocusManager.instance.primaryFocus?.unfocus(),
-            decoration: decoration(context, hintText: localizations.enterMatchData),
-          ),
-          const SizedBox(height: 20),
-          //输入替换文本
-          Wrap(spacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            SizedBox(
-                width: 355,
-                child: TextField(
-                  controller: replaceText,
-                  onTapOutside: (event) => FocusManager.instance.primaryFocus?.unfocus(),
-                  decoration: decoration(context,
-                      label: localizations.regexpReplaceText, hintText: localizations.regexpReplaceHint),
-                )),
-            FilledButton.icon(
-                onPressed: _runReplace,
-                style: Buttons.buttonStyle,
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: Text(localizations.commonRun)),
-          ]),
-          _replaceHelperRow(primaryColor),
-          const SizedBox(height: 10),
-
-          if (resultInput != null)
-            Row(children: [
-              Text(localizations.regexpResult,
-                  style: TextStyle(fontSize: 16, color: primaryColor, fontWeight: FontWeight.w500)),
-              const SizedBox(width: 15),
-              //copy
-              IconButton(
-                  icon: Icon(Icons.copy, color: primaryColor, size: 18),
-                  tooltip: localizations.copy,
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: resultInput!));
-                    FlutterToastr.show(localizations.copied, context, duration: 3);
-                  }),
-              IconButton(
-                  icon: Icon(Icons.input, color: primaryColor, size: 18),
-                  tooltip: localizations.regexpApplyToInput,
-                  onPressed: _applyResultToInput),
-            ]),
-          if (resultInput != null) const SizedBox(height: 5),
-          if (resultInput != null)
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(border: Border.all(color: primaryColor, width: 1.2)),
-              child: SelectableText.rich(
-                showCursor: true,
-                TextSpan(
-                  children: _buildHighlightedText(),
-                  style: Theme.of(context).textTheme.bodyLarge,
-                ),
-              ),
+        body: Column(children: [
+          ToolActionBar(children: [
+            ToolActionButton(
+              icon: Icons.menu_book_outlined,
+              tooltip: localizations.regexpHelp,
+              onPressed: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (context) => const RegexpHelpPage())),
             ),
+            ToolActionButton(
+              icon: Icons.tune,
+              tooltip: localizations.snippetManagerTitle,
+              onPressed: _manageSnippets,
+            ),
+            ToolActionButton(
+              icon: ToolIcons.clear,
+              tooltip: localizations.clear,
+              onPressed: pattern.text.isEmpty ? null : () => pattern.clear(),
+            ),
+          ]),
+          Expanded(
+            child: ListView(children: [
+              ToolSectionCard(
+                title: localizations.regexpPattern,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  TextField(
+                    controller: pattern,
+                    minLines: 1,
+                    maxLines: 3,
+                    onTapOutside: (event) => FocusManager.instance.primaryFocus?.unfocus(),
+                    decoration: decoration(context,
+                        hintText: localizations.regexpPatternHint,
+                        suffixIcon: IconButton(
+                            tooltip: localizations.clear,
+                            icon: const Icon(Icons.clear),
+                            onPressed: () => pattern.clear())),
+                  ),
+                  const SizedBox(height: 6),
+                  _modifierRow(),
+                  const SizedBox(height: 6),
+                  _quickPatternBar(),
+                  _snippetBar(),
+                ]),
+              ),
+              ToolSectionCard(
+                title: localizations.testData,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  _matchStatus(),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: input,
+                    minLines: 5,
+                    maxLines: 8,
+                    onTapOutside: (event) => FocusManager.instance.primaryFocus?.unfocus(),
+                    decoration: decoration(context, hintText: localizations.enterMatchData),
+                  ),
+                ]),
+              ),
+              ToolSectionCard(
+                title: localizations.regexpReplaceText,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Row(children: [
+                    Expanded(
+                      child: TextField(
+                        controller: replaceText,
+                        onTapOutside: (event) => FocusManager.instance.primaryFocus?.unfocus(),
+                        decoration: decoration(context, hintText: localizations.regexpReplaceHint),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                        onPressed: _runReplace,
+                        style: Buttons.buttonStyle,
+                        icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                        label: Text(localizations.commonRun, style: const TextStyle(fontSize: 12.5))),
+                  ]),
+                  const SizedBox(height: 6),
+                  _replaceHelperRow(),
+                ]),
+              ),
+              if (resultInput != null)
+                ToolSectionCard(
+                  title: localizations.regexpResult,
+                  margin: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                  trailing: ToolActionBar(children: [
+                    ToolActionButton(
+                      icon: ToolIcons.copy,
+                      tooltip: localizations.copy,
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: resultInput!));
+                        FlutterToastr.show(localizations.copied, context, duration: 3);
+                      },
+                    ),
+                    ToolActionButton(
+                      icon: Icons.input_outlined,
+                      tooltip: localizations.regexpApplyToInput,
+                      onPressed: _applyResultToInput,
+                    ),
+                  ]),
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: cs.outlineVariant),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: SelectableText.rich(
+                      showCursor: true,
+                      TextSpan(
+                        children: _buildHighlightedText(),
+                        style: Theme.of(context).textTheme.bodyLarge,
+                      ),
+                    ),
+                  ),
+                ),
+            ]),
+          ),
         ]));
   }
 
-  /// i / m / s / u 修饰符开关。
-  Widget _modifierRow(Color primaryColor) {
+  /// i / m / s / u 修饰符开关：自适应换行，窄屏不溢出。
+  Widget _modifierRow() {
+    final cs = Theme.of(context).colorScheme;
     Widget chip(String label, bool selected, VoidCallback onTap) {
-      return Padding(
-        padding: const EdgeInsets.only(right: 6),
-        child: FilterChip(
-          label: Text(label, style: const TextStyle(fontSize: 12)),
-          selected: selected,
-          visualDensity: VisualDensity.compact,
-          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          onSelected: (_) => onTap(),
-        ),
+      return FilterChip(
+        label: Text(label, style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
+        selected: selected,
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        onSelected: (_) => onTap(),
+        side: BorderSide(color: selected ? cs.primary : cs.outlineVariant),
       );
     }
 
-    return Row(children: [
-      Text('${localizations.regexpModifiers}:', style: TextStyle(fontSize: 12, color: Colors.grey[700])),
-      const SizedBox(width: 6),
+    return Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      Text('${localizations.regexpModifiers}:',
+          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
       chip('i', _flags.ignoreCase, () => _setFlags(_flags.copyWith(ignoreCase: !_flags.ignoreCase))),
       chip('m', _flags.multiLine, () => _setFlags(_flags.copyWith(multiLine: !_flags.multiLine))),
       chip('s', _flags.dotAll, () => _setFlags(_flags.copyWith(dotAll: !_flags.dotAll))),
@@ -368,8 +364,34 @@ class _RegExpPageState extends State<RegExpPage> {
     ]);
   }
 
+  /// 常用正则片段：横向滚动，窄屏不堆叠挤压。
+  Widget _quickPatternBar() {
+    final items = <(String, String)>[
+      (localizations.regexpDigits, r'\d+'),
+      (localizations.regexpLetters, r'[a-zA-Z]+'),
+      (localizations.regexpAlphanumeric, r'[a-zA-Z0-9]+'),
+      (localizations.regexpEmail, r'\w+@\w+\.\w+'),
+      ('URL', r'(https?|ftp)://[^\s/$.?#].[^\s]*'),
+      (localizations.regexpDate, r'\d{4}-\d{2}-\d{2}'),
+    ];
+    return SizedBox(
+      height: 36,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: items.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        itemBuilder: (context, i) => ActionChip(
+          label: Text(items[i].$1, style: const TextStyle(fontSize: 12)),
+          visualDensity: VisualDensity.compact,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          onPressed: () => _insertInto(pattern, items[i].$2),
+        ),
+      ),
+    );
+  }
+
   /// 可自定义的元字符 / 片段快捷插入条。
-  Widget _snippetBar(Color primaryColor) {
+  Widget _snippetBar() {
     if (_snippets.isEmpty) return const SizedBox.shrink();
     return Container(
       margin: const EdgeInsets.only(top: 4),
@@ -392,37 +414,43 @@ class _RegExpPageState extends State<RegExpPage> {
   }
 
   /// 替换框专用符号（插入到替换表达式）。
-  Widget _replaceHelperRow(Color primaryColor) {
+  Widget _replaceHelperRow() {
+    final cs = Theme.of(context).colorScheme;
     const items = [r'$0', r'$1', r'$2', r'\l', r'\u', r'\L', r'\U', r'\$', r'\n', r'\t'];
     return Wrap(
-      spacing: 6,
+      spacing: 4,
+      runSpacing: 2,
       children: items
           .map((t) => InkWell(
+                borderRadius: BorderRadius.circular(6),
                 onTap: () => _insertInto(replaceText, t),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                  child: Text(t, style: TextStyle(fontSize: 12, fontFamily: 'monospace', color: primaryColor)),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                  child: Text(t,
+                      style: TextStyle(fontSize: 12, fontFamily: 'monospace', color: cs.primary)),
                 ),
               ))
           .toList(),
     );
   }
 
-  Widget _matchStatus(Color primaryColor) {
+  Widget _matchStatus() {
+    final cs = Theme.of(context).colorScheme;
     if (pattern.text.isEmpty) {
-      return Align(alignment: Alignment.centerLeft, child: Text(localizations.testData));
+      return Align(
+          alignment: Alignment.centerLeft,
+          child: Text(localizations.testData, style: TextStyle(color: cs.onSurfaceVariant)));
     }
     if (_patternError != null) {
       return Align(
           alignment: Alignment.centerLeft,
           child: Text(localizations.regexpInvalid(_patternError!),
-              style: const TextStyle(color: Colors.red, fontSize: 13)));
+              style: TextStyle(color: cs.error, fontSize: 13)));
     }
-    final color = _matchCount > 0 ? Colors.green : Colors.red;
+    final color = _matchCount > 0 ? cs.primary : cs.error;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        Text(localizations.testData),
-        const SizedBox(width: 10),
+      Wrap(spacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Text(localizations.testData, style: TextStyle(color: cs.onSurfaceVariant)),
         Text(localizations.regexpMatches(_matchCount), style: TextStyle(color: color, fontSize: 13)),
       ]),
       if (_groups.isNotEmpty)
@@ -434,7 +462,7 @@ class _RegExpPageState extends State<RegExpPage> {
             children: _groups
                 .map((g) => Text(
                       '${g.index}: ${g.value ?? '(空)'}',
-                      style: TextStyle(fontSize: 12, color: Colors.grey[700], fontFamily: 'monospace'),
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant, fontFamily: 'monospace'),
                     ))
                 .toList(),
           ),
@@ -444,6 +472,7 @@ class _RegExpPageState extends State<RegExpPage> {
 
   List<InlineSpan> _buildHighlightedText() {
     if (resultInput == null) return [];
+    final cs = Theme.of(context).colorScheme;
     final re = _regex;
     if (re == null) return [TextSpan(text: input.text)];
 
@@ -459,7 +488,8 @@ class _RegExpPageState extends State<RegExpPage> {
       }
       // Calculate the actual replacement text for this match
       var replacement = expandReplacement(replaceText.text, match);
-      spans.add(TextSpan(text: replacement, style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold)));
+      spans.add(TextSpan(
+          text: replacement, style: TextStyle(color: cs.error, fontWeight: FontWeight.bold)));
       start = match.end;
     }
 

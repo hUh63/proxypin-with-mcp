@@ -8,6 +8,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:file_picker/file_picker.dart';
 
 import '../../utils/platform.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import '../component/app_dialog.dart';
 import '../component/json/json_text.dart';
 import '../component/json/json_viewer.dart';
@@ -249,50 +250,66 @@ class _WebSocketRequestPageState extends State<WebSocketRequestPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final cs = Theme.of(context).colorScheme;
     // Use a Stack so we can place a custom-styled "jump to latest" button
     return Scaffold(
       appBar: AppBar(
           title: Text('WebSocket', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
-          centerTitle: true,
-          actions: [
-            IconButton(
-              tooltip: localizations.wsClearMessages,
-              icon: const Icon(Icons.delete),
-              onPressed: () => _clearMessages(),
-            ),
-            SizedBox(width: 8),
-          ]),
+          centerTitle: true),
       body: Stack(children: [
         // main content
         Column(children: [
-          Padding(
-            padding: const EdgeInsets.all(10),
+          ToolActionBar(children: [
+            ToolActionButton(
+              icon: ToolIcons.clear,
+              tooltip: localizations.wsClearMessages,
+              onPressed: _messages.isEmpty ? null : _clearMessages,
+            ),
+          ]),
+          ToolSectionCard(
             child: Row(children: [
               Expanded(
                 child: TextField(
                   controller: _urlController,
-                  decoration: InputDecoration(labelText: 'ws(s)://', border: const OutlineInputBorder(), isDense: true),
+                  decoration: InputDecoration(
+                      labelText: 'ws(s)://', border: const OutlineInputBorder(), isDense: true),
                 ),
               ),
               const SizedBox(width: 8),
-              ElevatedButton(
-                  onPressed: _connecting ? null : (_connected ? _disconnect : _connect),
-                  child: Text(_connected ? localizations.disconnect : localizations.connect)),
+              if (_connected)
+                OutlinedButton.icon(
+                  onPressed: _connecting ? null : _disconnect,
+                  icon: const Icon(Icons.link_off_outlined, size: 17),
+                  label: Text(localizations.disconnect, style: const TextStyle(fontSize: 12.5)),
+                  style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(0, 40)),
+                )
+              else
+                FilledButton.icon(
+                  onPressed: _connecting ? null : _connect,
+                  icon: _connecting
+                      ? const SizedBox(
+                          width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.link_outlined, size: 17),
+                  label: Text(localizations.connect, style: const TextStyle(fontSize: 12.5)),
+                  style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(0, 40)),
+                ),
             ]),
           ),
-          const Divider(height: 0),
-          Expanded(child: _messageList(theme)),
-          const Divider(height: 0, thickness: 0.2),
-          Padding(
+          Expanded(child: _messageList()),
+          ToolSectionCard(
             key: _inputBarKey,
-            padding: const EdgeInsets.all(10),
+            margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
             child: Row(children: [
-              IconButton(
-                icon: Icon(Icons.attach_file, color: theme.colorScheme.primary),
+              ToolActionButton(
+                icon: Icons.attach_file_outlined,
+                tooltip: localizations.commonFile,
                 onPressed: _connected ? _sendFile : null,
               ),
-
               const SizedBox(width: 4),
               Expanded(
                 child: Shortcuts(
@@ -340,27 +357,22 @@ class _WebSocketRequestPageState extends State<WebSocketRequestPage> {
                 ),
               ),
               const SizedBox(width: 8),
-
-              // Telegram-style circular send button
+              // circular send button
               Tooltip(
                 message: localizations.send,
                 child: Opacity(
                   opacity: _connected ? 1.0 : 0.5,
                   child: InkWell(
                     onTap: _connected ? _sendText : null,
-                    borderRadius: BorderRadius.circular(22),
+                    borderRadius: BorderRadius.circular(20),
                     child: Container(
-                      width: 34,
-                      height: 34,
+                      width: 40,
+                      height: 40,
                       decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.primary,
+                        color: cs.primary,
                         shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.2), blurRadius: 6, offset: const Offset(0, 3))
-                        ],
                       ),
-                      child: const Icon(Icons.send, color: Colors.white, size: 20),
+                      child: Icon(Icons.send_outlined, color: cs.onPrimary, size: 20),
                     ),
                   ),
                 ),
@@ -393,7 +405,7 @@ class _WebSocketRequestPageState extends State<WebSocketRequestPage> {
                 label: localizations.wsJumpLatest,
                 button: true,
                 child: Material(
-                  elevation: 10,
+                  elevation: 0,
                   color: Colors.transparent,
                   child: InkWell(
                     onTap: () async {
@@ -409,14 +421,10 @@ class _WebSocketRequestPageState extends State<WebSocketRequestPage> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.primary,
+                        color: cs.primary,
                         borderRadius: BorderRadius.circular(20.0),
-                        boxShadow: [
-                          BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.24), blurRadius: 8, offset: const Offset(0, 4))
-                        ],
                       ),
-                      child: const Icon(Icons.arrow_downward, color: Colors.white, size: 18),
+                      child: Icon(Icons.arrow_downward, color: cs.onPrimary, size: 18),
                     ),
                   ),
                 ),
@@ -427,7 +435,9 @@ class _WebSocketRequestPageState extends State<WebSocketRequestPage> {
     );
   }
 
-  Widget _messageList(ThemeData theme) {
+  Widget _messageList() {
+    final cs = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
     // Add extra bottom padding when the jump button is visible to avoid covering content
     double baseBottom = 10;
     double extraBottom = 0;
@@ -454,23 +464,25 @@ class _WebSocketRequestPageState extends State<WebSocketRequestPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               SelectionContainer.disabled(
-                  child: Text(_formatTime(m.time), style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey))),
+                  child: Text(_formatTime(m.time), style: textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant))),
               const SizedBox(height: 4),
-              Text(m.textPreview(), style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey)),
+              Text(m.textPreview(), style: textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
             ],
           ));
         }
         final displayOnLeft = !m.isClient;
         final avatar = CircleAvatar(
-          backgroundColor: m.isClient ? Colors.green : Colors.blue,
-          child: Text(m.isClient ? 'C' : 'S', style: const TextStyle(color: Colors.white)),
+          backgroundColor: m.isClient ? cs.secondary : cs.primary,
+          child: Text(m.isClient ? 'C' : 'S',
+              style: TextStyle(color: m.isClient ? cs.onSecondary : cs.onPrimary)),
         );
         final bubbleText = m.isBinary ? '[binary ${_formatSize(m.bytes.length)}]' : m.textPreview();
         final bubble = Container(
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
-            color: displayOnLeft ? Colors.green.withValues(alpha: 0.2) : Colors.blue.withValues(alpha: 0.2),
-            borderRadius: BorderRadius.circular(8),
+            color: displayOnLeft ? cs.secondaryContainer : cs.primaryContainer,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
           ),
           child: SelectableText(bubbleText, contextMenuBuilder: ui_cm.contextMenu),
         );
@@ -478,7 +490,7 @@ class _WebSocketRequestPageState extends State<WebSocketRequestPage> {
           onPressed: () {
             showDialog(context: context, builder: (context) => _PreviewDialog(bytes: m.bytes));
           },
-          icon: Icon(Icons.expand_more, color: ColorScheme.of(context).primary),
+          icon: Icon(Icons.expand_more, color: cs.primary),
         );
         // attach key to the last message so we can ensureVisible it
         final widgetKey = index == _messages.length - 1 ? _lastMessageKey : null;
@@ -495,8 +507,8 @@ class _WebSocketRequestPageState extends State<WebSocketRequestPage> {
                   crossAxisAlignment: displayOnLeft ? CrossAxisAlignment.start : CrossAxisAlignment.end,
                   children: [
                     SelectionContainer.disabled(
-                        child:
-                            Text(_formatTime(m.time), style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey))),
+                        child: Text(_formatTime(m.time),
+                            style: textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant))),
                     const SizedBox(height: 4),
                     Row(mainAxisSize: MainAxisSize.min, children: [
                       if (!displayOnLeft) previewButton,
@@ -555,52 +567,52 @@ class _PreviewDialog extends StatefulWidget {
 class _PreviewDialogState extends State<_PreviewDialog> {
   int tabIndex = 0; // 0: HEX, 1: TEXT
 
+  List<String> get _tabLabels {
+    final isJson = isJsonText(widget.bytes);
+    return [
+      if (isJson) 'JSON Text',
+      if (isJson) 'JSON',
+      'TEXT',
+      'HEX',
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
-    var tabs = [
-      if (isJsonText(widget.bytes)) const Tab(text: "JSON Text"),
-      if (isJsonText(widget.bytes)) const Tab(text: "JSON"),
-      const Tab(text: "TEXT"),
-      const Tab(text: "HEX"),
-    ];
-
+    final labels = _tabLabels;
+    final index = tabIndex < labels.length ? tabIndex : 0;
+    final Widget body;
+    switch (labels[index]) {
+      case 'JSON Text':
+        body = SingleChildScrollView(padding: const EdgeInsets.all(8), child: jsonText());
+      case 'JSON':
+        body = SingleChildScrollView(padding: const EdgeInsets.all(8), child: jsonView());
+      case 'HEX':
+        body = SingleChildScrollView(
+          padding: const EdgeInsets.all(8),
+          child: SelectableText(widget.bytes.map(intToHex).join(" "),
+              contextMenuBuilder: ui_cm.contextMenu),
+        );
+      default:
+        body = SingleChildScrollView(
+          padding: const EdgeInsets.all(8),
+          child: SelectableText(safeTextPreview(widget.bytes),
+              contextMenuBuilder: ui_cm.contextMenu),
+        );
+    }
     return AlertDialog(
       content: SizedBox(
         width: MediaQuery.of(context).size.width * 0.8,
         height: MediaQuery.of(context).size.height * 0.6,
-        child: DefaultTabController(
-          length: tabs.length,
-          initialIndex: tabIndex,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TabBar(
-              tabs: tabs,
-              onTap: (index) {
-                setState(() {
-                  tabIndex = index;
-                });
-              },
-            ),
-            Expanded(
-              child: TabBarView(children: [
-                if (isJsonText(widget.bytes))
-                  SingleChildScrollView(padding: const EdgeInsets.all(8.0), child: jsonText()),
-                if (isJsonText(widget.bytes))
-                  SingleChildScrollView(padding: const EdgeInsets.all(8.0), child: jsonView()),
-                // TEXT
-                SingleChildScrollView(
-                  padding: const EdgeInsets.all(8),
-                  child: SelectableText(safeTextPreview(widget.bytes), contextMenuBuilder: ui_cm.contextMenu),
-                ),
-
-                // HEX
-                SingleChildScrollView(
-                  padding: const EdgeInsets.all(8),
-                  child: SelectableText(widget.bytes.map(intToHex).join(" "), contextMenuBuilder: ui_cm.contextMenu),
-                ),
-              ]),
-            ),
-          ]),
-        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ToolPillTabs(
+            labels: labels,
+            index: index,
+            onChanged: (i) => setState(() => tabIndex = i),
+            margin: EdgeInsets.zero,
+          ),
+          Expanded(child: body),
+        ]),
       ),
       actions: [
         TextButton(

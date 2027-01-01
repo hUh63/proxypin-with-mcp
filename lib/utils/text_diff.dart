@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:proxypin/native/rust_diff.dart';
@@ -194,20 +195,6 @@ List<LineDiff> diffLines(String left, String right,
   final hasRegion = ignoreRegionBegin != null && ignoreRegionEnd != null;
   final aIgn = hasRegion ? ignoredRegionLines(left, ignoreRegionBegin, ignoreRegionEnd) : const <int>{};
   final bIgn = hasRegion ? ignoredRegionLines(right, ignoreRegionBegin, ignoreRegionEnd) : const <int>{};
-  final aK = <String>[];
-  for (var i = 0; i < a.length; i++) {
-    aK.add(aIgn.contains(i)
-        ? ''
-        : _normKey(a[i], ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace, ignoreBlankLines,
-            ignoreComments, ignoreLinePattern, ignoreNumbers));
-  }
-  final bK = <String>[];
-  for (var i = 0; i < b.length; i++) {
-    bK.add(bIgn.contains(i)
-        ? ''
-        : _normKey(b[i], ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace, ignoreBlankLines,
-            ignoreComments, ignoreLinePattern, ignoreNumbers));
-  }
   final out = <LineDiff>[];
   // Rust 内核快路径（lib/native/rust_diff.dart）：行级 Patience Diff 主体（含归一化），
   // 语义与下面的 Dart 实现逐条等价；带「忽略行正则 / 忽略区域」的场景回退 Dart。
@@ -241,6 +228,22 @@ List<LineDiff> diffLines(String left, String right,
       return _dropBlankOnlyDiffs(out, a, b, ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace,
           ignoreComments, ignoreLinePattern, ignoreNumbers);
     }
+  }
+  // 仅在 Rust 快路径不可用（或带忽略行正则 / 忽略区域）时才在 Dart 侧归一化；
+  // 快路径内部由 Rust 的 Keys::build 一次完成，避免每次 diff 白算两份全量行键。
+  final aK = <String>[];
+  for (var i = 0; i < a.length; i++) {
+    aK.add(aIgn.contains(i)
+        ? ''
+        : _normKey(a[i], ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace, ignoreBlankLines,
+            ignoreComments, ignoreLinePattern, ignoreNumbers));
+  }
+  final bK = <String>[];
+  for (var i = 0; i < b.length; i++) {
+    bK.add(bIgn.contains(i)
+        ? ''
+        : _normKey(b[i], ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace, ignoreBlankLines,
+            ignoreComments, ignoreLinePattern, ignoreNumbers));
   }
   // 归一化后逐行相同 → 全 equal，不必进算法。
   //
@@ -613,12 +616,17 @@ List<({int left, int right})> _pairLines(List<String> leftTexts,
   final n = rightTexts.length;
   if (m == 0 || n == 0) return const <({int left, int right})>[];
 
-  // 大块退化为按位置配对，避免 O(m²n²) 卡顿。
-  if (m * n > _pairMaxCells) {
-    final cnt = m < n ? m : n;
-    return [for (var k = 0; k < cnt; k++) (left: k, right: k)];
-  }
+  final flags = (ignoreCase ? 1 : 0) |
+      (ignoreWhitespace ? 2 : 0) |
+      (ignoreTrailingWhitespace ? 4 : 0) |
+      (ignoreBlankLines ? 8 : 0) |
+      (ignoreComments ? 16 : 0) |
+      (ignoreNumbers ? 32 : 0);
+  // Rust 内核一次完成归一化 + 锚点切分 + 对角带 DP，彻底取代旧版「大块按位置硬配」。
+  final rustPairs = RustDiff.pairLinesV2(leftTexts, rightTexts, flags, similarity);
+  if (rustPairs != null) return rustPairs;
 
+  // 纯 Dart 回退：语义与 pp_pair_lines_v2 一致（公共前后缀 + 对角带分块阈值 DP）。
   final lk = leftTexts
       .map((s) => _normKey(s, ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace,
           ignoreBlankLines, ignoreComments, null, ignoreNumbers))
@@ -627,33 +635,72 @@ List<({int left, int right})> _pairLines(List<String> leftTexts,
       .map((s) => _normKey(s, ignoreCase, ignoreWhitespace, ignoreTrailingWhitespace,
           ignoreBlankLines, ignoreComments, null, ignoreNumbers))
       .toList();
+  return _pairLinesFallback(lk, rk, similarity);
+}
 
-  // Rust 内核快路径（lib/native/rust_diff.dart / rust/src/lib.rs）：同样的相似度矩阵
-  // 计算 + DP + 回溯，交给原生代码；下面对 Dart 实现保持原样，内核不可用时自动回退。
-  final rustPairs = RustDiff.pairLines(lk, rk, similarity);
-  if (rustPairs != null) return rustPairs;
+/// 纯 Dart 回退配对：公共前后缀 + 沿对角线的分块相似度 DP。
+/// 每块严格控制规模，绝不按位置无条件硬配。
+List<({int left, int right})> _pairLinesFallback(
+    List<String> lk, List<String> rk, int similarity) {
+  final m = lk.length;
+  final n = rk.length;
+  final pairs = <({int left, int right})>[];
+  var alo = 0, blo = 0;
+  while (alo < m && blo < n && lk[alo] == rk[blo]) {
+    pairs.add((left: alo, right: blo));
+    alo++;
+    blo++;
+  }
+  var suffix = 0;
+  while (alo < m - suffix && blo < n - suffix && lk[m - 1 - suffix] == rk[n - 1 - suffix]) {
+    suffix++;
+  }
+  final aend = m - suffix;
+  final bend = n - suffix;
+  if (alo < aend || blo < bend) {
+    final am = aend - alo;
+    final bn = bend - blo;
+    final cells = am * bn;
+    if (cells <= _pairMaxCells) {
+      pairs.addAll(_pairBlockDart(lk, rk, alo, aend, blo, bend, similarity));
+    } else {
+      final steps = math.sqrt(cells / _pairMaxCells).ceil().clamp(2, 4096).toInt();
+      for (var rs = 0; rs < steps; rs++) {
+        final ra = alo + (rs * am) ~/ steps;
+        final rb = alo + ((rs + 1) * am) ~/ steps;
+        for (var cs = (rs - 1).clamp(0, steps - 1); cs <= (rs + 1).clamp(0, steps - 1); cs++) {
+          final ca = blo + (cs * bn) ~/ steps;
+          final cb = blo + ((cs + 1) * bn) ~/ steps;
+          pairs.addAll(_pairBlockDart(lk, rk, ra, rb, ca, cb, similarity));
+        }
+      }
+      pairs.sort((x, y) => x.left == y.left ? x.right.compareTo(y.right) : x.left.compareTo(y.left));
+    }
+  }
+  for (var k = suffix - 1; k >= 0; k--) {
+    pairs.add((left: aend + k, right: bend + k));
+  }
+  return pairs;
+}
 
-  // 相似度矩阵用扁平 Int32List：m 个小 List 在大块上就是 m 次分配 + m 个对象头，
-  // 而这里的规模上限是两万格。同一轮里顺手记下最大相似度 —— 最大都够不上阈值时
-  // 整块根本不会有配对，后面那张 dp 表就不用建了（常见于「整段重写」）。
+List<({int left, int right})> _pairBlockDart(List<String> lk, List<String> rk,
+    int alo, int ahi, int blo, int bhi, int similarity) {
+  final m = ahi - alo;
+  final n = bhi - blo;
+  if (m <= 0 || n <= 0) return const <({int left, int right})>[];
   final scratch = _SimilarityScratch();
   final sim = Int32List(m * n);
   var maxSim = 0;
   for (var i = 0; i < m; i++) {
-    final lki = lk[i];
+    final lki = lk[alo + i];
     final li = lki.length;
     final rowBase = i * n;
     for (var j = 0; j < n; j++) {
-      final rkj = rk[j];
+      final rkj = rk[blo + j];
       int v;
       if (lki == rkj) {
-        // 归一化后完全相同的行直接 1000
         v = 1000;
       } else {
-        // 相似度 = LCS / max(len)，而 LCS ≤ min(len)。长度比本身就够不到阈值时，
-        // 这一对不可能配成「修改」，直接填 0、跳过字符级 LCS。
-        // 「整段重写」「日志里长短不一的行」这类场景能省掉大半计算，且严格等价：
-        // 低于阈值的值在 dp 里只参与 `s >= similarity` 判断，具体是多少不影响结果。
         final lj = rkj.length;
         final shorter = li < lj ? li : lj;
         final longer = li > lj ? li : lj;
@@ -666,9 +713,6 @@ List<({int left, int right})> _pairLines(List<String> leftTexts,
     }
   }
   if (maxSim < similarity) return const <({int left, int right})>[];
-
-  // dp[i*(n+1)+j] = 前 i 个删除行 / 前 j 个新增行能得到的最大相似度总和。
-  // 回溯要用整张表，所以这里不能只留两行。
   final stride = n + 1;
   final dp = Int32List((m + 1) * stride);
   for (var i = 1; i <= m; i++) {
@@ -687,7 +731,6 @@ List<({int left, int right})> _pairLines(List<String> leftTexts,
       dp[rowBase + j] = best;
     }
   }
-
   final pairs = <({int left, int right})>[];
   var i = m, j = n;
   while (i > 0 && j > 0) {
@@ -695,7 +738,7 @@ List<({int left, int right})> _pairLines(List<String> leftTexts,
     final prevBase = (i - 1) * stride;
     final s = sim[(i - 1) * n + j - 1];
     if (s >= similarity && dp[rowBase + j] == dp[prevBase + j - 1] + s) {
-      pairs.add((left: i - 1, right: j - 1));
+      pairs.add((left: alo + i - 1, right: blo + j - 1));
       i--;
       j--;
     } else if (dp[prevBase + j] >= dp[rowBase + j - 1]) {

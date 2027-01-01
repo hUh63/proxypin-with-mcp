@@ -80,7 +80,7 @@ class FileBridge {
           return sendMessage('file.createSync', JSON.stringify({path: this.path, recursive: recursive, exclusive: exclusive}));
         },
         rename: function(newPath) {
-          return sendMessage('file.rename', JSON.stringify(this.path, newPath));
+          return sendMessage('file.rename', JSON.stringify({path: this.path, newPath: newPath}));
         }
       };
     }
@@ -157,13 +157,13 @@ class FileBridge {
       return File(path).lengthSync();
     });
 
-    // flutterJs.onMessage('file.delete', (path) {
-    //   return File(path).delete();
-    // });
-    //
-    // flutterJs.onMessage('file.deleteSync', (path) {
-    //   return File(path).deleteSync();
-    // });
+    flutterJs.onMessage('file.delete', (path) {
+      return File(path).delete();
+    });
+
+    flutterJs.onMessage('file.deleteSync', (path) {
+      return File(path).deleteSync();
+    });
 
     flutterJs.onMessage('file.exists', (path) {
       return File(path).exists();

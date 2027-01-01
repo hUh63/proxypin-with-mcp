@@ -480,18 +480,26 @@ class _TextEditorPageState extends State<TextEditorPage> {
     if (mounted) setState(() {});
   }
 
-  double _lastPrefsFontSize = -1;
-  double _lastPrefsLineHeight = -1;
+  String? _lastNonFontPrefsSig;
 
   void _onEditorPrefsChanged() {
     // 配色方案在设置页改的，编辑器这边要跟着换（editorThemeOf 读的是这个 notifier）。
     editorColorPresetNotifier.value = editorColorPresetOf(_prefs.editorColorPreset);
-    // 双指缩放会每帧改一次字号：这条路径上只重建一帧就够了，
-    // 重启文件监视、重扫闭合括号提示都跟字号无关，每帧跑一遍纯属浪费。
-    final onlyFont = _lastPrefsFontSize == _prefs.fontSize &&
-        _lastPrefsLineHeight == _prefs.lineHeight;
-    _lastPrefsFontSize = _prefs.fontSize;
-    _lastPrefsLineHeight = _prefs.lineHeight;
+    // 双指缩放会每帧改一次字号：只比较「非字号偏好」的签名，
+    // 仅字号/行高变化时跳过文件监视重启与提示重扫（旧版条件写反，等于每帧都重跑）。
+    final nonFontSig = [
+      _prefs.checkFileModified,
+      _prefs.encodingName,
+      _prefs.closingBraceHints,
+      _prefs.regionFolding,
+      _prefs.editorColorPreset,
+      _prefs.styleLint,
+      _prefs.guideLines,
+      _prefs.enableFolding,
+      _prefs.highlightTodos,
+    ].join('\u0001');
+    final onlyFont = _lastNonFontPrefsSig == nonFontSig;
+    _lastNonFontPrefsSig = nonFontSig;
     if (mounted) setState(() {});
     if (onlyFont) return;
     _restartFileWatch();
@@ -3024,7 +3032,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
     if (!sel.isValid) return;
     if (!sel.isCollapsed) {
       Clipboard.setData(ClipboardData(text: text.substring(sel.start, sel.end)));
-      controller.text = text.replaceRange(sel.start, sel.end, '');
+      controller.replaceRange(sel.start, sel.end, '');
       controller.selection = TextSelection.collapsed(offset: sel.start);
       return;
     }
@@ -3041,7 +3049,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
       lineEnd += 1;
     }
     Clipboard.setData(ClipboardData(text: text.substring(lineStart, lineEnd)));
-    controller.text = text.replaceRange(lineStart, lineEnd, '');
+    controller.replaceRange(lineStart, lineEnd, '');
     controller.selection =
         TextSelection.collapsed(offset: lineStart.clamp(0, controller.text.length));
   }
@@ -12178,7 +12186,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
       if (!quiet) _toast(localizations.editorFormatNoChange);
       return;
     }
-    controller.text = result;
+    controller.replaceRange(0, text.length, result);
     // 尽量把光标放回原来那一行的行首（行数变少时落到末行）。
     final keepLine = caretLine.clamp(0, '\n'.allMatches(result).length);
     controller.selection = TextSelection.collapsed(offset: _offsetOfLine(result, keepLine));
@@ -12241,7 +12249,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
       _toast(localizations.editorMinifyNoChange);
       return;
     }
-    controller.text = result;
+    controller.replaceRange(0, text.length, result);
     _toast(localizations.editorMinified('${text.length}', '${result.length}'));
   }
 
@@ -12272,7 +12280,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
       _toast(localizations.editorMinifyNoChange);
       return;
     }
-    controller.text = result;
+    controller.replaceRange(0, text.length, result);
     _toast(localizations.editorMinified('${text.length}', '${result.length}'));
   }
 

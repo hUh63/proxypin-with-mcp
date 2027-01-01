@@ -18,11 +18,40 @@ import 'dart:collection';
 
 import 'package:proxypin/network/util/logger.dart';
 
+/// 单次工具调用的取消令牌：触发标记随 token 存活，
+/// 即使调用结束后从登记表移除，仍在后台收尾的协作式轮询也能看到取消状态。
+class McpCancelToken {
+  final Completer<void> _completer = Completer<void>();
+
+  bool _triggered = false;
+
+  bool get isCancelled => _triggered;
+
+  Future<void> get signal => _completer.future;
+
+  void _fire() {
+    if (_triggered) return;
+    _triggered = true;
+    if (!_completer.isCompleted) _completer.complete();
+  }
+}
+
 /// MCP 工具调用被并发闸拒绝时抛出（忙时快速失败，而不是排长队）。
 class McpBusyException implements Exception {
   final String message;
 
   McpBusyException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// 客户端 `notifications/cancelled` 取消当前工具调用时抛出。
+/// 与 [McpBusyException] 一样属于预期内的执行中止，而非内部错误。
+class McpCancelledException implements Exception {
+  final String message;
+
+  McpCancelledException(this.message);
 
   @override
   String toString() => message;
@@ -398,12 +427,104 @@ class McpToolRuntime {
 
   static final McpGate gate = McpGate();
 
+  /// `notifications/cancelled` 的 requestId → 取消令牌。
+  /// 客户端取消通知与正在执行的 tools/call 是两个独立的 HTTP 请求，
+  /// 必须通过这张表把取消事件交到对应的工具调用上。
+  static final Map<String, McpCancelToken> _cancellations = {};
+
+  /// 登记一个可被取消的调用；返回取消令牌与信号。
+  /// 同一 requestId 重复登记时先触发旧令牌，避免旧调用悬挂。
+  static ({String key, Future<void> signal, McpCancelToken token})
+      registerCancellation(String requestId) {
+    _cancellations.remove(requestId)?._fire();
+    final token = McpCancelToken();
+    _cancellations[requestId] = token;
+    return (key: requestId, signal: token.signal, token: token);
+  }
+
+  /// 客户端发来 notifications/cancelled：中断对应调用（闸门在 finally 里立刻释放）。
+  static bool cancel(String? requestId) {
+    if (requestId == null || requestId.isEmpty) return false;
+    final token = _cancellations.remove(requestId);
+    if (token == null) return false;
+    token._fire();
+    return true;
+  }
+
+  /// 当前 Zone 内运行的工具是否已被客户端取消。
+  /// [run] 用 `runZoned` 注入 token，工具内部的轮询循环无需透传参数即可检查；
+  /// token 的触发标记在登记表清理后依然有效。
+  static bool isCurrentCancelled() =>
+      (Zone.current[#mcp_cancel_token] as McpCancelToken?)?.isCancelled ?? false;
+
+  static void _cleanupCancellation(String key) {
+    _cancellations.remove(key);
+  }
+
+  /// 调用结束后清理取消登记，避免长期累积。
+  static void clearCancellation(String key) => _cleanupCancellation(key);
+
   static int timeoutMsFor(String tool) => toolTimeoutMs[tool] ?? defaultTimeoutMs;
+
+  /// 按值迭代估算 UTF-8 字节长度，不构造 args.toString() 全量字符串
+  /// （抓包 / base64 body 动辄数 MB，旧实现每次审计都复制一份完整文本）。
+  static int estimateUtf8Bytes(Object? value) {
+    int total = 0;
+    var visited = 0;
+    const maxNodes = 4096; // 只用于审计计数，超量后停止展开防止病态输入
+    final stack = <Object?>[value];
+    while (stack.isNotEmpty && visited < maxNodes) {
+      final current = stack.removeLast();
+      visited++;
+      if (current == null) {
+        total += 4;
+      } else if (current is String) {
+        total += _utf8Length(current);
+      } else if (current is int || current is double || current is bool) {
+        total += current.toString().length;
+      } else if (current is Map) {
+        for (final e in current.entries) {
+          total += _utf8Length(e.key.toString());
+          if (stack.length < maxNodes) stack.add(e.value);
+        }
+      } else if (current is Iterable) {
+        for (final e in current) {
+          if (stack.length < maxNodes) stack.add(e);
+        }
+      } else {
+        total += _utf8Length(current.toString());
+      }
+    }
+    return total;
+  }
+
+  /// 不分配字节数组地计算 String 的 UTF-8 编码长度。
+  static int _utf8Length(String s) {
+    var bytes = 0;
+    for (var i = 0; i < s.length; i++) {
+      final c = s.codeUnitAt(i);
+      if (c < 0x80) {
+        bytes += 1;
+      } else if (c < 0x800) {
+        bytes += 2;
+      } else if (c >= 0xd800 && c <= 0xdbff &&
+          i + 1 < s.length &&
+          s.codeUnitAt(i + 1) >= 0xdc00 &&
+          s.codeUnitAt(i + 1) <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else {
+        bytes += 3;
+      }
+    }
+    return bytes;
+  }
 
   /// 统一入口。
   ///
   /// [invoke] 是工具的真正实现（通常是 `_executeTool` 的一个分支）。
   /// [inputSchema] 为该工具的声明式参数约束，用于前置校验。
+  /// [cancelSignal] 由 `notifications/cancelled` 触发；[cancelKey] 用于协作式轮询检查。
   static Future<dynamic> run(
     String tool,
     Map<String, dynamic> args,
@@ -411,6 +532,8 @@ class McpToolRuntime {
     Map<String, dynamic>? inputSchema,
     String caller = 'unknown',
     bool acquireSlot = true,
+    Future<void>? cancelSignal,
+    McpCancelToken? cancelToken,
   }) async {
     final startedAt = DateTime.now();
 
@@ -434,11 +557,21 @@ class McpToolRuntime {
       //
       // acquireSlot=false 用于 batch：batch 自己已经占了名额，内部步骤再申请
       // 会导致「N 个 batch 各持 1 个名额、又都等下一个」的互等死锁。
-      Future<dynamic> invokeWithTimeout() => invoke().timeout(
-            timeout,
-            onTimeout: () => throw TimeoutException(
-                'Tool "$tool" timed out after ${timeout.inMilliseconds}ms'),
-          );
+      Future<dynamic> invokeWithTimeout() => runZoned(() {
+            final effectiveSignal = cancelSignal ?? cancelToken?.signal;
+            final Future<dynamic> body = effectiveSignal == null
+                ? invoke()
+                : Future.any<dynamic>([
+                    invoke(),
+                    effectiveSignal.then<dynamic>(
+                        (_) => throw McpCancelledException('Tool "$tool" cancelled')),
+                  ]);
+            return body.timeout(
+              timeout,
+              onTimeout: () => throw TimeoutException(
+                  'Tool "$tool" timed out after ${timeout.inMilliseconds}ms'),
+            );
+          }, zoneValues: {#mcp_cancel_token: cancelToken});
       final result = acquireSlot
           ? await gate.run(invokeWithTimeout)
           : await invokeWithTimeout();
@@ -453,6 +586,11 @@ class McpToolRuntime {
       McpMetrics.instance.recordRejected();
       _audit(tool, caller, startedAt, false, e.message, args);
       return {'error': e.message};
+    } on McpCancelledException catch (e) {
+      McpMetrics.instance.recordCall(
+          tool, DateTime.now().difference(startedAt).inMilliseconds, false);
+      _audit(tool, caller, startedAt, false, e.message, args);
+      return {'error': e.message, 'cancelled': true};
     } on TimeoutException catch (e) {
       McpMetrics.instance.recordTimeout();
       McpMetrics.instance.recordCall(
@@ -471,12 +609,7 @@ class McpToolRuntime {
 
   static void _audit(String tool, String caller, DateTime startedAt, bool ok,
       String? error, Map<String, dynamic> args) {
-    int bytes = 0;
-    try {
-      bytes = args.toString().length;
-    } catch (_) {
-      // 参数无法序列化时忽略长度
-    }
+    final bytes = estimateUtf8Bytes(args);
     McpAuditLog.instance.add(McpCallRecord(
       at: DateTime.now(),
       tool: tool,

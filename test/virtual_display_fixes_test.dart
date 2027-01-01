@@ -8,6 +8,7 @@
  * 仅使用本地回环 ServerSocket，无 Android / 特权 shell 依赖。
  */
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +52,49 @@ void main() {
     expect(VirtualDisplay.treeHasText(tree, 'settings'), isTrue);
     expect(VirtualDisplay.treeHasText(tree, 'missing'), isFalse);
     expect(VirtualDisplay.treeHasText(null, 'Settings'), isNull);
+  });
+
+  test('hello ack 后才 connected，同端口 token 变化强制重连且命令单行清洗', () async {
+    final received = <String>[];
+    final server = await ServerSocket.bind('127.0.0.1', 0);
+    server.listen((socket) {
+      socket.listen((chunk) {
+        for (final line in utf8.decode(chunk).split('\n')) {
+          if (line.isEmpty) continue;
+          received.add(line);
+          if (line.startsWith('hello ')) socket.add(utf8.encode('ack hello\n'));
+        }
+      });
+    });
+    addTearDown(() => server.close());
+    final stream = VirtualDisplayStream.instance;
+
+    expect(await stream.connect(server.port, token: 'tok1', autoReconnect: false), isTrue);
+    expect(stream.isConnected, isTrue);
+    expect(received.first, 'hello tok1');
+    expect(received, contains('stream start 360 60 0'));
+
+    // 端口没变但宿主换了 token：必须断开重握手，不能复用旧 socket
+    expect(await stream.connect(server.port, token: 'tok2', autoReconnect: false), isTrue);
+    expect(received.where((e) => e.startsWith('hello ')).toList(), ['hello tok1', 'hello tok2']);
+
+    // 多行注入被压成单行
+    expect(stream.sendCommand('text a\r\nb'), isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(received.last, 'text a b');
+    await stream.close();
+  });
+
+  test('握手无 ack 时不标 connected（调用方回退 shell）', () async {
+    final server = await ServerSocket.bind('127.0.0.1', 0);
+    server.listen((socket) {
+      socket.listen((_) {});
+    });
+    addTearDown(() => server.close());
+    final stream = VirtualDisplayStream.instance;
+    final ok = await stream.connect(server.port, token: 'tok', autoReconnect: false);
+    expect(ok, isFalse);
+    expect(stream.isConnected, isFalse);
   });
 
   test('clampFps 边界', () {

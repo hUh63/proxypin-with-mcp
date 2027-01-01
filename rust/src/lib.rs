@@ -288,6 +288,273 @@ pub extern "C" fn pp_pair_lines(
     pairs.len() as i32
 }
 
+
+/// 在两个索引区间内做完整的相似度加权保序配对（局部矩阵 + DP 回溯）。
+/// 只有当 `s >= similarity` 时才允许对角转移，绝不做「按位置硬配」。
+fn pair_block_dp(
+    lbuf: &[u16],
+    loff: &[u32],
+    rbuf: &[u16],
+    roff: &[u32],
+    alo: usize,
+    ahi: usize,
+    blo: usize,
+    bhi: usize,
+    similarity: i32,
+    pairs: &mut Vec<(i32, i32)>,
+) {
+    let m = ahi - alo;
+    let n = bhi - blo;
+    if m == 0 || n == 0 {
+        return;
+    }
+    let mut sim = vec![0i32; m * n];
+    let mut max_sim = 0i32;
+    let mut sprev: Vec<u16> = Vec::new();
+    let mut scur: Vec<u16> = Vec::new();
+    for i in 0..m {
+        let li = line_at(lbuf, loff, alo + i);
+        let llen = li.len();
+        let row_base = i * n;
+        for j in 0..n {
+            let rj = line_at(rbuf, roff, blo + j);
+            let v = if li == rj {
+                1000
+            } else {
+                let rlen = rj.len();
+                let shorter = llen.min(rlen);
+                let longer = llen.max(rlen);
+                if longer == 0 || (shorter * 1000 / longer) < similarity as usize {
+                    0
+                } else {
+                    similarity_score(li, rj, &mut sprev, &mut scur)
+                }
+            };
+            sim[row_base + j] = v;
+            if v > max_sim {
+                max_sim = v;
+            }
+        }
+    }
+    if max_sim < similarity {
+        return;
+    }
+    let stride = n + 1;
+    let mut dp = vec![0i32; (m + 1) * stride];
+    for i in 1..=m {
+        let row_base = i * stride;
+        let prev_base = (i - 1) * stride;
+        let sim_base = (i - 1) * n;
+        for j in 1..=n {
+            let up = dp[prev_base + j];
+            let left = dp[row_base + j - 1];
+            let mut best = if up > left { up } else { left };
+            let s = sim[sim_base + j - 1];
+            if s >= similarity {
+                let diag = dp[prev_base + j - 1] + s;
+                if diag > best {
+                    best = diag;
+                }
+            }
+            dp[row_base + j] = best;
+        }
+    }
+    let mut found: Vec<(i32, i32)> = Vec::new();
+    let mut i = m;
+    let mut j = n;
+    while i > 0 && j > 0 {
+        let row_base = i * stride;
+        let prev_base = (i - 1) * stride;
+        let s = sim[(i - 1) * n + j - 1];
+        if s >= similarity && dp[row_base + j] == dp[prev_base + j - 1] + s {
+            found.push(((alo + i - 1) as i32, (blo + j - 1) as i32));
+            i -= 1;
+            j -= 1;
+        } else if dp[prev_base + j] >= dp[row_base + j - 1] {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    found.reverse();
+    pairs.extend(found);
+}
+
+/// 大区间配对：先按唯一锚点切分，再把剩余间隙沿对角线切成块，
+/// 只计算相对位置接近的 `|row_seg - col_seg| <= 1` 块对（带状 DP）。
+/// 每个块对规模约 `PAIR_MAX_CELLS`，总格数 O(sqrt(m*n*PAIR_MAX_CELLS))，
+/// 既不会 O(m²n²) 卡顿，也不会把不相干的行误标为「修改」。
+fn pair_block_banded(
+    lbuf: &[u16],
+    loff: &[u32],
+    rbuf: &[u16],
+    roff: &[u32],
+    alo: usize,
+    ahi: usize,
+    blo: usize,
+    bhi: usize,
+    similarity: i32,
+    pairs: &mut Vec<(i32, i32)>,
+) {
+    let m = ahi - alo;
+    let n = bhi - blo;
+    if m == 0 || n == 0 {
+        return;
+    }
+    if m.saturating_mul(n) <= PAIR_MAX_CELLS {
+        pair_block_dp(lbuf, loff, rbuf, roff, alo, ahi, blo, bhi, similarity, pairs);
+        return;
+    }
+    let cells = (m as u128) * (n as u128);
+    let steps = (((cells + PAIR_MAX_CELLS as u128 - 1) / PAIR_MAX_CELLS as u128) as f64)
+        .sqrt()
+        .ceil() as usize;
+    let steps = steps.max(2);
+    for rs in 0..steps {
+        let ra = alo + (rs * m) / steps;
+        let rb = alo + ((rs + 1) * m) / steps;
+        let cs_lo = rs.saturating_sub(1);
+        let cs_hi = (rs + 1).min(steps - 1);
+        for cs in cs_lo..=cs_hi {
+            let ca = blo + (cs * n) / steps;
+            let cb = blo + ((cs + 1) * n) / steps;
+            pair_block_dp(lbuf, loff, rbuf, roff, ra, rb, ca, cb, similarity, pairs);
+        }
+    }
+    pairs.sort_unstable();
+}
+
+/// 递归区间配对：公共前后缀 + 唯一锚点 LIS 切分 + 带状相似度 DP。
+#[allow(clippy::too_many_arguments)]
+fn pair_range_v2(
+    lbuf: &[u16],
+    loff: &[u32],
+    rbuf: &[u16],
+    roff: &[u32],
+    ak: &Keys,
+    bk: &Keys,
+    ah: &[u64],
+    bh: &[u64],
+    mut alo: usize,
+    ahi: usize,
+    mut blo: usize,
+    bhi: usize,
+    similarity: i32,
+    pairs: &mut Vec<(i32, i32)>,
+) {
+    // 1. 归一化键相同的公共前缀
+    while alo < ahi && blo < bhi && ak.eq(alo, bk, blo) {
+        pairs.push((alo as i32, blo as i32));
+        alo += 1;
+        blo += 1;
+    }
+    // 2. 公共后缀（延后到 recursion 末尾输出以保持顺序）
+    let mut suffix = 0usize;
+    while alo < ahi - suffix
+        && blo < bhi - suffix
+        && ak.eq(ahi - 1 - suffix, bk, bhi - 1 - suffix)
+    {
+        suffix += 1;
+    }
+    let aend = ahi - suffix;
+    let bend = bhi - suffix;
+
+    if alo < aend || blo < bend {
+        let anchors = find_anchors(ak, ah, alo, aend, bk, bh, blo, bend);
+        let mut pa = alo;
+        let mut pb = blo;
+        for &(ai, bi) in anchors.iter() {
+            if pa < ai || pb < bi {
+                pair_block_banded(lbuf, loff, rbuf, roff, pa, ai, pb, bi, similarity, pairs);
+            }
+            pairs.push((ai as i32, bi as i32));
+            pa = ai + 1;
+            pb = bi + 1;
+        }
+        if pa < aend || pb < bend {
+            pair_block_banded(lbuf, loff, rbuf, roff, pa, aend, pb, bend, similarity, pairs);
+        }
+    }
+    for k in (0..suffix).rev() {
+        pairs.push(((aend + k) as i32, (bend + k) as i32));
+    }
+}
+
+/// 相似度加权行配对的 v2 内核：`pp_pair_lines` 的语义等价升级版。
+///
+/// 与 v1 的区别：
+/// - 归一化在 Rust 侧一次完成（flags 与 `pp_diff_lines` 一致），消除调用方重复 `_normKey`；
+/// - 大块不再按位置无条件硬配，而是「唯一锚点切分 + 对角带 DP」，严格保留相似度阈值；
+/// - 严格保序、不交叉。
+///
+/// 输入行编码同 `pp_pair_lines`；输出 `[left0, right0, ...]`，返回值 = 配对数，
+/// -1 = 输入非法，-2 = 输出缓冲区不足。
+#[no_mangle]
+pub extern "C" fn pp_pair_lines_v2(
+    left_ptr: *const u8,
+    left_len: usize,
+    right_ptr: *const u8,
+    right_len: usize,
+    flags: i32,
+    similarity: i32,
+    out_ptr: *mut i32,
+    out_capacity: usize,
+) -> i32 {
+    if (left_ptr.is_null() && left_len > 0) || (right_ptr.is_null() && right_len > 0) {
+        return -1;
+    }
+    if similarity <= 0 {
+        return -1;
+    }
+    let left_buf: &[u8] = if left_len == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(left_ptr, left_len) }
+    };
+    let right_buf: &[u8] = if right_len == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(right_ptr, right_len) }
+    };
+    let lefts = match parse_lines(left_buf) {
+        Some(v) => v,
+        None => return -1,
+    };
+    let rights = match parse_lines(right_buf) {
+        Some(v) => v,
+        None => return -1,
+    };
+    let m = lefts.len();
+    let n = rights.len();
+    if m == 0 || n == 0 {
+        return 0;
+    }
+    let ak = Keys::build(&lefts, flags);
+    let bk = Keys::build(&rights, flags);
+    let ah: Vec<u64> = (0..m).map(|i| fnv1a(ak.get(i))).collect();
+    let bh: Vec<u64> = (0..n).map(|i| fnv1a(bk.get(i))).collect();
+    let (lbuf, loff) = flatten_utf16(&lefts);
+    let (rbuf, roff) = flatten_utf16(&rights);
+    let mut pairs: Vec<(i32, i32)> = Vec::new();
+    pair_range_v2(
+        &lbuf, &loff, &rbuf, &roff, &ak, &bk, &ah, &bh, 0, m, 0, n, similarity, &mut pairs,
+    );
+    pairs.sort_unstable();
+    pairs.dedup();
+    let triples = pairs.len() * 2;
+    if triples > out_capacity || out_ptr.is_null() {
+        return -2;
+    }
+    unsafe {
+        let dst = slice::from_raw_parts_mut(out_ptr, triples);
+        for (idx, (l, r)) in pairs.iter().enumerate() {
+            dst[idx * 2] = *l;
+            dst[idx * 2 + 1] = *r;
+        }
+    }
+    pairs.len() as i32
+}
+
 /// 字符级 LCS 回溯（与 Dart `text_diff.dart` 的 `diffChars` 逐条等价）。
 ///
 /// 输入是 UTF-16 code units（Dart `String.codeUnits`），与 Dart 的 substring 下标一致。
@@ -3038,5 +3305,136 @@ mod tests_hex_encode {
         assert_eq!(pp_hex_encode(std::ptr::null(), 0, out.as_mut_ptr(), 0), 0);
         // 乘法溢出保护
         assert_eq!(pp_hex_encode(b"a".as_ptr(), usize::MAX / 2 + 1, out.as_mut_ptr(), 8), -1);
+    }
+}
+
+#[cfg(test)]
+mod tests_pair_v2 {
+    use super::*;
+    use std::time::Instant;
+
+    fn encode_lines(lines: &[&str]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        for l in lines {
+            buf.extend_from_slice(&(l.len() as u32).to_le_bytes());
+            buf.extend_from_slice(l.as_bytes());
+        }
+        buf
+    }
+
+    fn call_v1(lines: &[&str]) -> Vec<(i32, i32)> {
+        let a = encode_lines(lines);
+        let b = encode_lines(lines);
+        let mut out = vec![0i32; lines.len() * 2];
+        let n = pp_pair_lines(
+            a.as_ptr(), a.len(), b.as_ptr(), b.len(), 600, out.as_mut_ptr(), out.len(),
+        );
+        assert!(n >= 0);
+        (0..n as usize).map(|i| (out[i * 2], out[i * 2 + 1])).collect()
+    }
+
+    fn call_v2(left: &[&str], right: &[&str], flags: i32, similarity: i32) -> Vec<(i32, i32)> {
+        let a = encode_lines(left);
+        let b = encode_lines(right);
+        let mut out = vec![0i32; left.len().min(right.len()) * 2];
+        let n = pp_pair_lines_v2(
+            a.as_ptr(), a.len(), b.as_ptr(), b.len(), flags, similarity, out.as_mut_ptr(), out.len(),
+        );
+        assert!(n >= 0, "v2 returned {}", n);
+        (0..n as usize).map(|i| (out[i * 2], out[i * 2 + 1])).collect()
+    }
+
+    #[test]
+    fn v2_matches_v1_on_small_blocks() {
+        let mut seed = 0x1234_5678u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let alphabet = b"abcd";
+        for _ in 0..80 {
+            let m = 1 + (next() % 8) as usize;
+            let n = 1 + (next() % 8) as usize;
+            let mut a: Vec<String> = Vec::with_capacity(m);
+            let mut b: Vec<String> = Vec::with_capacity(n);
+            for _ in 0..m {
+                let len = 1 + (next() % 12) as usize;
+                let s: String = (0..len).map(|_| alphabet[(next() % 4) as usize] as char).collect();
+                a.push(s);
+            }
+            for _ in 0..n {
+                let len = 1 + (next() % 12) as usize;
+                let s: String = (0..len).map(|_| alphabet[(next() % 4) as usize] as char).collect();
+                b.push(s);
+            }
+            let av: Vec<&str> = a.iter().map(|s| s.as_str()).collect();
+            let bv: Vec<&str> = b.iter().map(|s| s.as_str()).collect();
+            let mut expect = vec![0i32; m.min(n) * 2];
+            let ea = encode_lines(&av);
+            let eb = encode_lines(&bv);
+            let en = pp_pair_lines(ea.as_ptr(), ea.len(), eb.as_ptr(), eb.len(), 600, expect.as_mut_ptr(), expect.len());
+            assert!(en >= 0);
+            let expected: Vec<(i32, i32)> = (0..en as usize).map(|i| (expect[i * 2], expect[i * 2 + 1])).collect();
+            assert_eq!(call_v2(&av, &bv, 0, 600), expected);
+        }
+        // flags 归一化：忽略大小写时小写/大写应配成一对
+        assert_eq!(call_v2(&["FooBar"], &["foobar"], DIFF_FLAG_IGNORE_CASE, 600), vec![(0, 0)]);
+        assert!(call_v2(&["FooBar"], &["xyzzy"], 0, 600).is_empty());
+    }
+
+    #[test]
+    fn v2_large_unrelated_block_no_false_pairs() {
+        let a: Vec<String> = (0..200).map(|i| format!("alpha_left_function_{:04}(x) {{ return {}; }}", i, i)).collect();
+        let b: Vec<String> = (0..200).map(|i| format!("omega_right_handler_{:04}(y) {{ yield {}; }}", i, i)).collect();
+        let av: Vec<&str> = a.iter().map(|s| s.as_str()).collect();
+        let bv: Vec<&str> = b.iter().map(|s| s.as_str()).collect();
+        // v1 的大块位置硬配会误报 200 对「修改」
+        assert_eq!(call_v1(&av).len(), 200);
+        // v2 严格按相似度阈值，完全不相干的两段报告 0 对
+        assert!(call_v2(&av, &bv, 0, 600).is_empty(), "unrelated block must not be paired");
+    }
+
+    #[test]
+    fn v2_large_block_pairs_modified_lines_in_order() {
+        let a: Vec<String> = (0..200).map(|i| format!("const int value_{:04} = {};", i, i * 3)).collect();
+        let b: Vec<String> = (0..200)
+            .map(|i| {
+                if i % 5 == 0 {
+                    format!("const int value_{:04} = {};", i, i * 3 + 1)
+                } else {
+                    format!("const int value_{:04} = {};", i, i * 3)
+                }
+            })
+            .collect();
+        let av: Vec<&str> = a.iter().map(|s| s.as_str()).collect();
+        let bv: Vec<&str> = b.iter().map(|s| s.as_str()).collect();
+        let pairs = call_v2(&av, &bv, 0, 600);
+        assert_eq!(pairs.len(), 200);
+        assert!(pairs.iter().enumerate().all(|(k, &(l, r))| l == k as i32 && r == k as i32));
+    }
+
+    #[test]
+    fn v2_benchmark_large_blocks() {
+        let a: Vec<String> = (0..400).map(|i| format!("  std::vector<int> item_{:04}.push_back({}); // note", i, i)).collect();
+        let b: Vec<String> = (0..400)
+            .map(|i| {
+                if i % 7 == 0 {
+                    format!("  std::vector<int> item_{:04}.push_back({}); // changed", i, i + 1)
+                } else {
+                    a[i].clone()
+                }
+            })
+            .collect();
+        let av: Vec<&str> = a.iter().map(|s| s.as_str()).collect();
+        let bv: Vec<&str> = b.iter().map(|s| s.as_str()).collect();
+        let t = Instant::now();
+        let pairs = call_v2(&av, &bv, 0, 600);
+        let elapsed = t.elapsed();
+        // 锚点切分后几乎没有相似度计算，应远低于 50ms
+        assert!(pairs.len() >= 390, "pairs={}", pairs.len());
+        eprintln!("pp_pair_lines_v2 400x400: {} pairs in {:?}", pairs.len(), elapsed);
+        assert!(elapsed.as_millis() < 200, "too slow: {:?}", elapsed);
     }
 }

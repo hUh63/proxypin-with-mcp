@@ -95,20 +95,23 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
 
   /// 宿主重启/resize 后 port / token / 尺寸都会变：悬浮小窗手里的 state 是打开时的快照，
   /// 断线时重新向宿主取一次，变了就换新参数重连（以前会拿着旧端口 + 旧令牌无限重试）。
+  /// 只对持续断线响应：主动 connect()/自动重连窗口里 _closeSocket 会短暂断开旧 socket，
+  /// 此时不能叠加 status()+connect()，否则两份连接互相取消。
   void _onConnectedChanged() {
     if (!mounted) return;
-    if (VirtualDisplayStream.instance.connected.value) return;
+    final stream = VirtualDisplayStream.instance;
+    if (stream.isReconnecting || stream.connected.value) return;
     unawaited(_refreshStateAndReconnect());
   }
 
   Future<void> _refreshStateAndReconnect() async {
-    if (_refreshingState || !mounted) return;
+    if (_refreshingState || !mounted || VirtualDisplayStream.instance.isReconnecting) return;
     _refreshingState = true;
     try {
       await Future.delayed(const Duration(milliseconds: 300));
-      if (!mounted) return;
+      if (!mounted || VirtualDisplayStream.instance.isReconnecting) return;
       final st = await VirtualDisplay.status();
-      if (!mounted || st == null) return;
+      if (!mounted || st == null || VirtualDisplayStream.instance.isReconnecting) return;
       if (st.displayId != _state.displayId ||
           st.port != _state.port ||
           st.token != _state.token ||
@@ -116,7 +119,7 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
           st.height != _state.height) {
         setState(() => _state = st);
       }
-      if (st.port > 0 && mounted) {
+      if (st.port > 0 && mounted && !VirtualDisplayStream.instance.isReconnecting) {
         await VirtualDisplayStream.instance
             .connect(st.port, maxWidth: _targetWidth(), fps: _fps, token: st.token);
       }
@@ -186,7 +189,7 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
     final targetWidth = _targetWidth();
     if (VirtualDisplayStream.instance.isConnected) {
       VirtualDisplayStream.instance.requestFrames(maxWidth: targetWidth, fps: _fps);
-    } else {
+    } else if (!VirtualDisplayStream.instance.isReconnecting) {
       unawaited(VirtualDisplayStream.instance
           .connect(port, maxWidth: targetWidth, fps: _fps, token: _state.token));
     }

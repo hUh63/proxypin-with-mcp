@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:proxypin/network/util/calc_engine.dart';
 import 'package:proxypin/l10n/app_localizations.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 /// 计算与编解码工具箱：进制/补码、位运算、字节序、IEEE754、CRC 与哈希。
@@ -30,46 +31,47 @@ class CalculatorPage extends StatefulWidget {
   State<CalculatorPage> createState() => _CalculatorPageState();
 }
 
-class _CalculatorPageState extends State<CalculatorPage> with SingleTickerProviderStateMixin {
-  late final TabController _controller = TabController(length: 5, vsync: this);
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+class _CalculatorPageState extends State<CalculatorPage> {
+  int _tabIndex = 0;
 
   @override
   Widget build(BuildContext context) {
+    final loc = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(AppLocalizations.of(context)!.calcTitle),
-        bottom: TabBar(
-          controller: _controller,
-          isScrollable: true,
-          tabAlignment: TabAlignment.start,
-          tabs: [
-            Tab(text: AppLocalizations.of(context)!.calcTabIntConvert),
-            Tab(text: AppLocalizations.of(context)!.calcTabBitwise),
-            Tab(text: AppLocalizations.of(context)!.calcTabEndian),
-            const Tab(text: 'IEEE754'),
-            Tab(text: AppLocalizations.of(context)!.calcTabCrcHash),
+      appBar: AppBar(title: Text(loc.calcTitle)),
+      body: Column(children: [
+        ToolPillTabs(
+          labels: [
+            loc.calcTabIntConvert.split('/').first.trim(),
+            _shortTab(loc.calcTabBitwise, 'BIT'),
+            _shortTab(loc.calcTabEndian, 'END'),
+            'IEEE754',
+            loc.calcTabCrcHash.split('/').first.trim(),
           ],
+          index: _tabIndex,
+          onChanged: (i) => setState(() => _tabIndex = i),
+          dense: true,
         ),
-      ),
-      body: TabBarView(
-        controller: _controller,
-        children: const [
-          _IntConvertTab(),
-          _BitwiseTab(),
-          _EndianTab(),
-          _Ieee754Tab(),
-          _CrcHashTab(),
-        ],
-      ),
+        Expanded(
+          child: IndexedStack(
+            index: _tabIndex,
+            children: const [
+              _IntConvertTab(),
+              _BitwiseTab(),
+              _EndianTab(),
+              _Ieee754Tab(),
+              _CrcHashTab(),
+            ],
+          ),
+        ),
+      ]),
     );
   }
 }
+
+// 顶部分段标签空间有限：优先用本地化短名，过长时退回紧凑缩写，避免窄屏溢出。
+String _shortTab(String localized, String compact) =>
+    localized.length <= 6 ? localized : compact;
 
 // ==================== 通用小部件 ====================
 
@@ -152,11 +154,12 @@ class _ResultView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final result = data;
+    final cs = Theme.of(context).colorScheme;
     if (result == null) {
       return Padding(
         padding: const EdgeInsets.only(top: 8),
         child: Text(AppLocalizations.of(context)!.calcEmptyHint,
-            style: const TextStyle(color: Colors.grey, fontSize: 12)),
+            style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
       );
     }
     if (result.containsKey('error')) {
@@ -164,11 +167,12 @@ class _ResultView extends StatelessWidget {
         width: double.infinity,
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: Colors.red.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(6),
+          color: cs.errorContainer,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: cs.outlineVariant),
         ),
         child: Text('${result['error']}',
-            style: const TextStyle(color: Colors.red, fontSize: 13, fontFamily: 'monospace')),
+            style: TextStyle(color: cs.onErrorContainer, fontSize: 13, fontFamily: 'monospace')),
       );
     }
     final rows = result.entries.where((e) => !e.key.startsWith('_')).toList();
@@ -189,9 +193,9 @@ class _ResultView extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(
-                  width: 150,
+                  width: 120,
                   child: Text(e.key,
-                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                       overflow: TextOverflow.ellipsis),
                 ),
                 Expanded(
@@ -217,15 +221,15 @@ class _RunButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        children: [
-          FilledButton(
-              onPressed: onPressed,
-              child: Text(AppLocalizations.of(context)!.calcCompute)),
-        ],
-      ),
+    return ToolSectionCard(
+      padding: EdgeInsets.zero,
+      child: ToolActionBar(alignEnd: false, children: [
+        FilledButton.icon(
+            onPressed: onPressed,
+            icon: const Icon(Icons.play_arrow_rounded, size: 17),
+            label: Text(AppLocalizations.of(context)!.calcCompute,
+                style: const TextStyle(fontSize: 12.5))),
+      ]),
     );
   }
 }
@@ -267,6 +271,7 @@ class _IntConvertTabState extends State<_IntConvertTab> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        ToolSectionCard(child: Column(children: [
         _Field(
           label: AppLocalizations.of(context)!.calcLabelValue,
           controller: _value,
@@ -279,8 +284,9 @@ class _IntConvertTabState extends State<_IntConvertTab> {
           labelOf: (v) => AppLocalizations.of(context)!.calcNBits(v),
           onChanged: (v) => setState(() => _width = v),
         ),
+        ])),
         _RunButton(onPressed: _compute),
-        _ResultView(data: _result),
+        ToolSectionCard(child: _ResultView(data: _result)),
       ],
     );
   }
@@ -341,6 +347,7 @@ class _BitwiseTabState extends State<_BitwiseTab> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        ToolSectionCard(child: Column(children: [
         _Dropdown<String>(
           label: AppLocalizations.of(context)!.calcLabelOperation,
           value: _operation,
@@ -366,8 +373,9 @@ class _BitwiseTabState extends State<_BitwiseTab> {
           labelOf: (v) => AppLocalizations.of(context)!.calcNBits(v),
           onChanged: (v) => setState(() => _width = v),
         ),
+        ])),
         _RunButton(onPressed: _compute),
-        _ResultView(data: _result),
+        ToolSectionCard(child: _ResultView(data: _result)),
       ],
     );
   }
@@ -410,6 +418,7 @@ class _EndianTabState extends State<_EndianTab> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        ToolSectionCard(child: Column(children: [
         _Field(
             label: AppLocalizations.of(context)!.calcLabelHexData,
             controller: _value,
@@ -423,8 +432,9 @@ class _EndianTabState extends State<_EndianTab> {
               : AppLocalizations.of(context)!.calcNBytes(v),
           onChanged: (v) => setState(() => _widthBytes = v == 0 ? null : v),
         ),
+        ])),
         _RunButton(onPressed: _compute),
-        _ResultView(data: _result),
+        ToolSectionCard(child: _ResultView(data: _result)),
       ],
     );
   }
@@ -467,6 +477,7 @@ class _Ieee754TabState extends State<_Ieee754Tab> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        ToolSectionCard(child: Column(children: [
         _Field(
           label: AppLocalizations.of(context)!.calcLabelMachineOrValue,
           controller: _value,
@@ -479,8 +490,9 @@ class _Ieee754TabState extends State<_Ieee754Tab> {
           labelOf: (v) => v,
           onChanged: (v) => setState(() => _precision = v),
         ),
+        ])),
         _RunButton(onPressed: _compute),
-        _ResultView(data: _result),
+        ToolSectionCard(child: _ResultView(data: _result)),
       ],
     );
   }
@@ -560,6 +572,7 @@ class _CrcHashTabState extends State<_CrcHashTab> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        ToolSectionCard(child: Column(children: [
         _Dropdown<String>(
           label: AppLocalizations.of(context)!.calcLabelAlgorithm,
           value: _kind,
@@ -581,8 +594,9 @@ class _CrcHashTabState extends State<_CrcHashTab> {
             hint: 'secret',
           ),
         _Field(label: AppLocalizations.of(context)!.calcLabelData, controller: _data, lines: 3),
+        ])),
         _RunButton(onPressed: _compute),
-        _ResultView(data: _result),
+        ToolSectionCard(child: _ResultView(data: _result)),
       ],
     );
   }

@@ -522,6 +522,13 @@ class MCPAutomationManager {
     return true;
   }
 
+  /// 重放请求复用的 HttpClient（原来每次 new 一个且不 close，fd 与连接持续泄漏）。
+  io.HttpClient? _replayClient;
+  static const Duration _replayTimeout = Duration(seconds: 15);
+
+  io.HttpClient _getReplayClient() =>
+      _replayClient ??= io.HttpClient()..idleTimeout = _replayTimeout;
+
   /// 检查请求匹配并执行自动化任务
   Future<List<String>> onRequest(Map<String, dynamic> request) async {
     // 冷启动后若用户没打开过「MCP 自动化任务」页，_tasks 一直是空的，规则不触发。
@@ -530,15 +537,17 @@ class MCPAutomationManager {
     // 代价只是最早的一两个请求看不到规则，之后即生效。
     unawaited(_ensureLoaded());
     final executedActions = <String>[];
-    
-    for (final task in _tasks) {
+
+    // 先取快照：_executeTask 里 await 期间用户可能增删改任务，
+    // 直接迭代 _tasks 会抛 ConcurrentModificationError。
+    for (final task in List<MCPAutomationTask>.from(_tasks)) {
       if (!task.enabled) continue;
       if (task.matchesRequest(request)) {
         await _executeTask(task, {'request': request});
         executedActions.add(task.id);
       }
     }
-    
+
     return executedActions;
   }
 
@@ -547,7 +556,7 @@ class MCPAutomationManager {
   Future<bool> shouldBlockRequest(Map<String, dynamic> request) async {
     // 后台懒加载，不等（转发链路上同步等 IO 会卡住所有请求）
     unawaited(_ensureLoaded());
-    for (final task in _tasks) {
+    for (final task in List<MCPAutomationTask>.from(_tasks)) {
       if (!task.enabled) continue;
       if (task.triggerType != AutomationTriggerType.onRequest) continue;
       if (!task.actions.contains(AutomationActionType.blockRequest)) continue;
@@ -560,8 +569,8 @@ class MCPAutomationManager {
   Future<List<String>> onResponse(Map<String, dynamic> response) async {
     unawaited(_ensureLoaded());
     final executedActions = <String>[];
-    
-    for (final task in _tasks) {
+
+    for (final task in List<MCPAutomationTask>.from(_tasks)) {
       if (!task.enabled) continue;
       if (task.matchesResponse(response)) {
         await _executeTask(task, {'response': response});
@@ -785,24 +794,30 @@ class MCPAutomationManager {
     }
     
     try {
-      // 使用 HttpClient 重新发送请求
-      final client = io.HttpClient();
+      // 复用单例 HttpClient，并设置超时 + 排空响应体，避免连接与 fd 泄漏
+      final client = _getReplayClient();
       final uri = Uri.parse(httpRequest.requestUrl);
-      
-      var ioRequest = await client.openUrl(httpRequest.methodLabel, uri);
-      
-      // 复制请求头
-      httpRequest.headers.toMap().forEach((key, value) {
-        ioRequest.headers.set(key, value);
-      });
-      
-      // 设置请求体
-      if (httpRequest.body != null && httpRequest.body!.isNotEmpty) {
-        ioRequest.add(httpRequest.body!);
+
+      Future<void> doReplay() async {
+        var ioRequest = await client.openUrl(httpRequest.methodLabel, uri);
+
+        // 复制请求头
+        httpRequest.headers.toMap().forEach((key, value) {
+          ioRequest.headers.set(key, value);
+        });
+
+        // 设置请求体
+        if (httpRequest.body != null && httpRequest.body!.isNotEmpty) {
+          ioRequest.add(httpRequest.body!);
+        }
+
+        final response = await ioRequest.close();
+        // drain 让连接回到 Keep-Alive 池，否则单例客户端会堆住未消费的响应
+        await response.drain<void>();
+        logger.i('[MCP Automation] Replayed request for task: ${task.name}, status: ${response.statusCode}');
       }
-      
-      final response = await ioRequest.close();
-      logger.i('[MCP Automation] Replayed request for task: ${task.name}, status: ${response.statusCode}');
+
+      await doReplay().timeout(_replayTimeout);
     } catch (e) {
       logger.e('[MCP Automation] Failed to replay request: $e');
     }

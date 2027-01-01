@@ -79,12 +79,33 @@ class McpStdioBridge {
   Future<void> listen() async {
     _client = HttpClient()..findProxy = (uri) => 'DIRECT';
 
+    // 背压 + 串行队列：pause(stdin) 期间不再从管道读新行，上一行转发完成后才 resume，
+    // 避免高并发批量 RPC 把 stdout/HttpClient 打成乱序或堆爆内存。
+    Future<void> chain = Future<void>.value();
+    var paused = false;
     stdin.transform(utf8.decoder).transform(const LineSplitter()).listen(
-      (line) async {
+      (line) {
         if (line.trim().isEmpty) return;
-        await _forward(line);
+        stdin.pause();
+        paused = true;
+        chain = chain
+            .then((_) => _forward(line))
+            .catchError((Object e, StackTrace st) {
+          stderr.writeln('MCP stdio forward error: $e');
+        }).whenComplete(() {
+          if (paused) {
+            paused = false;
+            stdin.resume();
+          }
+        });
       },
-      onDone: () => _closed = true,
+      onDone: () {
+        // 等队列排空再关闭 client，防止最后一条请求的响应被吞掉
+        chain.whenComplete(() {
+          _closed = true;
+          _client?.close();
+        });
+      },
       onError: (e) => stderr.writeln('MCP stdio read error: $e'),
     );
   }
@@ -108,12 +129,14 @@ class McpStdioBridge {
 
     // 通知（无 id）失败时无需回应
     try {
-      var request = await _client!.postUrl(Uri.parse('http://127.0.0.1:$port$defaultPath'));
-      request.headers.contentType = ContentType.json;
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      request.write(line);
-      var response = await request.close().timeout(const Duration(seconds: 60));
-      var text = await response.transform(utf8.decoder).join();
+      final text = await Future<String>.sync(() async {
+        var request = await _client!.postUrl(Uri.parse('http://127.0.0.1:$port$defaultPath'));
+        request.headers.contentType = ContentType.json;
+        request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+        request.write(line);
+        var response = await request.close();
+        return await response.transform(utf8.decoder).join();
+      }).timeout(const Duration(seconds: 60));
       if (text.trim().isNotEmpty) {
         stdout.writeln(text);
       }

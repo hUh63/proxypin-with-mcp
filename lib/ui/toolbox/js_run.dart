@@ -13,9 +13,11 @@ import 'package:flutter_toastr/flutter_toastr.dart';
 import 'package:proxypin/ui/component/lint_issue_bar.dart';
 import 'package:proxypin/ui/component/search/finder.dart';
 import 'package:proxypin/ui/component/lint_binding.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import 'package:proxypin/utils/code_lint.dart';
 import 'package:proxypin/utils/js_compiler.dart';
 import 'package:proxypin/utils/platform.dart';
+import 'package:proxypin/utils/text_file_reader.dart';
 import 'package:proxypin/network/util/js_deobfuscator.dart';
 import 'package:re_highlight/languages/javascript.dart';
 import 'package:proxypin/network/components/js/file.dart';
@@ -91,9 +93,10 @@ class _JavaScriptState extends State<JavaScript> {
     super.dispose();
   }
 
-  void _appendOutput(String text, {Color color = Colors.white}) {
+  void _appendOutput(String text, {Color? color}) {
+    final cs = Theme.of(context).colorScheme;
     _outTexts.add(text);
-    outLines.add(Text(text, style: TextStyle(color: color, fontSize: 13)));
+    outLines.add(Text(text, style: TextStyle(color: color ?? cs.onSurface, fontSize: 13)));
   }
 
   void _scrollOutputToEnd() {
@@ -112,7 +115,10 @@ class _JavaScriptState extends State<JavaScript> {
     var level = list.isNotEmpty ? '${list.removeAt(0)}' : 'log';
     String output = list.join(' ');
     if (level == 'info') level = 'warn';
-    final color = level == 'error' ? Colors.red : (level == 'warn' ? Colors.orangeAccent : Colors.white);
+    final cs = Theme.of(context).colorScheme;
+    final color = level == 'error'
+        ? cs.error
+        : (level == 'warn' ? cs.tertiary : cs.onSurface);
     setState(() {
       _appendOutput(output, color: color);
     });
@@ -120,6 +126,7 @@ class _JavaScriptState extends State<JavaScript> {
   }
 
   Future<void> _runCode() async {
+    final cs = Theme.of(context).colorScheme;
     FocusScope.of(context).unfocus();
     setState(() {
       outLines.clear();
@@ -133,21 +140,45 @@ class _JavaScriptState extends State<JavaScript> {
       }
       if (!mounted) return;
       if (jsResult.isError) {
-        setState(() => _appendOutput(jsResult.toString(), color: Colors.red));
+        setState(() => _appendOutput(jsResult.toString(), color: cs.error));
       } else {
         final value = jsResult.stringResult;
         if (value.isNotEmpty && value != 'undefined' && value != 'null') {
-          setState(() => _appendOutput('=> $value', color: Colors.lightBlueAccent));
+          setState(() => _appendOutput('=> $value', color: cs.primary));
         }
       }
     } on TimeoutException {
       if (!mounted) return;
-      setState(() => _appendOutput(localizations.jsRunTimeout, color: Colors.red));
+      setState(() => _appendOutput(localizations.jsRunTimeout, color: cs.error));
     } catch (e) {
       if (!mounted) return;
-      setState(() => _appendOutput('$e', color: Colors.red));
+      setState(() => _appendOutput('$e', color: cs.error));
     }
     _scrollOutputToEnd();
+  }
+
+  /// 选择 JS 文件：容错解码（UTF-8 / GBK / Latin-1）并给出编码或失败提示。
+  Future<void> _pickFile() async {
+    try {
+      final picked = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: ['js']);
+      final path = picked?.path;
+      if (path == null || !mounted) return;
+      final loaded = await readTextFileLenient(File(path));
+      if (!mounted) return;
+      if (loaded.encoding == 'unknown') {
+        FlutterToastr.show('${localizations.fail}: $path', context, duration: 3);
+        return;
+      }
+      setState(() => code.text = loaded.text);
+      _lintBinding.refresh(code, langLabel: 'JavaScript', langKey: 'javascript');
+      final hints = <String>[];
+      if (loaded.encoding != 'UTF-8') hints.add('${localizations.editorEncoding}: ${loaded.encoding}');
+      if (loaded.truncated) hints.add(localizations.diffFileTruncated);
+      if (hints.isNotEmpty) FlutterToastr.show(hints.join(' · '), context, duration: 3);
+    } catch (e) {
+      if (!mounted) return;
+      FlutterToastr.show('${localizations.fail}: $e', context, duration: 3);
+    }
   }
 
   void _clearOutput() {
@@ -251,11 +282,12 @@ class _JavaScriptState extends State<JavaScript> {
     _jumpToDiagnostic(target);
   }
 
-  Widget _moreMenu(Color primaryColor) {
+  Widget _moreMenu() {
+    final cs = Theme.of(context).colorScheme;
     return PopupMenuButton<String>(
       tooltip: localizations.editorMore,
       padding: EdgeInsets.zero,
-      icon: Icon(Icons.more_vert, color: primaryColor, size: 20),
+      icon: Icon(Icons.more_vert_outlined, color: cs.onSurfaceVariant, size: 20),
       onSelected: (v) {
         switch (v) {
           case 'check':
@@ -335,7 +367,7 @@ class _JavaScriptState extends State<JavaScript> {
 
   @override
   Widget build(BuildContext context) {
-    Color primaryColor = Theme.of(context).colorScheme.primary;
+    final cs = Theme.of(context).colorScheme;
     return Scaffold(
         resizeToAvoidBottomInset: false,
         appBar: AppBar(title: const Text("JavaScript", style: TextStyle(fontSize: 16)), centerTitle: true),
@@ -347,54 +379,37 @@ class _JavaScriptState extends State<JavaScript> {
                 SystemChannels.textInput.invokeMethod('TextInput.hide');
               }
             },
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                const SizedBox(width: 4),
-                LintBadge(listenable: _lintBinding.report, onTap: () => _gotoIssue(1)),
-                const Spacer(),
-                _moreMenu(primaryColor),
-                //选择文件
-                ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        visualDensity: VisualDensity.compact),
-                    onPressed: () async {
-                      final picked = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: ['js']);
-                      final path = picked?.path;
-
-                      if (path != null) {
-                        File file = File(path);
-                        String content = await file.readAsString();
-                        if (!mounted) return;
-                        code.text = content;
-                        setState(() {});
-                        _lintBinding.refresh(code, langLabel: 'JavaScript', langKey: 'javascript');
-                      }
-                    },
-                    icon: const Icon(Icons.folder_open, size: 18),
-                    label: Text(AppLocalizations.of(context)!.commonFile)),
-                const SizedBox(width: 8),
-                FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        visualDensity: VisualDensity.compact),
-                    onPressed: _runCode,
-                    icon: const Icon(Icons.play_arrow_rounded),
-                    label: Text(AppLocalizations.of(context)!.commonRun)),
-                const SizedBox(width: 8),
-              ]),
-              const SizedBox(height: 4),
-              SizedBox(
-                  height: MediaQuery.of(context).size.height * 0.40,
-                  child: CodeForge(
-                    controller: code,
-                    language: langJavascript,
-                    editorTheme: monokaiSublimeTheme,
-                    autoFocus: true,
-                    enableGuideLines: false,
-                    finderBuilder: (c, controller) => FindPanelView(controller: controller),
-                    textStyle: const TextStyle(fontSize: 13),
-                    enableMinimap: false)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              ToolActionBar(
+                leading: LintBadge(listenable: _lintBinding.report, onTap: () => _gotoIssue(1)),
+                children: [
+                  _moreMenu(),
+                  ToolActionButton(
+                      icon: ToolIcons.openFile, tooltip: localizations.commonFile, onPressed: _pickFile),
+                  FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          visualDensity: VisualDensity.compact),
+                      onPressed: _runCode,
+                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                      label: Text(localizations.commonRun, style: const TextStyle(fontSize: 12.5))),
+                ],
+              ),
+              ToolSectionCard(
+                margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                child: SizedBox(
+                    height: MediaQuery.of(context).size.height * 0.40,
+                    child: CodeForge(
+                      controller: code,
+                      language: langJavascript,
+                      editorTheme: monokaiSublimeTheme,
+                      autoFocus: true,
+                      enableGuideLines: false,
+                      finderBuilder: (c, controller) => FindPanelView(controller: controller),
+                      textStyle: const TextStyle(fontSize: 13),
+                      enableMinimap: false)),
+              ),
               // 语法问题（警告/错误）一行一条：点跳转、点修复；以前只有一个数字徽标，看不到具体问题
               ValueListenableBuilder<LintReport?>(
                 valueListenable: _lintBinding.report,
@@ -409,39 +424,45 @@ class _JavaScriptState extends State<JavaScript> {
                   onNextIssue: () => _gotoIssue(1),
                 ),
               ),
-              Row(children: [
-                const SizedBox(width: 10),
-                Text("${localizations.output}:",
-                    style: TextStyle(fontSize: 16, color: primaryColor, fontWeight: FontWeight.w500)),
-                const SizedBox(width: 15),
-                //copy
-                IconButton(
-                    tooltip: localizations.copy,
-                    icon: Icon(Icons.copy, color: primaryColor, size: 18),
-                    onPressed: () {
-                      if (_outTexts.isEmpty) return;
-                      Clipboard.setData(ClipboardData(text: _outTexts.join("\n")));
-                      FlutterToastr.show(localizations.copied, context, duration: 3);
-                    }),
-                const Spacer(),
-                IconButton(
-                    tooltip: localizations.editorConsoleClear,
-                    icon: Icon(Icons.cleaning_services_outlined, color: primaryColor, size: 18),
-                    onPressed: _clearOutput),
-              ]),
-              Expanded(
-                  child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(10),
-                      color: Colors.grey.shade800,
-                      child: Scrollbar(
-                          controller: outputScrollController,
-                          thumbVisibility: true,
-                          trackVisibility: true,
-                          child: SingleChildScrollView(
-                              controller: outputScrollController,
-                              child: SelectionArea(
-                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: outLines)))))), 
+              ToolSectionCard(
+                expand: true,
+                title: '${localizations.output}:',
+                trailing: SizedBox(
+                  width: 104,
+                  child: ToolActionBar(children: [
+                    ToolActionButton(
+                        icon: ToolIcons.copy,
+                        tooltip: localizations.copy,
+                        onPressed: _outTexts.isEmpty
+                            ? null
+                            : () {
+                                Clipboard.setData(ClipboardData(text: _outTexts.join("\n")));
+                                FlutterToastr.show(localizations.copied, context, duration: 3);
+                              }),
+                    ToolActionButton(
+                        icon: ToolIcons.clear,
+                        tooltip: localizations.editorConsoleClear,
+                        onPressed: _clearOutput),
+                  ]),
+                ),
+                child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerLowest,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: cs.outlineVariant),
+                    ),
+                    child: Scrollbar(
+                        controller: outputScrollController,
+                        thumbVisibility: true,
+                        trackVisibility: true,
+                        child: SingleChildScrollView(
+                            controller: outputScrollController,
+                            child: SelectionArea(
+                                child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start, children: outLines))))),
+              ),
             ])));
   }
 }

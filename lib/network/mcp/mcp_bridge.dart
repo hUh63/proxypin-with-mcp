@@ -55,6 +55,28 @@ class McpBridge implements EventListener {
 
   // 当请求完成（收到响应）时通知 McpServer 推送 SSE
   Function(HttpRequest)? onRequestCompleted;
+
+  /// 流量完成事件订阅者：`wait_for_flow` 等组合工具直接订阅，
+  /// 把客户端的多次 300ms 轮询压成一次阻塞 RPC。
+  final Set<void Function(HttpRequest)> _flowListeners = <void Function(HttpRequest)>{};
+
+  /// 订阅每条完成的流量；返回取消订阅函数。
+  void Function() addFlowListener(void Function(HttpRequest) listener) {
+    _flowListeners.add(listener);
+    return () => _flowListeners.remove(listener);
+  }
+
+  void _notifyFlowListeners(HttpRequest request) {
+    if (_flowListeners.isEmpty) return;
+    // 先取快照，避免回调里增删订阅者导致 ConcurrentModificationError
+    for (final listener in List<void Function(HttpRequest)>.from(_flowListeners)) {
+      try {
+        listener(request);
+      } catch (e) {
+        logger.w('MCP flow listener error', error: e);
+      }
+    }
+  }
   
   // UI清除回调（由主程序设置，对应垃圾桶图标的清除功能）
   Function()? onClearUI;
@@ -336,7 +358,8 @@ class McpBridge implements EventListener {
     final request = response.request;
     if (request == null) return;
     
-    // 通知请求已完成（收到响应），可用于 SSE 推送
+    // 通知请求已完成（收到响应），可用于 SSE 推送与 wait_for_flow 订阅
+    _notifyFlowListeners(request);
     onRequestCompleted?.call(request);
   }
 

@@ -179,6 +179,21 @@ class VdScriptRunResult {
       };
 }
 
+/// 虚拟屏被 stop() 时抛出的取消异常：脚本的所有等待立即中止，不再空转轮询。
+class VdScriptCanceled implements Exception {
+  const VdScriptCanceled();
+
+  @override
+  String toString() => 'cancelled: virtual display stopped';
+}
+
+class _VdRunContext {
+  bool canceled = false;
+  void check() {
+    if (canceled) throw const VdScriptCanceled();
+  }
+}
+
 /// 逐步执行脚本。
 ///
 /// 每一步失败即中止 —— 后面的步骤基本都依赖前一步的界面状态，硬跑下去只会产生一串假失败。
@@ -191,13 +206,15 @@ class VdScriptRunner {
   /// 虚拟屏里的新增请求（fromIndex 之后、`virtualDisplay` 标记的），最新在前。
   ///
   /// 走 `McpBridge.sourceAt` 零拷贝读：每 300ms 轮询一次不能每次把整张列表拷一份。
-  static List<Map<String, dynamic>> captureSince(int fromIndex, {int limit = 40}) {
+  /// [limit] 默认不设上限：固定 limit 会把更早但尚未匹配的请求截掉，导致
+  /// expect_request / expect_status 漏判。
+  static List<Map<String, dynamic>> captureSince(int fromIndex, {int? limit}) {
     try {
       final bridge = McpBridge();
       final total = bridge.sourceLength;
       if (total <= fromIndex) return const <Map<String, dynamic>>[];
       final out = <Map<String, dynamic>>[];
-      for (var i = total - 1; i >= fromIndex && out.length < limit; i--) {
+      for (var i = total - 1; i >= fromIndex && (limit == null || out.length < limit); i--) {
         final request = bridge.sourceAt(i);
         if (request == null || request.attributes['virtualDisplay'] != true) continue;
         final response = request.response;
@@ -219,6 +236,32 @@ class VdScriptRunner {
   static final RegExp _statusDigits = RegExp(r'^\d{3}$');
   static final RegExp _statusClass = RegExp(r'^[1-5]xx$');
 
+  static int _sourceLength() {
+    try {
+      return McpBridge().sourceLength;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// 单步可用等待时长 = min(步骤自身超时, 脚本总超时剩余)。
+  static int _remainingMs(DateTime? deadline, int stepTimeoutMs) {
+    final left = deadline == null ? stepTimeoutMs : deadline.difference(DateTime.now()).inMilliseconds;
+    return stepTimeoutMs < left ? stepTimeoutMs : left;
+  }
+
+  /// 可被 stop() 取消的分片延时：保证 wait / 各类轮询在停屏后立即退出。
+  static Future<void> _delayCancellable(int ms, void Function()? isCancelled) async {
+    var left = ms;
+    while (left > 0) {
+      isCancelled?.call();
+      final chunk = left < 50 ? left : 50;
+      await Future<void>.delayed(Duration(milliseconds: chunk));
+      isCancelled?.call();
+      left -= chunk;
+    }
+  }
+
   static Future<VdScriptRunResult> run(
     List<VdStep> steps, {
     Duration timeout = const Duration(seconds: 120),
@@ -231,66 +274,84 @@ class VdScriptRunner {
     }
     final total = Stopwatch()..start();
     final results = <VdStepResult>[];
-    // 没显式给探针时默认用抓包桥：UI 面板里写的 expect_request 一样能用
-    final before = captured == null ? McpBridge().sourceLength : 0;
-    final probe = captured ?? () => captureSince(before);
-
-    for (final step in steps) {
-      if (total.elapsed > timeout) {
+    final ctx = _VdRunContext();
+    void cancel() => ctx.canceled = true;
+    VirtualDisplay.onStop(cancel);
+    // 单调游标：每一步开始时对齐当前抓包桥长度，断言只看本步之后新增的请求，
+    // 而不是脚本起点之前的旧请求；也不设固定 limit，避免漏匹配。
+    var sinceIndex = _sourceLength();
+    final probe = captured ?? () => captureSince(sinceIndex);
+    try {
+      for (final step in steps) {
+        ctx.check();
+        final remainingMs = timeout.inMilliseconds - total.elapsedMilliseconds;
+        if (remainingMs <= 0) {
+          final item = VdStepResult(
+              op: step.op, arg: step.arg, ok: false, elapsedMs: 0, message: 'script timeout');
+          results.add(item);
+          onStep?.call(item);
+          return VdScriptRunResult(
+              ok: false,
+              steps: results,
+              error: 'script timeout after ${timeout.inSeconds}s',
+              captured: probe());
+        }
+        final current = _sourceLength();
+        if (current > sinceIndex) sinceIndex = current;
+        final deadline = DateTime.now().add(Duration(milliseconds: remainingMs));
+        final sw = Stopwatch()..start();
+        bool ok;
+        String? message;
+        try {
+          final r = await _exec(step, probe, ctx, deadline);
+          ok = r.$1;
+          message = r.$2;
+        } on VdScriptCanceled catch (e) {
+          ok = false;
+          message = e.toString();
+        } catch (e) {
+          ok = false;
+          message = '$e';
+          logger.w('vd step failed: ${step.op} ${step.arg}', error: e);
+        }
         final item = VdStepResult(
-            op: step.op, arg: step.arg, ok: false, elapsedMs: 0, message: 'script timeout');
+          op: step.op,
+          arg: step.arg,
+          ok: ok,
+          elapsedMs: sw.elapsedMilliseconds,
+          message: message,
+        );
         results.add(item);
         onStep?.call(item);
-        return VdScriptRunResult(
-            ok: false,
-            steps: results,
-            error: 'script timeout after ${timeout.inSeconds}s',
-            captured: probe());
+        if (!ok) {
+          return VdScriptRunResult(
+              ok: false,
+              steps: results,
+              error: '${step.op} failed: ${message ?? ''}',
+              captured: probe());
+        }
       }
-
-      final sw = Stopwatch()..start();
-      bool ok;
-      String? message;
-      try {
-        final r = await _exec(step, probe);
-        ok = r.$1;
-        message = r.$2;
-      } catch (e) {
-        ok = false;
-        message = '$e';
-        logger.w('vd step failed: ${step.op} ${step.arg}', error: e);
-      }
-      final item = VdStepResult(
-        op: step.op,
-        arg: step.arg,
-        ok: ok,
-        elapsedMs: sw.elapsedMilliseconds,
-        message: message,
-      );
-      results.add(item);
-      onStep?.call(item);
-      if (!ok) {
-        return VdScriptRunResult(
-            ok: false,
-            steps: results,
-            error: '${step.op} failed: ${message ?? ''}',
-            captured: probe());
-      }
+      return VdScriptRunResult(ok: true, steps: results, captured: probe());
+    } finally {
+      VirtualDisplay.removeStopListener(cancel);
     }
-    return VdScriptRunResult(ok: true, steps: results, captured: probe());
   }
 
   /// 等某个请求出现：点完按钮后断言「真的发了请求」，比截图更可靠。
   static Future<(bool, String?)> _expectRequest(
-      String arg, List<Map<String, dynamic>> Function()? captured) async {
+      String arg, List<Map<String, dynamic>> Function()? captured,
+      _VdRunContext ctx, DateTime deadline) async {
     if (captured == null) return (false, 'no capture probe attached');
     final parts = arg.split(_wsRun).where((e) => e.isNotEmpty).toList();
     if (parts.isEmpty) return (false, 'pattern required');
     final pattern = parts.first.toLowerCase();
-    final waitMs = parts.length > 1 ? (int.tryParse(parts[1]) ?? 8000) : 8000;
+    final waitMs = _remainingMs(
+        deadline, parts.length > 1 ? (int.tryParse(parts[1]) ?? 8000) : 8000);
+    if (waitMs <= 0) return (false, 'script timeout');
     final clock = Stopwatch()..start();
     var seen = 0;
-    while (clock.elapsedMilliseconds < waitMs) {
+    while (clock.elapsedMilliseconds <= waitMs) {
+      ctx.check();
       final list = captured();
       seen = list.length;
       for (final item in list) {
@@ -299,7 +360,9 @@ class VdScriptRunner {
         final text = '${item['method'] ?? ''} ${item['url'] ?? ''}'.trim();
         return (true, text.length > 160 ? text.substring(0, 160) : text);
       }
-      await Future.delayed(const Duration(milliseconds: 300));
+      final left = waitMs - clock.elapsedMilliseconds;
+      if (left <= 0) break;
+      await _delayCancellable(left < 300 ? left : 300, ctx.check);
     }
     return (false, 'no request matching "$pattern" in ${clock.elapsedMilliseconds}ms ($seen seen)');
   }
@@ -309,7 +372,8 @@ class VdScriptRunner {
   /// `expect_request` 只保证发出去了；这一条可以用来断言「登录成功（200）」或
   /// 「token 被拒（401）」，比截图判断可靠得多。
   static Future<(bool, String?)> _expectStatus(
-      String arg, List<Map<String, dynamic>> Function()? captured) async {
+      String arg, List<Map<String, dynamic>> Function()? captured,
+      _VdRunContext ctx, DateTime deadline) async {
     if (captured == null) return (false, 'no capture probe attached');
     final parts = arg.split(_wsRun).where((e) => e.isNotEmpty).toList();
     if (parts.isEmpty) return (false, 'expect_status needs a status, e.g. expect_status 200 /login 8000');
@@ -324,20 +388,23 @@ class VdScriptRunner {
       return (false, 'status must be a 3-digit code or Nxx, got "$spec"');
     }
     var rest = parts.sublist(1);
-    var waitMs = 8000;
+    var waitMs0 = 8000;
     if (rest.isNotEmpty) {
       final tail = int.tryParse(rest.last);
       if (tail != null && tail >= 200) {
-        waitMs = tail;
+        waitMs0 = tail;
         rest = rest.sublist(0, rest.length - 1);
       }
     }
     final pattern = rest.join(' ').toLowerCase();
+    final waitMs = _remainingMs(deadline, waitMs0);
+    if (waitMs <= 0) return (false, 'script timeout');
     final clock = Stopwatch()..start();
     var seen = 0;
     var lastStatus = 0;
     bool matches(int code) => exact != null ? code == exact : '$code'.startsWith(cls!);
-    while (clock.elapsedMilliseconds < waitMs) {
+    while (clock.elapsedMilliseconds <= waitMs) {
+      ctx.check();
       final list = captured();
       seen = list.length;
       for (final item in list) {
@@ -350,7 +417,9 @@ class VdScriptRunner {
         final text = 'HTTP $status ${item['method'] ?? ''} ${item['url'] ?? ''}'.trim();
         return (true, text.length > 160 ? text.substring(0, 160) : text);
       }
-      await Future.delayed(const Duration(milliseconds: 300));
+      final left = waitMs - clock.elapsedMilliseconds;
+      if (left <= 0) break;
+      await _delayCancellable(left < 300 ? left : 300, ctx.check);
     }
     return (
       false,
@@ -417,13 +486,14 @@ class VdScriptRunner {
   }
 
   static Future<(bool, String?)> _exec(
-      VdStep step, List<Map<String, dynamic>> Function()? captured) async {
+      VdStep step, List<Map<String, dynamic>> Function()? captured,
+      _VdRunContext ctx, DateTime deadline) async {
     final arg = step.arg;
     switch (step.op) {
       case 'expect_request':
-        return await _expectRequest(arg, captured);
+        return await _expectRequest(arg, captured, ctx, deadline);
       case 'expect_status':
-        return await _expectStatus(arg, captured);
+        return await _expectStatus(arg, captured, ctx, deadline);
       case 'text_from_request':
         return await _fillFromRequest(arg);
       case 'launch':
@@ -445,14 +515,17 @@ class VdScriptRunner {
       case 'wait':
         final ms = int.tryParse(arg) ?? 0;
         if (ms <= 0) return (false, 'wait needs milliseconds');
-        await Future.delayed(Duration(milliseconds: ms));
+        // 总超时下沉到 wait：脚本剩余预算耗尽即结束，不会继续睡完整个 ms
+        final budget = _remainingMs(deadline, ms);
+        if (budget <= 0) return (false, 'script timeout');
+        await _delayCancellable(budget, ctx.check);
         return (true, null);
       case 'wait_text':
-        return await _waitText(arg);
+        return await _waitText(arg, ctx: ctx, deadline: deadline);
       case 'wait_change':
-        return await _waitChange(arg);
+        return await _waitChange(arg, ctx: ctx, deadline: deadline);
       case 'wait_gone_text':
-        return await _waitText(arg, gone: true);
+        return await _waitText(arg, gone: true, ctx: ctx, deadline: deadline);
       case 'tap_text':
         final hit = await VirtualDisplay.tapText(arg);
         return (hit != null, hit);
@@ -527,33 +600,50 @@ class VdScriptRunner {
   /// `wait_change [timeoutMs]`：轮询无障碍树，直到内容和刚才不一样。
   ///
   /// 比 `wait 2000` 靠谱得多：慢机型上 2 秒可能还没渲染完，快机型上白等。
-  static Future<(bool, String?)> _waitChange(String arg) async {
+  static Future<(bool, String?)> _waitChange(
+    String arg, {
+    required _VdRunContext ctx,
+    required DateTime deadline,
+  }) async {
     final timeoutMs = int.tryParse(arg.trim()) ?? 5000;
-    final r = await waitForChange(timeoutMs: timeoutMs);
+    final r = await waitForChange(
+        timeoutMs: timeoutMs, deadline: deadline, isCancelled: ctx.check);
     if (r.ok) return (true, 'changed after ${r.elapsedMs}ms');
     return (false, r.message ?? 'no change in ${timeoutMs}ms');
   }
 
   /// 等界面变化（无障碍树文本与现在不同）。返回值给脚本与两套 MCP 工具共用。
-  static Future<({bool ok, int elapsedMs, String? message})> waitForChange({int timeoutMs = 5000}) async {
+  static Future<({bool ok, int elapsedMs, String? message})> waitForChange({
+    int timeoutMs = 5000,
+    DateTime? deadline,
+    void Function()? isCancelled,
+  }) async {
+    isCancelled?.call();
+    final effective = _remainingMs(deadline, timeoutMs);
+    if (effective <= 0) {
+      return (ok: false, elapsedMs: 0, message: 'script timeout');
+    }
     final before = await VirtualDisplay.dumpUi(compact: true);
+    isCancelled?.call();
     if (before == null) {
       return (ok: false, elapsedMs: 0, message: 'virtual display is not running, or accessibility is off');
     }
     final sw = Stopwatch()..start();
-    while (sw.elapsedMilliseconds < timeoutMs) {
-      await Future.delayed(const Duration(milliseconds: 250));
+    while (sw.elapsedMilliseconds < effective) {
+      final left = effective - sw.elapsedMilliseconds;
+      await _delayCancellable(left < 250 ? left : 250, isCancelled);
       final now = await VirtualDisplay.dumpUi(compact: true);
       if (now != null && now != before) {
         return (ok: true, elapsedMs: sw.elapsedMilliseconds, message: null);
       }
     }
-    return (ok: false, elapsedMs: sw.elapsedMilliseconds, message: 'no change in ${timeoutMs}ms');
+    return (ok: false, elapsedMs: sw.elapsedMilliseconds, message: 'no change in ${effective}ms');
   }
 
   /// `wait_text <label> [timeoutMs]`：轮询无障碍树，直到某个文字出现；
   /// [gone]=true 时反过来 —— 直到该文字消失（等弹窗 / 加载提示关掉再继续）。
-  static Future<(bool, String?)> _waitText(String arg, {bool gone = false}) async {
+  static Future<(bool, String?)> _waitText(String arg,
+      {bool gone = false, required _VdRunContext ctx, required DateTime deadline}) async {
     // 「文字可以带空格，最后一段纯数字才当超时」——英文界面上的 "Sign in" 这类文案才写得出来
     final parts = arg.split(_wsRun).where((p) => p.isNotEmpty).toList();
     var label = arg;
@@ -565,7 +655,8 @@ class VdScriptRunner {
         label = parts.sublist(0, parts.length - 1).join(' ');
       }
     }
-    final r = await waitForText(label, timeoutMs: timeoutMs, gone: gone);
+    final r = await waitForText(label,
+        timeoutMs: timeoutMs, gone: gone, deadline: deadline, isCancelled: ctx.check);
     if (r.ok) {
       return (true, gone ? '$label gone after ${r.elapsedMs}ms' : '$label after ${r.elapsedMs}ms');
     }
@@ -581,15 +672,23 @@ class VdScriptRunner {
     String label, {
     int timeoutMs = 8000,
     bool gone = false,
+    DateTime? deadline,
+    void Function()? isCancelled,
   }) async {
     final needle = label.trim();
     if (needle.isEmpty) {
       return (ok: false, elapsedMs: 0, message: 'text is required');
     }
+    final effective = _remainingMs(deadline, timeoutMs);
+    if (effective <= 0) {
+      return (ok: false, elapsedMs: 0, message: 'script timeout');
+    }
+    isCancelled?.call();
     final sw = Stopwatch()..start();
     var readable = false;
-    while (sw.elapsedMilliseconds < timeoutMs) {
+    while (sw.elapsedMilliseconds < effective) {
       final json = await VirtualDisplay.dumpUi();
+      isCancelled?.call();
       final present = VirtualDisplay.treeHasText(json, needle);
       if (present == null) {
         // 树读不到：不是「不存在」，继续等（可能虚拟屏刚启动 / 无障碍刚连上）
@@ -599,7 +698,9 @@ class VdScriptRunner {
           return (ok: true, elapsedMs: sw.elapsedMilliseconds, message: null);
         }
       }
-      await Future.delayed(const Duration(milliseconds: 250));
+      final left = effective - sw.elapsedMilliseconds;
+      if (left <= 0) break;
+      await _delayCancellable(left < 250 ? left : 250, isCancelled);
     }
     final elapsed = sw.elapsedMilliseconds;
     if (!readable) {
@@ -613,8 +714,8 @@ class VdScriptRunner {
       ok: false,
       elapsedMs: elapsed,
       message: gone
-          ? 'timeout waiting for "$needle" to disappear (${timeoutMs}ms)'
-          : 'timeout waiting for "$needle" (${timeoutMs}ms)'
+          ? 'timeout waiting for "$needle" to disappear (${effective}ms)'
+          : 'timeout waiting for "$needle" (${effective}ms)'
     );
   }
 

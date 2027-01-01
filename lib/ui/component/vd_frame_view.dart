@@ -68,15 +68,18 @@ class _VdFrameViewState extends State<VdFrameView> {
   }
 
   Future<void> _decode(Uint8List bytes) async {
+    ui.Codec? codec;
     ui.Image? img;
     try {
       final target = _decodeWidth > 0 ? _decodeWidth : null;
-      final codec = await ui.instantiateImageCodec(bytes, targetWidth: target);
+      codec = await ui.instantiateImageCodec(bytes, targetWidth: target);
       final frame = await codec.getNextFrame();
       img = frame.image;
-      codec.dispose();
     } catch (_) {
       img = null;
+    } finally {
+      // getNextFrame 抛异常时也必须释放 codec，否则每帧坏数据都会泄漏原生解码器
+      codec?.dispose();
     }
     if (!mounted) {
       img?.dispose();

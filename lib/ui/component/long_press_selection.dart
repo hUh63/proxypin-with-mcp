@@ -151,10 +151,9 @@ class LongPressSelectionBar extends StatelessWidget {
   }
 
   void _showMore(BuildContext context, AppLocalizations loc, Color barBg, Color iconColor) {
+    // 复制 / 搜索 / 全选已在主胶囊中，「更多」卡片只保留主菜单没有的增量动作，
+    // 避免用户「更多 → 再点一次复制」这种重复操作。
     final items = <(IconData, String, VoidCallback?)>[
-      (Icons.content_copy, loc.copy, actions.copy),
-      (Icons.search, loc.search, actions.search),
-      (Icons.select_all, loc.selectAll, actions.selectAll),
       if (actions.clear != null) (Icons.highlight_off, loc.diffClearSelection, actions.clear),
     ];
     showDialog<void>(
@@ -181,10 +180,8 @@ class LongPressSelectionBar extends StatelessWidget {
                 title: Text(label, style: TextStyle(color: iconColor, fontSize: 14)),
                 onTap: () {
                   Navigator.of(ctx).pop();
-                  if (action != null) {
-                    onBeforeAction();
-                    action();
-                  }
+                  // 打开「更多」卡片时已经调用过 onBeforeAction，这里不再重复调用。
+                  action?.call();
                 },
               ),
           ]),

@@ -162,4 +162,49 @@ void main() {
     ctx.socket.destroy();
     await ctx.server.stop();
   });
+
+  test('HEADERS + CONTINUATION 分片拼接后正常派发，不直接 RST', () async {
+    final ctx = await _connect((req) async {
+      return McpH2Response.json(200, jsonEncode({'ok': req.path, 'len': req.body.length}));
+    });
+    const sid = 5;
+    final headers = <int>[
+      ..._literal(':method', 'POST'),
+      ..._literal(':path', '/mcp'),
+      ..._literal('content-type', 'application/json'),
+    ];
+    final cut = headers.length ~/ 2;
+    ctx.socket.add(_frame(0x1, 0x1, sid, headers.sublist(0, cut))); // HEADERS, 无 END_HEADERS
+    ctx.socket.add(_frame(0x9, 0x4, sid, headers.sublist(cut))); // CONTINUATION + END_HEADERS
+    ctx.socket.add(_frame(0x0, 0x1, sid, utf8.encode('{"jsonrpc":"2.0"}')));
+    await ctx.socket.flush();
+
+    await _waitFor(() => ctx.sink.frames.any((f) => f.type == 0x0 && f.sid == sid));
+    expect(ctx.sink.frames.where((f) => f.type == 0x3 && f.sid == sid), isEmpty,
+        reason: '分片头部不应导致 RST_STREAM');
+    final data = ctx.sink.frames.lastWhere((f) => f.type == 0x0 && f.sid == sid);
+    expect(jsonDecode(utf8.decode(data.payload))['ok'], '/mcp');
+    expect(jsonDecode(utf8.decode(data.payload))['len'], '{"jsonrpc":"2.0"}'.length);
+    ctx.socket.destroy();
+    await ctx.server.stop();
+  });
+
+  test('WINDOW_UPDATE 按已交付字节回送，与请求 body 长度一致', () async {
+    final ctx = await _connect((req) async => McpH2Response.json(200, '{}'));
+    const sid = 7;
+    final body = utf8.encode('{"data":"' + ('x' * 4096) + '"}');
+    ctx.socket.add(_frame(0x1, 0x4, sid, [..._literal(':method', 'POST'), ..._literal(':path', '/mcp')]));
+    ctx.socket.add(_frame(0x0, 0x1, sid, body));
+    await ctx.socket.flush();
+
+    await _waitFor(() => ctx.sink.frames.any((f) => f.type == 0x0 && f.sid == sid));
+    int inc(int sidFilter) => ctx.sink.frames
+        .where((f) => f.type == 0x8 && f.sid == sidFilter)
+        .fold<int>(0, (sum, f) => sum + (((f.payload[0] & 0x7f) << 24) |
+            (f.payload[1] << 16) | (f.payload[2] << 8) | f.payload[3]));
+    expect(inc(0), body.length);
+    expect(inc(sid), body.length);
+    ctx.socket.destroy();
+    await ctx.server.stop();
+  });
 }

@@ -26,6 +26,20 @@ external int _ppPairLines(
 );
 
 @ffi.Native<
+    ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Int32,
+        ffi.Int32, ffi.Pointer<ffi.Int32>, ffi.Size)>(symbol: 'pp_pair_lines_v2')
+external int _ppPairLinesV2(
+  ffi.Pointer<ffi.Uint8> left,
+  int leftLen,
+  ffi.Pointer<ffi.Uint8> right,
+  int rightLen,
+  int flags,
+  int similarity,
+  ffi.Pointer<ffi.Int32> out,
+  int outCapacity,
+);
+
+@ffi.Native<
     ffi.Int32 Function(ffi.Pointer<ffi.Uint16>, ffi.Size, ffi.Pointer<ffi.Uint16>, ffi.Size,
         ffi.Pointer<ffi.Int32>, ffi.Size)>(symbol: 'pp_diff_chars')
 external int _ppDiffChars(
@@ -190,6 +204,51 @@ class RustDiff {
       _failed = true;
       return null;
     }
+  }
+
+  /// v2 行配对内核：归一化（flags 同 [diffLines]）+ 锚点切分 + 对角带 DP，
+  /// 大块不再按位置硬配，严格保留相似度阈值。返回 null 表示不可用，调用方回退 Dart。
+  static List<({int left, int right})>? pairLinesV2(
+    List<String> left,
+    List<String> right,
+    int flags,
+    int similarity,
+  ) {
+    if (!available) return null;
+    try {
+      return _callPairV2(left, right, flags, similarity);
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  static List<({int left, int right})>? _callPairV2(
+    List<String> left,
+    List<String> right,
+    int flags,
+    int similarity,
+  ) {
+    final m = left.length;
+    final n = right.length;
+    if (m == 0 || n == 0) return const <({int left, int right})>[];
+    final leftBytes = _encodeLines(left);
+    final rightBytes = _encodeLines(right);
+    final outCap = (m < n ? m : n) * 2;
+    final leftPtr = _pairLeftBuf.ensure(leftBytes.length);
+    final rightPtr = _pairRightBuf.ensure(rightBytes.length);
+    final outPtr = _pairOutBuf.ensure(outCap);
+    leftPtr.asTypedList(leftBytes.length).setAll(0, leftBytes);
+    rightPtr.asTypedList(rightBytes.length).setAll(0, rightBytes);
+    final written = _ppPairLinesV2(
+      leftPtr, leftBytes.length, rightPtr, rightBytes.length, flags, similarity, outPtr, outCap);
+    if (written < 0) return null;
+    final out = outPtr.asTypedList(outCap);
+    final pairs = <({int left, int right})>[];
+    for (var i = 0; i < written; i++) {
+      pairs.add((left: out[i * 2], right: out[i * 2 + 1]));
+    }
+    return pairs;
   }
 
   // 行级 diff / 行配对复用缓冲：与 diffChars 同样的「鱼和熊掌」思路——

@@ -56,21 +56,29 @@ class FileSplitter {
     try {
       var read = 0;
       var index = 1;
-      final buffer = List<int>.filled(chunkSize, 0);
+      // 固定 64KB 流式块：旧版按用户填的 chunkSize 一次分配（最大 256MB），
+      // 拆分一个几百 KB 的文件也会立刻申请几百 MB，极易 OOM / 掉帧。
+      const ioChunk = 64 * 1024;
+      final buffer = List<int>.filled(chunkSize < ioChunk ? chunkSize : ioChunk, 0);
       while (read < total) {
         if (isCancelled?.call() ?? false) break;
         final want = total - read < chunkSize ? total - read : chunkSize;
-        var got = 0;
-        while (got < want) {
-          final n = await raf.readInto(buffer, got, want);
-          if (n <= 0) break;
-          got += n;
-        }
-        if (got <= 0) break;
         final outPath = '${outDir.path}${Platform.pathSeparator}'
             '${prefix}${index.toString().padLeft(4, '0')}$suffix';
-        final out = File(outPath);
-        await out.writeAsBytes(buffer.sublist(0, got), flush: true);
+        final out = await File(outPath).open(mode: FileMode.write);
+        var got = 0;
+        try {
+          while (got < want) {
+            final batch = want - got < buffer.length ? want - got : buffer.length;
+            final n = await raf.readInto(buffer, 0, batch);
+            if (n <= 0) break;
+            await out.writeFrom(buffer, 0, n);
+            got += n;
+          }
+        } finally {
+          await out.close();
+        }
+        if (got <= 0) break;
         parts.add(SplitPart(outPath, got));
         read += got;
         index++;

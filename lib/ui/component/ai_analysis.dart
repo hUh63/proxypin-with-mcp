@@ -412,6 +412,7 @@ class _AiChatPageState extends State<AiChatPage> {
 
   /// 自定义文本附件
   Future<void> _pickCustomText() async {
+    final loc = AppLocalizations.of(context)!;
     final controller = TextEditingController();
     final text = await showDialog<String>(
       context: context,
@@ -431,7 +432,7 @@ class _AiChatPageState extends State<AiChatPage> {
           TextButton(
               onPressed: () => Navigator.pop(context),
               child: Text(AppLocalizations.of(context)!.cancel)),
-          ElevatedButton(
+          FilledButton(
               onPressed: () => Navigator.pop(context, controller.text.trim()),
               child: Text(AppLocalizations.of(context)!.confirm)),
         ],
@@ -439,7 +440,6 @@ class _AiChatPageState extends State<AiChatPage> {
     );
     // 对话框关闭动画期间 builder 仍可能重建，立刻 dispose 会触发
     // "A TextEditingController was used after being disposed"
-    final loc = AppLocalizations.of(context)!;
     Future<void>.delayed(const Duration(milliseconds: 400), controller.dispose);
     if (!mounted) return;
     if (text != null && text.isNotEmpty) {
@@ -502,16 +502,19 @@ class _AiChatPageState extends State<AiChatPage> {
         round++;
         if (round >= maxRounds) break;
 
-        // 执行工具并回喂结果
-        var resultText = '';
+        // 执行工具并回喂结果（StringBuffer 避免逐次重建整段字符串；
+        // 每轮开头检查 mounted，页面关闭后不再继续调用 MCP 工具）。
+        final resultText = StringBuffer();
         for (final call in calls) {
+          if (!mounted) return;
           try {
             final result = await McpServer().executeTool(call.name, call.arguments);
-            resultText += '<tool_result name="${call.name}">\n${_truncateJson(result)}\n</tool_result>\n';
+            resultText.write('<tool_result name="${call.name}">\n${_truncateJson(result)}\n</tool_result>\n');
           } catch (e) {
-            resultText += '<tool_result name="${call.name}">执行失败: $e</tool_result>\n';
+            resultText.write('<tool_result name="${call.name}">执行失败: $e</tool_result>\n');
           }
         }
+        if (!mounted) return;
         apiMessages.add({'role': 'assistant', 'content': reply});
         apiMessages.add({'role': 'user', 'content': '工具执行结果：\n$resultText\n请基于以上结果继续回答。'});
       }

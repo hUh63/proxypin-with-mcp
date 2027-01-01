@@ -204,7 +204,6 @@ class _TextDiffPageState extends State<TextDiffPage> {
 
   /// 「忽略匹配某正则的行」——日志/抓包对比时最常见（时间戳、请求 id 每行都不同）。
   String _ignoreLineText = '';
-  RegExp? _ignoreLineRe;
 
   /// 「忽略规则」：可持久化的多条正则（时间戳 / traceId / 版本号 … 各一条），
   /// 与上面那条单行忽略合成一个 pattern 交给引擎。
@@ -851,13 +850,15 @@ class _TextDiffPageState extends State<TextDiffPage> {
     final s = _clampIdx(_alignedSelStart, rows.length - 1);
     final e = _clampIdx(_alignedSelEnd, rows.length - 1);
     final buf = StringBuffer();
+    var first = true;
     for (var i = s; i <= e; i++) {
       final r = rows[i];
       if (r.isFold) continue;
       final t = _alignedSelLeft ? r.leftText : r.rightText;
       if (t == null) continue;
-      if (buf.isNotEmpty) buf.write('\n');
+      if (!first) buf.write('\n');
       buf.write(t);
+      first = false;
     }
     return buf.toString();
   }
@@ -1992,6 +1993,16 @@ class _TextDiffPageState extends State<TextDiffPage> {
   }
 
   /// 把 [b] 这一整块文本从 [fromLeft] 侧复制到另一侧对应位置。
+  /// 统一的行区间换算：起始行和结束行都做 clamp，避免块下标过期后误拷/误删文件尾。
+  ({int start, int end}) _lineSpan(CodeForgeController ctl, int startLine, int count) {
+    final lineCount = ctl.lineCount;
+    final a = startLine.clamp(0, lineCount > 0 ? lineCount - 1 : 0);
+    final endLine = (a + count).clamp(a, lineCount);
+    final start = ctl.getLineStartOffset(a);
+    final end = endLine >= lineCount ? ctl.text.length : ctl.getLineStartOffset(endLine);
+    return (start: start, end: end);
+  }
+
   void _applyBlock(DiffBlock b, {required bool fromLeft}) {
     if (!mounted) return;
     final src = fromLeft ? _left : _right;
@@ -2002,18 +2013,12 @@ class _TextDiffPageState extends State<TextDiffPage> {
     final dstCount = fromLeft ? b.rightLines.length : b.leftLines.length;
 
     try {
-      final srcStartOff = src.getLineStartOffset(srcStart.clamp(0, src.lineCount - 1));
-      final srcEndOff = srcStart + srcCount < src.lineCount
-          ? src.getLineStartOffset(srcStart + srcCount)
-          : src.text.length;
-      final srcText = src.text.substring(srcStartOff, srcEndOff);
+      final srcSpan = _lineSpan(src, srcStart, srcCount);
+      final srcText = src.text.substring(srcSpan.start, srcSpan.end);
 
-      final dstStartOff = dst.getLineStartOffset(dstStart.clamp(0, dst.lineCount - 1));
-      final dstEndOff =
-          dstStart + dstCount < dst.lineCount ? dst.getLineStartOffset(dstStart + dstCount) : dst.text.length;
-
+      final dstSpan = _lineSpan(dst, dstStart, dstCount);
       final before = dst.text;
-      dst.replaceRange(dstStartOff, dstEndOff, srcText);
+      dst.replaceRange(dstSpan.start, dstSpan.end, srcText);
       _rememberApply(toLeft: !fromLeft, before: before, after: dst.text);
       _compare();
       _toast(localizations.diffApplied);
@@ -2934,11 +2939,6 @@ class _TextDiffPageState extends State<TextDiffPage> {
     final il = d['ignoreLineText'];
     if (il is String) {
       _ignoreLineText = il;
-      try {
-        _ignoreLineRe = il.isEmpty ? null : RegExp(il);
-      } catch (_) {
-        _ignoreLineRe = null;
-      }
     }
     final rules = d['ignoreRules'];
     if (rules is List) {
@@ -4678,15 +4678,11 @@ class _TextDiffPageState extends State<TextDiffPage> {
     );
     final value = ctl.text.trim();
     final ctl0 = ctl;
+    trialTimer?.cancel();
     // 对话框退场动画期间 builder 还可能重建，延后释放避免 used after dispose
     Future<void>.delayed(const Duration(milliseconds: 400), ctl0.dispose);
     if (ok != true || !mounted) return;
     _ignoreLineText = value;
-    try {
-      _ignoreLineRe = value.isEmpty ? null : RegExp(value);
-    } catch (_) {
-      _ignoreLineRe = null;
-    }
     _rebuildIgnoreRulesRe();
     _compare();
   }
@@ -4704,6 +4700,31 @@ class _TextDiffPageState extends State<TextDiffPage> {
         _linesOfLeft();
     final rightLines =
         _linesOfRight();
+    Timer? trialTimer;
+    int? trialHits;
+    String? trialPattern;
+    ctl.addListener(() {
+      trialTimer?.cancel();
+      final t = ctl.text.trim();
+      trialHits = null;
+      trialPattern = t;
+      if (t.isEmpty) {
+        setDlg(() {});
+        return;
+      }
+      try {
+        RegExp(t);
+      } catch (_) {
+        setDlg(() {});
+        return;
+      }
+      trialTimer = Timer(const Duration(milliseconds: 200), () async {
+        final captured = t;
+        final hits = await compute(_countIgnoreHits, [t, leftLines, rightLines]);
+        if (!mounted || captured != trialPattern) return;
+        setDlg(() => trialHits = hits);
+      });
+    });
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -4817,25 +4838,11 @@ class _TextDiffPageState extends State<TextDiffPage> {
                   ),
                   // 实时试运行：写完规则先看到「会忽略多少行」，再决定要不要加。
                   // 否则只能点确定、回看结果、发现忽略多了、再进来删 —— 三轮才收敛。
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: ctl,
-                    builder: (ctx, v, _) {
-                      final t = v.text.trim();
-                      if (t.isEmpty) return const SizedBox.shrink();
-                      final RegExp trial;
-                      try {
-                        trial = RegExp(t);
-                      } catch (_) {
-                        // 非法正则：交给 errorText，这里不重复报错。
-                        return const SizedBox.shrink();
-                      }
-                      var hit = 0;
-                      for (final l in leftLines) {
-                        if (trial.hasMatch(l)) hit++;
-                      }
-                      for (final l in rightLines) {
-                        if (trial.hasMatch(l)) hit++;
-                      }
+                  Builder(
+                    builder: (ctx) {
+                      final t = ctl.text.trim();
+                      if (t.isEmpty || trialHits == null) return const SizedBox.shrink();
+                      final hit = trialHits!;
                       final cs = Theme.of(ctx).colorScheme;
                       return Padding(
                         padding: const EdgeInsets.only(top: 6),
@@ -5629,7 +5636,7 @@ class _TextDiffPageState extends State<TextDiffPage> {
           ignoreTrailingWhitespace: _ignoreTrailing,
           ignoreBlankLines: _ignoreBlank,
           ignoreComments: _ignoreComments,
-          ignoreLinePattern: _ignoreLineRe,
+          ignoreLinePattern: _ignoreRulesRe,
           ignoreRegionBegin: _regionBeginRe,
           ignoreRegionEnd: _regionEndRe,
           pairSimilarity: _pairSimilarityPct * 10,
@@ -7525,14 +7532,12 @@ class _TextDiffPageState extends State<TextDiffPage> {
       final dstStart = fromLeft ? b.rightStart : b.leftStart;
       final dstCount = fromLeft ? b.rightLines.length : b.leftLines.length;
       try {
-        final sOff = src.getLineStartOffset(srcStart.clamp(0, src.lineCount - 1));
-        final sEnd = srcStart + srcCount < src.lineCount
-            ? src.getLineStartOffset(srcStart + srcCount)
-            : src.text.length;
-        final dOff = dst.getLineStartOffset(dstStart.clamp(0, dst.lineCount - 1));
-        final dEnd = dstStart + dstCount < dst.lineCount
-            ? dst.getLineStartOffset(dstStart + dstCount)
-            : dst.text.length;
+        final sSpan = _lineSpan(src, srcStart, srcCount);
+        final sOff = sSpan.start;
+        final sEnd = sSpan.end;
+        final dSpan = _lineSpan(dst, dstStart, dstCount);
+        final dOff = dSpan.start;
+        final dEnd = dSpan.end;
         ops.add((start: dOff, end: dEnd, text: src.text.substring(sOff, sEnd)));
       } catch (_) {
         continue;
@@ -8712,4 +8717,17 @@ class _DropHandlePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _DropHandlePainter oldDelegate) => oldDelegate.color != color;
+}
+
+/// 忽略规则试运行的 isolate 入口：在后台线程统计命中行数，避免每按键阻塞 UI。
+int _countIgnoreHits(List<Object> payload) {
+  final re = RegExp(payload[0] as String);
+  var hit = 0;
+  for (final l in payload[1] as List<String>) {
+    if (re.hasMatch(l)) hit++;
+  }
+  for (final l in payload[2] as List<String>) {
+    if (re.hasMatch(l)) hit++;
+  }
+  return hit;
 }

@@ -86,6 +86,11 @@ class VirtualDisplay {
   /// 省掉一次完整的 shell roundtrip（status() 要 cat state + kill -0）。
   static Future<int?> currentDisplayId() => _currentDisplayId();
 
+  /// 只有 pid 存活、且 displayId>0 的 state 才代表可用的虚拟屏。
+  /// resize 建屏失败时宿主可能写出 display=-1 但 pid 仍在，必须判为不可用。
+  static bool isUsableState(VirtualDisplayState? state) =>
+      state != null && state.alive && (state.displayId ?? 0) > 0;
+
   /// 读取当前虚拟屏状态；未运行时返回 null。
   static Future<VirtualDisplayState?> status({String? mode}) async {
     if (!isSupported) return null;
@@ -99,9 +104,9 @@ class VirtualDisplay {
       final stdout = (result['stdout'] ?? '').toString();
       if (result['success'] != true && stdout.isEmpty) return null;
       final state = VirtualDisplayState.parse(stdout);
-      if (!state.alive) {
-        // 宿主被系统杀掉时 state 文件可能残留：这里顺手清掉「当前投屏包」，
-        // 否则后续请会继续被标成虚拟屏流量（标签越攒越多，还清不掉）
+      if (!isUsableState(state)) {
+        // display=-1 但 pid 存活（resize 建屏失败等）绝不是可用虚拟屏：
+        // 顺手清掉「当前投屏包」，否则后续请求会继续被标成虚拟屏流量
         launchedPackage = null;
         requestCount = 0;
         _displayIdCache = null;
@@ -115,13 +120,35 @@ class VirtualDisplay {
     }
   }
 
+  /// 只杀 cmdline 含 proxypin_vd 的进程，避免按 PID 误杀已复用该 PID 的其它进程。
+  static const String _pidGuard = '_vd_pid_ok() { '
+      '[ -r "/proc/\$1/cmdline" ] || return 1; '
+      'tr "\\0" " " < "/proc/\$1/cmdline" | grep -q proxypin_vd; '
+      '}';
+
+  /// 代际令牌：每次 start/stop 都递增，用来作废在途启动，
+  /// 避免 stop 后旧 start 收尾把孤儿宿主当成可用状态写进缓存。
+  static int _epoch = 0;
+
   static Future<VirtualDisplayState?>? _starting;
+  static Future<void>? _stopping;
+
+  /// stop() 时通知在途脚本/等待取消，避免停屏后脚本继续轮询。
+  static final List<void Function()> _stopListeners = [];
+  static void onStop(void Function() listener) => _stopListeners.add(listener);
+  static void removeStopListener(void Function() listener) => _stopListeners.remove(listener);
+  static void _notifyStop() {
+    for (final listener in List<void Function()>.of(_stopListeners)) {
+      try {
+        listener();
+      } catch (_) {}
+    }
+  }
 
   /// 启动虚拟屏。成功后返回状态（含 displayId）。
   ///
-  /// 并发调用（连点启动 / 自动恢复和手动同时触发）合并成同一次启动：
-  /// 以前两个调用都会在 status() 里看到「未运行」，各自起一个 VdHost，
-  /// 后写的 state 覆盖前一个，先起的虚拟屏和进程就泄漏了。
+  /// 并发调用（连点启动 / 自动恢复和手动同时触发）合并成同一次启动；
+  /// 在途启动遇到 stop 时会校验代际并回收刚拉起的孤儿宿主。
   static Future<VirtualDisplayState?> start({
     int width = 720,
     int height = 1280,
@@ -131,34 +158,41 @@ class VirtualDisplay {
   }) {
     final inflight = _starting;
     if (inflight != null) return inflight;
+    final myEpoch = ++_epoch;
+    final prevStop = _stopping;
     late final Future<VirtualDisplayState?> fut;
-    fut = _startOnce(
-      width: width,
-      height: height,
-      dpi: dpi,
-      mode: mode,
-      keepExisting: keepExisting,
-    ).whenComplete(() {
+    fut = (prevStop ?? Future<void>.value())
+        .then((_) => _startOnce(
+              myEpoch,
+              width: width,
+              height: height,
+              dpi: dpi,
+              mode: mode,
+              keepExisting: keepExisting,
+            ))
+        .whenComplete(() {
       if (identical(_starting, fut)) _starting = null;
     });
     _starting = fut;
     return fut;
   }
 
-  static Future<VirtualDisplayState?> _startOnce({
+  static Future<VirtualDisplayState?> _startOnce(
+    int epoch, {
     int width = 720,
     int height = 1280,
     int dpi = 320,
     String? mode,
     bool keepExisting = true,
   }) async {
-    if (!isSupported) return null;
+    if (!isSupported || epoch != _epoch) return null;
     if (!isEnabled) {
       logger.w('virtual display is disabled in settings');
       return null;
     }
     if (keepExisting) {
       final existing = await status(mode: mode);
+      if (epoch != _epoch) return null;
       if (existing != null) return existing;
     }
 
@@ -173,10 +207,16 @@ class VirtualDisplay {
     try {
       final result = await _shell(command, timeoutMs: 20000, mode: mode);
       final stdout = (result['stdout'] ?? '').toString();
+      // 启动期间被 stop/新 start 取代：放弃本次结果并回收可能已经拉起的宿主
+      if (epoch != _epoch) {
+        await _reclaimOrphans(stdout, mode: mode);
+        return null;
+      }
       final state = VirtualDisplayState.parse(stdout);
-      if (state.displayId == null) {
+      if (state.displayId == null || state.displayId! <= 0) {
         logger.w('virtual display start failed',
             error: 'stdout=$stdout stderr=${result['stderr']} exit=${result['exitCode']}');
+        await _reclaimOrphans(stdout, mode: mode);
         return null;
       }
       // 宿主刚写出 state 时还没来得及打印 alive=1，这里按「有 displayId 即视为活着」收尾
@@ -184,21 +224,41 @@ class VirtualDisplay {
       return state.copyWith(alive: true);
     } catch (e) {
       logger.w('virtual display start failed', error: e);
+      if (epoch == _epoch) await _reclaimOrphans('', mode: mode);
       return null;
     }
   }
 
-  /// 写一条命令给宿主（宿主每 200ms 取一次）
+  /// 清理启动超时/被取代时残留的宿主进程与 state（只杀 cmdline 含 proxypin_vd 的进程）。
+  static Future<void> _reclaimOrphans(String stdout, {String? mode}) async {
+    final pid = VirtualDisplayState.parse(stdout).pid;
+    final safePid = pid != null && pid > 0 ? pid.toString() : '';
+    final command = '$_pidGuard; '
+        'if [ -n "$safePid" ] && _vd_pid_ok $safePid && kill -0 $safePid 2>/dev/null; '
+        'then kill $safePid 2>/dev/null; fi; '
+        'for P in \$(pidof proxypin_vd 2>/dev/null); do '
+        'if _vd_pid_ok "\$P"; then kill "\$P" 2>/dev/null; fi; done; '
+        'rm -f $_stateFile $_cmdFile; true';
+    try {
+      await _shell(command, timeoutMs: 6000, mode: mode);
+    } catch (_) {}
+  }
+
+  /// 写一条命令给宿主（宿主每 200ms 取一次）。
+  ///
+  /// 文件协议和 socket 协议都是「一行一条命令」：必须统一清洗 \r\n，
+  /// 否则 text/open_url 携带换行会注入出多条任意命令。
   static Future<bool> _sendCommand(String command, {String? mode}) async {
+    final clean = command.replaceAll(_newlines, ' ');
     // 实时预览 / 悬浮窗连着宿主时，命令直接走 loopback socket：
     // 不用每次交互都跑一趟 Shizuku shell 去 echo 命令文件（省 100ms+）。
     // 必须同时确认 isConnected：宿主刚被杀时 socket 未必已经触发 onDone，
     // 往半死连接里 add() 会成功返回但数据直接丢掉（点了没反应）。
     final stream = VirtualDisplayStream.instance;
-    if (stream.isConnected && stream.sendCommand(command)) return true;
+    if (stream.isConnected && stream.sendCommand(clean)) return true;
     try {
       // 追加而不是覆盖：连点两下（tap tap）时后一条不会把前一条冲掉
-      final result = await _shell('echo ${_q(command)} >> $_cmdFile', timeoutMs: 8000, mode: mode);
+      final result = await _shell('echo ${_q(clean)} >> $_cmdFile', timeoutMs: 8000, mode: mode);
       return result['success'] == true;
     } catch (e) {
       logger.w('virtual display command failed', error: e);
@@ -461,11 +521,14 @@ class VirtualDisplay {
     }
   }
 
+  static int _shotSeq = 0;
+
   /// 一条 shell 干完「发 shot 命令 → 等新文件（≤1.5s）→ 取 base64」，只占一次 Shizuku 调用。
   static Future<Uint8List?> _shotViaHost({String? mode, int? maxWidth}) async {
-    // 用带 pid 的临时文件：UI 每 1.2s 一帧、MCP 可能同时要图，共用一个文件名会互相 rm 掉
+    // 用带 pid+序号的临时文件：UI 每 1.2s 一帧、MCP 可能同时要图，共用一个文件名会互相 rm 掉
     final arg = (maxWidth != null && maxWidth > 0) ? ' $maxWidth' : '';
-    final command = 'F=$_shotFile.\$\$; rm -f \$F; echo "shot \$F$arg" >> $_cmdFile; '
+    final shotFile = '$_shotFile.${DateTime.now().microsecondsSinceEpoch}.${++_shotSeq}';
+    final command = 'F=$shotFile; rm -f \$F; echo "shot \$F$arg" >> $_cmdFile; '
         'i=0; while [ \$i -lt 40 ]; do [ -s \$F ] && break; sleep 0.03; i=\$((i+1)); done; '
         'base64 \$F 2>/dev/null; rm -f \$F';
     try {
@@ -481,6 +544,11 @@ class VirtualDisplay {
     } catch (e) {
       logger.w('virtual display host shot failed', error: e);
       return null;
+    } finally {
+      // shell 超时 / 宿主未响应时兜底删掉本次临时文件，避免 /data/local/tmp 堆积孤儿截图
+      try {
+        await _shell('rm -f $shotFile', timeoutMs: 3000, mode: mode);
+      } catch (_) {}
     }
   }
 
@@ -509,30 +577,69 @@ class VirtualDisplay {
     }
   }
 
-  /// 停止虚拟屏：先发 stop（让宿主自己 release），再按 pid 兜底 kill。
+  /// 轮询 state 消失（替代固定 sleep：宿主正常退出通常 100ms 内完成）。
+  static Future<void> _waitStateGone({String? mode, int maxMs = 2500}) async {
+    final sw = Stopwatch()..start();
+    while (sw.elapsedMilliseconds < maxMs) {
+      if (await status(mode: mode) == null) return;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+  }
+
+  /// 停止虚拟屏：先发 stop（让宿主自己 release），再按已核验 PID 兜底 kill。
+  ///
+  /// 与 start 通过 [_epoch] 代际隔离：stop 会作废在途 start 并回收其孤儿；
+  /// 反过来 start 会等前一次 stop 落定，避免旧宿主的 state 覆盖新宿主。
   static Future<void> stop({String? mode}) async {
+    _notifyStop();
     if (!isSupported) return;
+    final epoch = ++_epoch;
+    final prevStop = _stopping;
+    final startFut = _starting;
+    late final Future<void> fut;
+    fut = (prevStop ?? Future<void>.value()).then((_) async {
+      if (epoch != _epoch) return;
+      if (startFut != null) {
+        try {
+          await startFut;
+        } catch (_) {}
+      }
+      if (epoch == _epoch) await _stopOnce(epoch, mode: mode);
+    }).whenComplete(() {
+      if (identical(_stopping, fut)) _stopping = null;
+    });
+    _stopping = fut;
+    return fut;
+  }
+
+  static Future<void> _stopOnce(int epoch, {String? mode}) async {
+    if (epoch != _epoch) return;
     await VirtualDisplayStream.instance.close();
     launchedPackage = null;
     requestCount = 0;
     _displayIdCache = null;
-    // 除了 state 里的 pid，再按进程名兜底一次：resize 失败 / state 文件被清掉时
-    // 宿主可能还活着，不杀干净下次 start 会占着同名进程和旧虚拟屏
+    _notifyStop();
     try {
       await McpScreen.stopVdOverlay();
     } catch (_) {}
-    const command = 'if [ -f $_stateFile ]; then '
+    final command = '$_pidGuard; '
+        'if [ -f $_stateFile ]; then '
         'PID=\$(sed -n "s/^pid=//p" $_stateFile); '
-        'echo stop > $_cmdFile; sleep 0.6; '
-        'if [ -n "\$PID" ] && kill -0 \$PID 2>/dev/null; then kill \$PID 2>/dev/null; fi; '
+        'echo stop > $_cmdFile; '
+        'i=0; while [ \$i -lt 20 ]; do [ -f $_stateFile ] || break; sleep 0.05; i=\$((i+1)); done; '
+        'if [ -n "\$PID" ] && _vd_pid_ok "\$PID" && kill -0 "\$PID" 2>/dev/null; '
+        'then kill "\$PID" 2>/dev/null; fi; '
+        'i=0; while [ \$i -lt 20 ]; do [ -f $_stateFile ] || break; sleep 0.05; i=\$((i+1)); done; '
         'rm -f $_stateFile $_cmdFile; '
         'fi; '
-        'for P in \$(pidof proxypin_vd 2>/dev/null); do kill \$P 2>/dev/null; done; true';
+        'for P in \$(pidof proxypin_vd 2>/dev/null); do '
+        'if _vd_pid_ok "\$P"; then kill "\$P" 2>/dev/null; fi; done; true';
     try {
       await _shell(command, timeoutMs: 12000, mode: mode);
     } catch (e) {
       logger.w('virtual display stop failed', error: e);
     }
+    await _waitStateGone(mode: mode);
   }
 
   /// 宿主日志尾部（启动失败时用于定位，例如 APK 路径取不到 / 类加载失败）

@@ -41,7 +41,11 @@ class VirtualDisplayStream {
   /// 用户主动关闭时置 false，停止自动重连
   bool _wantConnected = false;
   bool _reconnecting = false;
+  bool _connecting = false;
   int _connSeq = 0;
+
+  /// 握手 ack 等待者：只有宿主回 `ack hello` 才把连接标为 connected。
+  Completer<bool>? _helloCompleter;
 
   /// 最新一帧字节（PNG 或 JPEG，Flutter 解码器都能直接解）
   final ValueNotifier<Uint8List?> frame = ValueNotifier<Uint8List?>(null);
@@ -65,6 +69,10 @@ class VirtualDisplayStream {
 
   bool get isConnected => _socket != null && connected.value;
 
+  /// 正在主动建连 / 自动重连中：UI 的断线回调应跳过这个窗口，
+  /// 否则主动 connect() 内的临时断开会触发重复 status()+connect() 竞态。
+  bool get isReconnecting => _connecting || _reconnecting;
+
   /// 当前请求的目标帧率 / 宽度 / 格式
   int get targetFps => _fps;
   int get targetWidth => _maxWidth;
@@ -72,7 +80,8 @@ class VirtualDisplayStream {
 
   static int clampFps(int fps) => fps < 1 ? 1 : (fps > maxFps ? maxFps : fps);
 
-  /// 连上宿主并请求推流。已连同一端口时只更新推流参数。
+  /// 连上宿主并完成 hello 握手后请求推流。已连同一端口且 token 未变时只更新推流参数；
+  /// token 变化说明宿主换了实例，必须强制重连（哪怕端口恰好复用）。
   Future<bool> connect(int port,
       {int maxWidth = 360,
       int fps = 60,
@@ -83,16 +92,21 @@ class VirtualDisplayStream {
     _maxWidth = maxWidth.clamp(60, 2160).toInt();
     _fps = clampFps(fps);
     _format = format.clamp(0, 2).toInt();
+    final tokenChanged = token != null && token.isNotEmpty && token != _token;
     if (token != null && token.isNotEmpty) _token = token;
-    if (_socket != null && _port == port && connected.value) {
+    if (!tokenChanged && _socket != null && _port == port && connected.value && _helloCompleter == null) {
       requestFrames();
       return true;
     }
     // 重连循环里不能把用户刚 close() 掉的 _wantConnected 又置回 true
     if (autoReconnect) _wantConnected = true;
+    _connecting = true;
     final seq = ++_connSeq;
-    await _closeSocket();
+    // 主动重连窗口内不把 connected 置 false，避免通知 UI 触发重复 status()+connect() 竞态
+    await _closeSocket(keepConnected: true);
     _port = port;
+    final helloDone = Completer<bool>();
+    _helloCompleter = helloDone;
     try {
       final socket = await Socket.connect('127.0.0.1', port, timeout: const Duration(seconds: 2));
       // 期间又换了连接/已关闭：丢弃这次结果（close() 会递增 _connSeq，
@@ -101,6 +115,8 @@ class VirtualDisplayStream {
         try {
           socket.destroy();
         } catch (_) {}
+        if (!helloDone.isCompleted) helloDone.complete(false);
+        _helloCompleter = null;
         return false;
       }
       try {
@@ -109,10 +125,6 @@ class VirtualDisplayStream {
       _socket = socket;
       _pending = Uint8List(0);
       _resetFpsWindow();
-      connected.value = true;
-      // 先握手，再发 stream start（顺序不能反：未认证的连接宿主会直接断开）
-      if (_token.isNotEmpty) sendCommand('hello $_token');
-      requestFrames();
       _sub = socket.listen(
         (chunk) => _onData(chunk, socket),
         onDone: () => _onClosed(socket),
@@ -122,12 +134,38 @@ class VirtualDisplayStream {
         },
         cancelOnError: true,
       );
+      // 先握手，再发 stream start（顺序不能反：未认证的连接宿主会直接断开）
+      if (_token.isNotEmpty) {
+        _writeLine('hello $_token', socket);
+      } else {
+        // 兼容没有令牌的旧宿主
+        _helloCompleter = null;
+        if (!connected.value) connected.value = true;
+      }
+      if (connected.value) {
+        requestFrames();
+        return true;
+      }
+      final authed = await helloDone.future
+          .timeout(const Duration(milliseconds: 2500), onTimeout: () => false);
+      if (seq != _connSeq) return false;
+      if (!authed) {
+        // 握手失败（错 token / 宿主无响应）：真正断线，通知 UI 并启动退避重连
+        _helloCompleter = null;
+        await _closeSocket(keepConnected: false);
+        if (_wantConnected && !_reconnecting) {
+          _reconnecting = true;
+          unawaited(_reconnectLoop());
+        }
+        return false;
+      }
+      requestFrames();
       return true;
     } catch (e) {
       logger.w('vd stream connect failed: $e');
+      _helloCompleter = null;
       if (seq == _connSeq) {
-        _socket = null;
-        connected.value = false;
+        await _closeSocket(keepConnected: false);
         // 宿主可能刚启动还没开始监听：后台按退避重试，连上后 connected 变化会通知 UI
         if (_wantConnected && !_reconnecting) {
           _reconnecting = true;
@@ -135,6 +173,8 @@ class VirtualDisplayStream {
         }
       }
       return false;
+    } finally {
+      _connecting = false;
     }
   }
 
@@ -149,16 +189,25 @@ class VirtualDisplayStream {
   /// 暂停推流（连接保留，命令仍可走 socket）
   void pauseFrames() => sendCommand('stream stop');
 
-  /// 通过 socket 发一条控制命令（一行）。未连接 / 写失败返回 false，调用方回退 shell。
-  bool sendCommand(String line) {
-    final s = _socket;
-    if (s == null || !connected.value) return false;
+  /// 底层单行写入（仅用于握手；控制命令必须走 [sendCommand] 且等握手完成）。
+  bool _writeLine(String line, [Socket? s]) {
+    final socket = s ?? _socket;
+    if (socket == null) return false;
+    final clean = line.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+    if (clean.isEmpty) return false;
     try {
-      s.add(utf8.encode('$line\n'));
+      socket.add(utf8.encode('$clean\n'));
       return true;
     } catch (_) {
       return false;
     }
+  }
+
+  /// 通过 socket 发一条控制命令（清洗为单行）。未连接 / 写失败返回 false，调用方回退 shell。
+  bool sendCommand(String line) {
+    final s = _socket;
+    if (s == null || !connected.value) return false;
+    return _writeLine(line, s);
   }
 
   /// 主动断开（停止自动重连）
@@ -168,8 +217,11 @@ class VirtualDisplayStream {
     await _closeSocket();
   }
 
-  Future<void> _closeSocket() async {
-    connected.value = false;
+  Future<void> _closeSocket({bool keepConnected = false}) async {
+    final hello = _helloCompleter;
+    _helloCompleter = null;
+    if (hello != null && !hello.isCompleted) hello.complete(false);
+    if (!keepConnected && connected.value) connected.value = false;
     fps.value = 0;
     final sub = _sub;
     _sub = null;
@@ -182,6 +234,7 @@ class VirtualDisplayStream {
       s?.destroy();
     } catch (_) {}
     _pending = Uint8List(0);
+    _accLen = 0;
   }
 
   void _onClosed([Socket? which]) {
@@ -189,7 +242,16 @@ class VirtualDisplayStream {
     // 否则会把刚建好的新连接当旧连接拆掉，画面闪断/反复重连。
     if (which != null && !identical(_socket, which)) return;
     if (connected.value == false && _socket == null) return;
-    connected.value = false;
+    final hello = _helloCompleter;
+    _helloCompleter = null;
+    if (hello != null && !hello.isCompleted) hello.complete(false);
+    // 先置 _reconnecting 再通知 connected=false：
+    // UI 的断线监听看到 isReconnecting=true 就不会再重复 status()+connect()
+    if (_wantConnected && !_reconnecting) {
+      _reconnecting = true;
+      unawaited(_reconnectLoop());
+    }
+    if (connected.value) connected.value = false;
     fps.value = 0;
     final old = _socket;
     _socket = null;
@@ -203,10 +265,7 @@ class VirtualDisplayStream {
       old?.destroy();
     } catch (_) {}
     _pending = Uint8List(0);
-    if (_wantConnected && !_reconnecting) {
-      _reconnecting = true;
-      unawaited(_reconnectLoop());
-    }
+    _accLen = 0;
   }
 
   Future<void> _reconnectLoop() async {
@@ -300,6 +359,13 @@ class VirtualDisplayStream {
             .decode(Uint8List.sublistView(buf, offset, nl), allowMalformed: true)
             .trim();
         offset = nl + 1;
+        if (line.toLowerCase() == 'ack hello') {
+          final hello = _helloCompleter;
+          _helloCompleter = null;
+          if (!connected.value) connected.value = true;
+          if (hello != null && !hello.isCompleted) hello.complete(true);
+          continue;
+        }
         if (line.isNotEmpty) logger.d('vd stream: $line');
       }
     }

@@ -14,11 +14,9 @@
  * limitations under the License.
  */
 
-import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:proxypin/ui/component/multi_window_compat.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -30,6 +28,7 @@ import 'package:image_pickers/image_pickers.dart';
 import 'package:proxypin/ui/component/app_dialog.dart';
 import 'package:proxypin/ui/component/qrcode/qr_scan_view.dart';
 import 'package:proxypin/ui/component/text_field.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import 'package:proxypin/utils/platform.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -46,70 +45,37 @@ class QrCodePage extends StatefulWidget {
   }
 }
 
-class _QrCodePageState extends State<QrCodePage> with SingleTickerProviderStateMixin {
-  TabController? tabController;
-
-  late List<Tab> tabs = [
-    Tab(text: 'Encode'),
-    Tab(text: 'Decode'),
-  ];
+class _QrCodePageState extends State<QrCodePage> {
+  int _tabIndex = 0;
 
   AppLocalizations get localizations => AppLocalizations.of(context)!;
-
-  @override
-  void initState() {
-    super.initState();
-    if (Platforms.isMobile()) {
-      tabController = TabController(initialIndex: 0, length: tabs.length, vsync: this);
-    }
-
-    if (Platforms.isDesktop() && widget.windowId != null) {
-      HardwareKeyboard.instance.addHandler(onKeyEvent);
-    }
-  }
-
-  @override
-  void dispose() {
-    tabController?.dispose();
-    HardwareKeyboard.instance.removeHandler(onKeyEvent);
-    super.dispose();
-  }
-
-  bool onKeyEvent(KeyEvent event) {
-    if (widget.windowId == null) return false;
-    if ((HardwareKeyboard.instance.isMetaPressed || HardwareKeyboard.instance.isControlPressed) &&
-        event.logicalKey == LogicalKeyboardKey.keyW) {
-      HardwareKeyboard.instance.removeHandler(onKeyEvent);
-      WindowController.fromWindowId(widget.windowId!).close();
-      return true;
-    }
-
-    return false;
-  }
 
   @override
   Widget build(BuildContext context) {
     if (Platforms.isDesktop()) {
       return Scaffold(
-          appBar: AppBar(title: Text(localizations.qrCode, style: TextStyle(fontSize: 16)), centerTitle: true),
+          appBar: AppBar(title: Text(localizations.qrCode, style: const TextStyle(fontSize: 16)), centerTitle: true),
           body: _QrEncode(windowId: widget.windowId));
     }
 
-    tabs = [
-      Tab(text: localizations.encode),
-      Tab(text: localizations.decode),
-    ];
-
     return Scaffold(
         appBar: AppBar(
-            title: Text(localizations.qrCode, style: TextStyle(fontSize: 16)),
-            centerTitle: true,
-            bottom: TabBar(tabs: tabs, controller: tabController)),
+            title: Text(localizations.qrCode, style: const TextStyle(fontSize: 16)),
+            centerTitle: true),
         resizeToAvoidBottomInset: false,
-        body: TabBarView(
-          controller: tabController,
-          children: [_QrEncode(windowId: widget.windowId), _QrDecode(windowId: widget.windowId)],
-        ));
+        body: Column(children: [
+          ToolPillTabs(
+            labels: [localizations.encode, localizations.decode],
+            index: _tabIndex,
+            onChanged: (i) => setState(() => _tabIndex = i),
+          ),
+          Expanded(
+            child: IndexedStack(
+              index: _tabIndex,
+              children: [_QrEncode(windowId: widget.windowId), _QrDecode(windowId: widget.windowId)],
+            ),
+          ),
+        ]));
   }
 }
 
@@ -138,79 +104,79 @@ class _QrDecodeState extends State<_QrDecode> with AutomaticKeepAliveClientMixin
   @override
   bool get wantKeepAlive => true;
 
+  Future<void> _pickImage() async {
+    final path = await selectImage();
+    if (path == null) return;
+    var result = await FlutterQrReader.imgScan(path);
+    if (result == null) {
+      if (context.mounted) FlutterToastr.show(localizations.decodeFail, context, duration: 2);
+      return;
+    }
+    decodeData.text = result;
+  }
+
+  Future<void> _scan() async {
+    var scanRes = await QrCodeScanner.scan(context);
+    if (scanRes == null) return;
+    if (scanRes == "-1") {
+      if (context.mounted) FlutterToastr.show(localizations.invalidQRCode, context, duration: 2);
+      return;
+    }
+    decodeData.text = scanRes;
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
-
+    final cs = Theme.of(context).colorScheme;
     return ListView(children: [
-      SizedBox(height: 15),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          const SizedBox(width: 10),
+      ToolSectionCard(
+        child: Wrap(spacing: 8, runSpacing: 6, children: [
           FilledButton.icon(
-              onPressed: () async {
-                String? path = await selectImage();
-                if (path == null) return;
-                var result = await FlutterQrReader.imgScan(path);
-                if (result == null) {
-                  if (context.mounted) FlutterToastr.show(localizations.decodeFail, context, duration: 2);
-                  return;
-                }
-                decodeData.text = result;
-              },
-              icon: const Icon(Icons.photo, size: 18),
-              style: ButtonStyle(
-                  padding: WidgetStateProperty.all<EdgeInsets>(EdgeInsets.symmetric(horizontal: 15, vertical: 8)),
-                  shape: WidgetStateProperty.all<RoundedRectangleBorder>(
-                      RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)))),
-              label: Text(localizations.selectImage)),
-          const SizedBox(width: 10),
+              onPressed: _pickImage,
+              icon: const Icon(Icons.photo_outlined, size: 17),
+              label: Text(localizations.selectImage, style: const TextStyle(fontSize: 12.5)),
+              style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  minimumSize: const Size(0, 36))),
           if (Platforms.isMobile())
-            FilledButton.icon(
-                onPressed: () async {
-                  var scanRes = await QrCodeScanner.scan(context);
-                  if (scanRes == null) return;
-
-                  if (scanRes == "-1") {
-                    if (context.mounted) FlutterToastr.show(localizations.invalidQRCode, context, duration: 2);
-                    return;
-                  }
-                  decodeData.text = scanRes;
-                },
-                style: ButtonStyle(
-                    padding: WidgetStateProperty.all<EdgeInsets>(EdgeInsets.symmetric(horizontal: 15, vertical: 8)),
-                    shape: WidgetStateProperty.all<RoundedRectangleBorder>(
-                        RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)))),
-                icon: const Icon(Icons.qr_code_scanner_outlined, size: 18),
-                label: Text(localizations.scanQrCode, style: TextStyle(fontSize: 14))),
-          const SizedBox(width: 10),
-        ],
+            OutlinedButton.icon(
+                onPressed: _scan,
+                icon: const Icon(Icons.qr_code_scanner_outlined, size: 17),
+                label: Text(localizations.scanQrCode, style: const TextStyle(fontSize: 12.5)),
+                style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size(0, 36))),
+        ]),
       ),
-      const SizedBox(height: 20),
-      Container(
-          padding: const EdgeInsets.all(10),
-          height: 300,
-          child: Column(children: [
-            TextField(
-              controller: decodeData,
-              maxLines: 7,
-              minLines: 7,
-              readOnly: true,
-              decoration: decoration(context, label: localizations.encodeResult),
+      ToolSectionCard(
+        title: localizations.encodeResult,
+        trailing: SizedBox(
+          width: 52,
+          child: ToolActionBar(children: [
+            ToolActionButton(
+              icon: ToolIcons.copy,
+              tooltip: localizations.copy,
+              onPressed: decodeData.text.isEmpty
+                  ? null
+                  : () {
+                      Clipboard.setData(ClipboardData(text: decodeData.text));
+                      FlutterToastr.show(localizations.copied, context);
+                    },
             ),
-            SizedBox(height: 8),
-            TextButton.icon(
-              icon: const Icon(Icons.copy_rounded),
-              onPressed: () {
-                if (decodeData.text.isEmpty) return;
-                Clipboard.setData(ClipboardData(text: decodeData.text));
-                FlutterToastr.show(localizations.copied, context);
-              },
-              label: Text(localizations.copy),
-            ),
-          ])),
-      SizedBox(height: 10),
+          ]),
+        ),
+        child: TextField(
+          controller: decodeData,
+          maxLines: 7,
+          minLines: 7,
+          readOnly: true,
+          decoration: decoration(context,
+              hintText: localizations.decode,
+              filled: true,
+              fillColor: cs.surfaceContainerLowest),
+        ),
+      ),
     ]);
   }
 
@@ -223,7 +189,6 @@ class _QrDecodeState extends State<_QrDecode> with AutomaticKeepAliveClientMixin
     }
 
     if (Platforms.isDesktop()) {
-      //<String>['jpg', 'png', 'jpeg']
       final file = await FilePicker.pickFile(type: FileType.image);
       return file?.path;
     }
@@ -262,74 +227,63 @@ class _QrEncodeState extends State<_QrEncode> with AutomaticKeepAliveClientMixin
   @override
   Widget build(BuildContext context) {
     super.build(context);
-
+    final cs = Theme.of(context).colorScheme;
     return ListView(children: [
-      Container(
-          padding: const EdgeInsets.all(10),
-          height: 180,
-          child: TextField(
+      ToolSectionCard(
+        title: localizations.inputContent,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(
               controller: inputData,
+              minLines: 4,
               maxLines: 8,
               onTapOutside: (event) => FocusManager.instance.primaryFocus?.unfocus(),
-              decoration: decoration(context, label: localizations.inputContent))),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          const SizedBox(width: 10),
-          Row(children: [
-            Text("${localizations.errorCorrectLevel}: "),
-            DropdownButton<int>(
-                value: errorCorrectLevel,
-                items: QrErrorCorrectLevel.levels
-                    .map((e) => DropdownMenuItem<int>(value: e, child: Text(QrErrorCorrectLevel.getName(e))))
-                    .toList(),
-                onChanged: (value) {
-                  setState(() {
-                    errorCorrectLevel = value!;
-                  });
-                }),
-          ]),
-          const SizedBox(width: 15),
-          FilledButton.icon(
-              onPressed: () {
-                setState(() {
-                  data = inputData.text;
-                });
-              },
-              style: ButtonStyle(
-                  padding: WidgetStateProperty.all<EdgeInsets>(EdgeInsets.symmetric(horizontal: 15, vertical: 8)),
-                  shape: WidgetStateProperty.all<RoundedRectangleBorder>(
-                      RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)))),
-              icon: const Icon(Icons.qr_code, size: 18),
-              label: Text(localizations.generateQrCode, style: TextStyle(fontSize: 14))),
-          const SizedBox(width: 10),
-        ],
-      ),
-      const SizedBox(height: 10),
-      if (data != null && data?.isNotEmpty == true)
-        Column(
-          children: [
-            Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-              TextButton.icon(
-                  onPressed: () async {
-                    await saveImage();
-                  },
-                  icon: const Icon(Icons.download_rounded),
-                  label: Text(localizations.saveImage)),
-              SizedBox(width: 20),
+              decoration: decoration(context)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Text("${localizations.errorCorrectLevel}: ",
+                  style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
+              DropdownButton<int>(
+                  value: errorCorrectLevel,
+                  items: QrErrorCorrectLevel.levels
+                      .map((e) => DropdownMenuItem<int>(value: e, child: Text(QrErrorCorrectLevel.getName(e))))
+                      .toList(),
+                  onChanged: (value) {
+                    setState(() {
+                      errorCorrectLevel = value!;
+                    });
+                  }),
             ]),
-            SizedBox(height: 5),
-            Center(
-                child: RepaintBoundary(
-                    key: imageKey,
-                    child: QrImageView(
-                        size: 300,
-                        data: inputData.text,
-                        backgroundColor: Colors.white,
-                        errorCorrectionLevel: errorCorrectLevel))),
-          ],
+            FilledButton.icon(
+                onPressed: () => setState(() => data = inputData.text),
+                icon: const Icon(Icons.qr_code, size: 17),
+                label: Text(localizations.generateQrCode, style: const TextStyle(fontSize: 12.5)),
+                style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    minimumSize: const Size(0, 36))),
+          ]),
+        ]),
+      ),
+      if (data != null && data!.isNotEmpty)
+        ToolSectionCard(
+          title: localizations.generateQrCode,
+          trailing: ToolActionBar(children: [
+            ToolActionButton(
+              icon: ToolIcons.download,
+              tooltip: localizations.saveImage,
+              onPressed: saveImage,
+            ),
+          ]),
+          child: Center(
+              child: RepaintBoundary(
+                  key: imageKey,
+                  child: QrImageView(
+                      size: 300,
+                      data: data!,
+                      backgroundColor: cs.surfaceContainerLowest,
+                      foregroundColor: cs.onSurface,
+                      errorCorrectionLevel: errorCorrectLevel))),
         ),
-      SizedBox(height: 15),
     ]);
   }
 

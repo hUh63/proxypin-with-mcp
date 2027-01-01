@@ -119,7 +119,11 @@ class _H2Connection {
   final void Function(_H2Connection) onClosed;
 
   final HPackDecoder _hpack = HPackDecoder();
-  final _in = <int>[];
+  /// 帧字节缓冲：BytesBuilder + 单次 takeBytes + 游标消费，
+  /// 不再反复 addAll/removeRange（半包大 body 时旧实现是 O(n²) 多次拷贝）。
+  final BytesBuilder _in = BytesBuilder(copy: false);
+  /// 接收窗口：按「已交付给 handler 的字节」回 WINDOW_UPDATE
+  int _connRecvWindow = _defaultWindow;
   bool _prefaceOk = false;
   bool _closed = false;
 
@@ -148,35 +152,47 @@ class _H2Connection {
   // ------------------------------------------------------------ 读
   void _onData(Uint8List chunk) {
     if (_closed) return;
-    _in.addAll(chunk);
-    if (!_prefaceOk) {
-      if (_in.length < 24) return;
-      final preface = String.fromCharCodes(_in.sublist(0, 24));
-      if (preface != 'PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n') {
-        // 不是 h2c 客户端（大概率是端口填错了），直接断。
-        destroy();
-        return;
+    _in.add(chunk);
+    final bytes = _in.takeBytes();
+    var pos = 0;
+    try {
+      if (!_prefaceOk) {
+        if (bytes.length - pos < 24) return;
+        final preface = String.fromCharCodes(bytes.sublist(pos, pos + 24));
+        if (preface != 'PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n') {
+          // 不是 h2c 客户端（大概率是端口填错了），直接断。
+          destroy();
+          return;
+        }
+        pos += 24;
+        _prefaceOk = true;
+        _writeFrame(_frameSettings, 0, 0, const <int>[]);
       }
-      _in.removeRange(0, 24);
-      _prefaceOk = true;
-      _writeFrame(_frameSettings, 0, 0, const <int>[]);
-    }
-    while (!_closed) {
-      if (_in.length < 9) return;
-      final len = (_in[0] << 16) | (_in[1] << 8) | _in[2];
-      if (_in.length < 9 + len) return;
-      final type = _in[3];
-      final flags = _in[4];
-      final sid =
-          ((_in[5] & 0x7f) << 24) | (_in[6] << 16) | (_in[7] << 8) | _in[8];
-      final payload = Uint8List.fromList(_in.sublist(9, 9 + len));
-      _in.removeRange(0, 9 + len);
-      try {
-        _onFrame(type, flags, sid, payload);
-      } catch (e) {
-        logger.w('MCP h2 frame error (type=$type sid=$sid)', error: e);
-        destroy();
-        return;
+      while (!_closed) {
+        if (bytes.length - pos < 9) return;
+        final len = (bytes[pos] << 16) | (bytes[pos + 1] << 8) | bytes[pos + 2];
+        if (bytes.length - pos < 9 + len) return;
+        final type = bytes[pos + 3];
+        final flags = bytes[pos + 4];
+        final sid = ((bytes[pos + 5] & 0x7f) << 24) |
+            (bytes[pos + 6] << 16) |
+            (bytes[pos + 7] << 8) |
+            bytes[pos + 8];
+        // 视图零拷贝：帧载荷直接指向已取出的缓冲，不额外复制
+        final payload = Uint8List.sublistView(bytes, pos + 9, pos + 9 + len);
+        pos += 9 + len;
+        try {
+          _onFrame(type, flags, sid, payload);
+        } catch (e) {
+          logger.w('MCP h2 frame error (type=$type sid=$sid)', error: e);
+          destroy();
+          return;
+        }
+      }
+    } finally {
+      // 未消费的尾巴用视图交回 BytesBuilder（无拷贝、O(1)）
+      if (!_closed && pos < bytes.length) {
+        _in.add(Uint8List.sublistView(bytes, pos));
       }
     }
   }
@@ -232,8 +248,8 @@ class _H2Connection {
         return;
 
       case _frameContinuation:
-        // 简化：拒绝分片头部（MCP 客户端几乎不会把 <100B 的头部拆片）。
-        _writeFrame(_frameRstStream, 0, sid, const <int>[0, 0, 0, 0x0b]);
+        // RFC 9113 §6.10：HEADERS 未带 END_HEADERS 时，后续分片用 CONTINUATION 拼接
+        _onContinuation(flags, sid, payload);
         return;
 
       case _frameData:
@@ -271,12 +287,30 @@ class _H2Connection {
       // stream dependency (4B) + weight (1B)
       offset += 5;
     }
-    if ((flags & _flagEndHeaders) == 0) {
-      // 需要 CONTINUATION；这里不接受（见 _frameContinuation 注释）
-      throw const FormatException('HEADERS without END_HEADERS');
-    }
-    final headers = _hpack.decode(payload.sublist(offset, end));
     final st = _streams.putIfAbsent(sid, () => _Stream(sid));
+    st.headerBlock.add(Uint8List.sublistView(payload, offset, end));
+    if ((flags & _flagEndStream) != 0) st.endStream = true;
+    if ((flags & _flagEndHeaders) != 0) {
+      _applyHeaders(st, st.headerBlock.takeBytes());
+    }
+    _pumpDelivery();
+  }
+
+  void _onContinuation(int flags, int sid, Uint8List payload) {
+    final st = _streams[sid];
+    if (st == null || st.headersDone) {
+      _writeFrame(_frameRstStream, 0, sid, const <int>[0, 0, 0, 0x0b]);
+      return;
+    }
+    st.headerBlock.add(payload);
+    if ((flags & _flagEndHeaders) != 0) {
+      _applyHeaders(st, st.headerBlock.takeBytes());
+    }
+    _pumpDelivery();
+  }
+
+  void _applyHeaders(_Stream st, Uint8List block) {
+    final headers = _hpack.decode(block);
     for (final h in headers) {
       final n = h.nameString.toLowerCase();
       final v = h.valueString;
@@ -286,9 +320,7 @@ class _H2Connection {
         st.headers.putIfAbsent(n, () => v);
       }
     }
-    if ((flags & _flagEndStream) != 0) {
-      unawaited(_dispatch(st));
-    }
+    st.headersDone = true;
   }
 
   void _onDataFrame(int flags, int sid, Uint8List payload) {
@@ -301,19 +333,53 @@ class _H2Connection {
       if (end < offset) throw const FormatException('bad padding');
     }
     final st = _streams[sid];
-    if (st == null) {
+    if (st == null || (!st.headersDone && !st.endStream)) {
       _writeFrame(_frameRstStream, 0, sid, const <int>[0, 0, 0, 0x08]);
       return;
     }
-    if (end > offset) st.body.addAll(payload.sublist(offset, end));
-    // 立刻把接收窗口还回去，否则客户端发满 64KB 就卡住
     final n = end - offset;
     if (n > 0) {
-      _writeWindowUpdate(0, n);
-      _writeWindowUpdate(sid, n);
+      // 先受接收窗口约束：超窗数据不接收、不回 WINDOW_UPDATE
+      if (n > _connRecvWindow || n > st.recvWindow) {
+        _writeFrame(_frameRstStream, 0, sid, const <int>[0, 0, 0, 0x07]);
+        return;
+      }
+      st.incoming.add(Uint8List.sublistView(payload, offset, end));
+      st.buffered += n;
+      _connRecvWindow -= n;
+      st.recvWindow -= n;
     }
-    if ((flags & _flagEndStream) != 0) {
-      unawaited(_dispatch(st));
+    if ((flags & _flagEndStream) != 0) st.endStream = true;
+    // 按窗口把缓冲字节交付给流，并对「已交付」字节回 WINDOW_UPDATE；
+    // 头部完整 + END_STREAM + 缓冲清空后才派发 handler（窗口驱动）。
+    _pumpDelivery();
+  }
+
+  /// 窗口驱动的字节交付与派发：一次交付一段，只按已交付字节回窗口更新。
+  void _pumpDelivery() {
+    if (_closed) return;
+    for (final st in _streams.values) {
+      if (st.buffered <= 0) continue;
+      final capacity = _connRecvWindow < st.recvWindow
+          ? _connRecvWindow
+          : st.recvWindow;
+      if (capacity <= 0) continue; // 等待其他流交付释出连接窗口
+      final take = st.buffered < capacity ? st.buffered : capacity;
+      final all = st.incoming.takeBytes();
+      st.body.add(Uint8List.sublistView(all, 0, take));
+      st.buffered -= take;
+      if (take < all.length) {
+        st.incoming.add(Uint8List.sublistView(all, take));
+      }
+      _connRecvWindow += take;
+      st.recvWindow += take;
+      _writeWindowUpdate(0, take);
+      _writeWindowUpdate(st.id, take);
+    }
+    for (final st in _streams.values.toList()) {
+      if (!st.dispatched && st.headersDone && st.endStream && st.buffered == 0) {
+        unawaited(_dispatch(st));
+      }
     }
   }
 
@@ -326,7 +392,7 @@ class _H2Connection {
     McpH2Response res;
     try {
       res = await _handler(
-          McpH2Request(method, path, st.headers, st.body));
+          McpH2Request(method, path, st.headers, st.body.takeBytes()));
     } catch (e) {
       res = McpH2Response.json(500, jsonEncode({'error': '$e'}));
     }
@@ -448,7 +514,16 @@ class _Stream {
   final int id;
   final Map<String, String> pseudo = <String, String>{};
   final Map<String, String> headers = <String, String>{};
-  final List<int> body = <int>[];
+  /// 尚未交付给 handler 的入站字节（BytesBuilder 游标缓冲）
+  final BytesBuilder incoming = BytesBuilder(copy: false);
+  /// 已通过窗口校验、准备交给 handler 的字节
+  final BytesBuilder body = BytesBuilder(copy: false);
+  /// 正在拼接的 HEADERS / CONTINUATION 分片
+  final BytesBuilder headerBlock = BytesBuilder(copy: false);
+  int buffered = 0;
+  int recvWindow = _defaultWindow;
   int sendWindow = _defaultWindow;
+  bool headersDone = false;
+  bool endStream = false;
   bool dispatched = false;
 }

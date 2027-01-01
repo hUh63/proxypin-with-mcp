@@ -23,6 +23,33 @@ void main() {
     expect(st.locked, isFalse);
   });
 
+  group('isUsableState（status() 的 displayId>0 校验）', () {
+    test('alive 且 displayId>0 才可用', () {
+      expect(
+          VirtualDisplay.isUsableState(VirtualDisplayState.parse(
+              'display=4\npid=1000\nalive=1\n')),
+          isTrue);
+    });
+
+    test('resize 失败写出的 display=-1 但 pid 存活必须判为不可用', () {
+      expect(
+          VirtualDisplay.isUsableState(VirtualDisplayState.parse(
+              'display=-1\npid=1000\nalive=1\n')),
+          isFalse);
+      expect(
+          VirtualDisplay.isUsableState(VirtualDisplayState.parse('display=0\npid=1000\nalive=1\n')),
+          isFalse);
+    });
+
+    test('缺 displayId 或 alive=0 不可用', () {
+      expect(VirtualDisplay.isUsableState(null), isFalse);
+      expect(VirtualDisplay.isUsableState(VirtualDisplayState.parse('pid=1000\nalive=1\n')),
+          isFalse);
+      expect(VirtualDisplay.isUsableState(VirtualDisplayState.parse('display=3\npid=1000\nalive=0\n')),
+          isFalse);
+    });
+  });
+
   group('treeHasText（wait_text 的 JSON 快路径）', () {
     const tree = '[{"text":"Sign in","contentDesc":"","clickable":true,"centerX":100,"centerY":200},'
         '{"text":"登录","contentDesc":"login button","centerX":50,"centerY":60}]';

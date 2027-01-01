@@ -5,6 +5,46 @@ part of 'mcp_server.dart';
 List<Map<String, dynamic>> _nativeToolsJson() {
   return [
       {
+        'name': 'wait_for_flow',
+        'description':
+            'Block until a matching captured flow completes, then return that flow in one '
+            'call. Subscribes to McpBridge flow events instead of polling: replace repeated '
+            '300ms list_flows / flow polls after triggering a request with a single '
+            'wait_for_flow call. Filters (all optional, AND-combined): url_contains '
+            '(case-insensitive URL substring), status (e.g. 200 or "2xx"), json_path '
+            '(JSONPath into the response body, e.g. "$.data.token" — must match at least '
+            'one value), since_id (only flows captured after this flow id). Returns '
+            'matched:true + waited_ms + the same full flow object as `flow`, or '
+            'matched:false on timeout.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'url_contains': {
+              'type': 'string',
+              'description': 'Case-insensitive substring of the request URL',
+            },
+            'status': {
+              'type': 'string',
+              'description': 'Response status code, e.g. "200" or "2xx"',
+            },
+            'json_path': {
+              'type': 'string',
+              'description': 'JSONPath into the decoded JSON response body',
+            },
+            'since_id': {
+              'type': 'string',
+              'description': 'Only consider flows captured after this flow id',
+            },
+            'timeout_ms': {
+              'type': 'integer',
+              'minimum': 50,
+              'maximum': 120000,
+              'description': 'Max time to wait in milliseconds (default 10000)',
+            },
+          },
+        },
+      },
+      {
         'name': 'set_config',
         'description':
             'Update ProxyPin configuration (system proxy, SSL capture). Call this when ' 

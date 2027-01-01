@@ -218,7 +218,8 @@ class _ToolboxState extends State<Toolbox> {
                         await ImageDiffPage.show(context);
                       },
                       icon: Icons.image_outlined,
-                      text: localizations.imageDiffTitle),
+                      text: localizations.imageDiffTitle,
+                      tooltip: localizations.imageDiffHint),
                   IconText(
                       onTap: () async {
                         if (Platforms.isMobile()) {
@@ -247,12 +248,6 @@ class _ToolboxState extends State<Toolbox> {
                       icon: Icons.merge_type,
                       text: localizations.diffThreeWay,
                       tooltip: localizations.diffThreeWay),
-                  IconText(
-                    onTap: () => ImageDiffPage.show(context),
-                    icon: Icons.image_outlined,
-                    text: localizations.imageDiffTitle,
-                    tooltip: localizations.imageDiffHint,
-                  ),
               ]),
               _group(localizations.toolboxGroupEncode, [
                   IconText(

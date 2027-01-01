@@ -27,6 +27,7 @@ import 'package:proxypin/l10n/app_localizations.dart';
 import 'package:proxypin/utils/num_convert.dart';
 import 'package:proxypin/utils/smali_tool.dart';
 import 'package:proxypin/utils/zh_convert.dart';
+import 'package:proxypin/ui/component/tool_action_bar.dart';
 import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
 class ConvertPage extends StatefulWidget {
@@ -36,53 +37,43 @@ class ConvertPage extends StatefulWidget {
   State<ConvertPage> createState() => _ConvertPageState();
 }
 
-class _ConvertPageState extends State<ConvertPage> with SingleTickerProviderStateMixin {
-  late final TabController _tab = TabController(length: 6, vsync: this);
-
-  @override
-  void dispose() {
-    _tab.dispose();
-    super.dispose();
-  }
+class _ConvertPageState extends State<ConvertPage> {
+  int _tabIndex = 0;
 
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(loc.toolboxConvert),
-        bottom: TabBar(
-          controller: _tab,
-          isScrollable: true,
-          tabAlignment: TabAlignment.start,
-          tabs: [
-            Tab(text: loc.convertRadix),
-            Tab(text: loc.convertBytes),
-            Tab(text: loc.convertFloat),
-            Tab(text: loc.convertZh),
-            Tab(text: loc.convertText),
-            Tab(text: 'Smali'),
-          ],
+      appBar: AppBar(title: Text(loc.toolboxConvert)),
+      body: Column(children: [
+        ToolPillTabs(
+          labels: [loc.convertRadix, loc.convertBytes, loc.convertFloat, loc.convertZh, loc.convertText, 'Smali'],
+          index: _tabIndex,
+          onChanged: (i) => setState(() => _tabIndex = i),
+          dense: true,
         ),
-      ),
-      body: TabBarView(
-        controller: _tab,
-        children: const [
-          _RadixTab(),
-          _BytesTab(),
-          _FloatTab(),
-          _ZhTab(),
-          _TextTab(),
-          _SmaliTab(),
-        ],
-      ),
+        Expanded(
+          child: IndexedStack(
+            index: _tabIndex,
+            children: const [
+              _RadixTab(),
+              _BytesTab(),
+              _FloatTab(),
+              _ZhTab(),
+              _TextTab(),
+              _SmaliTab(),
+            ],
+          ),
+        ),
+      ]),
     );
   }
 }
 
-/// 每个 Tab 的公共骨架：上面输入、中间操作、下面结果。
+/// 每个 Tab 的公共骨架：上面动作行 + 输入、下面结果（统一组卡）。
 class _ToolScaffold extends StatelessWidget {
   final List<Widget> controls;
+  final List<Widget> actions;
   final String inputHint;
   final TextEditingController input;
   final String output;
@@ -90,82 +81,81 @@ class _ToolScaffold extends StatelessWidget {
 
   const _ToolScaffold({
     required this.controls,
-    required this.inputHint,
     required this.input,
     required this.output,
+    this.actions = const [],
+    this.inputHint = '',
     this.mono = true,
   });
 
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: controls),
-          const SizedBox(height: 8),
-          Expanded(
-            flex: 5,
-            child: TextField(
-              controller: input,
-              maxLines: null,
-              expands: true,
-              textAlignVertical: TextAlignVertical.top,
-              style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
-              decoration: InputDecoration(
-                hintText: inputHint,
-                border: const OutlineInputBorder(),
-                isDense: true,
-                contentPadding: const EdgeInsets.all(8),
-              ),
+    final cs = Theme.of(context).colorScheme;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (actions.isNotEmpty)
+        ToolSectionCard(
+          padding: EdgeInsets.zero,
+          child: ToolActionBar(alignEnd: false, children: actions),
+        ),
+      if (controls.isNotEmpty)
+        ToolSectionCard(
+          padding: EdgeInsets.zero,
+          child: ToolActionBar(alignEnd: false, children: controls),
+        ),
+      Flexible(
+        flex: 5,
+        child: ToolSectionCard(
+          expand: true,
+          child: TextField(
+            controller: input,
+            maxLines: null,
+            expands: true,
+            textAlignVertical: TextAlignVertical.top,
+            style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
+            decoration: InputDecoration(
+              hintText: inputHint,
+              border: OutlineInputBorder(borderSide: BorderSide(color: cs.outlineVariant)),
+              isDense: true,
+              contentPadding: const EdgeInsets.all(8),
             ),
           ),
-          const SizedBox(height: 8),
-          Expanded(
-            flex: 5,
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                border: Border.all(color: theme.dividerColor),
-                borderRadius: BorderRadius.circular(4),
-                color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-              ),
-              child: Stack(children: [
-                SingleChildScrollView(
-                  child: SelectableText(
-                    output.isEmpty ? '—' : output,
-                    style: TextStyle(fontSize: 13, fontFamily: mono ? 'monospace' : null),
-                    contextMenuBuilder: ui_cm.contextMenu,
-                    ),
-                ),
-                if (output.isNotEmpty)
-                  Positioned(
-                    right: 0,
-                    top: 0,
-                    child: IconButton(
-                      tooltip: loc.copy,
-                      iconSize: 16,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      icon: const Icon(Icons.copy_all_outlined),
-                      onPressed: () async {
+        ),
+      ),
+      Flexible(
+        flex: 5,
+        child: ToolSectionCard(
+          expand: true,
+          trailing: SizedBox(
+            width: 52,
+            child: ToolActionBar(children: [
+              ToolActionButton(
+                icon: ToolIcons.copy,
+                tooltip: loc.copy,
+                onPressed: output.isEmpty
+                    ? null
+                    : () async {
                         await Clipboard.setData(ClipboardData(text: output));
                         if (context.mounted) {
                           FlutterToastr.show(loc.copied, context, duration: 1);
                         }
                       },
-                    ),
-                  ),
-              ]),
+              ),
+            ]),
+          ),
+          child: SingleChildScrollView(
+            child: SelectableText(
+              output.isEmpty ? '—' : output,
+              style: TextStyle(
+                  fontSize: 13,
+                  fontFamily: mono ? 'monospace' : null,
+                  color: output.isEmpty ? cs.onSurfaceVariant : cs.onSurface),
+              contextMenuBuilder: ui_cm.contextMenu,
             ),
           ),
-        ],
+        ),
       ),
-    );
+    ]);
   }
 }
 
@@ -220,7 +210,15 @@ class _RadixTabState extends State<_RadixTab> {
         const SizedBox(width: 8),
         Text('${loc.convertTo} ', style: const TextStyle(fontSize: 12)),
         for (final r in _radixes) _chip('$r', _to == r, () => setState(() => _to = r)),
-        FilledButton.tonal(onPressed: _run, child: Text(loc.convert)),
+      ],
+      actions: [
+        FilledButton.icon(
+            onPressed: _run,
+            icon: const Icon(Icons.arrow_forward, size: 16),
+            label: Text(loc.convert, style: const TextStyle(fontSize: 12.5)),
+            style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                minimumSize: const Size(0, 36))),
       ],
     );
   }
@@ -276,13 +274,22 @@ class _BytesTabState extends State<_BytesTab> {
         _chip('DEC', _radix == 10, () => setState(() => _radix = 10)),
         _chip('HEX', _radix == 16, () => setState(() => _radix = 16)),
         _chip('BIN', _radix == 2, () => setState(() => _radix = 2)),
-        FilledButton.tonal(onPressed: _run, child: Text(loc.convert)),
-        TextButton(
+      ],
+      actions: [
+        FilledButton.icon(
+            onPressed: _run,
+            icon: const Icon(Icons.arrow_forward, size: 16),
+            label: Text(loc.convert, style: const TextStyle(fontSize: 12.5)),
+            style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                minimumSize: const Size(0, 36))),
+        ToolActionButton(
+          icon: ToolIcons.clear,
+          tooltip: loc.clear,
           onPressed: () => setState(() {
             _input.text = '';
             _out = '';
           }),
-          child: Text(loc.clear),
         ),
       ],
     );
@@ -342,7 +349,15 @@ class _FloatTabState extends State<_FloatTab> {
       controls: [
         _chip('float32', _asFloat32, () => setState(() => _asFloat32 = true)),
         _chip('float64', !_asFloat32, () => setState(() => _asFloat32 = false)),
-        FilledButton.tonal(onPressed: _run, child: Text(loc.convert)),
+      ],
+      actions: [
+        FilledButton.icon(
+            onPressed: _run,
+            icon: const Icon(Icons.arrow_forward, size: 16),
+            label: Text(loc.convert, style: const TextStyle(fontSize: 12.5)),
+            style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                minimumSize: const Size(0, 36))),
       ],
     );
   }
@@ -389,10 +404,32 @@ class _ZhTabState extends State<_ZhTab> {
       inputHint: loc.convertZhHint,
       output: _out,
       mono: false,
+      actions: [
+        FilledButton.icon(
+            onPressed: _toTrad,
+            icon: const Icon(Icons.arrow_forward, size: 16),
+            label: Text('${loc.convertSimple} → ${loc.convertTrad}',
+                style: const TextStyle(fontSize: 12.5)),
+            style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 36))),
+        OutlinedButton.icon(
+            onPressed: _toSimp,
+            icon: const Icon(Icons.arrow_back, size: 16),
+            label: Text('${loc.convertTrad} → ${loc.convertSimple}',
+                style: const TextStyle(fontSize: 12.5)),
+            style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 36))),
+        OutlinedButton.icon(
+            onPressed: _auto,
+            icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+            label: Text(loc.convertZhAuto, style: const TextStyle(fontSize: 12.5)),
+            style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 36))),
+      ],
       controls: [
-        FilledButton.tonal(onPressed: _toTrad, child: Text('${loc.convertSimple} → ${loc.convertTrad}')),
-        FilledButton.tonal(onPressed: _toSimp, child: Text('${loc.convertTrad} → ${loc.convertSimple}')),
-        OutlinedButton(onPressed: _auto, child: Text(loc.convertZhAuto)),
         Text('${ZhConvert.tableSize} ${loc.convertZhTable}',
             style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant)),
       ],
