@@ -15,6 +15,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxypin/network/mcp/mcp_rule_engine.dart';
+import 'package:proxypin/network/mcp/mcp_runtime.dart';
 import 'package:proxypin/network/mcp/mcp_server.dart';
 
 Rule _rule(
