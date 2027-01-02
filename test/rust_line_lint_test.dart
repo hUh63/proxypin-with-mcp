@@ -124,18 +124,27 @@ void main() {
 
     test('四个内核事件都会被映射成对应诊断', () {
       RustDiff.lineScanMinUnits = 0;
-      // 缺分号 + 缺 `{` + case 缺冒号 + 混合缩进
+      // 缺分号 + 缺 `{` + case 缺冒号（C# 的 p.indented=false，缩进检查本来就不跑）
       const src = 'public class A\ncase 1\n  \tx = 1\nint y = 2\n';
       final r = CodeLint.check(src, langLabel: 'C#', langKey: 'csharp', chinese: false, styleRules: true);
       final codes = r.diagnostics.map((d) => d.code).toSet();
       expect(codes.contains('missing-semicolon'), isTrue, reason: '$codes');
       expect(codes.contains('type-body'), isTrue, reason: '$codes');
       expect(codes.contains('case-colon'), isTrue, reason: '$codes');
-      expect(codes.contains('mixed-indent'), isTrue, reason: '$codes');
       // 关掉内核必须给出完全一样的结果
       RustDiff.enabled = false;
       final f = CodeLint.check(src, langLabel: 'C#', langKey: 'csharp', chinese: false, styleRules: true);
       expect(_diags(r), _diags(f));
+      // 混合缩进只在缩进敏感语言上检查（缩进事件 kind=3 由 flags 4 驱动）
+      const py = 'def f():\n  \tx = 1\n  y = 2\n';
+      RustDiff.enabled = true;
+      final r2 = CodeLint.check(py, langLabel: 'Python', langKey: 'python', chinese: false, styleRules: true);
+      final c2 = r2.diagnostics.map((d) => d.code).toSet();
+      expect(c2.contains('mixed-indent'), isTrue, reason: '$c2');
+      RustDiff.enabled = false;
+      final f2 = CodeLint.check(py, langLabel: 'Python', langKey: 'python', chinese: false, styleRules: true);
+      expect(_diags(r2), _diags(f2));
+      RustDiff.enabled = true;
     });
 
     test('块缩进（上一行以 : 结尾）在两条路径上给出同样的建议', () {
