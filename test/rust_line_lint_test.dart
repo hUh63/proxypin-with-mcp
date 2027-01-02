@@ -157,7 +157,7 @@ void main() {
       RustDiff.lineScanMinUnits = 0;
       const alphabet = <String>[
         'a', 'b', 'x', '1', ' ', '  ', '\t', '\n', '\n', '{', '}', '(', ')', '[', ']',
-        ';', ':', '.', '?', '=', '+', '#', '@', '"', "'", '-', '/', '*', '$', '_',
+        ';', ':', '.', '?', '=', '+', '#', '@', '"', "'", '-', '/', '*', '\$', '_',
       ];
       const frags = <String>[
         'case ', 'case 1', 'default', 'if ', 'if(', 'while ', 'else ', 'do ', 'try',
@@ -331,7 +331,7 @@ void main() {
     test('_checkBlockPairs 逐行扫描与 anchored 收尾：bash / lua / vb 双路径一致', () {
       RustDiff.lineScanMinUnits = 0;
       final samples = <List<String>>[
-        <String>['bash', 'bash', 'if [ -f x ]; then\n  echo hi\nfi\nfor i in 1 2; do\necho $i\ndone\n'],
+        <String>['bash', 'bash', 'if [ -f x ]; then\n  echo hi\nfi\nfor i in 1 2; do\necho \$i\ndone\n'],
         <String>['bash', 'bash', 'if true\n  echo hi\n'],
         <String>['bash', 'bash', 'if true; then\n  fi\nfi\n'],
         <String>['lua', 'lua', 'if x then\n  for i=1,10 do\n  end\n'],

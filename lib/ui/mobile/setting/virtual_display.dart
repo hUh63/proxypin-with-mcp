@@ -27,7 +27,8 @@ int vdStreamRetryDelayMs(int consecutiveFailures) {
   const int base = 900;
   const int maxDelay = 6000;
   if (consecutiveFailures <= 0) return base;
-  final int d = base * consecutiveFailures;
+  // 第 n 次连续失败等 (n+1)×base：首次 900，二次 1800，……封顶 6000。
+  final int d = base * (consecutiveFailures + 1);
   return d > maxDelay ? maxDelay : d;
 }
 

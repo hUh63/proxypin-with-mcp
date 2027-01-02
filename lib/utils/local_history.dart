@@ -174,7 +174,9 @@ class LocalHistory {
       }
       await _fileOf(dir, stamp).writeAsString(text, flush: true);
       final after = _epochsOf(dir);
-      after.add(stamp);
+      // 刚写进去的那份通常已经在列目录结果里了（新 epoch 才会缺），重复加入
+      // 会让长度多算一份 → 一次多删一份最旧快照。
+      if (!after.contains(stamp)) after.add(stamp);
       after.sort();
       if (after.length > maxEntries) {
         final drop = after.length - maxEntries;
