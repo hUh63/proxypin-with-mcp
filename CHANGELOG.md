@@ -1,3 +1,42 @@
+## v1.69.204 (1.4.2+725)
+
+### 编辑器长按选中修复（code_forge 内核）
+- **长按/双击只在真实文本上选词**：旧实现长按（500ms 计时器）与双击都会直接 `_selectWordAtOffset(textOffset)`，而空白区（最后一行下方 / 行尾右侧）映射出来的 offset 会被夹到文字里（全文一行 `nnn` 时哪里算都是 0..3）→ 空白区长按也会立刻选中最后一个词。新增 `_isContentPositionOnText`（按段落高度 + 行尾 caret x 判定是否落在真实文本上），长按计时器与双击都先过这一关
+- **点空白区可以取消选区**：抬手时「点在已选中文字上就保持选区」的判断只看 `textOffset ∈ [start,end]`，空白区夹出来的 offset 同样落在选区内（整篇选中时哪里都算命中）→ 选区永远取消不掉。现在必须同时满足「真的点在文字上」
+- **顺手修一个真 bug**：点选区里的文字时这条分支提前 `return` 跳过了 `_selectionTimer.cancel()` → 500ms 后长按计时器还会把选区改成一个词；抬手开头统一取消
+- `_selectWordAtOffset` 补边界：空文档直接返回、负偏移夹 0、`offset >= length` 夹到最后一个字符（桌面双击行尾仍能选中最后一个词）
+- 长按菜单中英重复（截图里的 Copy / Select All 之后又出现 复制 / 全选）：宿主已通过 `customContextMenuItems` 提供本地化菜单项（含复制/剪切/粘贴/全选），内核不再前置硬编码英文内置项（移动端「更多」卡片 + 桌面右键菜单同一规则）
+
+### Rust 内核：代码检查词法扫描下沉
+- 新增 `pp_code_scan`（`rust/src/codelint.rs`）：`code_lint.dart::_scanAndCheck` 的词法状态机下沉（注释掩码后 code unit 流原地写回调用方缓冲 + 诊断事件表 + 标识符区间 + 行表 + 未闭合括号栈），Dart 侧 `RustDiff.codeScan` 接 `_scanAndCheck`（太短/失败回退原 Dart 循环）；**547 条 Python 模型向量**（44 手写边界 + 500 随机 fuzz + 3 由 Dart 既有单测反推）逐字段对拍，新增 `test/rust_code_scan_test.dart`（37 固定用例 × 10 画像 + 500 fuzz + 15 组 `CodeLint.check` 双路径诊断一致）；bench 0.5MB/11160 行内核 1.05ms（476 MB/s），相对同结构直译约 1.2×（收益主要在省掉 Dart 侧 `toList()`/`fromCharCodes` 的分配与循环，沙箱无 Dart SDK 不编造端到端数字）
+- Rust 单测 78 → **82 项**
+- 修 6 处热路径重复编译正则 / 重复计算：`code_lint` 的 `_checkSemicolons`/`_checkControlParens`/`_checkAssignmentCondition`/`_skipRegexLiteral` 每行每处都新建 RegExp → 提常量；`text_editor` 光标移动新建 `RegExp(r'[\w\$]')` → 复用顶层常量；`text_editor_menus` 编码搜索每项 `toLowerCase` 挪到循环外、语言下拉排序在比较器里算标签+小写 → 先算再排；`table_diff.guessDelimiter` 样本在候选循环里切 4 遍 → 提到外面
+
+### MCP：资源编码合一 + 参数正确性 + 工具深化
+- `resources/read` 的 `jsonEncode(content)` 双层编码 → `resourceContentsBytes` 走 `writeEscapedJson` 单遍转义 + `_PreEncodedJson` 拼信封（大资源编码耗时/峰值内存约省 25~30%）
+- `McpToolRuntime`：`_utf8Length` 原先 `utf8.encode(s)` 为取长度分配整份字节数组 → `utf8LengthOf`（Rust 内核/零分配）；耗时改用 `Stopwatch` 单调计时（系统时间回拨会算出负耗时带偏统计）
+- `invalidateToolCaches` 补清 `_toolsListCache/_toolIndex/_schemaIndexCache/_resultJsonCache`（工具表重建后旧 schema 校验与旧 tools/list 字节一直留着）；`_paramsOf` 热路径不拷贝
+- `virtual_display` 工具 `tap/longpress/double_tap/swipe/key` 用 `?? 0` → 模型漏传 x/y **静默点在 (0,0)** 还回 success；改必填校验 + 失败带出宿主 `lastCommandError`；`device` 工具同类 `?? 0` 一并改 `mcpRequireInt`
+- `flows` 的 `since_ms` 读了不声明且只在历史分支生效（实时分支忽略）→ 统一解析 + schema 补声明；`parseTimeArg` 支持 epoch 毫秒（10 位按秒）并更正 `since_time/end_time` 描述（原来纯数字被静默忽略）
+- `rewrite`：`update` 显式传空 `url` 会变成匹配全部 URL 的规则 → 报错；`match` 未命中但存在被禁用规则时返回 `disabled_matches` + `hint`（「为什么没被改写」最常见答案）
+- 非对象 `params` 触发 `-32603 Internal error` → 改 `_paramsOf` 返回 `-32602`；`completion` 资源 URI 补全改从 `resourceCatalog` 派生（不再第四份手写清单）
+- 修上一批留下的 `mcp_runtime.dart` 末尾重复残片（会导致整文件编译失败）
+
+### 虚拟屏：回执协议补漏 + resize 轮询降 IPC
+- `VdHost`：停机后队列里剩余命令静默丢弃（Dart 空等到 900ms 超时当成功）→ 回 `err <op>: host is stopping`；`@<seq>` 前缀改严格纯数字解析（`@12x` 原先被当命令整行执行/回执不带序号）；`@12` 空命令回执；带序号的 `stream start/stop` 也回 `ok stream`（原来从不回执只能等超时）
+- `VdHost` 的 `width/height/dpi/displayId` 改 `volatile`（worker / vd-img / stream-send / socket 读线程并发读写，resize 换屏后可能长时间读到旧值把点击注到不存在的屏）
+- `VirtualDisplay.resize` 校验轮询：原来每 200ms 一趟完整 `status()`（最坏 25 趟 Shizuku IPC / 5s）→ 按有无回执分档的 `resizeProbeDelays`（有回执 `[0,120,250,400]`，无回执最多 8 趟覆盖 5.75s）+ 连续两趟 null 才认定停机
+- 悬浮小窗几何 `num.clamp(min, screen.width-16)` 在窄屏/横屏 `lo > hi` 直接抛 ArgumentError（整棵 OverlayEntry 构建失败红屏）→ `clampVdFloatValue`（上界小于下界按下界），四处几何夹取统一
+- 虚拟屏页 `_record()` await 后无 mounted（退出时 setState after dispose）；`_refresh()` 在 flying 时一律丢请求导致 resize/脚本结束后拿到旧状态 → `force` 参数；原生悬浮窗缩放 `ACTION_CANCEL` 没更新尺寸导致 `saveGeom` 存旧值
+
+### UI 打磨 / 其它域 bug
+- 剩余 `use_build_context_synchronously`：desktop/mobile `script.dart`（下载脚本后 toast + 写 controller 无 mounted）、desktop `request_rewrite.dart`（import/export 后弹窗、`setState` 在 mounted 外）、删重复 `script.text` 赋值
+- `mobile/mobile.dart`：`checkConnectTask` 的 15s `Timer.periodic` 没有引用也不在 dispose 取消（销毁后仍在 ping，且每次触发都新增一条）；`launch.dart` 静态 `SocketLaunch.startStatus` 匿名监听永不摘除
+- `FilePicker` 结果 `.single` → `.first`（security_audit_page / js_restore_page / driver_setup_dialog，多文件返回时 StateError）
+- **WebSocket 64 位长度最高位为 1** → `getUint64` 返回负数 → `maxFrameLength`/等待判断全失效、帧永远消耗不掉 buffer 一路涨 → 判非法流（`websocket_decoder_test` 新用例）
+- JWT 解码 payload 解两遍、`alg=none` 空 payload 直接失败 → 解一次；正则工具快捷插入永远追加末尾 → 在光标处插入/替换选区；WebSocket 拦截编辑对话框 HEX 非法输入 ParseException 冒出 + 奇数长度丢半字节 → 校验 + 行内错误 + 禁用保存
+- AppBar 标题字号/字重对齐项目约定（14/15/18 → 16/w500，html_preview 补 maxLines/ellipsis）
+
 ## v1.69.203 (1.4.2+724)
 
 ### Rust 内核：表格配对 / 文本统计下沉

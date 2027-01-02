@@ -363,26 +363,59 @@ class _PayloadEditDialogState extends State<_PayloadEditDialog> {
     } catch (e) {
       _textController = TextEditingController(text: '[Binary Data]');
     }
+    // HEX 模式需要边输入边校验，非法时禁用保存并给行内提示。
+    _textController.addListener(_onTextChanged);
   }
+
+  void _onTextChanged() {
+    if (_viewMode != 'hex') return;
+    final valid = _payloadValid;
+    if (valid != _hexValid) setState(() => _hexValid = valid);
+  }
+
+  bool _hexValid = true;
 
   @override
   void dispose() {
+    _textController.removeListener(_onTextChanged);
     _textController.dispose();
     super.dispose();
   }
 
   Uint8List _getPayload() {
     if (_viewMode == 'hex') {
-      // HEX 模式解析
-      final hex = _textController.text.replaceAll(' ', '').replaceAll('\n', '');
-      return Uint8List.fromList(List.generate(hex.length ~/ 2, (i) => int.parse(hex.substring(i * 2, i * 2 + 2), radix: 16)));
-    } else if (_viewMode == 'json') {
-      // JSON 模式 - 保存为 UTF-8
-      return Uint8List.fromList(utf8.encode(_textController.text));
-    } else {
-      // Text 模式
-      return Uint8List.fromList(utf8.encode(_textController.text));
+      // HEX 模式解析：非法/奇数长度文本以前会在 int.parse 处抛 FormatException，
+      // 直接打断「保存并继续」的回调（对话框卡死、日志里一条红错）。这里按
+      // 空白剥离后逐字节 tryParse，解析不了就退回原始 payload，保证不炸。
+      final hex = _textController.text.replaceAll(RegExp(r'\s+'), '');
+      if (hex.length.isEven) {
+        final out = Uint8List(hex.length ~/ 2);
+        var ok = true;
+        for (var i = 0; i < out.length; i++) {
+          final byte = int.tryParse(hex.substring(i * 2, i * 2 + 2), radix: 16);
+          if (byte == null) {
+            ok = false;
+            break;
+          }
+          out[i] = byte;
+        }
+        if (ok) return out;
+      }
+      return widget.frame.payload;
     }
+    // JSON 模式与 Text 模式都按 UTF-8 原样写回（JSON 已经是格式化后的文本）。
+    return Uint8List.fromList(utf8.encode(_textController.text));
+  }
+
+  /// 当前编辑内容能否安全地还原成 payload（HEX 模式下用于禁用保存按钮 + 行内报错）。
+  bool get _payloadValid {
+    if (_viewMode != 'hex') return true;
+    final hex = _textController.text.replaceAll(RegExp(r'\s+'), '');
+    if (hex.length.isOdd) return false;
+    for (var i = 0; i < hex.length; i += 2) {
+      if (int.tryParse(hex.substring(i, i + 2), radix: 16) == null) return false;
+    }
+    return true;
   }
 
   @override
@@ -425,6 +458,9 @@ class _PayloadEditDialogState extends State<_PayloadEditDialog> {
                     // Text 模式
                     _textController.text = utf8.decode(widget.frame.payload, allowMalformed: true);
                   }
+                  // 切模式会整段换掉文本：同步一次 HEX 校验状态（上面写 text 时
+                  // 监听器已经在 setState 里被回调过，这里只做兜底对齐）。
+                  _hexValid = _payloadValid;
                 });
               },
             ),
@@ -441,6 +477,8 @@ class _PayloadEditDialogState extends State<_PayloadEditDialog> {
                 decoration: InputDecoration(
                   border: const OutlineInputBorder(),
                   contentPadding: const EdgeInsets.all(8),
+                  // 仅 HEX 模式下可能出现格式错误；其它模式不占位。
+                  errorText: (_viewMode == 'hex' && !_hexValid) ? 'Invalid HEX' : null,
                 ),
               ),
             ),
@@ -453,13 +491,18 @@ class _PayloadEditDialogState extends State<_PayloadEditDialog> {
           child: Text(appLocalizations.cancel),
         ),
         FilledButton(
-          onPressed: () {
-            widget.onSaved(_getPayload());
-            Navigator.pop(context);
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(appLocalizations.wsPayloadModifiedResumed), duration: const Duration(seconds: 2)),
-            );
-          },
+          // 内容非法时按钮置灰（以前点了会抛异常），用户能立刻看到输入有问题。
+          onPressed: _hexValid
+              ? () {
+                  widget.onSaved(_getPayload());
+                  Navigator.pop(context);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                        content: Text(appLocalizations.wsPayloadModifiedResumed),
+                        duration: const Duration(seconds: 2)),
+                  );
+                }
+              : null,
           child: Text(appLocalizations.wsSaveAndResume),
         ),
       ],

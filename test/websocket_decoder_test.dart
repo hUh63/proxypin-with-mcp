@@ -118,4 +118,22 @@ void main() {
     expect(second!.payloadDataAsString, 'tail');
     expect(decoder.decode(empty), isNull);
   });
+
+  test('decode marks the stream invalid when the 64-bit length has the high bit set', () {
+    final decoder = WebSocketDecoder();
+    // FIN + binary, length marker 127, then an 8-byte length whose most
+    // significant bit is 1. RFC 6455 5.2 requires that bit to be 0; Dart's
+    // getUint64 hands back a negative int for it, which used to slip past every
+    // length check, return a negative frame length and wedge the buffer.
+    final builder = BytesBuilder()
+      ..addByte(0x82)
+      ..addByte(127)
+      ..add(const [0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08])
+      ..add(List<int>.filled(8, 0x41));
+
+    expect(decoder.decode(builder.toBytes()), isNull);
+    expect(decoder.invalid, isTrue);
+    // Once invalid the decoder drops input instead of buffering it forever.
+    expect(decoder.decode(Uint8List.fromList([1, 2, 3])), isNull);
+  });
 }

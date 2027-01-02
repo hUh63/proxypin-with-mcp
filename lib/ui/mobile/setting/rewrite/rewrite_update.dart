@@ -186,7 +186,7 @@ class _RewriteUpdateAddState extends State<RewriteUpdateEdit> {
     return Scaffold(
         appBar: AppBar(
             centerTitle: true,
-            title: Text(i18n.requestRewriteRule, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+            title: Text(i18n.requestRewriteRule, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
             actions: [
               TextButton(
                   onPressed: () {

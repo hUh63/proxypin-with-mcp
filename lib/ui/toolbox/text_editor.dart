@@ -1309,7 +1309,9 @@ class _TextEditorPageState extends State<TextEditorPage> {
           !_smooth) {
         _lastSuggestOffset = off;
         final before = text.substring(off - 1, off);
-        if (RegExp(r'[\w\$]').hasMatch(before)) {
+        // 复用顶层编译好的 `_reWordChar`：原来每次光标移动都新建一个 RegExp
+        // （`[\w$]` 与 `[\w\$]` 等价，字符类里的 $ 都是字面量）。
+        if (_reWordChar.hasMatch(before)) {
           controller.requestSuggestions();
         }
       }

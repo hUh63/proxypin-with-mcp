@@ -428,11 +428,10 @@ class _EncodingDialogState extends State<_EncodingDialog> {
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
-    final list = _query.isEmpty
-        ? kEncodings
-        : kEncodings
-            .where((e) => e.name.toLowerCase().contains(_query.toLowerCase()))
-            .toList();
+    // 查询串的小写形式在循环外算一次：原来每个编码名都要把查询串再 toLowerCase() 一遍
+    // （列表 100 多项，每次按键都是 100+ 次多余的小写化）。
+    final q = _query.toLowerCase();
+    final list = _query.isEmpty ? kEncodings : kEncodings.where((e) => e.name.toLowerCase().contains(q)).toList();
     return AlertDialog(
       title: Text(widget.title),
       contentPadding: const EdgeInsets.fromLTRB(0, 12, 0, 0),
@@ -2028,8 +2027,11 @@ class _CustomLangEditorDialogState extends State<_CustomLangEditorDialog> {
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
     final size = MediaQuery.of(context).size;
-    final bases = builtinAllLanguages.keys.toList()
-      ..sort((a, b) => langLabelOf(a).toLowerCase().compareTo(langLabelOf(b).toLowerCase()));
+    // 排序键（小写显示名）先算好再排：原来在比较器里算，190+ 种语言排序约 1500 次比较，
+    // 每次比较都要 2 次 `langLabelOf` + 2 次 toLowerCase + 2 个新字符串。
+    final byLabel = builtinAllLanguages.keys.map((k) => (key: k, low: langLabelOf(k).toLowerCase())).toList()
+      ..sort((a, b) => a.low.compareTo(b.low));
+    final bases = <String>[for (final e in byLabel) e.key];
     return AlertDialog(
       title: Text(widget.existing == null ? loc.syntaxAdd : loc.syntaxEditLang),
       content: SizedBox(

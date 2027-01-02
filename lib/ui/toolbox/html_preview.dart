@@ -77,7 +77,11 @@ class HtmlPreviewPage extends StatelessWidget {
       appBar: AppBar(
         title: Text(
           title.isEmpty ? localizations.editorPreview : '${localizations.editorPreview} · $title',
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w400),
+          // 「预览 · 文件名」可能很长：原来既没有 maxLines/overflow 也没加粗，
+          // 窄窗口下标题会直接顶出 AppBar 触发溢出条纹。
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
         ),
         actions: [
           IconButton(

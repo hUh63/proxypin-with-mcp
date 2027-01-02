@@ -31,6 +31,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:proxypin/native/rust_diff.dart';
 import 'package:proxypin/utils/code_keywords.dart';
 import 'package:proxypin/utils/lang_meta.dart';
 import 'package:xml/xml.dart';
@@ -629,20 +630,23 @@ class CodeLint {
 
   static bool _isDigit(int c) => c >= 0x30 && c <= 0x39;
 
-  static void _scanAndCheck(
+  /// 词法/掩码扫描的 Dart 实现（内核不可用 / 短文本时走这条）。
+  ///
+  /// 返回掩码文本；[idents] / [stack] / [lineTops] / [lineDeltas] 由调用方传进来收集。
+  /// 这段状态机与 `rust/src/codelint.rs::code_scan_core` 逐条等价，
+  /// 向量见 `rust/src/codelint_vectors.txt`（547 条）与 `test/rust_code_scan_test.dart`。
+  static String _scanDart(
     String src,
     LintProfile p,
-    String langLabel,
-    String? langKey,
     _Ctx ctx,
     _Add add,
+    List<_Ident> idents,
+    List<_Open> stack,
+    List<int> lineTops,
+    List<int> lineDeltas,
   ) {
     final n = src.length;
     final units = src.codeUnits.toList();
-    final idents = <_Ident>[];
-    final stack = <_Open>[];
-    final lineTops = <int>[];
-    final lineDeltas = <int>[];
     var lineStartDepth = 0;
     var lineTop = 0;
     var i = 0;
@@ -898,6 +902,105 @@ class CodeLint {
       i++;
     }
 
+    return String.fromCharCodes(units);
+  }
+
+  /// 画像 → 内核标志位（与 `rust/src/codelint.rs` 的 `F_*` 对应）。
+  static int _kernelFlags(LintProfile p) {
+    var f = 0;
+    if (p.slashComment) f |= 1;
+    if (p.jsRegex) f |= 2;
+    if (p.sqlComment) f |= 4;
+    if (p.hashComment) f |= 8;
+    if (p.blockComment != null) f |= 16;
+    if (p.atVerbatim) f |= 32;
+    if (p.rustApostrophe) f |= 64;
+    if (p.tripleQuote) f |= 128;
+    return f;
+  }
+
+  /// 内核事件 → 诊断（每 6 个 int 一条：`[start, len, code, p1, p2, p3]`）。
+  /// 文案必须与 Dart 状态机里那几处 `add(...)` 逐字相同。
+  static void _emitKernelEvents(List<int> ev, _Ctx ctx, _Add add) {
+    for (var k = 0; k + 5 < ev.length; k += 6) {
+      final start = ev[k];
+      final len = ev[k + 1];
+      switch (ev[k + 2]) {
+        case 0: // 逐字字符串 @" 未闭合
+          add(start, len, LintSeverity.error, 'unclosed-string', ctx.t('逐字字符串未闭合', 'unterminated verbatim string'),
+              suggestion: ctx.t('补上结尾的引号', 'add the closing quote'));
+          break;
+        case 1: // 三引号未闭合
+          add(start, len, LintSeverity.error, 'unclosed-string', ctx.t('三引号字符串未闭合', 'unterminated triple-quoted string'),
+              suggestion: ctx.t('补上结尾的三引号', 'add the closing triple quote'));
+          break;
+        case 2: // 普通字符串未闭合
+          add(start, len, LintSeverity.error, 'unclosed-string', ctx.t('字符串未闭合', 'unterminated string'),
+              suggestion: ctx.t('这一行的引号没有配对，检查是否漏了结尾引号', 'the quote is not paired - check the closing quote'));
+          break;
+        case 3: // 全角标点
+          final ch = String.fromCharCode(ev[k + 3]);
+          add(start, len, LintSeverity.warning, 'full-width', ctx.t('代码里混入了全角符号「$ch」', 'full-width character "$ch" in code'),
+              suggestion: ctx.t('换成半角符号', 'use the ASCII version'));
+          break;
+        case 4: // 多余的闭括号
+          final cb = String.fromCharCode(ev[k + 3]);
+          add(start, len, LintSeverity.error, 'extra-bracket',
+              ctx.t('多余的 $cb：前面没有对应的开括号', 'extra $cb: no matching opener'),
+              suggestion: ctx.t('删掉这个括号', 'delete it'), replacement: '');
+          break;
+        case 5: // 括号不匹配
+          final want = String.fromCharCode(ev[k + 3]);
+          final openCh = String.fromCharCode(ev[k + 4]);
+          final line = ev[k + 5];
+          add(
+              start,
+              len,
+              LintSeverity.error,
+              'bracket-mismatch',
+              ctx.t('括号不匹配：这里应该是 $want（对应第 $line 行的 $openCh）',
+                  'mismatched bracket: expected $want for the $openCh on line $line'));
+          break;
+      }
+    }
+  }
+
+  static void _scanAndCheck(
+    String src,
+    LintProfile p,
+    String langLabel,
+    String? langKey,
+    _Ctx ctx,
+    _Add add,
+  ) {
+    final idents = <_Ident>[];
+    final stack = <_Open>[];
+    final lineTops = <int>[];
+    final lineDeltas = <int>[];
+    // 先试 Rust 内核（`pp_code_scan`）：一次 FFI 拿到「掩码文本 + 诊断事件 + 标识符
+    // 区间 + 行表 + 未闭合括号栈」。内核不可用 / 文本太短 / 入参不合适 → 回退 Dart。
+    final kernel = RustDiff.codeScan(src, _kernelFlags(p), p.blockComment?.$1 ?? '', p.blockComment?.$2 ?? '');
+    final String masked;
+    if (kernel != null) {
+      masked = kernel.masked;
+      _emitKernelEvents(kernel.events, ctx, add);
+      final ids = kernel.idents;
+      for (var k = 0; k + 1 < ids.length; k += 2) {
+        idents.add(_Ident(src.substring(ids[k], ids[k + 1]), ids[k]));
+      }
+      final ln = kernel.lines;
+      for (var k = 0; k + 1 < ln.length; k += 2) {
+        lineTops.add(ln[k]);
+        lineDeltas.add(ln[k + 1]);
+      }
+      final st = kernel.stack;
+      for (var k = 0; k + 1 < st.length; k += 2) {
+        stack.add(_Open(st[k], st[k + 1]));
+      }
+    } else {
+      masked = _scanDart(src, p, ctx, add, idents, stack, lineTops, lineDeltas);
+    }
+
     if (stack.isNotEmpty) {
       final tail = StringBuffer();
       for (final open in stack.reversed) {
@@ -919,7 +1022,6 @@ class CodeLint {
       );
     }
 
-    final masked = String.fromCharCodes(units);
     if (p.semicolons) {
       _checkSemicolons(src, masked, lineTops, lineDeltas, ctx, add);
       // 下面这几条只对「大括号 + 分号」语言有意义：Swift / Go / Rust 的 if 不要求括号，
@@ -971,7 +1073,7 @@ class CodeLint {
       if (c == ']') inClass = false;
       if (c == '/' && !inClass) {
         i++;
-        while (i < src.length && RegExp(r'[a-z]').hasMatch(src[i])) {
+        while (i < src.length && _asciiLowerRe.hasMatch(src[i])) {
           i++;
         }
         return i;
@@ -986,6 +1088,22 @@ class CodeLint {
   /// 整行只是一个名字链：`cons`、`Console.W`、`System.Console.WriteLine`。
   static final RegExp _bareNameChain =
       RegExp(r'^[A-Za-z_$][\w$]*(\s*\.\s*[A-Za-z_$][\w$]*)*$');
+
+  // 下面这几个正则原来写在「每行 / 每处命中」的循环体里，每次现建一个 `RegExp(...)`：
+  // 编译一次几十微秒，两万行的文件跑一轮检查就是几百上千次多余编译（编辑器每
+  // 650ms 跑一次全量/增量检查）。RegExp 实例不可变，提到 static final 完全等价。
+  /// 整行形如 `label:`（switch/标签语句 / 构造初始化列表的行首）。
+  static final RegExp _labelLineRe = RegExp(r'^[\w$]+\s*:\s*$');
+
+  /// 取一段文本末尾的那个词（判断 `else if` / `do while` 这类语句位置）。
+  static final RegExp _prevWordRe = RegExp(r'[A-Za-z_]\w*$');
+
+  /// `if (auto p = f())` 这类带声明的初始化语句（合法的「条件里赋值」）。
+  static final RegExp _initDeclRe = RegExp(
+      r'^\s*(auto|const|var|let|int|long|float|double|char|bool|bool\?|[A-Z][\w<>?]*)\s+[\w$]+\s*=');
+
+  /// 单个 ASCII 小写字母（JS 正则字面量的标志位）。
+  static final RegExp _asciiLowerRe = RegExp(r'[a-z]');
 
   static void _checkSemicolons(
     String src,
@@ -1036,7 +1154,7 @@ class CodeLint {
       }
       if (skip) continue;
       // 单独的 `}` / `};` 之后的行首，或者行首是 `label:` 形式
-      if (RegExp(r'^[\w$]+\s*:\s*$').hasMatch(head)) continue;
+      if (_labelLineRe.hasMatch(head)) continue;
 
       // 整行只是一个「名字链」（`cons` / `Console.W` / `System.Console`）：
       // 用户还在拼名字，不是「写完语句忘了分号」。真实编译器这时也会顺带报一条
@@ -1149,7 +1267,7 @@ class CodeLint {
       // 这样 `x switch { ... }`（switch 表达式）、`obj.if` 这类不会误判。
       final before = masked.substring(0, m.start).trimRight();
       final prevChar = before.isEmpty ? '' : before[before.length - 1];
-      final prevWord = RegExp(r'[A-Za-z_]\w*$').firstMatch(before)?.group(0);
+      final prevWord = _prevWordRe.firstMatch(before)?.group(0);
       final statementPos = before.isEmpty ||
           ';{}):'.contains(prevChar) ||
           prevWord == 'else' ||
@@ -1542,8 +1660,7 @@ class CodeLint {
       if (depth != 0) continue;
       final inner = src.substring(start, i);
       // C++/C# 的 if (auto p = f()) / if (var x = ...) 是合法的初始化语句。
-      if (RegExp(r'^\s*(auto|const|var|let|int|long|float|double|char|bool|bool\?|[A-Z][\w<>?]*)\s+[\w$]+\s*=')
-          .hasMatch(inner)) {
+      if (_initDeclRe.hasMatch(inner)) {
         continue;
       }
       for (var k = 0; k < inner.length; k++) {

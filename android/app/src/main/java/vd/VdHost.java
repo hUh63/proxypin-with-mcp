@@ -65,10 +65,14 @@ public final class VdHost {
     private static VirtualDisplay virtualDisplay;
     private static ImageReader imageReader;
     private static HandlerThread imageThread;
-    private static int width = 720;
-    private static int height = 1280;
-    private static int dpi = 320;
-    private static int displayId = -1;
+    /** 跨线程共享：worker（命令）/ vd-img（采集）/ vd-stream-send（推帧）/ 读命令线程 /
+     *  轮询主循环都会读，注入路径更是直接拿 displayId 决定「能不能往这块屏打事件」。
+     *  以前是非 volatile 的普通静态字段：resize 换了 displayId 之后别的线程可能一直读到
+     *  旧值（injectAllowed 放行到已经不存在的屏、触摸坐标按旧宽高换算）。 */
+    private static volatile int width = 720;
+    private static volatile int height = 1280;
+    private static volatile int dpi = 320;
+    private static volatile int displayId = -1;
     private static Context hostCtx;
     /// 上次写进 state 的锁屏状态（-1 = 还没写过），用于「变了才重写」
     private static volatile int lastLockedWritten = -1;
@@ -520,7 +524,17 @@ public final class VdHost {
      *  回执给调用方（未知命令、displayId<=0 的注入以前都是静默 no-op）；
      *  [seq] > 0 时把客户端下发的序号原样回带（`ok @12 tap`），回执按序号配对。 */
     private static void handleCommand(Context ctx, String line, String stateFile, StreamClient replyTo, int seq) {
-        if (stopped || line.isEmpty()) return;
+        if (stopped) {
+            // 宿主正在停机：队列里剩下的命令不会被执行。必须回执 err —— 以前直接 return 静默
+            // 丢掉，Dart 侧 sendCommandWithAck 只能等满 900ms 超时，而超时被当成「已送达」
+            // （lost=true 但 error==null），调用方以为 tap/launch 真的做了。
+            if (line != null && !line.isEmpty()) {
+                System.out.println("CMD_SKIP_STOPPING " + line);
+                reply(replyTo, seq, "err " + line.split("\\s+")[0] + ": host is stopping");
+            }
+            return;
+        }
+        if (line.isEmpty()) return;
         System.out.println("CMD " + line);
         String[] p = line.split("\\s+");
         String op = p[0];
@@ -1791,20 +1805,40 @@ public final class VdHost {
                         // 剩下的部分再当普通命令处理。没有 `@` 前缀 = 不需要回执序号（旧命令文件通道同格式）。
                         int cmdSeq = 0;
                         final String body;
+                        String seqErr = null;
                         if (cmd.startsWith("@")) {
                             int sp = cmd.indexOf(' ');
                             String head = sp < 0 ? cmd.substring(1) : cmd.substring(1, sp);
-                            int parsed = parseInt(head, 0);
+                            // 序号必须是纯数字：以前的 parseInt(head, 0) 遇到 `@12x tap` 解析成 0，
+                            // 于是整行（含 @12x）被当成命令 → 回 `err unknown @12x`（没带序号），
+                            // 客户端配不上回执，只能等满 900ms 超时再按「已送达」处理。
+                            boolean digits = head.length() > 0 && head.length() <= 9;
+                            for (int i = 0; digits && i < head.length(); i++) {
+                                char ch = head.charAt(i);
+                                if (ch < '0' || ch > '9') digits = false;
+                            }
+                            int parsed = digits ? parseInt(head, 0) : 0;
                             if (parsed > 0) {
                                 cmdSeq = parsed;
                                 body = sp < 0 ? "" : cmd.substring(sp + 1).trim();
                             } else {
-                                body = cmd;
+                                body = "";
+                                seqErr = "err bad seq prefix @" + head;
                             }
                         } else {
                             body = cmd;
                         }
-                        if (body.isEmpty()) continue;
+                        if (seqErr != null) {
+                            System.out.println("CMD_BAD_SEQ " + cmd);
+                            reply(sc, 0, seqErr);
+                            continue;
+                        }
+                        if (body.isEmpty()) {
+                            // `@12` 后面没有任何命令：必须回一条 err，静默 continue 会让
+                            // 客户端把这一条挂满 900ms 超时（还当成执行成功）
+                            reply(sc, cmdSeq, "err empty command");
+                            continue;
+                        }
                         if (body.startsWith("stream ")) {
                             System.out.println("CMD " + body);
                             String[] p = body.split("\\s+");
@@ -1822,6 +1856,10 @@ public final class VdHost {
                                     frameLock.notifyAll();
                                 }
                             }
+                            // stream 命令在 reader 线程直接处理（不进 worker）：只有客户端
+                            // 显式带了 `@<seq>` 时才回执，不带序号的（Dart 的 requestFrames /
+                            // 悬浮窗）依旧不产生任何回执行。
+                            if (cmdSeq > 0) reply(sc, cmdSeq, "ok stream");
                             continue;
                         }
                         final java.util.concurrent.ExecutorService w = commandWorker;

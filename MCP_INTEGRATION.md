@@ -151,6 +151,44 @@ network_condition / websocket / quic / artex），模型看到的组名和 tools
 | `test/mcp/mcp_runtime_hotpath_test.dart`（新） | `McpAuditLog.recent` 的顺序 / 工具过滤 / `onlyFailed` / `limit` 边界 / 环形裁剪（换算法后语义必须与旧实现一致） |
 | `test/mcp/mcp_tools_test.dart`（追加） | `rewrite` 的 `list` / `match` / `scenarios` 结构，以及 `add` 缺 url、缺 type、items 类型不认识、`update|remove|toggle` 越界 index、`scenario` 缺名这些**错误路径** |
 
+## v1.69.204 性能 / 正确性 / 工具深化（MCP 模块）
+
+### 热路径
+
+| 位置 | 原来 | 现在 | 收益 |
+|------|------|------|------|
+| `mcp_server.dart` `resources/read` | `'text': jsonEncode(content)` 后整棵树再 `jsonEncode` 一次（内层 JSON + 外层字符串转义两遍）。`proxypin://requests/latest` 是 50 条完整请求（几百 KB） | `McpServer.resourceContentsBytes()`：与 `toolCallResultBytes` 同一条路子，`writeEscapedJson` 把两层转义合成一遍写出，结果体走 `_PreEncodedJson` 直接拼信封 | 大资源少一次全量扫描 + 少一份 N 字符临时串（约 -25~30% 编码耗时与峰值内存） |
+| `mcp_runtime.dart` `McpToolRuntime._utf8Length` | 先 `RegExp(r'[^\x00-\x7F]')` 扫一遍，命中再 `utf8.encode(s)` **分配一整份字节数组**只为取 `.length`（审计是每次工具调用都跑的） | 改走 `utf8LengthOf`（`lib/utils/text_stats.dart`：Rust 内核一趟 u16 扫描、零分配，内核不可用时回退同样零分配的 Dart 实现） | 一次 2MB 中文 body 的审计从「分配 2MB + 扫两遍」降到「扫一遍、零分配」 |
+| 同上 `McpToolRuntime.run` / `_audit` | 耗时用 `DateTime.now()` 相减（墙上时钟），`_audit` 里还额外取两次 `now` | `Stopwatch` 单调计时，耗时由调用方一次算好传进 `_audit` | 系统时间被 NTP / 用户回拨不再算出**负耗时**（旧实现会把 avg / p95 / 审计里的 duration_ms 直接带偏） |
+| `mcp_server.dart` `invalidateToolCaches` | 只清 instructions / catalog / brief；`_toolsListCache`、`_toolIndex`、`_schemaIndexCache` 与 `_resultJsonCache`（已编码的 tools/list 字节）都不清 | 一并清掉 | 官方工具源重建 / 启用集合变化后不再拿旧 schema 校验、不再把上一份 tools/list JSON 字节原样发出去（此前只有「重启 App」才会好） |
+
+### 正确性
+
+| 文件 | 问题 | 修法 |
+|------|------|------|
+| `mcp_runtime.dart` 文件末尾 | 上一批编辑留下了**重复残片**（`ogger.w('MCP tool failed in ...')` + 一个孤立的 `}`），整个文件编译不过（括号不平衡） | 删掉残片 |
+| `mcp_server.dart` `_parseTimeArg`（现 `parseTimeArg`） | schema 里 `since_time` / `end_time` 写着「ISO time or epoch ms」，实现只有 `DateTime.tryParse`：纯数字串（`1700000000000`）返回 null → **过滤条件被静默忽略**，调用方以为筛掉了旧流量其实拿到全量 | 数字串按 epoch 解析（13 位毫秒；10 位按秒兼容 ×1000），其余仍走 `DateTime.tryParse` |
+| 同上 `flows` 的 `since_ms` | 只有 `history_id`（历史会话）分支读 `since_ms`，实时缓冲分支只认 `since_time`；而 schema 里 `since_ms` 根本没声明（读了不声明） | 时间窗在 `flows` 开头统一解析一次（`since_time` → `since_ms` 兜底），两条分支共用；schema 补上 `since_ms`（integer，since_time 的 epoch 别名）并把 `since_time` 描述改成「ISO 或 epoch ms」 |
+| `mcp_server.dart` `virtual_display` `tap/longpress/double_tap/swipe/key/text` | `mcpAsInt(args['x']) ?? 0`：模型漏传 x/y 时**不报错**，静默点在 (0,0)（虚拟屏左上角），调用方只看到 `success: true` | 缺参直接回 `{'error': 'x and y are required for tap (…)'}`；`key` 缺 `keycode`、`text` 空串同样报错；失败时把 `VirtualDisplay.lastCommandError`（宿主 `INJECT_SKIP …` / shell 写失败）放进 `error`，不再只回一个 `success:false` |
+| 同上 `device` 工具 `tap_screen/long_press/swipe_screen/key_event` | 同一类 `?? 0` 静默默认（`device action=tap` 走的就是这里） | 新增 `mcpRequireInt()`（与既有 `mcpRequireString` 同风格），四个工具改成必填校验 |
+| `mcp_server.dart` `_handleCompletion` | 资源 URI 补全是**第四份**手写清单（与 `_resourceCatalog` 漂移：新加资源在补全里看不到） | 直接用 `resourceUris`（`_resourceCatalog` 派生） |
+| 同上 `initialize` / `tools/call` / `resources/read` / `prompts/get` / `completion/complete` | `request['params'] as Map<String, dynamic>?` 遇到非对象 params（数组 / 字符串）抛 TypeError，被兜底 catch 收成 `-32603 Internal error` —— 一次普通参数错误看起来像服务端崩了 | 新增 `_paramsOf()`，非对象一律按「没有 params」回 `-32602`；`completion/complete` 的 `ref`/`argument`、`_handleCompletion` 里的 `inputSchema`/`properties` 也改成 `is Map` 判断 |
+| `mcp_server.dart` `rewrite action=update` | 显式传 `url: ""`（LLM 从模板带出）会写出一个 url 为空串的规则 → `updatePathReg` 编译出的正则匹配一切，等于把这条规则悄悄变成「改写全部流量」 | 空 url 直接报错（`url cannot be empty`），与 `add` 的语义对齐 |
+
+### 工具深化
+
+- `rewrite action=match`：命中为空但**存在被禁用的同名规则**时，新增 `disabled_matches`（规则下标）+ `hint`
+  （`rewrite action=toggle {index}`）。`match()` 对禁用规则一律返回 false，这类规则此前在
+  `matched` 里根本不出现 —— 而这正是「这个响应为什么没被改写？」最常见的答案。
+- `virtual_display` 工具描述补上「tap / double_tap / longpress 需 x,y；swipe 需 x1,y1,x2,y2；
+  key 需 keycode；text 需非空串；缺参报错而不是静默点 (0,0)」，失败时 `error` 带宿主原因。
+
+### 测试
+
+| 文件 | 覆盖 |
+|------|------|
+| `test/mcp/mcp_resource_and_time_args_test.dart`（新） | `resourceContentsBytes` 与「jsonEncode 两遍」逐值等价（引号 / 反斜杠 / 控制字符 / Unicode / 嵌套 / 标量 / 列表型资源 / URI 里的引号），`resources/read` 经 `/mcp` 回来仍是合法 JSON-RPC（`_PreEncodedJson` 接线）；`parseTimeArg` 认 ISO、13 位 epoch 毫秒、10 位 epoch 秒，非法输入返回 null；`flows` 的 schema 声明了 `since_ms` 且 `since_time` 写明 epoch；`flows` 带 `since_ms` / `since_time`（数字与字符串两种）调用不被参数校验拒掉 |
+
 ## MCP 架构
 
 ```

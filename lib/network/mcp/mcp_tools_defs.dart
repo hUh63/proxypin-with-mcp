@@ -587,6 +587,9 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'status/start/unlock return locked:true when the phone screen is locked — call unlock '
             'first, or the hidden display may be blank. '
             'Coordinates are pixels of the virtual display (see status for its size). '
+            'tap / double_tap / longpress need x and y, swipe needs x1,y1,x2,y2, key needs '
+            'keycode and text needs a non-empty text — a missing one is an error, never a '
+            'silent tap at (0,0). A failed command carries the host reason in `error`. '
             'run_script also returns `captured`: the requests the hidden app made while the script ran, with '
             'costMs each. app_traffic adds byStatus (2xx/3xx/4xx/5xx/pending) and slowestMs.',
         'inputSchema': {
@@ -753,8 +756,19 @@ List<Map<String, dynamic>> _nativeToolsJson() {
             'response_body_search': {'type': 'string'},
             'min_duration': {'type': 'integer', 'description': 'Minimum duration (ms)'},
             'max_duration': {'type': 'integer', 'description': 'Maximum duration (ms)'},
-            'since_time': {'type': 'string', 'description': 'ISO time or epoch ms lower bound'},
-            'end_time': {'type': 'string', 'description': 'ISO time or epoch ms upper bound'},
+            'since_time': {
+              'type': 'string',
+              'description': 'Lower time bound: ISO time (2024-05-01T10:00:00) or '
+                  'epoch ms (1700000000000)',
+            },
+            'since_ms': {
+              'type': 'integer',
+              'description': 'Alias of since_time as epoch milliseconds',
+            },
+            'end_time': {
+              'type': 'string',
+              'description': 'Upper time bound: ISO time or epoch ms',
+            },
             'since_id': {'type': 'string', 'description': 'Incremental poll: only flows newer than this id'},
             'app': {
               'type': 'string',

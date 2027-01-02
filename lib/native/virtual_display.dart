@@ -311,7 +311,12 @@ class VirtualDisplay {
   ///
   /// 文件协议和 socket 协议都是「一行一条命令」：必须统一清洗 \r\n，
   /// 否则 text/open_url 携带换行会注入出多条任意命令。
-  static Future<bool> _sendCommand(String command, {String? mode}) async {
+  ///
+  /// 返回 `(ok, acked)`：`acked=true` 表示宿主已经**明确回执**（`ok @seq ...` /
+  /// `err @seq ...`），也就是这条命令真的执行完了；`acked=false` 表示走的是命令
+  /// 文件通道（没有回执通道）或宿主只是慢到超时（回执没等到）。调用方（resize）
+  /// 靠这个区分「可以立刻去捞结果」还是「只能轮询等」。
+  static Future<({bool ok, bool acked})> _sendCommandDetailed(String command, {String? mode}) async {
     final clean = command.replaceAll(_newlines, ' ');
     // 实时预览 / 悬浮窗连着宿主时，命令直接走 loopback socket：
     // 不用每次交互都跑一趟 Shizuku shell 去 echo 命令文件（省 100ms+）。
@@ -326,12 +331,12 @@ class VirtualDisplay {
           // （[VirtualDisplayStream.ackLostError]：命令是否执行无从得知，绝不能当成功）
           lastCommandError = r.error;
           logger.w('virtual display command rejected by host: $clean · ${r.error}');
-          return false;
+          return (ok: false, acked: true);
         }
         // error==null：拿到 ok 回执，或宿主只是慢（r.lost=true 表示没等到回执，
         // 命令已经写进 socket，按成功处理不误报失败）
         lastCommandError = null;
-        return true;
+        return (ok: true, acked: !r.lost);
       }
     }
     try {
@@ -340,16 +345,20 @@ class VirtualDisplay {
       if (result['success'] == true) {
         // 命令文件通道没有回执：写成功即视为已送达
         lastCommandError = null;
-        return true;
+        return (ok: true, acked: false);
       }
       lastCommandError = 'shell write failed: ${(result['stderr'] ?? '').toString().trim()}';
-      return false;
+      return (ok: false, acked: false);
     } catch (e) {
       logger.w('virtual display command failed', error: e);
       lastCommandError = '$e';
-      return false;
+      return (ok: false, acked: false);
     }
   }
+
+  /// 写一条命令给宿主（宿主每 200ms 取一次）。只看成败的调用方用这个。
+  static Future<bool> _sendCommand(String command, {String? mode}) async =>
+      (await _sendCommandDetailed(command, mode: mode)).ok;
 
   /// 把应用启动到虚拟屏（[activity] 省略时按 launcher intent 启动）
   static Future<bool> launch(String packageName, {String? activity, String? mode}) async {
@@ -370,6 +379,18 @@ class VirtualDisplay {
     return ok;
   }
 
+  /// resize 校验的探测节奏（毫秒，纯函数可单测）。
+  ///
+  /// 一次 `status()` 就是一趟完整的 Shizuku/shell IPC，以前的写法是「每 200ms 打一次、
+  /// 最多 5 秒」= 最坏 25 趟，白等的时候把特权通道打满。现在按有没有回执分开：
+  ///  - [acked]=true：宿主是在 writeState 之后才回 `ok resize W H DPI` 的，state 里已经
+  ///    是新尺寸，第一趟探测基本就命中，只需要短促重试；
+  ///  - [acked]=false：走命令文件通道（没有回执）或宿主超时没回执，用逐步退避代替匀速轮询，
+  ///    总体仍然覆盖 ~5.8 秒，但最多只打 8 趟。
+  static List<int> resizeProbeDelays({required bool acked}) => acked
+      ? const <int>[0, 120, 250, 400]
+      : const <int>[0, 250, 400, 600, 800, 1000, 1200, 1500];
+
   /// 重建虚拟屏（屏上的任务会被销毁，需要重新 launch）。
   ///
   /// 宿主侧 resize 是异步的（release → create → writeState）：把命令写进去成功
@@ -382,15 +403,16 @@ class VirtualDisplay {
       return false;
     }
     _displayIdCache = null;
-    final sent = await _sendCommand('resize $width $height $dpi', mode: mode);
-    if (!sent) {
+    final sent = await _sendCommandDetailed('resize $width $height $dpi', mode: mode);
+    if (!sent.ok) {
       // 命令都没送出去 / 宿主直接拒绝：屏上的任务状态未知，按最坏情况清理
       clearTracking();
       lastCommandError ??= 'resize command was not accepted by the host';
       return false;
     }
-    final deadline = DateTime.now().add(const Duration(milliseconds: 5000));
-    while (DateTime.now().isBefore(deadline)) {
+    var missing = 0;
+    for (final delay in resizeProbeDelays(acked: sent.acked)) {
+      if (delay > 0) await Future<void>.delayed(Duration(milliseconds: delay));
       final st = await status(mode: mode);
       if (st != null && st.width == width && st.height == height && st.dpi == dpi) {
         // 建屏成功：屏上的任务已被销毁，投屏包记录跟着清掉（需要重新 launch）
@@ -398,7 +420,14 @@ class VirtualDisplay {
         lastCommandError = null;
         return true;
       }
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      // 宿主已经停机（连续两趟都拿不到可用的屏）：再等也不会变成新尺寸，立刻收尾。
+      // 单趟 null 可能只是 Shizuku 抖动，不据此提前放弃。
+      if (st == null) {
+        missing++;
+        if (missing >= 2) break;
+      } else {
+        missing = 0;
+      }
     }
     // 校验失败（宿主回滚了旧尺寸，或者已经停机）：清干净，别让旧记录继续骗人
     clearTracking();

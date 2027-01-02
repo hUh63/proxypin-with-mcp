@@ -456,7 +456,8 @@ class _TextViewerPageState extends State<TextViewerPage> {
     final hasText = _lines.isNotEmpty || _pendingLine.isNotEmpty;
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
+        title: Text(widget.title,
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
         actions: [
           if (hasText)
             IconButton(

@@ -233,6 +233,21 @@ String mcpRequireString(Object? value, String name) {
   return v;
 }
 
+/// 必填整数参数：缺失/非法时抛 [ToolException]。
+///
+/// 坐标、键码这类「漏传就等于 0」的参数必须走这里。旧实现是
+/// `mcpAsInt(args['x']) ?? 0`：模型漏传 x/y 时**不报错**，静默点在屏幕
+/// 左上角 (0,0)，后续步骤全对不上，而调用方只看到 `success: true`，
+/// 根本不知道参数没生效。
+int mcpRequireInt(Object? value, String name) {
+  final v = mcpAsInt(value);
+  if (v == null) {
+    throw ToolException('$name is required (integer, got: $value)');
+  }
+  return v;
+}
+
+
 
 
 class McpServer {
@@ -1056,6 +1071,22 @@ class McpServer {
         .catchError((e) {
           _removeSseConnection(response);
         });
+  }
+
+  /// 取 JSON-RPC 的 `params` 对象（不是对象时返回 null）。
+  ///
+  /// JSON-RPC 2.0 允许 params 是数组，MCP 用对象。客户端给了别的类型（数组、
+  /// 字符串、数字）时，旧实现是 `request['params'] as Map<String, dynamic>?`，
+  /// 直接抛 TypeError → 被 `_processJsonRpc` 的兜底 catch 收成
+  /// `-32603 Internal error`：一次普通的参数错误，看起来像服务端崩了。
+  /// 现在统一交给调用方回 -32602。
+  static Map<String, dynamic>? _paramsOf(Map<String, dynamic> request) {
+    final params = request['params'];
+    // jsonDecode 出来的就是 Map<String, dynamic>，直接返回不复制（热路径）；
+    // 其它 Map 实现（测试里手写的 <String, Object> 等）才需要拷一份。
+    if (params is Map<String, dynamic>) return params;
+    if (params is Map) return Map<String, dynamic>.from(params);
+    return null;
   }
 
   /// JSON-RPC 2.0「body 既不是对象也不是数组」的统一错误体。
@@ -1990,7 +2021,7 @@ class McpServer {
           // 协议协商：客户端声明支持的版本，服务端返回双方共同支持的最高版本
           // 2026-07-28 无状态客户端通常不再发 initialize，但保留兼容
           var negotiated = protocolVersion;
-          final params = request['params'] as Map<String, dynamic>?;
+          final params = _paramsOf(request);
           final clientVersion = params?['protocolVersion'] as String?;
           if (clientVersion != null) {
             if (legacyProtocolVersions.contains(clientVersion)) {
@@ -2100,7 +2131,7 @@ class McpServer {
         }
 
         case 'tools/call':
-          final params = request['params'] as Map<String, dynamic>?;
+          final params = _paramsOf(request);
           if (params == null) {
             return error(-32602, 'Missing params');
           }
@@ -2166,21 +2197,19 @@ class McpServer {
           });
 
         case 'resources/read':
-          final params = request['params'] as Map<String, dynamic>?;
+          final params = _paramsOf(request);
           if (params == null) {
             return error(-32602, 'Missing params');
           }
           final uri = params['uri'];
           final content = await _readResource(uri);
-          return response({
-            'contents': [
-              {
-                'uri': uri,
-                'mimeType': 'application/json',
-                'text': jsonEncode(content),
-              },
-            ],
-          });
+          // `contents[].text` 本身是「资源内容的 JSON 文本」，外层还要再被
+          // JSON 字符串转义一遍 —— 和 tools/call 的 content[0].text 是同一种
+          // 双层编码。旧实现 `'text': jsonEncode(content)` 之后整棵树再
+          // jsonEncode 一次：proxypin://requests/latest（50 条完整请求，几百 KB）
+          // 要全量扫两遍并多留一份 N 字符临时串。这里同样合成一遍写出。
+          return response(_PreEncodedJson(
+              resourceContentsBytes(uri?.toString() ?? '', content)));
 
         case 'resources/subscribe':
         case 'resources/unsubscribe': {
@@ -2251,7 +2280,7 @@ class McpServer {
           });
 
         case 'prompts/get':
-          final promptParams = request['params'] as Map<String, dynamic>?;
+          final promptParams = _paramsOf(request);
           if (promptParams == null) {
             return error(-32602, 'Missing params');
           }
@@ -2273,12 +2302,14 @@ class McpServer {
 
         // MCP 2026-07-28: Completions 支持
         case 'completion/complete':
-          final completionParams = request['params'] as Map<String, dynamic>?;
+          final completionParams = _paramsOf(request);
           if (completionParams == null) {
             return error(-32602, 'Missing params');
           }
-          final ref = completionParams['ref'] as Map<String, dynamic>?;
-          final argument = completionParams['argument'] as Map<String, dynamic>?;
+          final refRaw = completionParams['ref'];
+          final argRaw = completionParams['argument'];
+          final ref = refRaw is Map ? Map<String, dynamic>.from(refRaw) : null;
+          final argument = argRaw is Map ? Map<String, dynamic>.from(argRaw) : null;
           final result = await _handleCompletion(ref, argument);
           return response(result);
 
@@ -2436,8 +2467,10 @@ class McpServer {
           _getToolsList();
           final tool = _toolIndex[toolName];
           if (tool != null) {
-            final schema = tool['inputSchema'] as Map<String, dynamic>?;
-            final properties = schema?['properties'] as Map<String, dynamic>?;
+            final schemaRaw = tool['inputSchema'];
+            final schema = schemaRaw is Map ? schemaRaw : null;
+            final propsRaw = schema?['properties'];
+            final properties = propsRaw is Map ? propsRaw : null;
             if (properties != null) {
               for (var prop in properties.keys) {
                 completions.add({
@@ -2449,15 +2482,9 @@ class McpServer {
           }
         }
       } else if (refType == 'ref/resource' && refName == 'resources/read') {
-        // 资源读取时的 URI 完成
-        final resources = [
-          'proxypin://requests/latest',
-          'proxypin://config/current',
-          'proxypin://breakpoints/rules',
-          'proxypin://network/conditions',
-          'proxypin://environments/list',
-        ];
-        for (var uri in resources) {
+        // 资源读取时的 URI 完成。用同一份常量表（_resourceCatalog）：
+        // 这里原来是第四份手写清单，新加资源只改表不改这里就「补全里没有」。
+        for (final uri in resourceUris) {
           completions.add({'value': uri, 'description': 'Resource URI'});
         }
       }
@@ -2721,6 +2748,19 @@ class McpServer {
     // instructions 里的分组图例也是从工具表派生的，一并失效
     _instructionsCache = null;
     _instructionsKey = null;
+    // 工具表本体与它的派生索引：schema 索引是「统一参数校验 + 工具名存在性」
+    // 的唯一来源，不跟着失效的话，官方工具源重建 / 启用集合变化后校验仍然
+    // 拿着旧 schema（新参数校验不到、老参数被误拒），而 `_toolsListCache`
+    // 不清则 `_schemaIndex()` 连重建的机会都没有。
+    _toolsListCache = null;
+    _toolIndex.clear();
+    _schemaIndexCache = null;
+    // tools/list 的**已编码字节**缓存（_resultJsonCache）也要清：它的 key 是
+    // `tools|all|<启用指纹>`，只覆盖「启用集合」这一种变化源 —— 官方工具源
+    // 重建（描述 / schema 变了而指纹没变）时旧实现会继续把上一份 JSON 字节
+    // 原样发出去，客户端永远看不到新工具表。
+    _resultJsonCache.clear();
+    _resultJsonCacheChars = 0;
   }
 
   List<Map<String, dynamic>> _officialToolsJson() {
@@ -3267,6 +3307,20 @@ class McpServer {
     out.write('"}]');
     if (isError) out.write(',"isError":true');
     out.write('}');
+    return utf8.encode(out.toString());
+  }
+
+  /// `resources/read` 的 result 体（`{"contents":[{"uri":..,"text":".."}]}`）一次写成。
+  ///
+  /// `text` 是「资源内容的 JSON 文本」，在协议里又是一个 JSON 字符串 ——
+  /// 与 [toolCallResultBytes] 同样的双层编码，用同一个 [writeEscapedJson]
+  /// 合成一遍写出（外层 `_encodeJsonCached` 收到 [_PreEncodedJson] 直接拼信封）。
+  static Uint8List resourceContentsBytes(String uri, Object? content) {
+    final out = StringBuffer('{"contents":[{"uri":');
+    out.write(jsonEncode(uri));
+    out.write(',"mimeType":"application/json","text":"');
+    writeEscapedJson(out, content);
+    out.write('"}]}');
     return utf8.encode(out.toString());
   }
 
@@ -5242,6 +5296,17 @@ class McpServer {
         final appFilter = mcpAsString(args['app'])?.trim();
         // 只看 / 只看非 虚拟屏流量（后台自动跑的 App 混在正常流量里很难挑）
         final vdFilter = mcpAsBool(args['virtual_display']);
+        // 时间窗只解析一次，两条路径（历史会话 / 实时缓冲）共用同一份口径。
+        // 旧实现把 `parseTimeArg(since_time) ?? since_ms` 各写了一遍，而且
+        // 只在 history 分支读了 since_ms —— 实时缓冲传 since_ms/since_time 的
+        // epoch 写法时过滤条件被静默忽略（见 parseTimeArg 的注释）。
+        final sinceTime = parseTimeArg(mcpAsString(args['since_time']));
+        final sinceMsArg = mcpAsInt(args['since_ms']);
+        final since = sinceTime ??
+            (sinceMsArg == null
+                ? null
+                : DateTime.fromMillisecondsSinceEpoch(sinceMsArg));
+        final until = parseTimeArg(mcpAsString(args['end_time']));
 
         bool matchSource(HttpRequest r) {
           if (sourceDevice == null || sourceDevice.isEmpty) return true;
@@ -5285,9 +5350,7 @@ class McpServer {
                   app: appFilter,
                   statusFrom: mcpAsInt(args['status_from']),
                   statusTo: mcpAsInt(args['status_to']),
-                  sinceMs: _parseTimeArg(mcpAsString(args['since_time']))
-                          ?.millisecondsSinceEpoch ??
-                      mcpAsInt(args['since_ms']));
+                  sinceMs: since?.millisecondsSinceEpoch);
             }
           } on ArgumentError catch (_) {
             return {
@@ -5337,8 +5400,6 @@ class McpServer {
         // 状态范围与时间窗：getRecentRequests 只支持精确 statusCode，这里补范围。
         final statusFrom = mcpAsInt(args['status_from']);
         final statusTo = mcpAsInt(args['status_to']);
-        final since = _parseTimeArg(mcpAsString(args['since_time']));
-        final until = _parseTimeArg(mcpAsString(args['end_time']));
         if (statusFrom != null ||
             statusTo != null ||
             since != null ||
@@ -6089,6 +6150,23 @@ class McpServer {
               'port': state.port,
             };
 
+        // 命令结果统一出口：失败时把 VirtualDisplay.lastCommandError 带出去
+        // （宿主明确回执 `INJECT_SKIP invalid displayId=-1` / shell 写失败
+        // 这类根因都在那里；只回 success:false 时调用方只能瞎猜「是没投屏？
+        // 无障碍没开？还是坐标越界？」）。
+        //
+        // 声明放在本 case 块的最前面：后面 resume/resize/launch 与触摸类动作
+        // 都要用，Dart 的局部函数虽然能在块内前向引用，但把定义放在使用点
+        // 之前最不容易被后续编辑改坏。
+        Map<String, dynamic> cmdResult(bool ok) {
+          if (ok) return {'success': true};
+          final err = VirtualDisplay.lastCommandError;
+          return {
+            'success': false,
+            if (err != null && err.isNotEmpty) 'error': err,
+          };
+        }
+
         if (action == 'status') {
           final state = await VirtualDisplay.status();
           return state == null ? {'enabled': true, 'running': false} : stateJson(state);
@@ -6230,7 +6308,12 @@ class McpServer {
             }
           }
           final ok = action == 'launch' ? await VirtualDisplay.launch(pkg) : await VirtualDisplay.takeover(pkg);
-          return {'success': ok, 'package': pkg};
+          return {
+            ...cmdResult(ok),
+            'package': pkg,
+            // 明确告诉调用方「虚拟屏上现在跑的是哪个包」，脚本里省一次 status
+            if (ok) 'launched': pkg,
+          };
         }
         if (action == 'resize') {
           final width = mcpAsInt(args['width']);
@@ -6243,37 +6326,68 @@ class McpServer {
           // 重建屏后 displayId 可能变化，稍等宿主重新写 state 再回报
           await Future.delayed(const Duration(milliseconds: 600));
           final state = await VirtualDisplay.status();
-          return state == null ? {'success': ok} : {...stateJson(state), 'success': ok};
+          return state == null
+              ? cmdResult(ok)
+              : {...stateJson(state), ...cmdResult(ok)};
         }
         if (action == 'longpress') {
-          return {
-            'success': await VirtualDisplay.longPress(mcpAsInt(args['x']) ?? 0, mcpAsInt(args['y']) ?? 0)
-          };
+          final x = mcpAsInt(args['x']);
+          final y = mcpAsInt(args['y']);
+          if (x == null || y == null) {
+            return {'error': 'x and y are required for longpress'};
+          }
+          return cmdResult(await VirtualDisplay.longPress(x, y));
         }
         if (action == 'tap') {
-          return {'success': await VirtualDisplay.tap(mcpAsInt(args['x']) ?? 0, mcpAsInt(args['y']) ?? 0)};
+          final x = mcpAsInt(args['x']);
+          final y = mcpAsInt(args['y']);
+          if (x == null || y == null) {
+            return {
+              'error': 'x and y are required for tap '
+                  '(virtual display pixels; virtual_display action=status gives the size)',
+            };
+          }
+          return cmdResult(await VirtualDisplay.tap(x, y));
         }
         // 双击：宿主在同一条命令里连发两次 tap（间隔 ~90ms）。schema 的 _vdActions 里
         // 一直有 double_tap，这边以前没有对应分支 → 模型调用只会得到 unknown action
         if (action == 'double_tap') {
-          return {
-            'success':
-                await VirtualDisplay.doubleTap(mcpAsInt(args['x']) ?? 0, mcpAsInt(args['y']) ?? 0)
-          };
+          final x = mcpAsInt(args['x']);
+          final y = mcpAsInt(args['y']);
+          if (x == null || y == null) {
+            return {'error': 'x and y are required for double_tap'};
+          }
+          return cmdResult(await VirtualDisplay.doubleTap(x, y));
         }
         if (action == 'swipe') {
-          return {
-            'success': await VirtualDisplay.swipe(
-                mcpAsInt(args['x1']) ?? 0, mcpAsInt(args['y1']) ?? 0,
-                mcpAsInt(args['x2']) ?? 0, mcpAsInt(args['y2']) ?? 0,
-                durationMs: mcpAsInt(args['duration_ms']) ?? 300)
-          };
+          final x1 = mcpAsInt(args['x1']);
+          final y1 = mcpAsInt(args['y1']);
+          final x2 = mcpAsInt(args['x2']);
+          final y2 = mcpAsInt(args['y2']);
+          if (x1 == null || y1 == null || x2 == null || y2 == null) {
+            return {'error': 'x1, y1, x2 and y2 are required for swipe'};
+          }
+          return cmdResult(await VirtualDisplay.swipe(x1, y1, x2, y2,
+              durationMs: mcpAsInt(args['duration_ms']) ?? 300));
         }
+        // keycode 必填：以前缺参会被 `?? 0` 变成 key 0（KEYCODE_UNKNOWN），
+        // 宿主静默丢掉，调用方拿到的却还是 true。
         if (action == 'key') {
-          return {'success': await VirtualDisplay.key(mcpAsInt(args['keycode']) ?? 0)};
+          final keycode = mcpAsInt(args['keycode']);
+          if (keycode == null) {
+            return {
+              'error': 'keycode is required for key (Android key code, e.g. 3=HOME, '
+                  '4=BACK, 66=ENTER)',
+            };
+          }
+          return cmdResult(await VirtualDisplay.key(keycode));
         }
         if (action == 'text') {
-          return {'success': await VirtualDisplay.text(mcpAsString(args['text']) ?? '')};
+          final text = mcpAsString(args['text']);
+          if (text == null || text.isEmpty) {
+            return {'error': 'text is required for text (non-empty string)'};
+          }
+          return cmdResult(await VirtualDisplay.text(text));
         }
         // 等界面变化：点完按钮后判断「有没有跳转」比固定 sleep 靠谱
         if (action == 'wait_change') {
@@ -6296,20 +6410,20 @@ class McpServer {
           return {'changed': false, 'timeoutMs': timeoutMs};
         }
         // 导航类：都在隐藏屏里执行，不会把用户的 App 拉到前台
-        if (action == 'back') return {'success': await VirtualDisplay.back()};
-        if (action == 'home') return {'success': await VirtualDisplay.home()};
-        if (action == 'recents') return {'success': await VirtualDisplay.recents()};
+        if (action == 'back') return cmdResult(await VirtualDisplay.back());
+        if (action == 'home') return cmdResult(await VirtualDisplay.home());
+        if (action == 'recents') return cmdResult(await VirtualDisplay.recents());
         if (action == 'scroll') {
           final dir = (mcpAsString(args['direction']) ?? 'down').toLowerCase();
           if (!const {'down', 'up', 'left', 'right'}.contains(dir)) {
             return {'error': 'direction must be down/up/left/right'};
           }
-          return {'success': await VirtualDisplay.scroll(dir), 'direction': dir};
+          return {...cmdResult(await VirtualDisplay.scroll(dir)), 'direction': dir};
         }
         if (action == 'open_url') {
           final url = (mcpAsString(args['url']) ?? '').trim();
           if (url.isEmpty) return {'error': 'url is required'};
-          return {'success': await VirtualDisplay.openUrl(url), 'url': url};
+          return {...cmdResult(await VirtualDisplay.openUrl(url)), 'url': url};
         }
         // 读虚拟屏的控件树：比截图省得多（一张 720×1280 的 PNG base64 是几百 KB）
         if (action == 'dump_ui') {
@@ -6557,8 +6671,9 @@ class McpServer {
           return {'error': 'Device control is only available on Android'};
         }
         try {
-          var x = mcpAsInt(args['x']) ?? 0;
-          var y = mcpAsInt(args['y']) ?? 0;
+          // x/y 必填：漏传就点是 (0,0) 的屏幕左上角，调用方还只看到 success
+          var x = mcpRequireInt(args['x'], 'x');
+          var y = mcpRequireInt(args['y'], 'y');
           var success = await McpScreen.tap(x, y);
           return {'success': success};
         } catch (e) {
@@ -6570,8 +6685,8 @@ class McpServer {
           return {'error': 'Device control is only available on Android'};
         }
         try {
-          var x = mcpAsInt(args['x']) ?? 0;
-          var y = mcpAsInt(args['y']) ?? 0;
+          var x = mcpRequireInt(args['x'], 'x');
+          var y = mcpRequireInt(args['y'], 'y');
           var duration = mcpAsInt(args['duration']) ?? 50;
           var success = await McpScreen.click(x, y, duration: duration);
           return {'success': success};
@@ -6584,10 +6699,10 @@ class McpServer {
           return {'error': 'Device control is only available on Android'};
         }
         try {
-          var x1 = mcpAsInt(args['x1']) ?? 0;
-          var y1 = mcpAsInt(args['y1']) ?? 0;
-          var x2 = mcpAsInt(args['x2']) ?? 0;
-          var y2 = mcpAsInt(args['y2']) ?? 0;
+          var x1 = mcpRequireInt(args['x1'], 'x1');
+          var y1 = mcpRequireInt(args['y1'], 'y1');
+          var x2 = mcpRequireInt(args['x2'], 'x2');
+          var y2 = mcpRequireInt(args['y2'], 'y2');
           var duration = mcpAsInt(args['duration']) ?? 300;
           var success = await McpScreen.swipe(
             x1,
@@ -6606,7 +6721,7 @@ class McpServer {
           return {'error': 'Device control is only available on Android'};
         }
         try {
-          var keycode = mcpAsInt(args['keycode']) ?? 0;
+          var keycode = mcpRequireInt(args['keycode'], 'keycode');
           var success = await McpScreen.keyEvent(keycode);
           return {'success': success};
         } catch (e) {
@@ -7695,11 +7810,25 @@ class McpServer {
         final derived = _domainPathOfUrl(url);
         if (derived != null && derived != url) candidates.add(derived);
         final hits = <int>[];
+        // 命中了但有规则没启用：`match()` 对禁用规则一律返回 false，所以这类
+        // 规则在 matched 里根本不出现 —— 而这正是「为什么这个响应没被改写？」
+        // 的最常见答案（规则存在、URL 也对，就是开关关着）。单独列出来，
+        // 模型一步就能定位，不用把整张规则表拉下来肉眼比对。
+        final disabledHits = <int>[];
         for (var i = 0; i < rules.length; i++) {
+          final rule = rules[i];
           for (final c in candidates) {
-            if (rules[i].match(c, method: method)) {
+            if (rule.match(c, method: method)) {
               hits.add(i);
               break;
+            }
+          }
+          if (!rule.enabled) {
+            for (final c in candidates) {
+              if (rule.matchUrl(c, rule.type)) {
+                disabledHits.add(i);
+                break;
+              }
             }
           }
         }
@@ -7709,6 +7838,11 @@ class McpServer {
           'rewrite_enabled': manager.enabled,
           'matched': [for (final i in hits) await pack(i)],
           'first': hits.isEmpty ? null : hits.first,
+          if (hits.isEmpty && disabledHits.isNotEmpty) ...{
+            'disabled_matches': disabledHits,
+            'hint': 'these rules match the url but are disabled '
+                '(rewrite action=toggle {index})',
+          },
           'note': !manager.enabled
               ? 'request rewrite is globally disabled (Settings > Request rewrite)'
               : (hits.isEmpty
@@ -7758,7 +7892,14 @@ class McpServer {
           return {'error': 'index out of range (0..${rules.length - 1})'};
         }
         final old = rules[index];
-        final url = (mcpAsString(args['url']) ?? old.url).trim();
+        // 空串要当成「非法」而不是「用空模式」：模型从模板里带出 url:"" 时，
+        // 旧实现会写出一个 url 为空串的规则 —— updatePathReg 编译出来的正则
+        // 什么都匹配得上，等于把这条规则悄悄变成「改写全部流量」。
+        final urlArg = mcpAsString(args['url']);
+        if (urlArg != null && urlArg.trim().isEmpty) {
+          return {'error': 'url cannot be empty (pass a wildcard pattern or omit it)'};
+        }
+        final url = (urlArg ?? old.url).trim();
         final type = args['type'] == null ? old.type : _ruleTypeOf(mcpAsString(args['type']));
         if (type == null) {
           return {
@@ -8291,11 +8432,24 @@ class McpServer {
     throw Exception('Resource not found: $uri');
   }
 
-  /// 比较两个 Header Map 的差异
-  /// 解析时间参数（支持 `YYYY-MM-DD` 或 `YYYY-MM-DD HH:mm`），无法解析返回 null
-  DateTime? _parseTimeArg(String? value) {
-    if (value == null || value.trim().isEmpty) return null;
-    return DateTime.tryParse(value.trim().replaceFirst(' ', 'T'));
+  /// 解析时间参数（ISO 时间 **或** epoch 毫秒），无法解析返回 null。
+  ///
+  /// schema 里 since_time / end_time 一直写着 "ISO time or epoch ms"，但旧实现
+  /// 只有 `DateTime.tryParse`：纯数字（`1700000000000`）解析失败返回 null，
+  /// 过滤条件被**静默忽略** —— 调用方以为筛掉了旧流量，其实拿到的是全量，
+  /// 既多花 token 又得出错误结论。现在数字串按 epoch 解析（13 位毫秒；
+  /// 10 位按秒兼容，乘 1000 后等价）。
+  static DateTime? parseTimeArg(String? value) {
+    if (value == null) return null;
+    final text = value.trim();
+    if (text.isEmpty) return null;
+    final epoch = int.tryParse(text);
+    if (epoch != null) {
+      // 1e11 是分界：10 位秒（最大 9999999999）小于它，13 位毫秒远大于它
+      final ms = epoch.abs() < 100000000000 ? epoch * 1000 : epoch;
+      return DateTime.fromMillisecondsSinceEpoch(ms);
+    }
+    return DateTime.tryParse(text.replaceFirst(' ', 'T'));
   }
 
   /// 精简版请求 JSON（仅核心字段，降低 AI 读取 token，借鉴 MCP4HttpCanary）

@@ -15,9 +15,9 @@
  */
 import 'dart:async';
 import 'dart:collection';
-import 'dart:convert';
 
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/utils/text_stats.dart' show utf8LengthOf;
 
 /// 单次工具调用的取消令牌：触发标记随 token 存活，
 /// 即使调用结束后从登记表移除，仍在后台收尾的协作式轮询也能看到取消状态。
@@ -344,8 +344,7 @@ class McpAuditLog {
       ring[matched % limit] = r;
       matched++;
     }
-    final take = matched < limit ? matched : limit;
-    final out = <McpCallRecord>[];
+    final   final out = <McpCallRecord>[];
     for (var i = matched - take; i < matched; i++) {
       out.add(ring[i % limit]!);
     }
@@ -573,19 +572,14 @@ class McpToolRuntime {
     return total;
   }
 
-  /// 非 ASCII 字符探测（纯 ASCII 是抓包 body 之外最常见的情况）。
-  static final RegExp _nonAscii = RegExp(r'[^\x00-\x7F]');
-
   /// String 的 UTF-8 编码长度。
   ///
-  /// 旧实现在 Dart 里逐码元跑分支判断：HTTP body / base64 动辄几 MB，
-  /// 每次审计都要在 Dart 层走几百万次循环。现在纯 ASCII 直接等于
-  /// UTF-16 码元数（O(1)），含非 ASCII 时交给 native 的 utf8 编码器。
-  static int _utf8Length(String s) {
-    if (s.isEmpty) return 0;
-    if (!_nonAscii.hasMatch(s)) return s.length;
-    return utf8.encode(s).length;
-  }
+  /// 旧实现先跑 `RegExp(r'[^\x00-\x7F]')` 扫一遍，命中后再 `utf8.encode(s)`
+  /// **分配一整份字节数组**只为取 `.length`：抓包 body / base64 动辄几 MB，
+  /// 每次审计都白分配一份同样大小的临时垃圾（审计是每次工具调用都跑的）。
+  /// 改走 [utf8LengthOf]：Rust 内核一趟 u16 扫描，零分配；内核不可用时回退
+  /// 同样零分配的 Dart 实现，口径与 `utf8.encode(s).length` 逐位一致。
+  static int _utf8Length(String s) => utf8LengthOf(s);
 
   /// 统一入口。
   ///
@@ -602,14 +596,17 @@ class McpToolRuntime {
     Future<void>? cancelSignal,
     McpCancelToken? cancelToken,
   }) async {
-    final startedAt = DateTime.now();
+    // 单调时钟计时：旧实现用 DateTime.now() 相减，系统时间被 NTP / 用户调表
+    // 往回拨时会算出**负耗时**（指标里的 avg/p95 直接被带偏，审计里出现
+    // duration_ms: -3600000）。Stopwatch 不受墙上时钟影响。
+    final sw = Stopwatch()..start();
 
     // 1) 参数校验
     if (strictValidation && inputSchema != null) {
       final problem = validateArguments(tool, args, inputSchema);
       if (problem != null) {
         McpMetrics.instance.recordInvalid();
-        _audit(tool, caller, startedAt, false, problem, args);
+        _audit(tool, caller, sw.elapsedMilliseconds, false, problem, args);
         // 按 MCP 规范，工具级错误作为结果返回（isError: true），而不是协议错误
         return {'error': 'Invalid arguments: $problem'};
       }
@@ -643,45 +640,44 @@ class McpToolRuntime {
           ? await gate.run(invokeWithTimeout)
           : await invokeWithTimeout();
       final ok = !(result is Map && result.containsKey('error'));
-      McpMetrics.instance.recordCall(
-          tool, DateTime.now().difference(startedAt).inMilliseconds, ok);
-      _audit(tool, caller, startedAt, ok,
+      McpMetrics.instance.recordCall(tool, sw.elapsedMilliseconds, ok);
+      _audit(tool, caller, sw.elapsedMilliseconds, ok,
           // !ok 就等于「result 是 Map 且带 error」，所以这里不用再判 is Map。
           ok ? null : result['error']?.toString(), args);
       return result;
     } on McpBusyException catch (e) {
       McpMetrics.instance.recordRejected();
-      _audit(tool, caller, startedAt, false, e.message, args);
+      _audit(tool, caller, sw.elapsedMilliseconds, false, e.message, args);
       return {'error': e.message};
     } on McpCancelledException catch (e) {
-      McpMetrics.instance.recordCall(
-          tool, DateTime.now().difference(startedAt).inMilliseconds, false);
-      _audit(tool, caller, startedAt, false, e.message, args);
+      McpMetrics.instance.recordCall(tool, sw.elapsedMilliseconds, false);
+      _audit(tool, caller, sw.elapsedMilliseconds, false, e.message, args);
       return {'error': e.message, 'cancelled': true};
     } on TimeoutException catch (e) {
       McpMetrics.instance.recordTimeout();
-      McpMetrics.instance.recordCall(
-          tool, DateTime.now().difference(startedAt).inMilliseconds, false);
-      _audit(tool, caller, startedAt, false, e.message ?? 'timeout', args);
+      McpMetrics.instance.recordCall(tool, sw.elapsedMilliseconds, false);
+      _audit(tool, caller, sw.elapsedMilliseconds, false, e.message ?? 'timeout',
+          args);
       return {'error': 'Tool "$tool" timed out'};
     } catch (e) {
-      McpMetrics.instance.recordCall(
-          tool, DateTime.now().difference(startedAt).inMilliseconds, false);
-      _audit(tool, caller, startedAt, false, e.toString(), args);
+      McpMetrics.instance.recordCall(tool, sw.elapsedMilliseconds, false);
+      _audit(tool, caller, sw.elapsedMilliseconds, false, e.toString(), args);
       rethrow;
     } finally {
       McpMetrics.instance.markInflight(-1);
     }
   }
 
-  static void _audit(String tool, String caller, DateTime startedAt, bool ok,
+  static void _audit(String tool, String caller, int durationMs, bool ok,
       String? error, Map<String, dynamic> args) {
     final bytes = estimateUtf8Bytes(args);
     McpAuditLog.instance.add(McpCallRecord(
       at: DateTime.now(),
       tool: tool,
       caller: caller,
-      durationMs: DateTime.now().difference(startedAt).inMilliseconds,
+      // 耗时由调用方的 Stopwatch 给出：旧实现这里有两次 DateTime.now()
+      // （一次 at、一次再减 startedAt），同一次调用里的两个时间点互相对不上。
+      durationMs: durationMs,
       ok: ok,
       error: error,
       argKeys: args.keys.map((k) => k.toString()).toList(growable: false),

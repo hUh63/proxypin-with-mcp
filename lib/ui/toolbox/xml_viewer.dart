@@ -263,7 +263,8 @@ class _XmlViewerPageState extends State<XmlViewerPage> {
           : PreferredSize(
               preferredSize: Platforms.isDesktop() ? const Size.fromHeight(23) : const Size.fromHeight(36),
               child: AppBar(
-                title: Text(localizations.xmlViewer, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w300)),
+                title: Text(localizations.xmlViewer,
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
                 centerTitle: true,
               ),
             ),

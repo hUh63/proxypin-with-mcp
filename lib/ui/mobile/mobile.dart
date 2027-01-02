@@ -519,6 +519,10 @@ class RequestPageState extends State<RequestPage> {
   /// 远程连接
   final ValueNotifier<RemoteModel> remoteDevice = ValueNotifier(RemoteModel(connect: false));
 
+  /// 远程连接心跳定时器（见 checkConnectTask）。必须留引用，
+  /// 否则页面销毁后定时器还在跑，既泄漏又会对已 dispose 的 State 用 context。
+  Timer? _connectTimer;
+
   late ProxyServer proxyServer;
 
   AppLocalizations get localizations => AppLocalizations.of(context)!;
@@ -535,12 +539,16 @@ class RequestPageState extends State<RequestPage> {
         checkConnectTask(context);
       } else {
         proxyServer.configuration.remoteHost = null;
+        _connectTimer?.cancel();
+        _connectTimer = null;
       }
     });
   }
 
   @override
   void dispose() {
+    _connectTimer?.cancel();
+    _connectTimer = null;
     remoteDevice.dispose();
     super.dispose();
   }
@@ -625,8 +633,10 @@ class RequestPageState extends State<RequestPage> {
   /// 检查远程连接
   Future<void> checkConnectTask(BuildContext context) async {
     int retry = 0;
-    Timer.periodic(const Duration(milliseconds: 15000), (timer) async {
-      if (remoteDevice.value.connect == false) {
+    // 重连会重复触发本方法：先掐掉上一轮的定时器，否则每点一次就多一条心跳。
+    _connectTimer?.cancel();
+    _connectTimer = Timer.periodic(const Duration(milliseconds: 15000), (timer) async {
+      if (!mounted || remoteDevice.value.connect == false) {
         timer.cancel();
         return;
       }
@@ -643,7 +653,7 @@ class RequestPageState extends State<RequestPage> {
       }
 
       if (retry > 3) {
-        if (context.mounted) {
+        if (mounted && context.mounted) {
           ScaffoldMessenger.of(context).removeCurrentSnackBar();
 
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(

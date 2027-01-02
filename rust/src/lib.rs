@@ -18,6 +18,7 @@
 //! - 相似度 DP 用 `u16`（LCS ≤ 2000）并去掉内层循环的边界检查；
 //! - 复用跨行的 scratch（两次 `resize` 只在变长时发生）。
 
+mod codelint;
 mod extras;
 mod textkit;
 mod zh_tables;

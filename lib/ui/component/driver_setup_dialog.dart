@@ -96,7 +96,8 @@ class _DriverSetupDialogState extends State<_DriverSetupDialog> {
     try {
       final files = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['zip']);
       if (files.isEmpty) return;
-      final path = files.single.xFile.path;
+      // 列表可能不止一项：single 会抛 StateError，取第一项。
+      final path = files.first.xFile.path;
       if (!mounted) return;
       setState(() {
         _busy = true;

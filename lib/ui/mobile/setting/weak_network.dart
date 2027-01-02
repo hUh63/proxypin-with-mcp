@@ -101,7 +101,7 @@ class _MobileWeakNetworkState extends State<MobileWeakNetwork> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.weakNetwork, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+        title: Text(l10n.weakNetwork, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
         actions: [
           // 预设管理入口
           IconButton(

@@ -181,6 +181,7 @@ class RequestRewriteState extends State<RequestRewriteWidget> {
 
     try {
       var text = await File(path).readAsString();
+      if (!mounted) return;
       // 上游 #133：加密分享的内容需先输入口令解密
       if (SecureShare.isEncrypted(text)) {
         final password = await showSharePasswordDialog(context,
@@ -203,10 +204,10 @@ class RequestRewriteState extends State<RequestRewriteWidget> {
         await MultiWindow.invokeRefreshRewrite(Operation.add, rule: rule, items: items);
       }
 
-      if (mounted) {
-        FlutterToastr.show(localizations.importSuccess, context);
-      }
-      setState(() {});
+      if (mounted) FlutterToastr.show(localizations.importSuccess, context);
+      // 原来这个 setState 落在 mounted 判断之外：读盘/口令框期间页面被关掉时
+      // 会对已 dispose 的 State 调 setState 直接抛异常。
+      if (mounted) setState(() {});
     } catch (e, t) {
       logger.e('导入失败 $path', error: e, stackTrace: t);
       if (mounted) {
@@ -426,9 +427,13 @@ class _RequestRuleListState extends State<RequestRuleList> {
     var content = jsonEncode(list);
     String fileName = 'proxypin-rewrites.config';
 
+    // 上面逐个 await 读 body：页面可能已经被关掉，后面三个弹窗都要用 context。
+    if (!mounted) return;
+
     // 上游 #133：可选加密分享（口令保护）
     final encryptShare = await showShareModeDialog(context, title: localizations.shareRuleTitle);
     if (encryptShare == null) return;
+    if (!mounted) return;
     if (encryptShare) {
       final password = await showSharePasswordDialog(context,
           title: localizations.shareSetPasswordTitle,

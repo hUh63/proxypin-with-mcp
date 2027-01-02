@@ -315,7 +315,7 @@ class _HashAuditPageState extends State<HashAuditPage> {
     ];
     return Scaffold(
       appBar: AppBar(
-        title: Text(loc.hashAudit, style: const TextStyle(fontSize: 15)),
+        title: Text(loc.hashAudit, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
         centerTitle: true,
       ),
       body: ListView(

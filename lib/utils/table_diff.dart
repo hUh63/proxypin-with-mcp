@@ -55,12 +55,13 @@ String guessDelimiter(String text) {
     from = i + 1;
   }
   final sample = cut < 0 ? text : text.substring(0, cut);
+  // 样本只切一次行：原来放在候选循环里，4 个候选各切一遍（4 次 split + toList）。
+  final lines = sample.split('\n').where((l) => l.trim().isNotEmpty).toList();
   const candidates = <String>[',', '\t', ';', '|'];
   var best = ',';
   var bestScore = -1;
   for (final d in candidates) {
     // 每行都出现的分隔符才算数，取平均出现次数作分数。
-    final lines = sample.split('\n').where((l) => l.trim().isNotEmpty).toList();
     if (lines.isEmpty) continue;
     var total = 0;
     var hit = 0;

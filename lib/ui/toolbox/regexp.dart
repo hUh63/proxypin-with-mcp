@@ -165,8 +165,15 @@ class _RegExpPageState extends State<RegExpPage> {
   // ---------- 快捷插入 ----------
 
   void _insertInto(TextEditingController ctl, String text) {
-    final next = ctl.text + text;
-    ctl.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: next.length));
+    // 快捷插入应该插在光标处（并替换已选中的片段）。
+    // 原来无条件 ctl.text + text：光标在中间时会把片段甩到末尾，用户还得自己剪贴。
+    final current = ctl.text;
+    final sel = ctl.selection;
+    final int start = sel.isValid ? sel.start.clamp(0, current.length) : current.length;
+    final int end = sel.isValid ? sel.end.clamp(0, current.length) : current.length;
+    final next = current.replaceRange(start, end, text);
+    ctl.value = TextEditingValue(
+        text: next, selection: TextSelection.collapsed(offset: start + text.length));
   }
 
   Future<void> _manageSnippets() async {

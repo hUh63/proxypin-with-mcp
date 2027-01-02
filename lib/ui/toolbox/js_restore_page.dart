@@ -77,7 +77,8 @@ class _JsRestorePageState extends State<JsRestorePage> {
     try {
       final result = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['js', 'txt', 'mjs']);
       if (result.isEmpty) return;
-      final file = result.single;
+      // 列表可能不止一项：single 会抛 StateError，取第一项。
+      final file = result.first;
       final content = await file.xFile.readAsString();
       if (!mounted) return;
       setState(() {

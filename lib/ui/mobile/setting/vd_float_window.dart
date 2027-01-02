@@ -20,6 +20,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// 页面退出/暂停预览时只摘掉自己那份订阅，小窗还在看画面就不许把推流停掉。
 const String kVdFloatFramesId = 'float';
 
+/// 尺寸/坐标夹取（纯函数，可单测）。
+///
+/// 直接写 `v.clamp(lo, hi)` 在 `lo > hi` 时会抛 ArgumentError —— 悬浮小窗里
+/// 「上界 = 屏幕宽 - 16 / 屏幕高 - 120」这类表达式在窄屏、分屏、折叠屏半屏、
+/// 横屏浮窗下就可能小于下界，一抛就是整棵 OverlayEntry 构建失败（红屏）。
+/// 上界小于下界时按下界（宁可略微超出，也不炸）。
+double clampVdFloatValue(double value, double min, double max) {
+  if (value < min) return min;
+  if (max > min && value > max) return max;
+  return value;
+}
+
 class VdFloatWindow {
   static OverlayEntry? _entry;
 
@@ -89,8 +101,8 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
     _inited = true;
     final screen = MediaQuery.sizeOf(context);
     final aspect = (_state.width > 0 && _state.height > 0) ? _state.width / _state.height : 0.5625;
-    _w = (screen.width * 0.5).clamp(160.0, 300.0);
-    _h = (_w / aspect).clamp(200.0, screen.height * 0.55);
+    _w = clampVdFloatValue(screen.width * 0.5, 160.0, 300.0);
+    _h = clampVdFloatValue(_w / aspect, 200.0, screen.height * 0.55);
     _x = 12;
     _y = math.max(60.0, screen.height * 0.12);
     final rr = View.maybeOf(context)?.display.refreshRate ?? 60;
@@ -166,10 +178,10 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
           if (x != null && y != null && w != null && h != null && w >= 140 && h >= 160) {
             if (!mounted) return;
             setState(() {
-              _x = x.clamp(0.0, math.max(0.0, screen.width - w));
-              _y = y.clamp(0.0, math.max(0.0, screen.height - h - 60));
-              _w = w.clamp(140.0, screen.width - 16);
-              _h = h.clamp(160.0, screen.height - 120);
+              _x = clampVdFloatValue(x, 0.0, math.max(0.0, screen.width - w));
+              _y = clampVdFloatValue(y, 0.0, math.max(0.0, screen.height - h - 60));
+              _w = clampVdFloatValue(w, 140.0, screen.width - 16);
+              _h = clampVdFloatValue(h, 160.0, screen.height - 120);
             });
           }
         }
@@ -288,11 +300,12 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
     final loc = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final screen = MediaQuery.sizeOf(context);
-    // 拖动/缩放过程中可能越界：渲染前夹到屏幕内
-    _w = _w.clamp(140.0, screen.width - 16);
-    _h = _h.clamp(160.0, screen.height - 120);
-    _x = _x.clamp(0.0, math.max(0.0, screen.width - _w));
-    _y = _y.clamp(0.0, math.max(0.0, screen.height - _h - 60));
+    // 拖动/缩放过程中可能越界：渲染前夹到屏幕内（小屏下上界可能小于下界，用 clampVdFloatValue
+    // 而不是 num.clamp —— 后者在 lo > hi 时直接抛 ArgumentError，整棵浮窗红屏）
+    _w = clampVdFloatValue(_w, 140.0, screen.width - 16);
+    _h = clampVdFloatValue(_h, 160.0, screen.height - 120);
+    _x = clampVdFloatValue(_x, 0.0, math.max(0.0, screen.width - _w));
+    _y = clampVdFloatValue(_y, 0.0, math.max(0.0, screen.height - _h - 60));
 
     return Positioned(
       left: _x,
@@ -429,9 +442,10 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
                       onPanUpdate: (d) {
                         setState(() {
                           // d.delta 是「上一次事件以来」的增量，必须累加进基准：以前写
-                          // 「基准 + 单次 delta」，每帧都从初始宽高重算，拖再多窗口也只动 1~2px
-                          _resizeBaseW = (_resizeBaseW + d.delta.dx).clamp(140.0, screen.width - 16);
-                          _resizeBaseH = (_resizeBaseH + d.delta.dy).clamp(160.0, screen.height - 120);
+                          // 「基准 + 单次 delta」，每帧都从初始宽高重算，拖再多窗口也只动 1~2px。
+                          // 夹取走 clampVdFloatValue：小屏下上界可能小于下界，num.clamp 会抛
+                          _resizeBaseW = clampVdFloatValue(_resizeBaseW + d.delta.dx, 140.0, screen.width - 16);
+                          _resizeBaseH = clampVdFloatValue(_resizeBaseH + d.delta.dy, 160.0, screen.height - 120);
                           _w = _resizeBaseW;
                           _h = _resizeBaseH;
                         });

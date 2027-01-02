@@ -291,6 +291,64 @@ external int _ppTextStructure(
   ffi.Pointer<ffi.Int64> out,
 );
 
+@ffi.Native<
+    ffi.Int32 Function(
+        ffi.Pointer<ffi.Uint16>,
+        ffi.Size,
+        ffi.Int32,
+        ffi.Uint32,
+        ffi.Int32,
+        ffi.Uint32,
+        ffi.Int32,
+        ffi.Pointer<ffi.Int32>,
+        ffi.Size,
+        ffi.Pointer<ffi.Int32>,
+        ffi.Size,
+        ffi.Pointer<ffi.Int32>,
+        ffi.Size,
+        ffi.Pointer<ffi.Int32>,
+        ffi.Size,
+        ffi.Pointer<ffi.Int32>)>(symbol: 'pp_code_scan')
+external int _ppCodeScan(
+  ffi.Pointer<ffi.Uint16> units,
+  int len,
+  int flags,
+  int blockOpen,
+  int blockOpenLen,
+  int blockClose,
+  int blockCloseLen,
+  ffi.Pointer<ffi.Int32> outEvents,
+  int eventsCap,
+  ffi.Pointer<ffi.Int32> outIdents,
+  int identsCap,
+  ffi.Pointer<ffi.Int32> outLines,
+  int linesCap,
+  ffi.Pointer<ffi.Int32> outStack,
+  int stackCap,
+  ffi.Pointer<ffi.Int32> outCounts,
+);
+
+/// `pp_code_scan` 的结果视图（**指向 RustDiff 的复用缓冲区**，只能在下一次
+/// `RustDiff.codeScan` 调用之前消费完；调用方同步消费，不要存起来）。
+class RustCodeScan {
+  /// 注释已被换成空格的掩码文本（字符串本身是新分配的，可自由持有）。
+  final String masked;
+
+  /// 诊断事件：`[start, len, code, p1, p2, p3]` 一组，见 `code_lint.dart::_emitKernelEvents`。
+  final Int32List events;
+
+  /// 标识符区间：`[start, end, ...]`。
+  final Int32List idents;
+
+  /// 行表：`[lineTop, lineDelta, ...]`。
+  final Int32List lines;
+
+  /// 循环结束后还留在栈里的开括号：`[ch, at, ...]`（栈底在前）。
+  final Int32List stack;
+
+  const RustCodeScan(this.masked, this.events, this.idents, this.lines, this.stack);
+}
+
 class RustDiff {
   RustDiff._();
 
@@ -1211,6 +1269,88 @@ class RustDiff {
       if (r != 0) return null;
       final v = outPtr.asTypedList(9);
       return <int>[for (var i = 0; i < 9; i++) v[i]];
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  static final _ReusableUint16Buf _csInBuf = _ReusableUint16Buf();
+  static final _ReusableInt32Buf _csEventsBuf = _ReusableInt32Buf();
+  static final _ReusableInt32Buf _csIdentsBuf = _ReusableInt32Buf();
+  static final _ReusableInt32Buf _csLinesBuf = _ReusableInt32Buf();
+  static final _ReusableInt32Buf _csStackBuf = _ReusableInt32Buf();
+  static final _ReusableInt32Buf _csCountsBuf = _ReusableInt32Buf();
+
+  /// 少于这么多个码元时不走内核：一次 FFI 往返 + 3 张表重建的固定开销
+  /// 在几百字符的短文本上比 Dart 循环还贵。测试可以把它设成 0 来跑小用例。
+  static int codeScanMinUnits = 256;
+
+  /// `pp_code_scan`：`code_lint.dart::_scanAndCheck` 的词法/掩码扫描
+  /// （Dart 那份状态机的逐位等价实现，向量见 `rust/src/codelint_vectors.txt`）。
+  ///
+  /// [flags] 位：1=slashComment、2=jsRegex、4=sqlComment、8=hashComment、
+  /// 16=blockComment（此时 [blockOpen]/[blockClose] 必须给，且是 ≤4 字节的 ASCII）、
+  /// 32=atVerbatim、64=rustApostrophe、128=tripleQuote。
+  ///
+  /// 返回 null 表示「没走内核 / 入参不合适 / 调用失败」，调用方回退 Dart 实现。
+  /// 结果里的表是复用缓冲的视图，**下一次调用前**必须消费完。
+  static RustCodeScan? codeScan(String src, int flags, String blockOpen, String blockClose) {
+    if (!available) return null;
+    final n = src.length;
+    if (n < codeScanMinUnits) return null;
+    var openLen = 0;
+    var closeLen = 0;
+    var openPack = 0;
+    var closePack = 0;
+    if ((flags & 16) != 0) {
+      openLen = blockOpen.length;
+      closeLen = blockClose.length;
+      if (openLen == 0 || openLen > 4 || closeLen == 0 || closeLen > 4) return null;
+      for (var k = 0; k < openLen; k++) {
+        final c = blockOpen.codeUnitAt(k);
+        if (c > 0xff) return null;
+        openPack |= c << (8 * k);
+      }
+      for (var k = 0; k < closeLen; k++) {
+        final c = blockClose.codeUnitAt(k);
+        if (c > 0xff) return null;
+        closePack |= c << (8 * k);
+      }
+    }
+    try {
+      var evCap = 512;
+      var idCap = 512;
+      var lnCap = 128;
+      var stCap = 64;
+      for (var attempt = 0; attempt < 4; attempt++) {
+        final inPtr = _csInBuf.ensure(n);
+        inPtr.asTypedList(n).setRange(0, n, src.codeUnits);
+        final evPtr = _csEventsBuf.ensure(evCap);
+        final idPtr = _csIdentsBuf.ensure(idCap);
+        final lnPtr = _csLinesBuf.ensure(lnCap);
+        final stPtr = _csStackBuf.ensure(stCap);
+        final cntPtr = _csCountsBuf.ensure(4);
+        final r = _ppCodeScan(inPtr, n, flags, openPack, openLen, closePack, closeLen, //
+            evPtr, evCap, idPtr, idCap, lnPtr, lnCap, stPtr, stCap, cntPtr);
+        final cnt = cntPtr.asTypedList(4);
+        if (r == 0) {
+          return RustCodeScan(
+            String.fromCharCodes(inPtr.asTypedList(n)),
+            evPtr.asTypedList(cnt[0]),
+            idPtr.asTypedList(cnt[1]),
+            lnPtr.asTypedList(cnt[2]),
+            stPtr.asTypedList(cnt[3]),
+          );
+        }
+        if (r != -2) return null;
+        // 缓冲区不够：按内核报的需求扩容后重试（输入缓冲要重新填，因为上一轮已被掩码）。
+        if (cnt[0] > evCap) evCap = cnt[0];
+        if (cnt[1] > idCap) idCap = cnt[1];
+        if (cnt[2] > lnCap) lnCap = cnt[2];
+        if (cnt[3] > stCap) stCap = cnt[3];
+      }
+      return null;
     } catch (_) {
       _failed = true;
       return null;

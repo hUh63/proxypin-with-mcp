@@ -183,7 +183,8 @@ class _ArchivePreviewPageState extends State<ArchivePreviewPage> {
     final name = widget.file.path.split(Platform.pathSeparator).last;
     return Scaffold(
       appBar: AppBar(
-        title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
+        title: Text(name,
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
         actions: [
           IconButton(
             tooltip: localizations.copy,

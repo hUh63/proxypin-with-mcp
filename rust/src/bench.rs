@@ -605,3 +605,382 @@ fn bench_text_stats_2mb() {
         out[0], out[1], out[7],
     );
 }
+
+/// 造一份约 `target` 字节的「真实感」源码（Dart/JS 风格：字符串、行注释、块注释、
+/// 括号嵌套、少量全角标点与中文标识符）。
+fn sample_code(target: usize) -> String {
+    let unit = concat!(
+        "  final value = compute(i, \"item-\", 1.5e3); // 注释：说明这一行为什么这么写\n",
+        "  if (value != null && value > 10) {\n",
+        "    /* 块注释块注释 */ log.debug(\"step done in ms\");\n",
+        "  }\n",
+        "  var re = /https?:\\/\\//; /* x */ return result.toString();\n",
+        "  final 变量 = （1，2）；\n",
+    );
+    let mut s = String::with_capacity(target + unit.len());
+    while s.len() < target {
+        s.push_str(unit);
+    }
+    s
+}
+
+/// Dart `_scanAndCheck` 的直译（同结构复刻）：`codeUnits.toList()` 生成一份
+/// growable `List<int>`（Dart 里每个元素 8 字节），循环里逐索引读源串、写列表，
+/// 末尾 `String.fromCharCodes` 重建整份文本。
+///
+/// 产出的四张表（events / idents / lines / stack）**与内核完全同形同量**，
+/// 这样两者的差值就只来自「数据结构与索引方式」，而不是「谁少干了活」。
+/// 真实 Dart 侧还要为每条诊断建 `LintDiagnostic` 对象 + 拼双语消息，那部分这里
+/// 没算，所以这个耗时仍然是 Dart 的下界。
+fn dart_like_scan(src: &[u16], flags: i32) -> usize {
+    const SPACE: i64 = 32;
+    let n = src.len();
+    // Dart: src.codeUnits.toList()
+    let mut units: Vec<i64> = src.iter().map(|&c| c as i64).collect();
+    let mut events: Vec<i32> = Vec::new();
+    let mut idents: Vec<i32> = Vec::new();
+    let mut lines: Vec<i32> = Vec::new();
+    let mut stack: Vec<i32> = Vec::new();
+    let (p_slash, p_js, p_sql, p_hash, p_block, p_verb, p_apos, p_triple) = (
+        flags & 1 != 0,
+        flags & 2 != 0,
+        flags & 4 != 0,
+        flags & 8 != 0,
+        flags & 16 != 0,
+        flags & 32 != 0,
+        flags & 64 != 0,
+        flags & 128 != 0,
+    );
+    let mut line_start_depth = 0usize;
+    let mut line_top: i32 = 0;
+    let mut i = 0usize;
+    let mut in_line_comment = false;
+    let mut block_end: Option<&[u16]> = None;
+    let open: &[u16] = &[0x2f, 0x2a];
+    let close: &[u16] = &[0x2a, 0x2f];
+    while i < n {
+        let c = src[i];
+        if c == 10 {
+            lines.push(line_top);
+            lines.push(stack.len() as i32 / 2 - line_start_depth as i32);
+            line_start_depth = stack.len() / 2;
+            line_top = if stack.is_empty() { 0 } else { stack[stack.len() - 2] };
+        }
+        if in_line_comment {
+            if c != 10 {
+                units[i] = SPACE;
+            } else {
+                in_line_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(be) = block_end {
+            if i + be.len() <= n && &src[i..i + be.len()] == be {
+                for k in 0..be.len() {
+                    if i + k < n {
+                        units[i + k] = SPACE;
+                    }
+                }
+                i += be.len();
+                block_end = None;
+                continue;
+            }
+            if c != 10 {
+                units[i] = SPACE;
+            }
+            i += 1;
+            continue;
+        }
+        if p_slash && c == 0x2f && i + 1 < n {
+            let c2 = src[i + 1];
+            if c2 == 0x2f {
+                in_line_comment = true;
+                units[i] = SPACE;
+                units[i + 1] = SPACE;
+                i += 2;
+                continue;
+            }
+            if c2 == 0x2a && p_block {
+                block_end = Some(close);
+                units[i] = SPACE;
+                units[i + 1] = SPACE;
+                i += 2;
+                continue;
+            }
+            if p_js && crate::codelint::looks_like_regex_start(src, i) {
+                let end = crate::codelint::skip_regex_literal(src, i);
+                if end > i as isize {
+                    i = end as usize;
+                    continue;
+                }
+            }
+        }
+        if p_sql && c == 0x2d && i + 1 < n && src[i + 1] == 0x2d {
+            in_line_comment = true;
+            units[i] = SPACE;
+            units[i + 1] = SPACE;
+            i += 2;
+            continue;
+        }
+        if p_hash && c == 0x23 {
+            in_line_comment = true;
+            units[i] = SPACE;
+            i += 1;
+            continue;
+        }
+        if p_block && i + open.len() <= n && &src[i..i + open.len()] == open {
+            block_end = Some(close);
+            for k in 0..open.len() {
+                units[i + k] = SPACE;
+            }
+            i += open.len();
+            continue;
+        }
+        if p_verb && c == 0x40 && i + 1 < n && src[i + 1] == 0x22 {
+            let start = i;
+            i += 2;
+            let mut closed = false;
+            while i < n {
+                if src[i] == 0x22 {
+                    if i + 1 < n && src[i + 1] == 0x22 {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                events.extend_from_slice(&[start as i32, 2, 0, 0, 0, 0]);
+            }
+            continue;
+        }
+        if c == 0x22 || c == 0x27 {
+            if p_apos && c == 0x27 && i + 1 < n && crate::codelint::is_id_start(src[i + 1]) {
+                let next = if i + 2 < n { src[i + 2] } else { 32 };
+                if next != 0x27 {
+                    i += 1;
+                    continue;
+                }
+            }
+            if p_triple && i + 2 < n && src[i + 1] == c && src[i + 2] == c {
+                let start = i;
+                i += 3;
+                let mut closed = false;
+                while i < n {
+                    let ch = src[i];
+                    if ch == 0x5c {
+                        i += 2;
+                        continue;
+                    }
+                    if ch == c && i + 2 < n && src[i + 1] == c && src[i + 2] == c {
+                        i += 3;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                if !closed {
+                    events.extend_from_slice(&[start as i32, 3, 1, 0, 0, 0]);
+                }
+                continue;
+            }
+            let start = i;
+            i += 1;
+            let mut closed = false;
+            while i < n {
+                let ch = src[i];
+                if ch == 0x5c {
+                    i += 2;
+                    continue;
+                }
+                if ch == c {
+                    if p_sql && i + 1 < n && src[i + 1] == c {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                if ch == 10 {
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                events.extend_from_slice(&[start as i32, 1, 2, 0, 0, 0]);
+            }
+            continue;
+        }
+        if crate::codelint::is_full_width(c) {
+            events.extend_from_slice(&[i as i32, 1, 3, c as i32, 0, 0]);
+        }
+        if crate::codelint::is_id_start(c) {
+            let start = i;
+            i += 1;
+            while i < n && crate::codelint::is_id_part(src[i]) {
+                i += 1;
+            }
+            idents.push(start as i32);
+            idents.push(i as i32);
+            continue;
+        }
+        if (0x30..=0x39).contains(&c) {
+            i += 1;
+            while i < n {
+                let ch = src[i];
+                let ascii = (0x30..=0x39).contains(&ch)
+                    || (0x61..=0x7a).contains(&ch)
+                    || (0x41..=0x5a).contains(&ch)
+                    || ch == 0x5f;
+                if ascii || ch == 0x2e {
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            continue;
+        }
+        if c == 0x7b || c == 0x28 || c == 0x5b {
+            stack.push(c as i32);
+            stack.push(i as i32);
+            i += 1;
+            continue;
+        }
+        if c == 0x7d || c == 0x29 || c == 0x5d {
+            if stack.is_empty() {
+                events.extend_from_slice(&[i as i32, 1, 4, c as i32, 0, 0]);
+            } else {
+                let at = stack.pop().unwrap();
+                let open_ch = stack.pop().unwrap();
+                let want = if open_ch == 0x7b {
+                    0x7d
+                } else if open_ch == 0x28 {
+                    0x29
+                } else {
+                    0x5d
+                };
+                if c as i32 != want {
+                    events.extend_from_slice(&[i as i32, 1, 5, want, open_ch, 1]);
+                }
+                let _ = at;
+            }
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+    // Dart: String.fromCharCodes(units) —— 再整份走一遍
+    let rebuilt: Vec<u16> = units.iter().map(|&v| v as u16).collect();
+    let s = String::from_utf16(&rebuilt).unwrap();
+    s.len() + events.len() + idents.len() + lines.len() + stack.len()
+}
+
+/// 一次真实的 `pp_code_scan` 调用路径：把文本拷进复用缓冲（Dart 侧每次都要做的
+/// `codeUnits` 拷贝）+ 一次 FFI 调用。
+#[allow(clippy::too_many_arguments)]
+fn scan_call(
+    units: &[u16],
+    flags: i32,
+    buf: &mut Vec<u16>,
+    events: &mut Vec<i32>,
+    idents: &mut Vec<i32>,
+    lines: &mut Vec<i32>,
+    stack: &mut Vec<i32>,
+    counts: &mut [i32; 4],
+) -> i32 {
+    buf.clone_from_slice(units);
+    crate::codelint::pp_code_scan(
+        buf.as_mut_ptr(),
+        buf.len(),
+        flags,
+        0x2a2f,
+        2,
+        0x2f2a,
+        2,
+        events.as_mut_ptr(),
+        events.len(),
+        idents.as_mut_ptr(),
+        idents.len(),
+        lines.as_mut_ptr(),
+        lines.len(),
+        stack.as_mut_ptr(),
+        stack.len(),
+        counts.as_mut_ptr(),
+    )
+}
+
+/// Rust 侧实测：`pp_code_scan`（Dart `code_lint.dart::_scanAndCheck` 词法/掩码段）
+/// 在 512 KB 真实感源码上的耗时，对照 `dart_like_scan`（同结构直译 Dart）。
+#[test]
+fn bench_code_scan_512kb() {
+    use crate::codelint::{
+        code_scan_core, F_BLOCK_COMMENT, F_JS_REGEX, F_SLASH_COMMENT, F_TRIPLE_QUOTE,
+    };
+    let text = sample_code(512 * 1024);
+    let mb = text.len() as f64 / 1048576.0;
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let flags = F_SLASH_COMMENT | F_JS_REGEX | F_BLOCK_COMMENT | F_TRIPLE_QUOTE;
+
+    let naive_t = min_of(10, || {
+        std::hint::black_box(dart_like_scan(&units, flags));
+    });
+
+    let mut buf: Vec<u16> = units.clone();
+    let mut events: Vec<i32> = vec![0; 1024];
+    let mut idents: Vec<i32> = vec![0; 1024];
+    let mut lines: Vec<i32> = vec![0; 1024];
+    let mut stack: Vec<i32> = vec![0; 1024];
+    let mut counts = [0i32; 4];
+    // 首次调用走真实协议：-2 → 按 out_counts 扩容 → 重试
+    let mut r = scan_call(
+        &units, flags, &mut buf, &mut events, &mut idents, &mut lines, &mut stack, &mut counts,
+    );
+    if r == -2 {
+        events.resize(counts[0] as usize, 0);
+        idents.resize(counts[1] as usize, 0);
+        lines.resize(counts[2] as usize, 0);
+        stack.resize(counts[3] as usize, 0);
+        r = scan_call(
+            &units, flags, &mut buf, &mut events, &mut idents, &mut lines, &mut stack, &mut counts,
+        );
+    }
+    assert_eq!(r, 0, "扩容后必须成功");
+    let n_events = counts[0];
+
+    let kernel_t = min_of(10, || {
+        std::hint::black_box(scan_call(
+            &units, flags, &mut buf, &mut events, &mut idents, &mut lines, &mut stack,
+            &mut counts,
+        ));
+    });
+    let core_t = min_of(10, || {
+        std::hint::black_box(code_scan_core(&units, flags, &[0x2f, 0x2a], &[0x2a, 0x2f]).unwrap());
+    });
+
+    eprintln!(
+        "bench_code_scan_512kb: 输入 {:.2} MB（{} code units，{} 行）→ 诊断事件 {} 条 / 标识符 {} 个 / 行表 {} 项\n  \
+dart_like_scan(同结构直译：toList + 逐索引 + fromCharCodes) = {:?} ({:.0} MB/s)\n  \
+pp_code_scan 内核+入参拷贝(真实调用路径)                 = {:?} ({:.0} MB/s)\n  \
+pp_code_scan 内核纯算                                    = {:?} ({:.0} MB/s)\n  \
+提速 = {:.1}x（对同结构直译）；内核纯算提速 = {:.1}x",
+        mb,
+        units.len(),
+        units.iter().filter(|&&c| c == 10).count(),
+        counts[0],
+        counts[1] / 2,
+        counts[2] / 2,
+        naive_t,
+        mb / naive_t.as_secs_f64(),
+        kernel_t,
+        mb / kernel_t.as_secs_f64(),
+        core_t,
+        mb / core_t.as_secs_f64(),
+        naive_t.as_secs_f64() / kernel_t.as_secs_f64(),
+        naive_t.as_secs_f64() / core_t.as_secs_f64(),
+    );
+}

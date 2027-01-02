@@ -47,7 +47,7 @@ class _TextEditorSettingsPageState extends State<TextEditorSettingsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(localizations.editorSettings, style: const TextStyle(fontSize: 15)),
+        title: Text(localizations.editorSettings, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
         centerTitle: true,
       ),
       body: ValueListenableBuilder<TextEditorPrefs>(

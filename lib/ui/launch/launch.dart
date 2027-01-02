@@ -80,18 +80,25 @@ class _SocketLaunchState extends State<SocketLaunch> with WindowListener, Widget
       start();
     }
 
-    SocketLaunch.startStatus.addListener(() {
-      if (SocketLaunch.startStatus.value.get() == started) {
-        return;
-      }
-      setState(() {
-        started = SocketLaunch.startStatus.value.get() ?? started;
-      });
+    SocketLaunch.startStatus.addListener(_onStartStatusChanged);
+  }
+
+  /// startStatus 是**静态** ValueNotifier：以前这里挂的是匿名闭包且从不摘除，
+  /// 页面销毁后代理一启停就会对着已 dispose 的 State 调 setState（红屏），
+  /// 每次重挂载还会再多挂一个。改成具名回调并在 dispose 里摘掉。
+  void _onStartStatusChanged() {
+    if (!mounted) return;
+    if (SocketLaunch.startStatus.value.get() == started) {
+      return;
+    }
+    setState(() {
+      started = SocketLaunch.startStatus.value.get() ?? started;
     });
   }
 
   @override
   void dispose() {
+    SocketLaunch.startStatus.removeListener(_onStartStatusChanged);
     windowManager.removeListener(this);
     WidgetsBinding.instance.removeObserver(this);
     if (Platforms.isDesktop()) {

@@ -500,6 +500,15 @@ class VdOverlayService : Service() {
                     }
                     true
                 }
+                MotionEvent.ACTION_CANCEL -> {
+                    // 拖拽被打断（手指滑出窗口 / 系统手势抢走）也要把新尺寸记下来：
+                    // 以前什么都不做，winW/winH 还是旧值，saveGeom() 存下去的就是错的大小，
+                    // 下次打开悬浮窗又按旧尺寸还原。
+                    winW = params.width
+                    winH = params.height
+                    saveGeom()
+                    true
+                }
                 else -> false
             }
         }

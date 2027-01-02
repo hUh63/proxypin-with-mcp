@@ -123,7 +123,7 @@ class WebSocketDecoder {
     int? frameLen = _tryFrameLength(buffer.bytes);
     if (frameLen == -1) {
       invalid = true;
-      logger.w('WebSocket 帧声明长度超过 ${maxFrameLength ~/ (1024 * 1024)}MB，停止解析该方向');
+      logger.w('WebSocket 帧声明长度非法（64 位长度最高位为 1，或超过 ${maxFrameLength ~/ (1024 * 1024)}MB），停止解析该方向');
       buffer.removeBytes(buffer.bytes.length);
       return null;
     }
@@ -173,6 +173,15 @@ class WebSocketDecoder {
       if (data.length < 10) return null;
       payloadLength = reader.getUint64(2);
       payloadStart += 8;
+    }
+
+    // RFC 6455 §5.2：64 位长度字段的最高位必须是 0。Dart 的 int 是有符号 64 位，
+    // getUint64 遇到最高位为 1 会返回负数——后续 payloadStart + payloadLength
+    // 变成负数，下面「数据不够就等」的判断全部失效，返回一个负的帧长，
+    // _parseWebSocketFrame 里 sublist(end<start) 抛 RangeError 被吞掉，
+    // 于是这帧永远消费不掉、buffer 一路涨。按非法流处理。
+    if (payloadLength < 0) {
+      return -1;
     }
 
     if (payloadLength > maxFrameLength) {

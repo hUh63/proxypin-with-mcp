@@ -45,8 +45,20 @@ void main() {
       final src = _src(_vdFloat);
       expect(src.contains('_w = (_resizeBaseW + d.delta.dx)'), isFalse,
           reason: 'd.delta 是单次事件增量，必须累加到基准上，否则拖多远都只动 1~2px');
-      expect(src.contains('_resizeBaseW = (_resizeBaseW + d.delta.dx)'), isTrue);
-      expect(src.contains('_resizeBaseH = (_resizeBaseH + d.delta.dy)'), isTrue);
+      expect(src.contains('_resizeBaseW = clampVdFloatValue(_resizeBaseW + d.delta.dx'),
+          isTrue,
+          reason: '累加增量；夹取走 clampVdFloatValue（小屏 / 分屏下 num.clamp 的 lo > hi 会抛）');
+      expect(src.contains('_resizeBaseH = clampVdFloatValue(_resizeBaseH + d.delta.dy'), isTrue);
+    });
+
+    test('悬浮小窗的几何夹取不能直接用 num.clamp（lo > hi 会抛 ArgumentError 红屏）', () {
+      final src = _src(_vdFloat);
+      // 只允许出现在 clampVdFloatValue 的实现里（那一处是「上界小于下界就按下界」）
+      expect(src.contains('.clamp(140.0, screen.width - 16)'), isFalse,
+          reason: '窄屏 / 分屏 / 折叠屏半屏时 screen.width - 16 可能小于 140');
+      expect(src.contains('.clamp(160.0, screen.height - 120)'), isFalse,
+          reason: '横屏 / 分屏时 screen.height - 120 可能小于 160');
+      expect(src.contains('double clampVdFloatValue(double value, double min, double max)'), isTrue);
     });
   });
 

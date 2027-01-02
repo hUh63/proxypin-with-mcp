@@ -336,10 +336,13 @@ class _JwtDecodePageState extends State<JwtDecodePage> {
       final header = utf8.decode(_base64UrlDecode(parts[0]));
       final payload = utf8.decode(_base64UrlDecode(parts[1]));
       final headerMap = jsonDecode(header);
-      final claims = payload.isEmpty ? null : jsonDecode(payload);
+      // `alg=none` 的 JWT 允许空 payload（形如 `header..`）。原来这里无条件再
+      // jsonDecode 一次 payload：payload 为空时 jsonDecode('') 直接抛，被外层
+      // catch 兜成「解码失败」，header 明明已经解出来了却什么都不显示。
+      final claims = payload.trim().isEmpty ? null : jsonDecode(payload);
       setState(() {
         _header = const JsonEncoder.withIndent('  ').convert(headerMap);
-        _payload = const JsonEncoder.withIndent('  ').convert(jsonDecode(payload));
+        _payload = claims == null ? null : const JsonEncoder.withIndent('  ').convert(claims);
         _claims = claims is Map<String, dynamic> ? claims : null;
       });
     } catch (e) {

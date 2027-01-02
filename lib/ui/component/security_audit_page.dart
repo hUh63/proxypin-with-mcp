@@ -740,7 +740,9 @@ class _SecurityRulesDialogState extends State<_SecurityRulesDialog> {
     try {
       final result = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['json']);
       if (result.isEmpty) return;
-      final file = result.single;
+      // pickFiles 返回的是列表：某些实现/平台会带回多个条目，
+      // 用 single 会直接抛 StateError，这里取第一项即可。
+      final file = result.first;
       final text = await file.xFile.readAsString();
       final decoded = jsonDecode(text);
       List<dynamic> raw;

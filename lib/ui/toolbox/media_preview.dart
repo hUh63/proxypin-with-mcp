@@ -120,7 +120,7 @@ class _MediaPreviewPageState extends State<MediaPreviewPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.title ?? _name,
-            maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
         actions: [
           if (_kind == MediaKind.image)
             IconButton(

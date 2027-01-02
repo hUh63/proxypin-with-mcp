@@ -503,6 +503,9 @@ class _ScriptEditState extends State<ScriptEdit> {
       _fetchingRemoteScript.value = true;
       // 没有超时的话，远端不响应时「下载」按钮会一直转圈
       final resp = await http.get(uri).timeout(const Duration(seconds: 20));
+      // 下载期间页面可能已被关闭：下面要用 context 弹 toast、还要写 controller，
+      // 必须先确认 State 还活着，否则会抛 "Looking up a deactivated widget's ancestor"。
+      if (!mounted) return;
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
         FlutterToastr.show("Fetch failed: HTTP ${resp.statusCode}", context, position: FlutterToastr.top);
         return;

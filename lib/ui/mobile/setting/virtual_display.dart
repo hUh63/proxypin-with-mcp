@@ -117,6 +117,12 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     if (!_recording) return;
     final single = line.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
     if (single.isEmpty) return;
+    // 录制步骤多半在 await 之后才落（交互必须先等宿主回执）：这页面可能已经退出了，
+    // 直接 setState 会抛「setState() called after dispose」把交互流程打断。
+    if (!mounted) {
+      _recorded.add(single);
+      return;
+    }
     setState(() => _recorded.add(single));
   }
 
@@ -527,9 +533,11 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
         .toList();
   }
 
-  Future<void> _refresh() async {
-    if (_loading) return;
-    setState(() => _loading = true);
+  Future<void> _refresh({bool force = false}) async {
+    // force：resize / 脚本跑完之后必须拿一份**真实**的宿主状态（宽高、displayId 都变了）。
+    // 以前这里不看条件一律 return，那些路径上是「调用完什么都没发生」，页面继续显示旧尺寸。
+    if (_loading && !force) return;
+    if (mounted) setState(() => _loading = true);
     final state = await VirtualDisplay.status();
     var overlay = _overlayRunning;
     try {
@@ -764,7 +772,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
         _shotFailed = false;
       });
       await Future.delayed(const Duration(milliseconds: 600));
-      await _refresh();
+      // force：resize 已经把宿主换成新尺寸了，这里必须真的重新取一次状态，
+      // 否则（上一拍 _refresh 还在飞时）页面继续显示旧宽高、分辨率下拉也对不上
+      await _refresh(force: true);
       if (!mounted) return;
       setState(() => _busy = false);
       final last = _launchedPackage ?? _lastPackage;
@@ -1036,8 +1046,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
             } else {
               _toast(result.error ?? localizations.fail);
             }
-            // 脚本可能改了投屏的 App，回来同步页面状态
-            unawaited(_refresh());
+            // 脚本可能改了投屏的 App / resize / 停屏，回来同步页面状态（必须真的刷一次）
+            unawaited(_refresh(force: true));
           }
 
           Future<void> save() async {
