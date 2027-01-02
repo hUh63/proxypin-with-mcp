@@ -124,7 +124,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   ///
   /// 以前不管成败先 `_record(...)`：宿主拒绝（例如 `INJECT_SKIP invalid displayId=-1`
   /// —— resize 建屏失败之后）时，录出来的脚本里全是根本没发生过的步骤，重放也不会成功。
-  Future<void> _recordOnSuccess(String line, Future<bool> action) async {
+  Future<void> _recordOnSuccess(String line, Future<bool> Function() action) async {
     final ok = await action();
     if (!ok) {
       final reason = VirtualDisplay.lastCommandError;
@@ -829,7 +829,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     final point = _toDisplayPoint(details.localPosition, boxSize);
     if (point == null) return;
     unawaited(_recordOnSuccess(
-        'tap ${point.$1} ${point.$2}', VirtualDisplay.tap(point.$1, point.$2)));
+        'tap ${point.$1} ${point.$2}', () => VirtualDisplay.tap(point.$1, point.$2)));
     _scheduleCapture(220);
   }
 
@@ -837,7 +837,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     final point = _toDisplayPoint(details.localPosition, boxSize);
     if (point == null) return;
     unawaited(_recordOnSuccess('longpress ${point.$1} ${point.$2}',
-        VirtualDisplay.longPress(point.$1, point.$2)));
+        () => VirtualDisplay.longPress(point.$1, point.$2)));
     _scheduleCapture(350);
   }
 
@@ -872,7 +872,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     if (duration > 800) duration = 800;
     unawaited(_recordOnSuccess(
         'swipe ${a.$1} ${a.$2} ${b.$1} ${b.$2} $duration',
-        VirtualDisplay.swipe(a.$1, a.$2, b.$1, b.$2, durationMs: duration)));
+        () => VirtualDisplay.swipe(a.$1, a.$2, b.$1, b.$2, durationMs: duration)));
     _scheduleCapture(duration + 180);
   }
 

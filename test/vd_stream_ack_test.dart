@@ -28,6 +28,7 @@ Future<ServerSocket> _fakeHost(
   bool answerHello = true,
   bool pushSize = false,
   int helloDelayMs = 0,
+  int ackDelayMs = 0,
   String? closeOn,
 }) async {
   final server = await ServerSocket.bind('127.0.0.1', 0);
