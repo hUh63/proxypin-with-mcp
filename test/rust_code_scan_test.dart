@@ -352,7 +352,7 @@ const List<String> _fixed = <String>[
   '([)]',
   '({[}])',
   '0x1F 1e3 1_000 3.14 .5 1..2 0xFFL',
-  '$a _b if_x 变量 123abc',
+  '\$a _b if_x 变量 123abc',
   'a😀b{😀}',
   '\r\n\r\n',
   '// only comment',
@@ -412,7 +412,7 @@ void main() {
       RustDiff.codeScanMinUnits = 0;
       const alphabet = <String>[
         '/', '*', '\\', "'", '"', '`', '#', '-', '<', '!', '>', '(', ')', '[', ']', '{', '}', //
-        ';', '.', ' ', 'a', '1', 'A', '\n', '\t', '$', '@', '_', '中', '；', '，', '（', '）',
+        ';', '.', ' ', 'a', '1', 'A', '\n', '\t', '\$', '@', '_', '中', '；', '，', '（', '）',
         '＝', '。', '！', '％', '：', '😀', '~', '?', '|', '&', '=',
       ];
       const frags = <String>['/*', '*/', '//', '<!--', '-->', "'''", '@"', "\\'", '/a/g', '--', '#', '；'];
@@ -520,8 +520,8 @@ void main() {
               final a = withKernel.diagnostics[k];
               final b = without.diagnostics[k];
               expect(
-                  <Object>[a.line, a.column, a.start, a.length, a.code, a.message, a.replacement],
-                  <Object>[b.line, b.column, b.start, b.length, b.code, b.message, b.replacement],
+                  <Object>[a.line, a.column, a.start, a.length, a.code, a.message, a.replacement ?? ''],
+                  <Object>[b.line, b.column, b.start, b.length, b.code, b.message, b.replacement ?? ''],
                   reason: '${c[0]} 第 $k 条诊断: $src');
             }
           }
