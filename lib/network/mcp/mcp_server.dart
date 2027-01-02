@@ -1003,6 +1003,10 @@ class McpServer {
 
   void _handleSse(io.HttpRequest request) {
     final response = request.response;
+    // SSE 必须关掉 dart:io 的输出缓冲：默认 bufferOutput=true 时首帧（endpoint 事件）
+    // 要等缓冲写满 8KB 或连接关闭才会真正发出去 —— 客户端拿不到 endpoint，
+    // 表现成「连上了但一直不回话」（GET /mcp 那条 SSE 流同因）。
+    response.bufferOutput = false;
     response.headers.contentType = io.ContentType('text', 'event-stream');
     response.headers.add('Cache-Control', 'no-cache');
     response.headers.add('Connection', 'keep-alive');
@@ -1100,6 +1104,8 @@ class McpServer {
       // SSE 流式连接
       final response = request.response;
       response.headers.add('Access-Control-Allow-Origin', '*');
+      // SSE 关掉输出缓冲，否则 endpoint 事件被攒在缓冲里发不出去（同 _handleSse）。
+      response.bufferOutput = false;
       response.headers.contentType = io.ContentType('text', 'event-stream');
       response.headers.add('Cache-Control', 'no-cache');
       response.headers.add('Connection', 'keep-alive');
@@ -1464,6 +1470,9 @@ class McpServer {
     }
     final response = request.response;
     _setCorsHeaders(response);
+    // 同 _handleSse：SSE 流要关掉输出缓冲，否则 endpoint 事件会被 dart:io 攒在缓冲里
+    // （8KB 或连接关闭才发），客户端干等 → 超时。
+    response.bufferOutput = false;
     response.headers.contentType = io.ContentType('text', 'event-stream');
     response.headers.add('Cache-Control', 'no-cache');
     response.headers.add('Connection', 'keep-alive');

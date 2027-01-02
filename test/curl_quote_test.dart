@@ -22,7 +22,7 @@ HttpRequest _multipart(String body, {String boundary = 'bnd'}) {
 
 void main() {
   group('curlRequest shell 引号', () {
-    test('multipart 文件名字段整体走单引号，$() 不会被 shell 展开', () {
+    test('multipart 文件名字段整体走单引号，美元括号不会被 shell 展开', () {
       const body = '--bnd\r\n'
           'Content-Disposition: form-data; name="file1"; filename="\$(whoami).txt"\r\n'
           'Content-Type: text/plain\r\n'

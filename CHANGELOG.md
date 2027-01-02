@@ -11,6 +11,7 @@
 - `mcp_gate`（`McpGate.run`）：并发槽位改为**直接交接**（有等待者时不减计数，没人排队才归还）—— 修掉「先 `_running--` 再唤醒等待者」之间到达的新任务抢到额外名额导致在飞并发瞬时超过 `maxConcurrent` 的真空窗口
 - `mcp_scheduler`：到期任务动作抛异常时原先跳过「推进 executeAt」→ **失败动作每 10 秒重试一次、永不停止**（webhook 打爆对端 / HAR 反复写盘）；现在异常只记 ok=false，调度照常推进，失败不计入 `executedCount`
 - `mcp_server.dart` `Mcp-Session-Id` 为**空串**时 `_streamSessions['']!` 空值断言抛错且响应永不 close（GET /mcp 挂死）→ 空串归一为「未带会话」+ 空安全取值 + GET 入口 try/catch
+- **SSE 一直不回话的根因**：dart:io `HttpResponse` 默认 `bufferOutput=true`，SSE 首帧（`event: endpoint`）会被攒在输出缓冲里直到写满 8KB 或连接关闭 —— `/sse`、GET `/mcp`、旧 `_handleMcp` GET 三条 SSE 流都没关缓冲，客户端拿不到 endpoint 只能干等超时；三处统一 `response.bufferOutput = false`（与 `artex_web_server` 的 SSE 做法一致，已用独立 dart:io 脚本复现/验证）
 - `mcp_stdio_bridge`：stdin 改 `Utf8Decoder(allowMalformed: true)` —— 混进一个非 UTF-8 字节旧实现直接取消订阅，桥从此不再读任何输入（表现成「服务端一直不回话」）
 - 元信息深化：`initialize.instructions` 的分组图例改为**从当前启用工具现算**（原来手写 10 组，实际 20 组，漏了 analyze/mutate/diagnose/security/…）；`get_tool_catalog` 新增 `group_notes`（每组一句话说明，与图例同源）；`_serverInstructions()` 按启用指纹缓存
 - `McpAuditLog.recent` 不再整表 toList 再 sublist；`mcp_bridge` 64KB 体量判断改 `utf8LengthOf` 零分配
