@@ -3283,7 +3283,10 @@ class McpServer {
       // 交给 dart:convert：浮点格式（以及 NaN/Infinity 抛错）与 jsonEncode 完全一致
       out.write(jsonEncode(value));
     } else if (value is String) {
+      // 内层 JSON 字符串本身带一对引号，再经外层转义变成 \"…\"
+      out.write(r'\"');
       _writeEscapedString(out, value);
+      out.write(r'\"');
     } else if (value is List) {
       out.write('[');
       for (var i = 0; i < value.length; i++) {
@@ -3300,7 +3303,9 @@ class McpServer {
         if (k is! String) throw JsonUnsupportedObjectError(value);
         if (!first) out.write(',');
         first = false;
+        out.write(r'\"');
         _writeEscapedString(out, k);
+        out.write(r'\"');
         out.write(':');
         writeEscapedJson(out, entry.value);
       }

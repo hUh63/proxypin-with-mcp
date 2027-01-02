@@ -280,8 +280,9 @@ void main() {
     // 工具应当回明确错误而不是崩，这里把这种情形显式放行。
     bool unavailable(Map r) {
       if (!r.containsKey('error')) return false;
-      expect(r['error'], contains('rewrite manager unavailable'));
-      return true;
+      // 只有「环境里拿不到规则管理器」才算不可用放行；真实参数校验错误
+      // 同样带 error 键，必须让各用例继续断言自己的错误文案。
+      return '${r['error']}'.contains('rewrite manager unavailable');
     }
 
     test('list 返回规则表、场景与总开关', () async {
