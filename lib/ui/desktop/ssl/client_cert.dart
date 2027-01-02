@@ -284,7 +284,6 @@ class _ClientCertDialogState extends State<ClientCertDialog> {
           titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 0),
           contentPadding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
           actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
           title: Text(localizations.importClientCert,
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
           content: Form(
@@ -362,7 +361,6 @@ class _ClientCertDialogState extends State<ClientCertDialog> {
           titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 0),
           contentPadding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
           actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
           title: Text(localizations.edit, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
           content: SizedBox(
             width: 460,

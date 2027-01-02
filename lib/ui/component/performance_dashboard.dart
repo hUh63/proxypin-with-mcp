@@ -32,10 +32,12 @@ class _PerformanceDashboardState extends State<PerformanceDashboard> {
 
   void _startAutoRefresh() {
     Future.delayed(const Duration(seconds: 2), () {
-      if (mounted) {
-        _loadStats();
-        _startAutoRefresh();
-      }
+      if (!mounted) return;
+      // 页面被别的路由盖住（弹窗 / 新开的页面）时没必要每 2 秒拉一次统计：
+      // 桌面上那是一次跨窗口 IPC。回到前台后最多 2 秒就会自动补一帧。
+      final route = ModalRoute.of(context);
+      if (route == null || route.isCurrent) _loadStats();
+      _startAutoRefresh();
     });
   }
 

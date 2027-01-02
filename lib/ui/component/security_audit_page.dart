@@ -634,7 +634,6 @@ class _SecurityRulesDialogState extends State<_SecurityRulesDialog> {
   Widget build(BuildContext context) {
     final rules = widget.store.rules;
     return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       title: Row(
         children: [
           Expanded(
@@ -893,7 +892,6 @@ class _SecurityRuleEditorDialogState extends State<_SecurityRuleEditorDialog> {
     final bool patternInvalid =
         _pattern.text.trim().isNotEmpty && !CustomSecurityRule.isValidPattern(_pattern.text, _matchType);
     return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       title: Text(widget.rule == null ? localizations.securityAuditRuleNew : localizations.securityAuditRuleEdit,
           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
       content: ConstrainedBox(

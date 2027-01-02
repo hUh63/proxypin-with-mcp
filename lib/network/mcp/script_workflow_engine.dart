@@ -141,9 +141,34 @@ class ScriptWorkflow {
     ).toList();
   }
 
+  /// 按 id 建索引（只建一次，供 [validate] 等多处查表用）。
+  ///
+  /// 重复 id 时**先出现者为准**：旧实现是 `nodes.where((n) => n.id == id).first`，
+  /// 语义相同。索引是调用点自己的一次性快照，不缓存到工作流对象上
+  /// （`nodes` 是外部可改的 List，缓存了就会读到过期数据）。
+  Map<String, WorkflowNode> get nodeIndex {
+    final byId = <String, WorkflowNode>{};
+    for (final node in nodes) {
+      byId.putIfAbsent(node.id, () => node);
+    }
+    return byId;
+  }
+
   /// 验证工作流是否有效（依赖完整 + 无循环依赖）
+  ///
+  /// 两个改动（结果与旧实现逐点一致，只是复杂度不同）：
+  ///   1. **查节点走索引 Map**：旧实现在 DFS 里对每个节点做一次
+  ///      `nodes.where((n) => n.id == nodeId)` 线性扫描 —— 每个节点一次全表
+  ///      扫描，整体 O(V×E) / O(V²)，2000 节点的图光这一步就是 400 万次比较。
+  ///      现在先建一次 `nodeIndex`，查表 O(1)。
+  ///   2. **DFS 改成显式栈迭代**：旧实现是递归，依赖链一长（A→B→C→… 上万级）
+  ///      就把 Dart 的调用栈打爆（Stack Overflow 是 Error 不是 Exception，
+  ///      `registerWorkflow` 外面没有 catch，前台直接崩）。迭代版只用堆内存。
+  ///
+  /// 判定逻辑与原三色 DFS 等价：白=没进过、灰=在栈上（遇到灰节点=回边=有环）、
+  /// 黑=已彻底查完（再遇到直接跳过，不重复遍历）。
   bool validate() {
-    final nodeIds = nodes.map((n) => n.id).toSet();
+    final byId = nodeIndex;
 
     // 依赖指向已删除的节点时直接判无效。旧实现走 firstWhere(orElse: throw)：
     // registerWorkflow 里 `if (!workflow.validate())` 期待 false，实际会抛
@@ -151,35 +176,41 @@ class ScriptWorkflow {
     // 又把这种节点当入口放行，两处语义互相矛盾。
     for (final node in nodes) {
       for (final dep in node.dependencies) {
-        if (!nodeIds.contains(dep)) return false;
+        if (!byId.containsKey(dep)) return false;
       }
     }
 
-    final visited = <String>{};
-    final recStack = <String>{};
+    const int white = 0;
+    const int gray = 1;
+    const int black = 2;
+    final color = <String, int>{};
+    final stack = <_DfsFrame>[];
 
-    bool hasCycle(String nodeId) {
-      if (recStack.contains(nodeId)) return true;
-      if (visited.contains(nodeId)) return false;
-
-      visited.add(nodeId);
-      recStack.add(nodeId);
-
-      // 依赖里可能写着不存在的节点 id（手写配置就会这样）：
-      // firstWhere 会抛 StateError，直接让整个工作流执行失败。
-      final matched = nodes.where((n) => n.id == nodeId).toList();
-      if (matched.isEmpty) return false;
-      final node = matched.first;
-      for (final depId in node.dependencies) {
-        if (hasCycle(depId)) return true;
-      }
-
-      recStack.remove(nodeId);
-      return false;
-    }
+    int colorOf(String id) => color[id] ?? white;
 
     for (final node in nodes) {
-      if (hasCycle(node.id)) return false;
+      if (colorOf(node.id) != white) continue;
+      // 根节点入栈（灰）
+      color[node.id] = gray;
+      stack.add(_DfsFrame(node.id, 0));
+      while (stack.isNotEmpty) {
+        final frame = stack.last;
+        final deps = byId[frame.id]?.dependencies ?? const <String>[];
+        if (frame.index >= deps.length) {
+          // 依赖都查完了：出栈、标黑
+          color[frame.id] = black;
+          stack.removeLast();
+          continue;
+        }
+        final depId = deps[frame.index];
+        frame.index++;
+        final c = colorOf(depId);
+        if (c == gray) return false; // 回边 → 有环
+        if (c == black) continue; // 子树已查完
+        if (!byId.containsKey(depId)) continue; // 缺失依赖（上面已判过，这里防御）
+        color[depId] = gray;
+        stack.add(_DfsFrame(depId, 0));
+      }
     }
 
     return true;
@@ -203,6 +234,14 @@ class ScriptWorkflow {
       'updatedAt': updatedAt?.toIso8601String(),
     };
   }
+}
+
+/// [ScriptWorkflow.validate] 迭代式 DFS 的一帧：当前节点 + 下一个要看的依赖下标。
+class _DfsFrame {
+  _DfsFrame(this.id, this.index);
+
+  final String id;
+  int index;
 }
 
 /// 工作流执行上下文
@@ -395,6 +434,10 @@ class ScriptWorkflowEngine {
   ) async {
     final executed = <String>{};
     final pending = workflow.nodes.toSet();
+    // 按 id 的索引建一次传给每个节点：旧实现每遇到一个依赖就
+    // `workflow.nodes` 线性扫一遍找 continueOnError，V 个节点 × E 条依赖
+    // 就是 O(V×E) 次比较；这里只在整轮执行开始时建一次 O(V)。
+    final byId = workflow.nodeIndex;
 
     while (pending.isNotEmpty) {
       // 找出所有可以执行的节点（依赖已满足）
@@ -410,7 +453,7 @@ class ScriptWorkflowEngine {
       // 并行执行所有就绪节点
       final futures = readyNodes.map((node) async {
         pending.remove(node);
-        await _executeNodeWithRetry(workflow, node, context);
+        await _executeNodeWithRetry(workflow, node, context, byId);
         executed.add(node.id);
       });
 
@@ -422,8 +465,9 @@ class ScriptWorkflowEngine {
   Future<void> _executeNodeWithRetry(
     ScriptWorkflow workflow,
     WorkflowNode node,
-    WorkflowExecutionContext context,
-  ) async {
+    WorkflowExecutionContext context, [
+    Map<String, WorkflowNode>? nodeById,
+  ]) async {
     // 检查依赖是否成功
     for (final depId in node.dependencies) {
       final depResult = context.nodeResults[depId];
@@ -431,11 +475,16 @@ class ScriptWorkflowEngine {
       // 依赖失败了）也会让下游继续执行，整条链一路跑下去。
       if (depResult == null || !depResult.isSuccess) {
         // 依赖失败/超时、但该依赖自己声明了 continueOnError：视为「可继续」。
+        // 查表 O(1)（[nodeById] 未传时退回线性扫描，供单测/其它调用点用）。
         WorkflowNode? depNode;
-        for (final n in workflow.nodes) {
-          if (n.id == depId) {
-            depNode = n;
-            break;
+        if (nodeById != null) {
+          depNode = nodeById[depId];
+        } else {
+          for (final n in workflow.nodes) {
+            if (n.id == depId) {
+              depNode = n;
+              break;
+            }
           }
         }
         if (depResult != null && depResult.isFailed && (depNode?.continueOnError ?? false)) {

@@ -17,7 +17,6 @@ Future<void> showReportServersDialog(BuildContext context) {
     barrierDismissible: false,
     builder: (ctx) => Dialog(
       insetPadding: const EdgeInsets.all(16),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       clipBehavior: Clip.antiAlias,
       child: SizedBox(
         width: 570,
@@ -127,7 +126,6 @@ class _ReportServersPageState extends State<ReportServersPage> {
             titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 0),
             contentPadding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
             actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
             title: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,

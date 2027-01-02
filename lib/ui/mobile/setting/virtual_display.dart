@@ -18,6 +18,19 @@ import 'package:proxypin/ui/mobile/setting/vd_float_window.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:proxypin/ui/component/utils.dart' as ui_cm;
 
+/// 实时流重连退避（毫秒，纯函数，可单测）。
+///
+/// 宿主被杀掉以后 `connected` 会掉，页面就会一轮轮「status() → connect()」重试：
+/// 以前固定 900ms 一次，等于永远每 1.2s 打一趟 Shizuku。改成按连续失败次数线性退避
+/// （900 → 1800 → 2700 … 上限 6000），宿主一直不在时特权通道的开销降到 1/6。
+int vdStreamRetryDelayMs(int consecutiveFailures) {
+  const int base = 900;
+  const int maxDelay = 6000;
+  if (consecutiveFailures <= 0) return base;
+  final int d = base * consecutiveFailures;
+  return d > maxDelay ? maxDelay : d;
+}
+
 /// 虚拟屏：把目标 App 投到一块用户看不见的屏上后台运行，手机前台照常使用。
 ///
 /// 依赖 Shizuku（或 root）拉起 shell 身份的宿主进程；本页只做四件事：
@@ -54,6 +67,10 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   /// 应用列表分页显示：几百个应用全部建 Tile + Image 会明显拖慢首帧和大列表滚动，
   /// 先渲染前 30 个，点「显示更多」继续追加（不是限制，随时可以展开全部）
   static const int _appPageSize = 30;
+
+  /// 过滤/构建用的应用列表上限（见 _applyFilter）
+  static const int _kMaxApps = 500;
+
   int _appVisible = _appPageSize;
   String _query = '';
   bool _loading = false;
@@ -74,6 +91,10 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   /// 连续几次「状态探测也看不到虚拟屏」：单次 Shizuku 抖动会让 status() 返回 null，
   /// 误判成停机比迟钝更糟，所以连续两次才把页面收回「未运行」。
   int _missedAlive = 0;
+  /// _refresh 的代际计数器（只让最新一次刷新的结果落账，见 _refresh）
+  int _refreshSeq = 0;
+  /// 实时流连续重连失败次数：用来做退避，别在宿主已经没了以后还每 900ms 烧一趟 shell
+  int _streamRetryFails = 0;
   /// 0 = 自动（跟随屏幕刷新率，90/120/144Hz 跑满），否则用指定帧率
   int _streamFps = 0;
   double _refreshRate = 60;
@@ -112,11 +133,35 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   bool _recording = false;
   final List<String> _recorded = <String>[];
 
+  /// 录制步数上限：脚本是「一行一步」的文本，要交给自动化面板读/改；到 200 步以上
+  /// 基本是误触或忘了停，既改不动也不是正常用法。到顶**不静默丢步骤**：立刻停录 + 提示，
+  /// 已经记下的原样保留，用户点「结束」照样能拿到完整脚本。
+  static const int _kMaxRecordedSteps = 200;
+
+  /// 换行压空格用的正则（`_record` 每次都要用，别每次都新建一个 RegExp）。
+  static final RegExp _recordNewlines = RegExp(r'[\r\n]+');
+
+  /// 录到上限：停录并提示（不静默丢用户数据）。
+  void _stopRecordingAtLimit() {
+    if (!_recording) return;
+    logger.w('vd recording reached step limit $_kMaxRecordedSteps, stop recording');
+    if (!mounted) {
+      _recording = false;
+      return;
+    }
+    setState(() => _recording = false);
+    _toast('${localizations.virtualDisplayRecordHint} (${_kMaxRecordedSteps})');
+  }
+
   /// 把一步操作追加进录制缓冲（换行会破坏「一行一步」的文本格式，压成空格）
   void _record(String line) {
     if (!_recording) return;
-    final single = line.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+    final single = line.replaceAll(_recordNewlines, ' ').trim();
     if (single.isEmpty) return;
+    if (_recorded.length >= _kMaxRecordedSteps) {
+      _stopRecordingAtLimit();
+      return;
+    }
     // 录制步骤多半在 await 之后才落（交互必须先等宿主回执）：这页面可能已经退出了，
     // 直接 setState 会抛「setState() called after dispose」把交互流程打断。
     if (!mounted) {
@@ -394,14 +439,18 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     } else if (!connected && _streaming) {
       setState(() => _streaming = false);
     }
+    // 连上了就把重连退避清零（下次断线重新从最短间隔开始）
+    if (connected) _streamRetryFails = 0;
     // 小窗关闭 / 宿主重启后自动重连（只在用户开着实时预览时）。
     // 宿主重启后 port/token/displayId 都会变：先重新取一次状态再连，不能拿着旧参数重试
     if (!connected && _autoRefresh && _state != null && !_streamRetryScheduled) {
       _streamRetryScheduled = true;
-      unawaited(Future<void>.delayed(const Duration(milliseconds: 900), () {
+      final int delayMs = vdStreamRetryDelayMs(_streamRetryFails);
+      unawaited(Future<void>.delayed(Duration(milliseconds: delayMs), () {
         _streamRetryScheduled = false;
         if (!mounted || !_autoRefresh || _state == null) return;
         if (!VirtualDisplayStream.instance.connected.value) {
+          _streamRetryFails++;
           unawaited(_refreshStateAndRetryStream());
         }
       }));
@@ -447,6 +496,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   /// 以前只有用户手动点「刷新」才会发现，页面就一直显示「运行中 + 停止按钮」。
   void _markNotRunning() {
     _missedAlive = 0;
+    _streamRetryFails = 0;
     _stopAutoRefresh();
     if (mounted) {
       setState(() {
@@ -509,9 +559,19 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     try {
       final apps = await InstalledApps.getInstalledApps(true);
       if (!mounted) return;
-      apps.sort((a, b) => (a.name ?? '').toLowerCase().compareTo((b.name ?? '').toLowerCase()));
+      // 排序键只算一次（Schwartzian）：原来的比较函数每次比较都 toLowerCase 两遍，
+      // 800 个应用 ≈ 8000 次比较 ≈ 16000 次小写化，每次还都分配新字符串。
+      final keyed = <(AppInfo, String)>[
+        for (final app in apps) (app, (app.name ?? '').toLowerCase())
+      ];
+      keyed.sort((a, b) => a.$2.compareTo(b.$2));
+      final sorted = <AppInfo>[for (final e in keyed) e.$1];
+      if (sorted.length > _kMaxApps) {
+        logger.w('virtual display app list is large (${sorted.length}), '
+            'ui filter caps at $_kMaxApps');
+      }
       setState(() {
-        _apps = apps;
+        _apps = sorted;
         _applyFilter();
       });
     } catch (e) {
@@ -522,21 +582,27 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   void _applyFilter() {
     _appVisible = _appPageSize;
     final query = _query.trim().toLowerCase();
-    if (query.isEmpty) {
-      _filtered = _apps;
-      return;
-    }
-    _filtered = _apps
-        .where((app) =>
-            (app.name ?? '').toLowerCase().contains(query) ||
-            (app.packageName ?? '').toLowerCase().contains(query))
-        .toList();
+    final matched = query.isEmpty
+        ? _apps
+        : _apps
+            .where((app) =>
+                (app.name ?? '').toLowerCase().contains(query) ||
+                (app.packageName ?? '').toLowerCase().contains(query))
+            .toList();
+    // 过滤结果封顶：`_filtered` 是每次 setState（含输入每个字符）都要参与过滤、并整表丢给
+    // ListView 的热列表。装 800+ 应用的老机器上这一条就够卡；UI 另有 30 条分页，超过 500
+    // 的部分基本等于不存在。注意**不截断 `_apps` 本体**：截掉数据源会让被截掉的应用
+    // 永远搜不到，那是功能缺失而不是优化。
+    _filtered = matched.length > _kMaxApps ? matched.sublist(0, _kMaxApps) : matched;
   }
 
   Future<void> _refresh({bool force = false}) async {
     // force：resize / 脚本跑完之后必须拿一份**真实**的宿主状态（宽高、displayId 都变了）。
     // 以前这里不看条件一律 return，那些路径上是「调用完什么都没发生」，页面继续显示旧尺寸。
     if (_loading && !force) return;
+    // 代际：force 刷新会绕过 _loading 与在途刷新并发，两个 status() 谁后回来谁写 state。
+    // 慢的那次（可能是 resize 之前的旧状态）后到时会把新状态盖回去 —— 只让最新一次落账。
+    final seq = ++_refreshSeq;
     if (mounted) setState(() => _loading = true);
     final state = await VirtualDisplay.status();
     var overlay = _overlayRunning;
@@ -544,6 +610,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       overlay = await McpScreen.isVdOverlayRunning();
     } catch (_) {}
     if (!mounted) return;
+    if (seq != _refreshSeq) return;
     setState(() {
       _state = state;
       _overlayRunning = overlay;

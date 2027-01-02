@@ -161,7 +161,6 @@ class LongPressSelectionBar extends StatelessWidget {
       barrierDismissible: true,
       builder: (ctx) => Dialog(
         backgroundColor: barBg,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
           child: Column(mainAxisSize: MainAxisSize.min, children: [

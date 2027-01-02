@@ -984,3 +984,751 @@ pp_code_scan 内核纯算                                    = {:?} ({:.0} MB/s)
         naive_t.as_secs_f64() / core_t.as_secs_f64(),
     );
 }
+
+// ---------------------------------------------------------------------------
+// v1.70：行级检查（分号 / case / 缩进）与控制关键字检查
+// ---------------------------------------------------------------------------
+
+fn tdart_trim_right(s: &str) -> &str {
+    s.trim_end_matches(|c| c == ' ' || c == '\t' || c == '\r')
+}
+
+/// Dart `_checkSemicolons` + `_checkCaseLabels` + `_checkIndent` 的直译：
+/// 三段各自 `src.split('\n')` / `masked.split('\n')` 建两份 `List<String>`
+/// （Dart 里每个子串都是一次分配），逐行 `_trimRight` / `trimLeft` / `trim`
+/// 又各建一个子串。返回事件条数（与内核同形，保证比的是同一件事）。
+fn dart_like_line_lint(src: &str, masked: &str, tops: &[i32], deltas: &[i32], flags: i32) -> usize {
+    let mut ev = 0usize;
+    let skip_heads = [
+        "case ", "default", "else", "do", "try", "finally", "catch", "template", "@", "#",
+        "public:", "private:", "protected:", "internal:", "//", "/*", "*", "}", "where ", ":",
+    ];
+    if flags & 1 != 0 {
+        let raw_lines: Vec<String> = src.split('\n').map(|s| s.to_string()).collect();
+        let mask_lines: Vec<String> = masked.split('\n').map(|s| s.to_string()).collect();
+        let mut offset = 0usize;
+        for line in 0..mask_lines.len().min(raw_lines.len()) {
+            let mask = mask_lines[line].clone();
+            let _line_start = offset;
+            offset += raw_lines[line].len() + 1;
+            let trimmed_right = tdart_trim_right(&mask).to_string();
+            if trimmed_right.is_empty() {
+                continue;
+            }
+            if mask.trim().to_string().is_empty() {
+                continue;
+            }
+            if line < deltas.len() {
+                if deltas[line] > 0 {
+                    continue;
+                }
+                let top = tops[line];
+                if top == 0x28 || top == 0x5b {
+                    continue;
+                }
+            }
+            let head = mask.trim_start().to_string();
+            if skip_heads.iter().any(|h| head.starts_with(h)) {
+                continue;
+            }
+            if head.ends_with(':') && head.chars().count() <= 24 && !head.contains(' ') {
+                continue; // label:
+            }
+            if !head.contains(' ') && !head.contains('(') && !head.contains('.') {
+                continue; // 裸名字链（近似）
+            }
+            let last = trimmed_right.chars().last().unwrap();
+            if ";{},:".contains(last) || "+-*/%&|^<>=,:?([.~!".contains(last) {
+                continue;
+            }
+            let mut next_head = String::new();
+            for k in (line + 1)..mask_lines.len() {
+                let t = mask_lines[k].trim().to_string();
+                if t.is_empty() {
+                    continue;
+                }
+                next_head = t;
+                break;
+            }
+            if next_head.starts_with('{') || next_head.starts_with(':') || next_head.starts_with("=>") {
+                continue;
+            }
+            if line > 0 {
+                let prev = tdart_trim_right(&mask_lines[line - 1]).to_string();
+                if let Some(pc) = prev.chars().last() {
+                    if "+-*/%&|^<>=,:?([".contains(pc) {
+                        continue;
+                    }
+                }
+            }
+            if head.starts_with('.') || head.starts_with('?') || head.starts_with(')') || head.starts_with(']')
+            {
+                continue;
+            }
+            ev += 1;
+        }
+    }
+    if flags & 2 != 0 {
+        let raw_lines: Vec<String> = src.split('\n').map(|s| s.to_string()).collect();
+        let mask_lines: Vec<String> = masked.split('\n').map(|s| s.to_string()).collect();
+        for i in 0..mask_lines.len().min(raw_lines.len()) {
+            let mask = tdart_trim_right(&mask_lines[i]).to_string();
+            if mask.is_empty() {
+                continue;
+            }
+            let t = mask.trim_start().to_string();
+            if t != "case" && !t.starts_with("case ") {
+                continue;
+            }
+            if t.ends_with(':') || t.ends_with('{') || t.ends_with(',') {
+                continue;
+            }
+            ev += 1;
+        }
+    }
+    if flags & 4 != 0 {
+        let lines: Vec<String> = src.split('\n').map(|s| s.to_string()).collect();
+        let mut prev_indent = 0i32;
+        let mut prev_trimmed = String::new();
+        for raw in lines.iter() {
+            let trimmed = raw.trim_start().to_string();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let indent = (raw.len() - trimmed.len()) as i32;
+            let lead = &raw[..indent as usize];
+            if lead.contains(' ') && lead.contains('\t') {
+                ev += 1;
+            }
+            if flags & 8 != 0 && prev_trimmed.ends_with(':') && !prev_trimmed.starts_with('#') {
+                if indent <= prev_indent {
+                    ev += 1;
+                }
+            }
+            prev_indent = indent;
+            prev_trimmed = tdart_trim_right(raw).to_string();
+        }
+    }
+    ev
+}
+
+#[test]
+fn bench_line_lint_512kb() {
+    use crate::codelint::{
+        code_scan_core, F_BLOCK_COMMENT, F_JS_REGEX, F_SLASH_COMMENT, F_TRIPLE_QUOTE,
+    };
+    use crate::linelint::{line_lint_core, F_BLOCK_INDENT, F_CASE, F_INDENT, F_SEMICOLON};
+
+    let text = sample_code(512 * 1024);
+    let mb = text.len() as f64 / 1048576.0;
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let flags = F_SLASH_COMMENT | F_JS_REGEX | F_BLOCK_COMMENT | F_TRIPLE_QUOTE;
+    let scan = code_scan_core(&units, flags, &[0x2f, 0x2a], &[0x2a, 0x2f]).unwrap();
+    let masked_units = scan.masked;
+    let masked: String = String::from_utf16(&masked_units).unwrap();
+    let tops: Vec<i32> = scan.lines.iter().step_by(2).copied().collect();
+    let deltas: Vec<i32> = scan.lines.iter().skip(1).step_by(2).copied().collect();
+    let lflags = F_SEMICOLON | F_CASE | F_INDENT | F_BLOCK_INDENT;
+
+    let n_ev = line_lint_core(&units, &masked_units, &tops, &deltas, lflags).len() / 4;
+    let naive_ev = dart_like_line_lint(&text, &masked, &tops, &deltas, lflags);
+    assert!(n_ev > 100, "内核要真出事件: {}", n_ev);
+
+    let naive_t = min_of(10, || {
+        std::hint::black_box(dart_like_line_lint(&text, &masked, &tops, &deltas, lflags));
+    });
+    let core_t = min_of(10, || {
+        std::hint::black_box(line_lint_core(&units, &masked_units, &tops, &deltas, lflags));
+    });
+    // 真实调用路径就是一次把五个检查全打开（flags = 63），行表只建一份
+    let all_t = min_of(10, || {
+        std::hint::black_box(line_lint_core(&units, &masked_units, &tops, &deltas, 63));
+    });
+    // 真实调用路径：入参要拷两份 utf16（Dart 侧把 String 写进 Uint16List）
+    let arg_t = min_of(10, || {
+        let s: Vec<u16> = text.encode_utf16().collect();
+        let m: Vec<u16> = masked.encode_utf16().collect();
+        std::hint::black_box(line_lint_core(&s, &m, &tops, &deltas, lflags));
+    });
+
+    eprintln!(
+        "bench_line_lint_512kb: 输入 {:.2} MB（{} 行）→ 事件 {} 条（直译模型 {} 条，近似口径）\n  \
+dart_like_line_lint（3× split + 逐行 trim 子串）      = {:?} ({:.0} MB/s)\n  \
+pp_line_lint_scan 内核纯算                           = {:?} ({:.0} MB/s)\n  \
+pp_line_lint_scan 含入参 utf16 拷贝                   = {:?} ({:.0} MB/s)\n  \
+提速 = {:.1}x（纯算）/ {:.1}x（含拷贝）",
+        mb,
+        units.iter().filter(|&&c| c == 10).count(),
+        n_ev,
+        naive_ev,
+        naive_t,
+        mb / naive_t.as_secs_f64(),
+        core_t,
+        mb / core_t.as_secs_f64(),
+        arg_t,
+        mb / arg_t.as_secs_f64(),
+        naive_t.as_secs_f64() / core_t.as_secs_f64(),
+        naive_t.as_secs_f64() / arg_t.as_secs_f64(),
+    );
+    eprintln!(
+        "  附带：\n  同一个输入开满五个检查（flags=63：分号+case+缩进+样式+预处理）  = {:?}（行表/入参拷贝只付一次）",
+        all_t
+    );
+}
+
+#[test]
+fn bench_control_paren_512kb() {
+    use crate::codelint::{
+        code_scan_core, F_BLOCK_COMMENT, F_JS_REGEX, F_SLASH_COMMENT, F_TRIPLE_QUOTE,
+    };
+    use crate::linelint::control_paren_core;
+
+    // 样本特意塞满控制关键字（`sample_code` 里一个都没有，跑不出工作量）
+    let unit = "  if (value != null && value > 3) { log(\"step\"); }\n  while x\n  for (int i = 0; i < n; i++) {}\n  lock o\n";
+    let mut text = String::with_capacity(512 * 1024 + unit.len());
+    while text.len() < 512 * 1024 {
+        text.push_str(unit);
+    }
+    let mb = text.len() as f64 / 1048576.0;
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let flags = F_SLASH_COMMENT | F_JS_REGEX | F_BLOCK_COMMENT | F_TRIPLE_QUOTE;
+    let scan = code_scan_core(&units, flags, &[0x2f, 0x2a], &[0x2a, 0x2f]).unwrap();
+    let masked_units = scan.masked;
+    let masked: String = String::from_utf16(&masked_units).unwrap();
+
+    // Dart 直译：每个关键字命中都 `masked.substring(0, m.start).trimRight()`（O(n·k)）
+    fn dart_like_ctrl(masked: &str) -> usize {
+        let words = ["if", "while", "for", "foreach", "switch", "lock", "fixed"];
+        let bytes = masked.as_bytes();
+        let mut hits = 0usize;
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let mut matched = 0usize;
+            for w in words.iter() {
+                if bytes[i..].starts_with(w.as_bytes()) {
+                    let end = i + w.len();
+                    let next_word = end < bytes.len()
+                        && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+                    if !next_word {
+                        matched = w.len();
+                        break;
+                    }
+                }
+            }
+            if matched == 0 {
+                i += 1;
+                continue;
+            }
+            // substring(0, i) + trimRight：命中一次就拷一份前缀
+            let mut e = i;
+            while e > 0 && (bytes[e - 1] == b' ' || bytes[e - 1] == b'\t') {
+                e -= 1;
+            }
+            let before: Vec<u8> = bytes[..e].to_vec();
+            let prev_word_ok = before.ends_with(b"else") || before.ends_with(b"do") || before.ends_with(b"in");
+            let prev_char_ok = match before.last() {
+                None => true,
+                Some(&c) => ";{}):".contains(c as char),
+            };
+            if prev_word_ok || prev_char_ok {
+                let mut j = i + matched;
+                while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] != b'(' && bytes[j] != b'\n' && bytes[j] != b'\r' {
+                    hits += 1;
+                }
+            }
+            i += matched;
+        }
+        hits
+    }
+
+    let hits = control_paren_core(&masked_units).len() / 2;
+    assert!(hits > 100, "样本要真出命中: {}", hits);
+    let naive_t = min_of(10, || {
+        std::hint::black_box(dart_like_ctrl(&masked));
+    });
+    let core_t = min_of(10, || {
+        std::hint::black_box(control_paren_core(&masked_units));
+    });
+    let arg_t = min_of(10, || {
+        let m: Vec<u16> = masked.encode_utf16().collect();
+        std::hint::black_box(control_paren_core(&m));
+    });
+    eprintln!(
+        "bench_control_paren_512kb: 输入 {:.2} MB → 命中 {} 处\n  \
+dart_like（每命中 substring 前缀 + trimRight）      = {:?} ({:.0} MB/s)\n  \
+pp_control_paren_scan 内核纯算                      = {:?} ({:.0} MB/s)\n  \
+pp_control_paren_scan 含入参 utf16 拷贝              = {:?} ({:.0} MB/s)\n  \
+提速 = {:.1}x（纯算）/ {:.1}x（含拷贝）",
+        mb,
+        hits,
+        naive_t,
+        mb / naive_t.as_secs_f64(),
+        core_t,
+        mb / core_t.as_secs_f64(),
+        arg_t,
+        mb / arg_t.as_secs_f64(),
+        naive_t.as_secs_f64() / core_t.as_secs_f64(),
+        naive_t.as_secs_f64() / arg_t.as_secs_f64(),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// v1.70：表格逐格比较（500×50）
+// ---------------------------------------------------------------------------
+
+/// Dart 侧编码器：每格 `[u32 len][utf16]`。与 Dart 的真实写法一致 —— 单元格本身
+/// 不拷贝（直接按索引读 code unit，ASCII 快路径），只有 `lower` 时
+/// `toLowerCase()` 会分配一份。
+fn encode_cells(rows: &[Vec<String>], ncols: usize, lower: bool, out: &mut Vec<u16>) {
+    out.clear();
+    for r in rows {
+        for c in 0..ncols {
+            let s: &str = if c < r.len() { &r[c] } else { "" };
+            if s.is_ascii() {
+                let n = s.len();
+                out.push((n & 0xffff) as u16);
+                out.push((n >> 16) as u16);
+                if lower {
+                    for &b in s.as_bytes() {
+                        out.push(b.to_ascii_lowercase() as u16);
+                    }
+                } else {
+                    for &b in s.as_bytes() {
+                        out.push(b as u16);
+                    }
+                }
+            } else {
+                let low;
+                let t: &str = if lower {
+                    low = s.to_lowercase();
+                    &low
+                } else {
+                    s
+                };
+                let n = t.chars().map(|ch| ch.len_utf16()).sum::<usize>();
+                out.push((n & 0xffff) as u16);
+                out.push((n >> 16) as u16);
+                for ch in t.chars() {
+                    let mut buf = [0u16; 2];
+                    for u in ch.encode_utf16(&mut buf) {
+                        out.push(*u);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `_cellEq` 的直译（Dart 版）：`replaceAll(\s+,' ')` + `trim` + `toLowerCase`。
+fn dart_like_cell_eq(a: &str, b: &str, ignore_case: bool, ignore_ws: bool) -> bool {
+    fn collapse(s: &str) -> String {
+        let mut out = String::new();
+        let mut in_ws = false;
+        for ch in s.chars() {
+            if ch.is_whitespace() {
+                if !in_ws {
+                    out.push(' ');
+                }
+                in_ws = true;
+            } else {
+                out.push(ch);
+                in_ws = false;
+            }
+        }
+        out.trim().to_string()
+    }
+    let (mut x, mut y) = (a.to_string(), b.to_string());
+    if ignore_ws {
+        x = collapse(&x);
+        y = collapse(&y);
+    }
+    if ignore_case {
+        x = x.to_lowercase();
+        y = y.to_lowercase();
+    }
+    x == y
+}
+
+fn dart_like_table_compare(
+    left: &[Vec<String>],
+    right: &[Vec<String>],
+    ncols: usize,
+    ignore_case: bool,
+    ignore_ws: bool,
+) -> usize {
+    let n = left.len().min(right.len());
+    let mut changed = 0usize;
+    for i in 0..n {
+        for c in 0..ncols {
+            let lv = left[i].get(c).map(|s| s.as_str()).unwrap_or("");
+            let rv = right[i].get(c).map(|s| s.as_str()).unwrap_or("");
+            if !dart_like_cell_eq(lv, rv, ignore_case, ignore_ws) {
+                changed += 1;
+            }
+        }
+    }
+    changed
+}
+
+#[test]
+fn bench_table_compare_500x50() {
+    use crate::tablecmp::{pp_table_compare, TBL_F_IGNORE_CASE, TBL_F_IGNORE_WS};
+
+    let rows = 500usize;
+    let cols = 50usize;
+    let left = sample_table(rows, cols, 0);
+    // 右侧：90% 的格子和左侧一样，10% 改了一处
+    let mut right = left.clone();
+    for i in 0..rows {
+        for c in 0..cols {
+            if (i * 7 + c * 13) % 10 == 0 {
+                right[i][c] = format!("  changed-{}-{}  ", i, c);
+            }
+        }
+    }
+    let pairs: Vec<i32> = (0..rows as i32).flat_map(|i| vec![i, i]).collect();
+    let mask: Vec<u8> = vec![1u8; cols];
+
+    for (label, ignore_case, ignore_ws) in [
+        ("无选项", false, false),
+        ("忽略大小写", true, false),
+        ("忽略空白", false, true),
+        ("忽略大小写+空白", true, true),
+    ] {
+        let flags = (if ignore_ws { TBL_F_IGNORE_WS } else { 0 })
+            | (if ignore_case { TBL_F_IGNORE_CASE } else { 0 });
+        let naive_out = dart_like_table_compare(&left, &right, cols, ignore_case, ignore_ws);
+
+        // 内核路径（含 Dart 侧编码：编块时顺便 toLowerCase）
+        let mut out = vec![0i32; rows * cols];
+        let mut counts = vec![0i32; rows];
+        let mut kernel_out = 0usize;
+        let mut encode_t = std::time::Duration::from_secs(0);
+        let mut lb: Vec<u16> = Vec::with_capacity(rows * cols * 16);
+        let mut rb: Vec<u16> = Vec::with_capacity(rows * cols * 16);
+        let kernel_t = min_of(10, || {
+            let t0 = Instant::now();
+            encode_cells(&left, cols, false, &mut lb);
+            encode_cells(&right, cols, false, &mut rb);
+            encode_t = t0.elapsed();
+            let r = pp_table_compare(
+                lb.as_ptr(),
+                lb.len(),
+                rb.as_ptr(),
+                rb.len(),
+                rows as i32,
+                rows as i32,
+                cols as i32,
+                pairs.as_ptr(),
+                rows,
+                mask.as_ptr(),
+                flags,
+                out.as_mut_ptr(),
+                out.len(),
+                counts.as_mut_ptr(),
+            );
+            assert_eq!(r, 0, "内核必须成功");
+            kernel_out = counts.iter().sum::<i32>() as usize;
+            std::hint::black_box(kernel_out);
+        });
+        assert_eq!(naive_out, kernel_out, "{}：逐格结果必须一致", label);
+        let naive_t = min_of(10, || {
+            std::hint::black_box(dart_like_table_compare(&left, &right, cols, ignore_case, ignore_ws));
+        });
+        // 内核纯算（缓冲区已在外面编好）
+        let kernel_only_t = min_of(10, || {
+            std::hint::black_box(pp_table_compare(
+                lb.as_ptr(),
+                lb.len(),
+                rb.as_ptr(),
+                rb.len(),
+                rows as i32,
+                rows as i32,
+                cols as i32,
+                pairs.as_ptr(),
+                rows,
+                mask.as_ptr(),
+                flags,
+                out.as_mut_ptr(),
+                out.len(),
+                counts.as_mut_ptr(),
+            ));
+        });
+        eprintln!(
+            "bench_table_compare_500x50 [{}]: {} 格，变化 {} 格\n  \
+dart 逐格 _cellEq 直译（含 normalize 分配）        = {:?}\n  \
+内核路径合计（编码 + pp_table_compare）            = {:?}（编码 {:?} + 内核 {:?}）\n  \
+提速 = {:.1}x（内核纯算 {:.1}x）",
+            label,
+            rows * cols,
+            naive_out,
+            naive_t,
+            kernel_t,
+            encode_t,
+            kernel_only_t,
+            naive_t.as_secs_f64() / kernel_t.as_secs_f64(),
+            naive_t.as_secs_f64() / kernel_only_t.as_secs_f64(),
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// v1.72：样式检查（_checkStyle）与预处理指令配对（_checkPreprocessor）
+// ---------------------------------------------------------------------------
+
+/// Dart `_checkStyle` 的直译：`src.split('\n')` 建一份 `List<String>`（每行一个
+/// 子串），逐行 `endsWith('\r')` 摘回车、`_trimRight` / `trim()` 判行尾空白，
+/// 空行连计到第 3 个报一条。
+fn dart_like_style(src: &str) -> usize {
+    let lines: Vec<String> = src.split('\n').map(|s| s.to_string()).collect();
+    let mut offset = 0usize;
+    let mut blank_run = 0usize;
+    let mut ev = 0usize;
+    for raw in lines.iter() {
+        let line_start = offset;
+        offset += raw.len() + 1;
+        // CRLF：Dart 这里 `raw.substring(0, raw.length - 1)` 会再分配一次
+        let body: &str = if raw.ends_with('\r') {
+            &raw[..raw.len() - 1]
+        } else {
+            raw.as_str()
+        };
+        let trimmed = tdart_trim_right(body);
+        let blank = body.trim().is_empty();
+        if !blank && trimmed.len() != body.len() {
+            // Dart 里 `trimmed` 是 substring（分配）+ 一条 LintDiagnostic
+            let _owned = trimmed.to_string();
+            ev += 1;
+        }
+        if blank {
+            blank_run += 1;
+            if blank_run == 3 {
+                ev += 1;
+            }
+        } else {
+            blank_run = 0;
+        }
+    }
+    ev
+}
+
+#[test]
+fn bench_style_512kb() {
+    use crate::codelint::{
+        code_scan_core, F_BLOCK_COMMENT, F_JS_REGEX, F_SLASH_COMMENT, F_TRIPLE_QUOTE,
+    };
+    use crate::linelint::{line_lint_core, F_STYLE};
+
+    // 样本：普通代码 + 混入行尾空白与连续空行（否则测不出工作量）
+    let mut text = sample_code(512 * 1024);
+    text.push_str("int trail = 1;   \nint tab = 2;\t\n\n\n\n\n");
+    let mb = text.len() as f64 / 1048576.0;
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let flags = F_SLASH_COMMENT | F_JS_REGEX | F_BLOCK_COMMENT | F_TRIPLE_QUOTE;
+    let scan = code_scan_core(&units, flags, &[0x2f, 0x2a], &[0x2a, 0x2f]).unwrap();
+    let masked_units = scan.masked;
+
+    let n_ev = line_lint_core(&units, &masked_units, &[], &[], F_STYLE).len() / 4;
+    let naive_ev = dart_like_style(&text);
+    assert_eq!(n_ev, naive_ev, "内核与直译模型的事件条数必须一致");
+
+    let naive_t = min_of(10, || {
+        std::hint::black_box(dart_like_style(&text));
+    });
+    let core_t = min_of(10, || {
+        std::hint::black_box(line_lint_core(&units, &masked_units, &[], &[], F_STYLE));
+    });
+    let arg_t = min_of(10, || {
+        let s: Vec<u16> = text.encode_utf16().collect();
+        std::hint::black_box(line_lint_core(&s, &s, &[], &[], F_STYLE));
+    });
+
+    eprintln!(
+        "bench_style_512kb: 输入 {:.2} MB（{} 行）→ 事件 {} 条（直译模型 {} 条）\n  \
+dart_like_checkStyle（split + 逐行 trim/substring）   = {:?} ({:.0} MB/s)\n  \
+pp_line_lint_scan(F_STYLE) 内核纯算                  = {:?} ({:.0} MB/s)\n  \
+pp_line_lint_scan(F_STYLE) 含入参 utf16 拷贝          = {:?} ({:.0} MB/s)\n  \
+提速 = {:.1}x（纯算）/ {:.1}x（含拷贝）",
+        mb,
+        units.iter().filter(|&&c| c == 10).count(),
+        n_ev,
+        naive_ev,
+        naive_t,
+        mb / naive_t.as_secs_f64(),
+        core_t,
+        mb / core_t.as_secs_f64(),
+        arg_t,
+        mb / arg_t.as_secs_f64(),
+        naive_t.as_secs_f64() / core_t.as_secs_f64(),
+        naive_t.as_secs_f64() / arg_t.as_secs_f64(),
+    );
+}
+
+/// Dart `_checkPreprocessor`（`_preprocRe` + `multiLine`）的直译模型：
+/// 正则引擎要**逐位置**尝试匹配（`multiLine` 下 `^` 的判定要读前一个字符），
+/// 每个命中还要造一个 `RegExpMatch`。这里按同样的工作量直译：
+/// 扫过整篇文本的每一个 code unit，行首处才做关键字判断，命中即分配一个匹配对象。
+fn dart_like_preproc(masked: &str) -> usize {
+    let bytes = masked.as_bytes();
+    let mut hits = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // 正则引擎在 multiLine 下的锚点判定：前一个字符是 '\n'（或文本开头）
+        let line_start = i == 0 || bytes[i - 1] == b'\n';
+        if !line_start {
+            i += 1;
+            continue;
+        }
+        let mut k = i;
+        while k < bytes.len() && (bytes[k] == b' ' || bytes[k] == b'\t') {
+            k += 1;
+        }
+        if k < bytes.len() && bytes[k] == b'#' {
+            k += 1;
+            for kw in [
+                "if", "ifdef", "ifndef", "elif", "else", "endif", "region", "endregion",
+            ] {
+                if bytes[k..].starts_with(kw.as_bytes()) {
+                    let end = k + kw.len();
+                    let boundary = end >= bytes.len()
+                        || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+                    if boundary {
+                        // RegExpMatch 对象（start/end/group 字符串）
+                        let m = (i, end, kw.to_string());
+                        std::hint::black_box(m.0 + m.1 + m.2.len());
+                        hits += 1;
+                        break;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    hits
+}
+
+#[test]
+fn bench_preproc_512kb() {
+    use crate::codelint::{
+        code_scan_core, F_BLOCK_COMMENT, F_JS_REGEX, F_SLASH_COMMENT, F_TRIPLE_QUOTE,
+    };
+    use crate::linelint::{line_lint_core, F_PREPROC};
+
+    // 样本：C 风格代码，每 20 行一个 #if/#endif 或 #region/#endregion
+    let unit = "#if defined(FOO)\nint a = 1;\n#endif\n#region block\nint b = 2;\n#endregion\n";
+    let mut text = String::with_capacity(512 * 1024 + unit.len());
+    while text.len() < 512 * 1024 {
+        text.push_str(unit);
+    }
+    let mb = text.len() as f64 / 1048576.0;
+    let units: Vec<u16> = text.encode_utf16().collect();
+    // C 画像：跑 `_checkPreprocessor` 的语言（C/C++/C#/ObjC）都没有 `#` 行注释
+    let flags = F_SLASH_COMMENT | F_JS_REGEX | F_BLOCK_COMMENT | F_TRIPLE_QUOTE;
+    let scan = code_scan_core(&units, flags, &[0x2f, 0x2a], &[0x2a, 0x2f]).unwrap();
+    let masked_units = scan.masked;
+    let masked: String = String::from_utf16(&masked_units).unwrap();
+
+    let n_ev = line_lint_core(&units, &masked_units, &[], &[], F_PREPROC).len() / 4;
+    let n_hits = dart_like_preproc(&masked);
+    assert!(n_hits > 100, "样本要真出命中: {}", n_hits);
+
+    let naive_t = min_of(10, || {
+        std::hint::black_box(dart_like_preproc(&masked));
+    });
+    let core_t = min_of(10, || {
+        std::hint::black_box(line_lint_core(&units, &masked_units, &[], &[], F_PREPROC));
+    });
+    // 固定开销（只建行起点表，不跑任何 pass）：真实调用里这笔成本由五六个检查摊，
+    // 所以「内核增量」才是 preproc 自己真正加的开销。
+    let fixed_t = min_of(10, || {
+        std::hint::black_box(line_lint_core(&units, &masked_units, &[], &[], 0));
+    });
+    let arg_t = min_of(10, || {
+        let s: Vec<u16> = text.encode_utf16().collect();
+        let m: Vec<u16> = masked.encode_utf16().collect();
+        std::hint::black_box(line_lint_core(&s, &m, &[], &[], F_PREPROC));
+    });
+    let incr = core_t.saturating_sub(fixed_t);
+    eprintln!(
+        "bench_preproc_512kb: 输入 {:.2} MB（{} 行）→ 命中 {} 处（内核事件 {} 条）\n  \
+模型 A：同结构直译（逐位置尝试 + 每命中一个 match 对象，**Dart 正则引擎的下限**） = {:?} ({:.0} MB/s)\n  \
+模型 B：Dart `split('\\n')` + 逐行判前缀（另一种写法，无正则）              = {:?}\n  \
+pp_line_lint_scan(F_PREPROC) 内核纯算（含共享行表 {:?}）                 = {:?} ({:.0} MB/s)\n  \
+  其中 preproc 自己那一趟（内核纯算 − 行表）                                = {:?}\n  \
+pp_line_lint_scan(F_PREPROC) 含入参 utf16 拷贝                             = {:?} ({:.0} MB/s)\n  \
+比值：模型 A / 内核纯算 = {:.1}x；模型 A / 内核增量 = {:.1}x",
+        mb,
+        units.iter().filter(|&&c| c == 10).count(),
+        n_hits,
+        n_ev,
+        naive_t,
+        mb / naive_t.as_secs_f64(),
+        dart_like_preproc_split(&masked),
+        fixed_t,
+        core_t,
+        mb / core_t.as_secs_f64(),
+        incr,
+        arg_t,
+        mb / arg_t.as_secs_f64(),
+        naive_t.as_secs_f64() / core_t.as_secs_f64(),
+        naive_t.as_secs_f64() / incr.as_secs_f64(),
+    );
+}
+
+/// 模型 B：Dart 侧另一种写法（`split('\n')` + 逐行判前缀），用来给「Dart 侧
+/// 换个写法能到多快」一个零头参考 —— 它不是现在 Dart 代码的写法（现在是整篇
+/// `multiLine` 正则），所以只作对照，不进提速比分。
+fn dart_like_preproc_split(masked: &str) -> usize {
+    let lines: Vec<String> = masked.split('\n').map(|s| s.to_string()).collect();
+    let mut hits = 0usize;
+    for line in lines.iter() {
+        let b = line.as_bytes();
+        let mut k = 0usize;
+        while k < b.len() && (b[k] == b' ' || b[k] == b'\t') {
+            k += 1;
+        }
+        if k >= b.len() || b[k] != b'#' {
+            continue;
+        }
+        k += 1;
+        for kw in [
+            "if", "ifdef", "ifndef", "elif", "else", "endif", "region", "endregion",
+        ] {
+            if b[k..].starts_with(kw.as_bytes()) {
+                let end = k + kw.len();
+                if end >= b.len() || !(b[end].is_ascii_alphanumeric() || b[end] == b'_') {
+                    hits += 1;
+                    break;
+                }
+            }
+        }
+    }
+    hits
+}
+/// 探针：`line_lint_core` 的**固定开销**（只建行起点表、不跑任何 pass，flags = 0）
+/// 与两个 pass 的增量成本。用来验证「行表只存起点 + 只在换行位置一致时建一张表」
+/// 这次优化的收益（1.22 ms → 0.31 ms @ 512 KB / 44k 行）。
+#[test]
+fn bench_probe_line_table_cost() {
+    use crate::codelint::{code_scan_core, F_BLOCK_COMMENT, F_JS_REGEX, F_SLASH_COMMENT, F_TRIPLE_QUOTE};
+    use crate::linelint::line_lint_core;
+    let unit = "#if defined(FOO)\nint a = 1;\n#endif\n#region block\nint b = 2;\n#endregion\n";
+    let mut text = String::with_capacity(512 * 1024 + unit.len());
+    while text.len() < 512 * 1024 { text.push_str(unit); }
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let flags = F_SLASH_COMMENT | F_JS_REGEX | F_BLOCK_COMMENT | F_TRIPLE_QUOTE;
+    let scan = code_scan_core(&units, flags, &[0x2f, 0x2a], &[0x2a, 0x2f]).unwrap();
+    let m = scan.masked;
+    let zero = min_of(10, || { std::hint::black_box(line_lint_core(&units, &m, &[], &[], 0)); });
+    let p = min_of(10, || { std::hint::black_box(line_lint_core(&units, &m, &[], &[], 32)); });
+    let s = min_of(10, || { std::hint::black_box(line_lint_core(&units, &m, &[], &[], 16)); });
+    eprintln!(
+        "bench_probe_line_table_cost: 固定开销（只建行起点表，flags=0）={:?} | +F_PREPROC 增量={:?} | +F_STYLE 增量={:?}",
+        zero,
+        p.saturating_sub(zero),
+        s.saturating_sub(zero)
+    );
+}

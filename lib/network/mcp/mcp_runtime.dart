@@ -532,6 +532,13 @@ class McpToolRuntime {
   static bool isCurrentCancelled() =>
       (Zone.current[#mcp_cancel_token] as McpCancelToken?)?.isCancelled ?? false;
 
+  /// 当前 Zone 内运行的工具的取消信号（未登记可取消调用时为 null）。
+  ///
+  /// 给「阻塞等待型」工具用：等 `signal` 完成即可在客户端 `notifications/cancelled`
+  /// 到达的瞬间被唤醒，不必每隔几十毫秒醒来查一次 [isCurrentCancelled]。
+  static Future<void>? get currentCancelSignal =>
+      (Zone.current[#mcp_cancel_token] as McpCancelToken?)?.signal;
+
   static void _cleanupCancellation(String key) {
     _cancellations.remove(key);
   }

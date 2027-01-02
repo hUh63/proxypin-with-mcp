@@ -17,12 +17,31 @@
 // 工具箱统一的工具条与「整块上色」切换控件。
 //
 // 设计约束（用户反馈汇总）：
-//   * 每个工具页的工具列看起来都一样：图标 20dp、命中区 40×40、圆角 10dp，
+//   * 每个工具页的工具列看起来都一样：图标 20dp、视觉胶囊 40×40、圆角 10dp、
+//     **命中区 48×48**（Material 最小可点击尺寸，视觉尺寸不变），
 //     选中/打开态是**整块** secondaryContainer 胶囊，不是只给图标染个色；
 //   * 窄屏下工具条横向滚动，不再折行把编辑区顶下去（原来 Wrap 换行后高度翻倍）；
 //   * 图标必须一眼能看出是什么：同一语义在所有页面用同一图标（见 [ToolIcons]）。
 
 import 'package:flutter/material.dart';
+
+/// 工具条动作按钮的尺寸规范（同一工具条内所有按钮共用，避免大小不一）。
+class ToolActionMetrics {
+  ToolActionMetrics._();
+
+  /// 命中区边长：Material 最小可点击尺寸 48×48dp。
+  static const double tapSize = 48;
+
+  /// 视觉胶囊边长（整块上色区域）与图标尺寸。
+  static const double visualSize = 40;
+  static const double iconSize = 20;
+
+  /// 视觉圆角。
+  static const double radius = 10;
+
+  /// 视觉圆角常量（供其它需要同款胶囊的地方复用）。
+  static const BorderRadius borderRadius = BorderRadius.all(Radius.circular(radius));
+}
 
 /// 工具箱里各动作的统一图标表（同一语义跨页面保持同一个图标）。
 class ToolIcons {
@@ -46,10 +65,11 @@ class ToolIcons {
   static const IconData logs = Icons.terminal_outlined;
 }
 
-/// 工具条上的单个动作按钮：40×40 命中区 / 20dp 图标 / 圆角 10dp。
+/// 工具条上的单个动作按钮：命中区 48×48 / 视觉胶囊 40×40 / 20dp 图标 / 圆角 10dp。
 ///
-/// [selected] 为 true 时整块按钮上色（secondaryContainer + onSecondaryContainer），
-/// 不再是「只有图标/文字变色」。
+/// 命中区比视觉大一圈（Material 要求最小点击尺寸 48dp），圆角与视觉一致，
+/// 所以水波纹不会显得比按钮本身更方；[selected] 为 true 时整块按钮上色
+/// （secondaryContainer + onSecondaryContainer），不再是「只有图标/文字变色」。
 class ToolActionButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
@@ -94,44 +114,53 @@ class ToolActionButton extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 400),
-      child: Material(
-        color: bg ?? Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onPressed,
-          borderRadius: BorderRadius.circular(10),
-          child: SizedBox(
-            width: 40,
-            height: 40,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Icon(icon, size: 20, color: fg),
-                if (badge != null && badge! > 0)
-                  Positioned(
-                    right: 3,
-                    top: 3,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 3.5, vertical: 1),
-                      decoration: BoxDecoration(
-                        color: badgeColor,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      constraints: const BoxConstraints(minWidth: 15),
-                      child: Text(
-                        badge! > 99 ? '99+' : '$badge',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 9.5,
-                          height: 1.15,
-                          fontWeight: FontWeight.w600,
-                          color: selected ? cs.secondaryContainer : cs.surface,
+      child: SizedBox(
+        width: ToolActionMetrics.tapSize,
+        height: ToolActionMetrics.tapSize,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: ToolActionMetrics.borderRadius,
+            child: Center(
+              // 视觉尺寸固定 40×40：选中/按下态的整块胶囊仍是 40，命中区是外圈 48。
+              child: Ink(
+                width: ToolActionMetrics.visualSize,
+                height: ToolActionMetrics.visualSize,
+                decoration: BoxDecoration(
+                  color: bg ?? Colors.transparent,
+                  borderRadius: ToolActionMetrics.borderRadius,
+                ),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Icon(icon, size: ToolActionMetrics.iconSize, color: fg),
+                    if (badge != null && badge! > 0)
+                      Positioned(
+                        right: 3,
+                        top: 3,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 3.5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: badgeColor,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          constraints: const BoxConstraints(minWidth: 15),
+                          child: Text(
+                            badge! > 99 ? '99+' : '$badge',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              height: 1.15,
+                              fontWeight: FontWeight.w600,
+                              color: selected ? cs.secondaryContainer : cs.surface,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-              ],
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -163,7 +192,8 @@ class ToolActionBar extends StatelessWidget {
       ],
     );
     return Container(
-      height: 44,
+      // 高度 = 命中区边长：按钮命中区放大到 48 后，44 的老高度会把子项压到溢出。
+      height: ToolActionMetrics.tapSize,
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.45), width: 0.6)),
       ),

@@ -442,7 +442,6 @@ class _McpServiceDialogState extends State<McpServiceDialog> {
     var cs = theme.colorScheme;
 
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       backgroundColor: cs.surface,
       insetPadding: const EdgeInsets.all(24),
       child: SizedBox(

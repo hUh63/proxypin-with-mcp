@@ -79,6 +79,7 @@ class McpEventAutomation {
     _listeners[eventName]?.remove(callback);
     if (_listeners[eventName]?.isEmpty == true) {
       _listeners.remove(eventName);
+      _dropCaptureThreshold(eventName);
     }
     _prunePatternCache();
   }
@@ -86,6 +87,7 @@ class McpEventAutomation {
   /// 移除所有监听器
   void removeAllListeners(String eventName) {
     _listeners.remove(eventName);
+    _dropCaptureThreshold(eventName);
     _prunePatternCache();
   }
 
@@ -93,6 +95,21 @@ class McpEventAutomation {
   void clearAllListeners() {
     _listeners.clear();
     _requestPatternCache.clear();
+    _captureThresholds.clear();
+  }
+
+  /// 监听器没了就把它的阈值登记也摘掉。
+  ///
+  /// `_captureThresholds` 只在 addListener 里加、从不删：反复创建/删除
+  /// 「抓到第 N 个包」的自动化会让这个 Set 一直涨，而且已经删掉的阈値仍然
+  /// 让 [_countCapture] 每来一条请求都数一次数（白做功）。
+  void _dropCaptureThreshold(String eventName) {
+    if (!eventName.startsWith('capture_threshold:')) return;
+    final n = int.tryParse(eventName.substring('capture_threshold:'.length));
+    if (n == null) return;
+    // 同一个阈值可能还有别的监听器（多个自动化用同一阈值），有人就不再摘。
+    if (_listeners.containsKey(eventName)) return;
+    _captureThresholds.remove(n);
   }
 
   /// 清掉已经没有监听器的事件所对应的正则缓存。
@@ -112,14 +129,16 @@ class McpEventAutomation {
   }
 
   /// 触发事件
-  /// 每个请求数一下，命中阈值就触发一次（同一阈值只触发一次/会话）。
+  /// 每个请求数一下，命中阈値就触发一次（同一阈值只触发一次/会话）。
+  ///
+  /// 热路径：本方法在**每条被抓到的请求**上都会走一遍。旧实现每次都用
+  /// `_captureThresholds.where(...).toList()` 做一次「全量扫描 + 建一个 List」，
+  /// 而阈值命中是「一个整数是否在集合里」——集合本来就 O(1)，不需要分配。
   void _countCapture() {
     if (_captureThresholds.isEmpty) return;
     _captureCount++;
-    final hit = _captureThresholds.where((t) => t == _captureCount).toList();
-    for (final t in hit) {
-      triggerCaptureCountThreshold(_captureCount, t);
-    }
+    if (!_captureThresholds.contains(_captureCount)) return;
+    triggerCaptureCountThreshold(_captureCount, _captureCount);
   }
 
   void _triggerEvent(String eventName, dynamic data) {

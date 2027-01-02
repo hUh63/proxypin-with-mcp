@@ -189,6 +189,88 @@ network_condition / websocket / quic / artex），模型看到的组名和 tools
 |------|------|
 | `test/mcp/mcp_resource_and_time_args_test.dart`（新） | `resourceContentsBytes` 与「jsonEncode 两遍」逐值等价（引号 / 反斜杠 / 控制字符 / Unicode / 嵌套 / 标量 / 列表型资源 / URI 里的引号），`resources/read` 经 `/mcp` 回来仍是合法 JSON-RPC（`_PreEncodedJson` 接线）；`parseTimeArg` 认 ISO、13 位 epoch 毫秒、10 位 epoch 秒，非法输入返回 null；`flows` 的 schema 声明了 `since_ms` 且 `since_time` 写明 epoch；`flows` 带 `since_ms` / `since_time`（数字与字符串两种）调用不被参数校验拒掉 |
 
+## v1.69.205 事件驱动等待 / 传输层加固（MCP 模块）
+
+### 热路径与等待模型
+
+| 位置 | 原来 | 现在 | 收益 |
+|------|------|------|------|
+| `mcp_server.dart` `_handleWaitForFlow` | `while (!matched.isCompleted && elapsed < timeoutMs) { if (cancelled) ...; await Future.delayed(20ms); }` —— 每 20ms 醒一次：默认 10s = 500 次唤醒，最长 120s = 6000 次唤醒，纯忙等；并发闸允许多个调用同时在跑时这些短定时器会一直占着事件循环 | 新增 `lib/network/mcp/mcp_wait_gate.dart` 的 `mcpAwaitOnce()`：命中（监听回调 complete）/ 超时（**单个** `Timer`）/ 取消（cancel token 的 `signal`）三路竞争，等待期间零唤醒，返回时定时器一定被 `cancel` | 一次 120s 等待的唤醒次数 6000 → 0（只留 1 个 Timer） |
+| `mcp_event_automation.dart` `_countCapture` | 每条被抓到的请求都跑 `_captureThresholds.where(...).toList()`：一次全量扫描 + 每次分配一个 `List` | `Set.contains(_captureCount)` 判命中，命中才触发 | 一条请求一次 List 分配 → 0；判定 O(n) → O(1) |
+
+### 正确性
+
+| 文件 | 问题 | 修法 |
+|------|------|------|
+| `mcp_h2_server.dart` `_literal` | HPACK 字符串长度写成 `len & 0x7f`：长度 ≥128 时被截断（最高位还是 Huffman 标志位），对端按声明的长度读走的字节数与实际写入的对不上 → 整块 HPACK 错位，该连接上后续响应全部解不出来 | 按 RFC 7541 §5.1 写 `_hpackInt()`：前缀全 1 + 多字节续位 |
+| 同上 `_onHeaders` / `_onContinuation` | 头部块（HEADERS + CONTINUATION）无上限：只发续片不给 `END_HEADERS` 就能把连接变成内存无底洞（CONTINUATION flood）；半成品流也不限量 | 头部块 64KB、单流请求体 16MB、单连接 128 个并发流，超限一律 `RST_STREAM(ENHANCE_YOUR_CALM)` 并丢弃该流状态 |
+| 同上 `_awaitWindow` | 兜底 `Timer(30s)` 从不 cancel：对端正常回 WINDOW_UPDATE 后定时器仍挂着，每个被流控卡过的流留一个 30 秒悬挂 Timer（闭包还钉住连接对象） | waiter 与 Timer 一一对应登记，完成/`RST_STREAM`/`destroy` 三条路径都 `cancel` |
+| `mcp_task_executor.dart` `_postWebhook` | `res.drain()` 没有超时：对端回 chunked 又不结束时永远挂着；而 `McpScheduler._checkTasks` 有防重入标记 `_checking`，卡一次之后**所有定时任务永久不再触发**（只能重启 App） | `postUrl` / `close` / `drain` 每段都加超时 | 
+| `mcp_scheduler.dart` `_checkTimer` | 10 秒周期定时器一旦启动就永不停止：任务全部跑完/取消后仍每 10 秒醒一次；`_tasks` 也没有条数上限（整表 JSON 每次全量落盘） | 空表时 `_stopCheckTimerIfIdle()` 取消定时器（`scheduleTask` / `loadTasks` 再拉起）；新增 `maxTasks = 200` 上限 |
+| `mcp_rule_engine.dart` `_executeWebhook` | `payload = params?['payload'] as Map<String, dynamic>? ?? {}` 之后原地 `payload['timestamp'] = ...`：**把运行时数据写回规则自己的定义**（`saveRules()` 时跟着落盘，每次评估再长一层），若那份是 const/不可改 Map 则直接抛 `UnsupportedError`，webhook 一次都发不出去 | 先 `Map.from` 拷贝一份再补字段；`headers` 同样宽容解析 |
+| `mcp_automation_manager.dart` `_modifyResponse` | `params['body'] as String`：body 写成数字/对象时抛 `TypeError`，被 `_executeTask` 的兜底 catch 吞成一条日志 —— 动作静默失效 | 与 `_modifyRequest` 同口径宽容转换（非 String 走 `'$raw'`） |
+| 同上 `_callWebhook` | 只有 `body is Map` 才发 body：`body` 配成字符串（模板报文）时**整段被丢掉**且没有任何日志；`Content-Type` 也一律硬标 JSON | 字符串 / 其它标量也按原文发送；`Content-Type` 仅对 Map 体默认 JSON（`headers` 仍可覆盖） |
+| 同上 `dispose` | 只取消 `_intervalTimer`，`_saveTasksDebounce` 还挂着（页面关掉后再触发一次写盘） | 一并取消 |
+| `mcp_server.dart` `_stopNow` | `await conn.close()`（SSE 连接）与 `await server.close()` 都没有上限：一条不读数据的 SSE 连接或一个长调用（`wait_for_flow` 上限 120s）就能让 `stop()` 永远不返回；而 start/stop/restart 全串在 `_synchronized` 那把锁上 → 之后任何启停都排队等死 | SSE `close()` 加 2s 超时；新增 `_closeServerGracefully()`：先优雅关，2s 没关干净就 `close(force: true)` |
+| 同上 `initialize` / `prompts/get` | `params?['protocolVersion'] as String?`、`params['name'] as String?` 遇到非字符串值抛 `TypeError` → 兜底 catch 收成 `-32603 Internal error`（普通参数错误看起来像服务端崩了） | 用 `mcpAsString()` 宽容取，`prompts/get` 空名同样按 `-32602` 处理 |
+
+### 测试
+
+| 文件 | 覆盖 |
+|------|------|
+| `test/mcp/mcp_wait_gate_test.dart`（新） | `mcpAwaitOnce` 三种结束原因（命中/超时/取消）与返回结构、进入等待前已取消、无取消信号、超时或取消之后才命中（不抛错不改变结果）、命中抛错原样传播、已完成 matched 直接取值、命中与取消同时就绪时命中优先、单个 Timer 的超时精度、50 路并发互不串台 |
+| `test/mcp/h2_server_test.dart`（增） | 响应头值 300 字节（>127）时 HPACK 仍能完整解出（`_hpackInt` 回归）；CONTINUATION 洪水（累计 80KB > 64KB）回 `RST_STREAM(ENHANCE_YOUR_CALM)` |
+
+## v1.69.205 续 · 遗留点收尾（MCP 模块）
+
+上一版报告里「遗留未做」逐条清掉。
+
+### 工作流校验：O(V²) → O(V+E)，递归 → 显式栈
+
+| 位置 | 问题 | 修法 |
+|------|------|------|
+| `script_workflow_engine.dart` `ScriptWorkflow.validate()` | ① DFS 里每遇到一个节点就 `nodes.where((n) => n.id == nodeId)` 扫全表 → 每节点一次全表扫描，整体 O(V×E)（2000 节点图约 400 万次 id 比较）；② 递归 DFS，依赖链上万级就把 Dart 调用栈打爆（`StackOverflowError` 是 Error，`registerWorkflow` 外面没有 catch，直接崩前台） | 新增 `ScriptWorkflow.nodeIndex`（按 id 建 Map，重复 id 先出现者为准，与旧 `where(...).first` 一致）；DFS 改成三色 + 显式栈迭代（`_DfsFrame{id,index}`），只用堆内存。判定逻辑与旧实现等价：白=未访问 / 灰=在栈上（遇灰=回边=有环）/ 黑=已查完 |
+| 同上 `_executeNodeWithRetry` | 遇到「依赖失败但声明了 continueOnError」时，为找那个依赖节点的 `continueOnError` 线性扫 `workflow.nodes` → V 节点 × E 依赖 = O(V×E) | `_executeNodesTopologically` 建一次 `workflow.nodeIndex` 传下去，查表 O(1)（不传时保留旧的线性兜底，供其它调用点/单测） |
+
+诊断结果不变：缺失依赖仍**先**判 false（在判环之前），环检测顺序仍是「按 `nodes` 顺序取根、依赖按声明顺序深入」。
+
+### `enableRule` / `disableRule` 语义统一
+
+| 位置 | 问题 | 修法 |
+|------|------|------|
+| `mcp_rule_engine.dart` `enableRule` | 找不到规则时 `_rules.firstWhere(..., orElse: () => throw Exception('Rule not found'))`，而结构完全对称的 `disableRule` 是静默跳过 —— 两种失败语义并存。UI 的 `_toggleRule` 直接调用、外面没有 try/catch（点到一条刚被异步删掉的规则就是一次未捕获异常） | 两个方法都改成返回 `bool`（有没有真的改到那条规则），找不到时记一条 `logger.w` 并返回 false。**不抛异常** |
+
+全仓 grep 调用点：`lib/ui/mobile/setting/mcp_automation.dart` 的 `_toggleRule`（不看返回值、不 try/catch）与两个测试（`mcp_rule_engine_test.dart` / `mcp_state_refresh_test.dart`，同样不看返回值），**没有任何地方依赖这个 throw**（无 `on Exception` / `catch` 分支），所以 `void → bool` 是源码兼容改动，UI 无需修改。
+
+### h2c：RFC 9113 细化
+
+| 位置 | 问题 | 修法 |
+|------|------|------|
+| `mcp_h2_server.dart` 首帧 SETTINGS | 只发空 SETTINGS，对端不知道我们的头部上限（发完 1MB 头部才吃一发 RST_STREAM） | 首帧通告 `SETTINGS_MAX_HEADER_LIST_SIZE(0x6) = 65536`（与本地 64KB 头部上限取同一数值，保守口径） |
+| 同上 SETTINGS 分支 `SETTINGS_INITIAL_WINDOW_SIZE` | delta 被加到**连接级** `_connSendWindow` 上：① 改错对象（连接窗口只由 WINDOW_UPDATE 调整）；② 流级 `sendWindow` 恒为常量 65535 → 对端把初始窗口调小（如 64KB→16KB）时我们照样按 65535 灌，直接违反流控；调大时又白白少发 | 新增 `_peerInitialWindowSize`：差值 `新值-旧值` 按 RFC 9113 §6.9.2 加到**每条已存在流**的 `sendWindow`；新流初值也取它（`_Stream(sid)..sendWindow = _peerInitialWindowSize`）；连接窗口不再被该 SETTINGS 触碰 |
+| 同上 下溢 | — | **保留负窗口**（不 clamp 到 0）：RFC 要求发送方跟踪负窗口，收到 WINDOW_UPDATE 补回正值前不得再发流控帧 —— clamp 到 0 反而会让我们多发对方装不下的数据。`_sendResponse` 用 `sendWindow <= 0` 判定禁发，负值天然被挡住 |
+| 同上 非法值 / 非法帧 | `SETTINGS_INITIAL_WINDOW_SIZE > 2^31-1` 被静默接受；SETTINGS 挂在非 0 stream / 长度非 6 倍数也被接受 | 前者按连接错误 `FLOW_CONTROL_ERROR(0x3)`、后者按 `PROTOCOL_ERROR(0x1)` 回 GOAWAY 再断（`_failConnection(sid, code: …)` 新增错误码参数） |
+
+### `virtual_display` 固定 sleep → 条件等待
+
+grep `Duration(milliseconds:` 全量核对后只剩 3 处阻塞等待，全部在 `virtual_display` 里，且**都没有可订阅的事件源**（原生 MethodChannel 只提供拉取，虚拟屏的视图树也只能靠 `dumpUi` 主动取），因此**不能**做成 `addFlowListener` 那种事件驱动。改成「条件满足就早退 + 取消/超时事件化」：
+
+| action | 原来 | 现在 | 收益 |
+|--------|------|------|------|
+| `unlock` | `await Future.delayed(300ms)` 无条件睡满再读 status | 轮询 `status` 直到 `locked == false` 或 300ms 上限（间隔 50ms） | 宿主几十毫秒就写完 state：典型 300ms → ~50ms；最坏不变 |
+| `resize` | `await Future.delayed(600ms)` 无条件睡满 | 先记状态指纹（`displayId/宽x高@dpi`），`resize` 后轮询到指纹变化或 600ms 上限 | 典型 600ms → ~50ms；返回结构不变（`stateJson + cmdResult`） |
+| `wait_change` | `while (elapsed < timeout) { if (cancelled) return; await 250ms; dumpUi; }` | 每次「睡着等下一轮」换成 `mcpAwaitOnce(matched: 250ms, timeoutMs: 剩余时间, cancelSignal)` | 取消**立刻**生效（旧实现最多多等 250ms 才轮到下一圈检查）；剩余时间不足 250ms 时如实超时返回，不再「已超时还多 dump 一次报 changed:true」；轮询间隔与 `dumpUi` 调用次数不变 |
+
+三者的返回结构（`{'changed':…,'elapsedMs'/'timeoutMs'/'cancelled':true}`、`{'success':…, …stateJson}`）与原来逐字段一致。
+
+### 测试
+
+| 文件 | 覆盖 |
+|------|------|
+| `test/mcp/script_workflow_validate_test.dart`（新） | 环的形态（自环 / 两节点互依赖 / 长链尾部回边 / 单分量有环）、菱形与重复依赖不误判、缺失依赖优先判 false 且不抛异常、空工作流；**2000 节点宽图**（正确性 + <2s 的宽松耗时上限，用来卡住「退化成平方级」）、2000 节点含环、**5000 层深链**不爆栈 + 深链末端回边、`nodeIndex` 重复 id 取先出现者、`entryNodes`/`getSuccessors` 不变；**与逐行复刻的旧实现随机对拍** 200+200 张图（固定种子，含缺失引用） |
+| `test/mcp/mcp_rule_engine_test.dart`（增） | `enableRule`/`disableRule` 返回 bool、规则不存在时返回 false 且不抛、已有规则不被改坏 |
+| `test/mcp/h2_server_test.dart`（增 3 个） | 服务端首帧 SETTINGS 通告 `MAX_HEADER_LIST_SIZE=65536`；`SETTINGS_INITIAL_WINDOW_SIZE=1000` 时**两条流各发 1000**（合计 2000，旧实现下连接窗口被压到 1000、合计只能 1000）+ 再给一条流 WINDOW_UPDATE 能继续发；`INITIAL_WINDOW_SIZE > 2^31-1` 回 `GOAWAY(FLOW_CONTROL_ERROR)` |
+
 ## MCP 架构
 
 ```
@@ -360,6 +442,20 @@ Python Server 通过环境变量配置：
     SSE 广播的帧体在循环外编码一次；`_ToolStat` 的分位排序结果缓存（record 时失效）；
     审计的 UTF-8 长度用纯 ASCII 快路径 + `utf8.encode` 取代 Dart 逐码元循环；
     tools/list 的分组结果与官方工具 `toJson` 清单按启用指纹缓存
+33. **等待型工具不轮询**: `wait_for_flow` 的等待循环改为 `mcpAwaitOnce()`（命中 / 单个 Timer 超时 /
+    取消信号三路竞争），不再每 20ms 醒一次；语义（`matched` / `timeout_ms` / `cancelled` 三种返回、
+    `waited_ms`、`json_path`、`finally` 里 `remove()` 一定执行）逐项保持
+34. **h2c 传输层设上限**: 头部块 64KB / 单流请求体 16MB / 单连接 128 并发流，超限回
+    `RST_STREAM(ENHANCE_YOUR_CALM)`；HPACK 响应头长度按 RFC 7541 §5.1 多字节编码（≥128 不再截断）
+35. **h2c 流控按 RFC 9113 §6.9.2**: `SETTINGS_INITIAL_WINDOW_SIZE` 的差值作用于**每条流的**发送窗口
+    （旧实现错加在连接窗口上），负窗口按规范保留跟踪；首帧 SETTINGS 通告
+    `SETTINGS_MAX_HEADER_LIST_SIZE=65536`；非法值 → `GOAWAY(FLOW_CONTROL_ERROR)`
+36. **工作流校验 O(V+E) 且不递归**: `ScriptWorkflow.validate()` 改用 `nodeIndex` 查表 + 三色显式栈迭代
+    （旧实现每节点扫全表 O(V×E)、递归 DFS 在长链上会 StackOverflowError）；
+    `enableRule`/`disableRule` 统一为返回 bool、不抛异常
+37. **虚拟屏等待不傻睡**: `virtual_display` 的 `unlock`/`resize` 从固定 300/600ms 睡眠改成
+    「轮询到条件成立就早退」（上限不变）；`wait_change` 的每一轮睡眠换成 `mcpAwaitOnce`，
+    取消即时生效、超时精确。这三处没有事件源，仍是拉取式（原因见 v1.69.205 章）
 
 ## 1.3.1 合并说明
 

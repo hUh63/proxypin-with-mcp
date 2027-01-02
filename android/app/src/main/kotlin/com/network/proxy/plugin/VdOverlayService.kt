@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -25,6 +26,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.OutputStream
@@ -208,6 +210,39 @@ class VdOverlayService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // 横竖屏切换 / 分屏 / 折叠屏展开：可用区域变了，把窗口重新夹回新屏幕内。
+        // 以前完全不处理，竖→横之后窗口还留在竖向坐标上（跑出屏幕外，抓不回来）
+        clampWindowInto()
+    }
+
+    // 把悬浮窗重新夹进当前屏幕范围（展开态按 winW/winH，折叠态按当前标题栏高度）。
+    private fun clampWindowInto() {
+        val params = lp ?: return
+        val dm = resources.displayMetrics
+        val sw = max(1, dm.widthPixels)
+        val sh = max(1, dm.heightPixels)
+        val targetW = if (collapsed) params.width else max(dp(120), min(winW, sw))
+        val targetH = if (collapsed) dp(28) else max(dp(140), min(winH, sh))
+        params.width = targetW.coerceIn(min(dp(120), sw), max(dp(120), sw))
+        params.height = targetH.coerceIn(min(dp(140), sh), max(dp(140), sh))
+        params.x = params.x.coerceIn(0, max(0, sw - params.width))
+        params.y = params.y.coerceIn(0, max(0, sh - params.height))
+        // 展开态把夹过的尺寸记回 winW/winH：否则折叠再展开时又按旧的大尺寸恢复，还是会超出屏幕
+        if (!collapsed) {
+            winW = params.width
+            winH = params.height
+        }
+        root?.let {
+            try {
+                wm?.updateViewLayout(it, params)
+            } catch (_: Throwable) {
+            }
+        }
+        saveGeom()
+    }
+
     override fun onDestroy() {
         // 断开连接就够了：宿主在 socket EOF 时会把这个客户端彻底摘掉（不再编码/推帧），
         // 这里再排一条 stream stop 也发不出去 —— 下面的 stopNetwork() 会把队列清空并
@@ -341,17 +376,28 @@ class VdOverlayService : Service() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    // 屏幕尺寸每个事件都重新取：横竖屏切换后 showWindow 里捕获的
+                    // screenW/screenH 已经过期，拿旧值夹取会把小窗推出新屏幕外
+                    val dm = resources.displayMetrics
                     params.x = (moveBaseX + (ev.rawX - moveRawX).toInt())
-                        .coerceIn(0, max(0, screenW - params.width))
+                        .coerceIn(0, max(0, dm.widthPixels - params.width))
                     params.y = (moveBaseY + (ev.rawY - moveRawY).toInt())
-                        .coerceIn(0, max(0, screenH - params.height))
+                        .coerceIn(0, max(0, dm.heightPixels - params.height))
                     wm?.updateViewLayout(frame, params)
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     // 松手贴边（手感像系统小窗）
-                    params.x = if (params.x < screenW / 2) 0 else max(0, screenW - params.width)
+                    val dw = resources.displayMetrics.widthPixels
+                    val dh = resources.displayMetrics.heightPixels
+                    params.x = if (params.x < dw / 2) 0 else max(0, dw - params.width)
+                    params.y = params.y.coerceIn(0, max(0, dh - params.height))
                     wm?.updateViewLayout(frame, params)
+                    saveGeom()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    // 手势被系统/别的窗口打断：位置已经改过了，落盘避免下次启动跳回旧位置
                     saveGeom()
                     true
                 }
@@ -483,8 +529,16 @@ class VdOverlayService : Service() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    params.width = max(dp(120), baseW + (ev.rawX - downX).toInt())
-                    params.height = max(dp(140), baseH + (ev.rawY - downY).toInt())
+                    // 上限必须夹到屏幕可用范围：以前只有下限 max(dp(120)/dp(140))，
+                    // 往右下角拖可以把窗口拉到比屏幕还大（画面被拉到屏幕外、
+                    // 关不掉也拖不回来，saveGeom 还把超大尺寸落盘了）
+                    val dm = resources.displayMetrics
+                    params.width = (baseW + (ev.rawX - downX).toInt())
+                        .coerceIn(dp(120), max(dp(120), dm.widthPixels))
+                    params.height = (baseH + (ev.rawY - downY).toInt())
+                        .coerceIn(dp(140), max(dp(140), dm.heightPixels))
+                    params.x = params.x.coerceIn(0, max(0, dm.widthPixels - params.width))
+                    params.y = params.y.coerceIn(0, max(0, dm.heightPixels - params.height))
                     root?.let { wm?.updateViewLayout(it, params) }
                     true
                 }
@@ -622,6 +676,8 @@ class VdOverlayService : Service() {
                 streamQueue.clear()
                 streamQueue.addLast(line)
             } else if (line.startsWith("stream ") || line.startsWith("hello ")) {
+                // 同样加上限：重连风暴时不能无限堆积
+                if (streamQueue.size >= 8) streamQueue.removeFirst()
                 streamQueue.addLast(line)
             } else {
                 // 触摸命令队列满时丢最旧的一条，绝不丢 stream start 等控制命令
@@ -750,7 +806,7 @@ class VdOverlayService : Service() {
                     }
                     sendCmd("stream start $maxWidth $fps")
                     delay = 400L
-                    val din = DataInputStream(s.getInputStream())
+                    val din = DataInputStream(BufferedInputStream(s.getInputStream(), 64 * 1024))
                     val lineBuf = StringBuilder()
                     while (running) {
                         val b = din.readUnsignedByte()

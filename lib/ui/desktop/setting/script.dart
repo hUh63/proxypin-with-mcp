@@ -453,7 +453,6 @@ class _ScriptEditState extends State<ScriptEdit> {
 
     return AlertDialog(
       scrollable: true,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)),
       titlePadding: const EdgeInsets.only(left: 15, top: 6, right: 15),
       title: Row(children: [
         Text(localizations.scriptEdit, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),

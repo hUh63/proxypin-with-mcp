@@ -88,7 +88,6 @@ class _WeakNetworkDialogState extends State<WeakNetworkDialog> {
       titlePadding: const EdgeInsets.only(left: 24, top: 16, right: 16),
       contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
       actionsPadding: const EdgeInsets.only(right: 24, bottom: 16),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       title: Row(children: [
         Icon(Icons.speed, size: 20, color: theme.colorScheme.primary),
         const SizedBox(width: 8),
@@ -456,7 +455,6 @@ class _RuleEditDialogState extends State<_RuleEditDialog> {
     final selected = m.findProfile(_profileId) ?? m.defaultProfile;
     return AlertDialog(
       scrollable: true,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       title: Row(children: [
         Icon(widget.isNew ? Icons.add_link_rounded : Icons.edit_note_rounded,
             size: 20, color: theme.colorScheme.primary),
@@ -671,7 +669,6 @@ class _ProfileEditDialogState extends State<_ProfileEditDialog> {
     final theme = Theme.of(context);
     return AlertDialog(
       scrollable: true,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       title: Row(
         children: [
           Icon(Icons.tune_rounded, size: 20, color: theme.colorScheme.primary),
@@ -833,7 +830,6 @@ class _ManageProfilesDialogState extends State<_ManageProfilesDialog> {
     final customProfiles = m.allProfiles.where((p) => !p.isBuiltin).toList();
 
     return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       titlePadding: const EdgeInsets.only(left: 20, top: 14, right: 14),
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
       actionsPadding: const EdgeInsets.only(right: 20, bottom: 12),

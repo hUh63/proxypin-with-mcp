@@ -691,7 +691,6 @@ class IOSCertChecker {
             return AlertDialog(
               titlePadding: EdgeInsets.zero,
               contentPadding: EdgeInsets.zero,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               content: Container(
                   constraints: const BoxConstraints(maxHeight: 185),
                   child: CertStatusCard(

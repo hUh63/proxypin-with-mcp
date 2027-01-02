@@ -93,6 +93,8 @@ class RequestSequenceState extends State<RequestSequence> with AutomaticKeepAliv
     highlightListener = () {
       //回调时机在高亮设置页面dispose之后。所以需要在下一帧刷新，否则会报错
       WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
+        // 到下一帧时本页可能已经被销毁（返回上一页 / 切换设备），此时 setState 会抛。
+        if (!mounted) return;
         setState(() {});
       });
     };

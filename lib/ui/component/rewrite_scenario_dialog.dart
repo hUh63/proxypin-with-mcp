@@ -65,7 +65,6 @@ class _RewriteScenarioDialogState extends State<RewriteScenarioDialog> {
     var scenarios = widget.manager.scenarios;
     var hintColor = Theme.of(context).hintColor;
     return AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         titlePadding: const EdgeInsets.only(top: 14, left: 20, right: 20),
         contentPadding: const EdgeInsets.only(left: 20, right: 20, top: 6, bottom: 4),
         actionsPadding: const EdgeInsets.only(right: 16, bottom: 12),
@@ -157,7 +156,6 @@ class _RewriteScenarioDialogState extends State<RewriteScenarioDialog> {
       result = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               title: Text(localizations.mockScenarioRename, style: const TextStyle(fontSize: 16)),
               content: TextField(
                   controller: controller,

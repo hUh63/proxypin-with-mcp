@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -191,14 +192,25 @@ class McpTaskExecutor {
     final client = HttpClient()..findProxy = ((_) => 'DIRECT');
     try {
       client.connectionTimeout = const Duration(seconds: 15);
-      final req = await client.postUrl(Uri.parse(url));
+      // 每一段都必须有超时：McpScheduler 的 _checkTasks 有防重入标记
+      // （_checking），只要有一次 await 永远不回，这个标记就永远是 true，
+      // **所有定时任务从此不再触发**，直到重启 App。
+      final req = await client
+          .postUrl(Uri.parse(url))
+          .timeout(const Duration(seconds: 15));
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode({
         'task': taskName,
         'timestamp': DateTime.now().toIso8601String(),
       }));
       final res = await req.close().timeout(const Duration(seconds: 20));
-      await res.drain<void>();
+      // drain 以前没有超时：对端回 chunked 又不结束（长轮询 / 隧道）时
+      // 这里永远挂着，直接把调度器锁死。超时就当「响应读不完」，直接放弃。
+      try {
+        await res.drain<void>().timeout(const Duration(seconds: 5));
+      } on TimeoutException {
+        logger.w('[$taskName] Webhook 响应体读取超时，放弃等待');
+      }
       logger.i('[$taskName] Webhook 响应：${res.statusCode}');
     } finally {
       client.close(force: true);

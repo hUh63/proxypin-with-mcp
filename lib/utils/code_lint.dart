@@ -1022,26 +1022,39 @@ class CodeLint {
       );
     }
 
+    // 行级检查（分号 / `case` 冒号 / 缩进 / 样式 / 预处理配对）五段都是「把整篇文本
+    // 切成行数组再逐行判定」的结构，这里一次下沉到内核（`pp_line_lint_scan`）：它
+    // 复用词法扫描的掩码流和行表，不再分配五份行数组，`#if` 配对也不再对整篇文本跑
+    // `multiLine` 正则（那种正则只可能命中行首）。内核不可用（文本太短 / 含非 ASCII
+    // 空白 / 调用失败）时五段各自走原来的 Dart 实现，结果逐条一致。
+    final lineFlags = (p.semicolons ? 3 : 0) |
+        (p.indented ? (4 | (p.blockIndent ? 8 : 0)) : 0) |
+        (p.programming ? 16 : 0) |
+        (p.semicolons ? 32 : 0);
+    final List<int>? lineKernel = lineFlags == 0
+        ? null
+        : RustDiff.lineScan(src, masked, lineTops, lineDeltas, lineFlags)?.toList();
+
     if (p.semicolons) {
-      _checkSemicolons(src, masked, lineTops, lineDeltas, ctx, add);
+      _checkSemicolons(src, masked, lineTops, lineDeltas, ctx, add, kernel: lineKernel);
       // 下面这几条只对「大括号 + 分号」语言有意义：Swift / Go / Rust 的 if 不要求括号，
       // Python 根本没有 #if，硬套只会误报。
       _checkControlParens(masked, ctx, add);
-      _checkCaseLabels(src, masked, ctx, add);
-      _checkPreprocessor(masked, ctx, add);
+      _checkCaseLabels(src, masked, ctx, add, kernel: lineKernel);
+      _checkPreprocessor(masked, ctx, add, kernel: lineKernel);
       // 语义类的提示同理：Python 单行一个裸词可能是合法表达式，误报风险高。
       _checkUnknownIdentifiers(src, idents, langLabel, langKey, ctx, add);
       _checkMemberSpelling(masked, langLabel, langKey, ctx, add);
     }
     if (p.caseSensitive) _checkCase(src, idents, langLabel, langKey, ctx, add);
-    if (p.indented) _checkIndent(src, p.blockIndent, ctx, add);
+    if (p.indented) _checkIndent(src, p.blockIndent, ctx, add, kernel: lineKernel);
     if (p.semicolons || p.slashComment) _checkAssignmentCondition(src, langLabel, ctx, add);
     if (p.cssDecls) _checkCssDecls(src, ctx, add);
     if (p.iniLike) _checkIni(src, ctx, add);
     if (p.yamlLike) _checkYaml(src, ctx, add);
     if (p.makefileLike) _checkMakefile(src, ctx, add);
     _checkBlockPairs(src, masked, p.key, ctx, add);
-    if (p.programming) _checkStyle(src, ctx, add);
+    if (p.programming) _checkStyle(src, ctx, add, kernel: lineKernel);
   }
 
   /// `/` 之前是「值」结束的字符时才是除法，否则是正则字面量起始。
@@ -1095,9 +1108,6 @@ class CodeLint {
   /// 整行形如 `label:`（switch/标签语句 / 构造初始化列表的行首）。
   static final RegExp _labelLineRe = RegExp(r'^[\w$]+\s*:\s*$');
 
-  /// 取一段文本末尾的那个词（判断 `else if` / `do while` 这类语句位置）。
-  static final RegExp _prevWordRe = RegExp(r'[A-Za-z_]\w*$');
-
   /// `if (auto p = f())` 这类带声明的初始化语句（合法的「条件里赋值」）。
   static final RegExp _initDeclRe = RegExp(
       r'^\s*(auto|const|var|let|int|long|float|double|char|bool|bool\?|[A-Z][\w<>?]*)\s+[\w$]+\s*=');
@@ -1111,8 +1121,25 @@ class CodeLint {
     List<int> lineTops,
     List<int> lineDeltas,
     _Ctx ctx,
-    _Add add,
-  ) {
+    _Add add, {
+    List<int>? kernel,
+  }) {
+    // 内核路径：`[offset, len, kind, p1]` 一组，kind 0 = 缺分号、1 = 缺 `{`。
+    // 判定（行首关键字、名字链、上一行/下一行上下文…）全部在 Rust 里，这里只把
+    // 事件翻成本地化消息。
+    if (kernel != null) {
+      for (var k = 0; k + 3 < kernel.length; k += 4) {
+        final kind = kernel[k + 2];
+        if (kind != 0 && kind != 1) continue;
+        final at = kernel[k];
+        if (kind == 1) {
+          _addTypeBody(at, ctx, add);
+        } else {
+          _addMissingSemicolon(at, ctx, add);
+        }
+      }
+      return;
+    }
     final rawLines = src.split('\n');
     final maskLines = masked.split('\n');
     var offset = 0;
@@ -1205,28 +1232,39 @@ class CodeLint {
       // 类型 / 命名空间声明行：少了 `{` 时报「缺 {」而不是「缺分号」——
       // 后者虽然也能指出问题，但对不上用户看到的东西。
       if (_typeDeclHead.hasMatch(head)) {
-        add(
-          lineStart + trimmedRight.length,
-          0,
-          LintSeverity.warning,
-          'type-body',
-          ctx.t('这个类型声明后面缺少「{」', 'missing "{" after this type declaration'),
-          suggestion: ctx.t('补上 {', 'add {'),
-          replacement: '{',
-        );
+        _addTypeBody(lineStart + trimmedRight.length, ctx, add);
         continue;
       }
 
-      add(
-        lineStart + trimmedRight.length,
-        0,
-        LintSeverity.warning,
-        'missing-semicolon',
-        ctx.t('这行可能缺少分号', 'missing semicolon'),
-        suggestion: ctx.t('补上 ;', 'add ;'),
-        replacement: ';',
-      );
+      _addMissingSemicolon(lineStart + trimmedRight.length, ctx, add);
     }
+  }
+
+  /// 「这行可能缺少分号」（消息 / 建议 / 替换文本与原来的内联写法逐字一致，
+  /// 内核路径与 Dart 回退路径共用，保证两条路只有一处文案）。
+  static void _addMissingSemicolon(int at, _Ctx ctx, _Add add) {
+    add(
+      at,
+      0,
+      LintSeverity.warning,
+      'missing-semicolon',
+      ctx.t('这行可能缺少分号', 'missing semicolon'),
+      suggestion: ctx.t('补上 ;', 'add ;'),
+      replacement: ';',
+    );
+  }
+
+  /// 「类型声明后面缺 `{`」。
+  static void _addTypeBody(int at, _Ctx ctx, _Add add) {
+    add(
+      at,
+      0,
+      LintSeverity.warning,
+      'type-body',
+      ctx.t('这个类型声明后面缺少「{」', 'missing "{" after this type declaration'),
+      suggestion: ctx.t('补上 {', 'add {'),
+      replacement: '{',
+    );
   }
 
   // ------------------------------ 语句「形状」 ------------------------------
@@ -1261,14 +1299,42 @@ class CodeLint {
   static final RegExp _ctrlRe = RegExp(r'\b(if|while|for|foreach|switch|lock|fixed)\b');
 
   static void _checkControlParens(String masked, _Ctx ctx, _Add add) {
+    // 内核路径：一次 FFI 拿到所有「关键字后面没跟 `(`」的位置（`[start, len]` 一组）。
+    // 判定逻辑全在 Rust 里，这里只取回关键字本身拼消息。
+    final kernel = RustDiff.controlParenScan(masked);
+    if (kernel != null) {
+      for (var k = 0; k + 1 < kernel.length; k += 2) {
+        final start = kernel[k];
+        final len = kernel[k + 1];
+        _addMissingParen(masked.substring(start, start + len), start, len, ctx, add);
+      }
+      return;
+    }
     for (final m in _ctrlRe.allMatches(masked)) {
       final word = m.group(1)!;
       // 只认「语句位置」上的关键字（前面是行首 / ; { } ) : 或 else / do / in）。
       // 这样 `x switch { ... }`（switch 表达式）、`obj.if` 这类不会误判。
-      final before = masked.substring(0, m.start).trimRight();
-      final prevChar = before.isEmpty ? '' : before[before.length - 1];
-      final prevWord = _prevWordRe.firstMatch(before)?.group(0);
-      final statementPos = before.isEmpty ||
+      //
+      // 原来这里是 `masked.substring(0, m.start).trimRight()` —— 每命中一次就把
+      // 整段前缀拷一份（2 MB 文本 × 几百个 if = 几百 MB 的拷贝 + 同样多的分配）。
+      // 改成从 `m.start` 往回扫，只读不分配，语义完全一样。
+      var end = m.start;
+      while (end > 0 && _isDartWs(masked.codeUnitAt(end - 1))) {
+        end--;
+      }
+      final prevChar = end == 0 ? '' : masked[end - 1];
+      // `_prevWordRe = [A-Za-z_]\w*$`：结尾那串 \w 里，从第一个 [A-Za-z_] 起的后缀
+      // （Dart 正则左中最先匹配，所以 `1else` 取到的是 `else`）。
+      var ws = end;
+      while (ws > 0 && _isWordUnit(masked.codeUnitAt(ws - 1))) {
+        ws--;
+      }
+      var p = ws;
+      while (p < end && !_isWordStartUnit(masked.codeUnitAt(p))) {
+        p++;
+      }
+      final prevWord = p < end ? masked.substring(p, end) : '';
+      final statementPos = end == 0 ||
           ';{}):'.contains(prevChar) ||
           prevWord == 'else' ||
           prevWord == 'do' ||
@@ -1282,19 +1348,64 @@ class CodeLint {
       if (j >= masked.length) continue;
       final next = masked[j];
       if (next == '(' || next == '\n' || next == '\r') continue;
-      add(
-        m.start,
-        word.length,
-        LintSeverity.error,
-        'missing-paren',
-        ctx.t('「$word」后面必须跟括号「(」', '"$word" must be followed by "("'),
-        suggestion: ctx.t('检查这一句是不是漏了左括号', 'check whether the opening parenthesis is missing'),
-      );
+      _addMissingParen(word, m.start, word.length, ctx, add);
     }
   }
 
+  /// 整行是否只有空白（不分配子串；`line.trim().isEmpty` 在带缩进的行上会造一个新串）。
+  static bool _isBlankLine(String s) {
+    for (var i = 0; i < s.length; i++) {
+      if (!_isDartWs(s.codeUnitAt(i))) return false;
+    }
+    return true;
+  }
+
+  /// Dart `String.trim` 认的空白（Unicode White_Space + BOM）。
+  /// 语义与 `String.trim` 一致；内核遇到这些非 ASCII 空白会主动放弃，回退到这里。
+  static bool _isDartWs(int c) =>
+      c == 0x20 ||
+      (c >= 0x09 && c <= 0x0D) ||
+      c == 0x85 ||
+      c == 0xA0 ||
+      c == 0x1680 ||
+      (c >= 0x2000 && c <= 0x200A) ||
+      c == 0x2028 ||
+      c == 0x2029 ||
+      c == 0x202F ||
+      c == 0x205F ||
+      c == 0x3000 ||
+      c == 0xFEFF;
+
+  /// 正则 `\w`（Dart 非 unicode 语义）= `[A-Za-z0-9_]`。
+  static bool _isWordUnit(int c) =>
+      (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c == 0x5F;
+
+  /// 正则里 `[A-Za-z_]` 的成员（`\w` 去掉数字）。
+  static bool _isWordStartUnit(int c) =>
+      (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c == 0x5F;
+
+  /// 「关键字后面必须跟 `(`」的诊断（两条路径共用同一份文案）。
+  static void _addMissingParen(String word, int start, int len, _Ctx ctx, _Add add) {
+    add(
+      start,
+      len,
+      LintSeverity.error,
+      'missing-paren',
+      ctx.t('「$word」后面必须跟括号「(」', '"$word" must be followed by "("'),
+      suggestion: ctx.t('检查这一句是不是漏了左括号', 'check whether the opening parenthesis is missing'),
+    );
+  }
+
   /// `case X` 少了结尾的冒号。少了它 switch 整段都编译不过。
-  static void _checkCaseLabels(String src, String masked, _Ctx ctx, _Add add) {
+  static void _checkCaseLabels(String src, String masked, _Ctx ctx, _Add add, {List<int>? kernel}) {
+    if (kernel != null) {
+      // 内核里 kind 2 = `case` 缺冒号；偏移是「行首 + 右侧裁剪后的行长度」。
+      for (var k = 0; k + 3 < kernel.length; k += 4) {
+        if (kernel[k + 2] != 2) continue;
+        _addCaseColon(kernel[k], ctx, add);
+      }
+      return;
+    }
     final rawLines = src.split('\n');
     final maskLines = masked.split('\n');
     var offset = 0;
@@ -1306,16 +1417,21 @@ class CodeLint {
       final t = mask.trimLeft();
       if (t != 'case' && !t.startsWith('case ')) continue;
       if (t.endsWith(':') || t.endsWith('{') || t.endsWith(',')) continue;
-      add(
-        lineStart + mask.length,
-        0,
-        LintSeverity.warning,
-        'case-colon',
-        ctx.t('case 后面缺少冒号「:」', 'missing ":" after case'),
-        suggestion: ctx.t('补上 :', 'add :'),
-        replacement: ':',
-      );
+      _addCaseColon(lineStart + mask.length, ctx, add);
     }
+  }
+
+  /// 「case 后面缺少冒号」的诊断（两条路径共用同一份文案）。
+  static void _addCaseColon(int at, _Ctx ctx, _Add add) {
+    add(
+      at,
+      0,
+      LintSeverity.warning,
+      'case-colon',
+      ctx.t('case 后面缺少冒号「:」', 'missing ":" after case'),
+      suggestion: ctx.t('补上 :', 'add :'),
+      replacement: ':',
+    );
   }
 
   /// `#if / #region` 配对（C / C++ / C# / Objective-C）。
@@ -1325,7 +1441,28 @@ class CodeLint {
       r'^[ \t]*#(if|ifdef|ifndef|elif|else|endif|region|endregion)\b',
       multiLine: true);
 
-  static void _checkPreprocessor(String masked, _Ctx ctx, _Add add) {
+  static void _checkPreprocessor(String masked, _Ctx ctx, _Add add, {List<int>? kernel}) {
+    // 内核路径：`#if` / `#region` 配对全在 Rust 里做完了（kind 7/8 = 多余的收尾，
+    // kind 9/10 = 到文件末尾都没闭合，`len` 分别是匹配长度 / 固定 3 / 固定 7）。
+    if (kernel != null) {
+      for (var k = 0; k + 3 < kernel.length; k += 4) {
+        final kind = kernel[k + 2];
+        if (kind < 7 || kind > 10) continue;
+        final at = kernel[k];
+        final len = kernel[k + 1];
+        switch (kind) {
+          case 7:
+            _addPreprocExtra(at, len, false, ctx, add);
+          case 8:
+            _addPreprocExtra(at, len, true, ctx, add);
+          case 9:
+            _addPreprocUnclosed(at, false, ctx, add);
+          case 10:
+            _addPreprocUnclosed(at, true, ctx, add);
+        }
+      }
+      return;
+    }
     final ifStack = <int>[];
     final regionStack = <int>[];
     for (final m in _preprocRe.allMatches(masked)) {
@@ -1337,8 +1474,7 @@ class CodeLint {
           ifStack.add(m.start);
         case 'endif':
           if (ifStack.isEmpty) {
-            add(m.start, m.end - m.start, LintSeverity.warning, 'unclosed-preproc',
-                ctx.t('#endif 没有对应的 #if', '#endif without a matching #if'));
+            _addPreprocExtra(m.start, m.end - m.start, false, ctx, add);
           } else {
             ifStack.removeLast();
           }
@@ -1346,22 +1482,44 @@ class CodeLint {
           regionStack.add(m.start);
         case 'endregion':
           if (regionStack.isEmpty) {
-            add(m.start, m.end - m.start, LintSeverity.warning, 'unclosed-preproc',
-                ctx.t('#endregion 没有对应的 #region', '#endregion without a matching #region'));
+            _addPreprocExtra(m.start, m.end - m.start, true, ctx, add);
           } else {
             regionStack.removeLast();
           }
       }
     }
     for (final at in ifStack) {
-      add(at, 3, LintSeverity.warning, 'unclosed-preproc',
-          ctx.t('这个 #if 到文件末尾都没有 #endif', 'this #if is never closed with #endif'));
+      _addPreprocUnclosed(at, false, ctx, add);
     }
     for (final at in regionStack) {
-      add(at, 7, LintSeverity.warning, 'unclosed-preproc',
-          ctx.t('这个 #region 到文件末尾都没有 #endregion',
-              'this #region is never closed with #endregion'));
+      _addPreprocUnclosed(at, true, ctx, add);
     }
+  }
+
+  /// 多余的 `#endif` / `#endregion`。
+  static void _addPreprocExtra(int at, int len, bool region, _Ctx ctx, _Add add) {
+    add(
+      at,
+      len,
+      LintSeverity.warning,
+      'unclosed-preproc',
+      region
+          ? ctx.t('#endregion 没有对应的 #region', '#endregion without a matching #region')
+          : ctx.t('#endif 没有对应的 #if', '#endif without a matching #if'),
+    );
+  }
+
+  /// 到文件末尾都没闭合的 `#if` / `#region`（`len` 是固定值 3 / 7，与 Dart 一致）。
+  static void _addPreprocUnclosed(int at, bool region, _Ctx ctx, _Add add) {
+    add(
+      at,
+      region ? 7 : 3,
+      LintSeverity.warning,
+      'unclosed-preproc',
+      region
+          ? ctx.t('这个 #region 到文件末尾都没有 #endregion', 'this #region is never closed with #endregion')
+          : ctx.t('这个 #if 到文件末尾都没有 #endif', 'this #if is never closed with #endif'),
+    );
   }
 
   // ------------------------------ 大小写 ------------------------------
@@ -1432,8 +1590,8 @@ class CodeLint {
     _Add add,
   ) {
     if (idents.isEmpty) return;
-    final lines = src.split('\n');
-    final lineIndex = _LineIndex(src);
+    // 不再 `src.split('\n')` 建整份行数组：这里只需要「某个标识符所在的那一行」
+    // （`_lineTextAt` 只切那一段）。
     final counts = <String, int>{};
     for (final id in idents) {
       counts[id.text] = (counts[id.text] ?? 0) + 1;
@@ -1463,9 +1621,7 @@ class CodeLint {
       if (text.length < 3) continue;
       if (!seen.add(text)) continue;
       if ((counts[text] ?? 0) > 1) continue; // 出现多次：当作已声明过
-      final lineNo = lineIndex.lineOf(id.start);
-      final lineText = lineNo < lines.length ? lines[lineNo].trim() : '';
-      if (lineText != text) continue; // 只处理独占一行的裸词
+      if (_lineTextAt(src, id.start) != text) continue; // 只处理独占一行的裸词
       final lower = text.toLowerCase();
       // 本身就是已知写法、或者只是大小写不对：都交给 case-mismatch，别重复报。
       if (pool.containsKey(lower)) continue;
@@ -1609,7 +1765,25 @@ class CodeLint {
 
   // ------------------------------ 缩进 ------------------------------
 
-  static void _checkIndent(String src, bool blockIndent, _Ctx ctx, _Add add) {
+  static void _checkIndent(String src, bool blockIndent, _Ctx ctx, _Add add, {List<int>? kernel}) {
+    if (kernel != null) {
+      // 内核里 kind 3 = 混合制表符缩进（len = 缩进宽度）、
+      // kind 4 = 块缩进（len = 缩进宽度，p1 = 这一行的原始长度）。
+      for (var k = 0; k + 3 < kernel.length; k += 4) {
+        final kind = kernel[k + 2];
+        if (kind != 3 && kind != 4) continue;
+        final lineStart = kernel[k];
+        final indent = kernel[k + 1];
+        if (kind == 3) {
+          _addMixedIndent(lineStart, indent, ctx, add);
+          continue;
+        }
+        final rawLen = kernel[k + 3];
+        final trimmed = src.substring(lineStart + indent, lineStart + rawLen);
+        _addBlockIndent(lineStart, indent, _prevNonEmptyIndent(src, lineStart), trimmed, ctx, add);
+      }
+      return;
+    }
     final lines = src.split('\n');
     var offset = 0;
     var prevIndent = 0;
@@ -1623,17 +1797,12 @@ class CodeLint {
       final lead = raw.substring(0, indent);
 
       if (lead.contains(' ') && lead.contains('\t')) {
-        add(lineStart, indent, LintSeverity.warning, 'mixed-indent',
-            ctx.t('这一行同时用了空格和制表符缩进', 'this line mixes spaces and tabs'),
-            suggestion: ctx.t('统一改成空格（该语言对缩进敏感）', 'use spaces only'));
+        _addMixedIndent(lineStart, indent, ctx, add);
       }
 
       if (blockIndent && prevTrimmed.endsWith(':') && !prevTrimmed.startsWith('#')) {
         if (indent <= prevIndent) {
-          final newIndent = ' ' * (prevIndent + 4);
-          add(lineStart, indent, LintSeverity.warning, 'block-indent',
-              ctx.t('上一行以「:」结尾，这一行应该缩进一层', 'previous line ends with ":" - this line should be indented'),
-              suggestion: ctx.t('再缩进 4 个空格', 'indent by 4 spaces'), replacement: newIndent + trimmed);
+          _addBlockIndent(lineStart, indent, prevIndent, trimmed, ctx, add);
         }
       }
 
@@ -1642,10 +1811,47 @@ class CodeLint {
     }
   }
 
+  /// 表意文字缩进：这一行同时用了空格和制表符。
+  static void _addMixedIndent(int lineStart, int indent, _Ctx ctx, _Add add) {
+    add(lineStart, indent, LintSeverity.warning, 'mixed-indent',
+        ctx.t('这一行同时用了空格和制表符缩进', 'this line mixes spaces and tabs'),
+        suggestion: ctx.t('统一改成空格（该语言对缩进敏感）', 'use spaces only'));
+  }
+
+  /// 上一行以「:」结尾时，这一行应该缩进一层。
+  static void _addBlockIndent(
+      int lineStart, int indent, int prevIndent, String trimmed, _Ctx ctx, _Add add) {
+    final newIndent = ' ' * (prevIndent + 4);
+    add(lineStart, indent, LintSeverity.warning, 'block-indent',
+        ctx.t('上一行以「:」结尾，这一行应该缩进一层', 'previous line ends with ":" - this line should be indented'),
+        suggestion: ctx.t('再缩进 4 个空格', 'indent by 4 spaces'), replacement: newIndent + trimmed);
+  }
+
+  /// [lineStart] 这一行之前、最近一个非空行的缩进宽度（= Dart 循环里的 `prevIndent`）。
+  /// 只有「块缩进」诊断才会调它（极少见），从行首往回找一行即可，比让内核多带一个
+  /// 字段划算。
+  static int _prevNonEmptyIndent(String src, int lineStart) {
+    // `lineStart - 1` 就是当前行前面那个 `\n`，所以上一行的内容是 [start, lineStart-1)。
+    var lineEnd = lineStart - 1;
+    while (lineEnd > 0) {
+      final nl = lineEnd > 1 ? src.lastIndexOf('\n', lineEnd - 1) : -1;
+      final start = nl + 1;
+      final raw = src.substring(start, lineEnd);
+      final trimmed = raw.trimLeft();
+      if (trimmed.isNotEmpty) return raw.length - trimmed.length;
+      if (nl < 0) return 0;
+      lineEnd = nl;
+    }
+    return 0;
+  }
+
   // ------------------------------ 条件里赋值 ------------------------------
 
+  /// `if (` / `while (`（原来每次检查都现建一个 RegExp）。
+  static final RegExp _assignCondRe = RegExp(r'\b(?:if|while)\s*\(');
+
   static void _checkAssignmentCondition(String src, String langLabel, _Ctx ctx, _Add add) {
-    final re = RegExp(r'\b(?:if|while)\s*\(');
+    final re = _assignCondRe;
     for (final m in re.allMatches(src)) {
       var i = m.end;
       var depth = 1;
@@ -1689,34 +1895,50 @@ class CodeLint {
   static void _checkBlockPairs(String src, String masked, String key, _Ctx ctx, _Add add) {
     final rules = _pairRules[key];
     if (rules == null || rules.isEmpty) return;
-    final lines = masked.split('\n');
+    // 逐行扫，不再 `masked.split('\n')` 建行数组（2 MB 的脚本就是几万个子串 + 一个
+    // 列表）；空行判断用不分配子串的 `_isBlankLine`（`line.trim().isEmpty` 在带缩进
+    // 的行上会现造一个字符串）。
+    // 另外：收尾正则若是 `^` 锚定（非 multiLine），一行里最多命中一次 → `hasMatch`
+    // 就够，不必走 `allMatches(...).length` 给每个命中造 RegExpMatch + 迭代器。
+    final anchored = <bool>[
+      for (final r in rules) r.close.pattern.startsWith('^') && !r.close.isMultiLine,
+    ];
     final opens = List<int>.filled(rules.length, 0);
     final closes = List<int>.filled(rules.length, 0);
     final lastLine = List<int>.filled(rules.length, -1);
 
-    for (var i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      if (line.trim().isEmpty) continue;
-      for (var r = 0; r < rules.length; r++) {
-        final rule = rules[r];
-        final hasOpen = rule.open.hasMatch(line);
-        final closeCount = rule.close.allMatches(line).length;
-        // 同一行里既开又关（`if ...; fi` / `begin x end`）：自平衡，不计。
-        if (hasOpen && closeCount > 0) {
-          lastLine[r] = i;
-          continue;
+    var lineIndex = 0;
+    var pos = 0;
+    final n = masked.length;
+    while (true) {
+      final nl = masked.indexOf('\n', pos);
+      final line = masked.substring(pos, nl < 0 ? n : nl);
+      if (!_isBlankLine(line)) {
+        for (var r = 0; r < rules.length; r++) {
+          final rule = rules[r];
+          final hasOpen = rule.open.hasMatch(line);
+          final closeCount =
+              anchored[r] ? (rule.close.hasMatch(line) ? 1 : 0) : rule.close.allMatches(line).length;
+          // 同一行里既开又关（`if ...; fi` / `begin x end`）：自平衡，不计。
+          if (hasOpen && closeCount > 0) {
+            lastLine[r] = lineIndex;
+            continue;
+          }
+          if (hasOpen) opens[r]++;
+          if (closeCount > 0) closes[r] += closeCount;
+          if (hasOpen || closeCount > 0) lastLine[r] = lineIndex;
         }
-        if (hasOpen) opens[r]++;
-        if (closeCount > 0) closes[r] += closeCount;
-        if (hasOpen || closeCount > 0) lastLine[r] = i;
       }
+      lineIndex++;
+      if (nl < 0) break;
+      pos = nl + 1;
     }
 
     for (var r = 0; r < rules.length; r++) {
       final diff = opens[r] - closes[r];
       if (diff == 0) continue;
       final rule = rules[r];
-      final at = _offsetOfLine(src, lastLine[r] < 0 ? lines.length - 1 : lastLine[r]);
+      final at = _offsetOfLine(src, lastLine[r] < 0 ? lineIndex - 1 : lastLine[r]);
       if (diff > 0) {
         add(
           at,
@@ -1747,18 +1969,24 @@ class CodeLint {
     'param', 'source', 'track', 'wbr', '!doctype',
   };
 
+  /// `<script>` / `<style>` 整块（这两个模式原来在每次检查里现建，提到这里编译一次）。
+  static final RegExp _htmlRawScriptRe =
+      RegExp(r'<script\b[^>]*>[\s\S]*?</script\s*>', caseSensitive: false);
+  static final RegExp _htmlRawStyleRe =
+      RegExp(r'<style\b[^>]*>[\s\S]*?</style\s*>', caseSensitive: false);
+
+  /// HTML 标签 / 注释 / PI 的整块匹配（同上，原来每次检查都现建一个）。
+  static final RegExp _htmlTagRe = RegExp(
+      "<!--[\\s\\S]*?-->|<![^>]*>|<\\?[^>]*\\?>|<\\/?([a-zA-Z][\\w:-]*)((?:\\\"[^\\\"]*\\\"|'[^']*'|[^>\\\"'])*)>");
+
   static void _checkHtmlTags(String src, _Ctx ctx, _Add add) {
     // script / style 里的 `<` 不是标签，先整体挖掉（长度用空格补齐以保留偏移）。
     var text = src;
-    for (final tag in <String>['script', 'style']) {
-      text = text.replaceAllMapped(
-        RegExp('<$tag\\b[^>]*>[\\s\\S]*?</$tag\\s*>', caseSensitive: false),
-        (m) => ' ' * m.group(0)!.length,
-      );
+    for (final rawBlock in <RegExp>[_htmlRawScriptRe, _htmlRawStyleRe]) {
+      text = text.replaceAllMapped(rawBlock, (m) => ' ' * m.group(0)!.length);
     }
 
-    final re = RegExp(
-        "<!--[\\s\\S]*?-->|<![^>]*>|<\\?[^>]*\\?>|<\\/?([a-zA-Z][\\w:-]*)((?:\\\"[^\\\"]*\\\"|'[^']*'|[^>\\\"'])*)>");
+    final re = _htmlTagRe;
     final stack = <(String, int)>[];
     for (final m in re.allMatches(text)) {
       final raw = m.group(0)!;
@@ -1987,7 +2215,20 @@ class CodeLint {
   /// 行尾空白 / 连续空行 / 文件末尾换行。
   ///
   /// 这三条不影响编译，所以归到「风格」里默认关——真要看的时候在设置里打开。
-  static void _checkStyle(String src, _Ctx ctx, _Add add) {
+  static void _checkStyle(String src, _Ctx ctx, _Add add, {List<int>? kernel}) {
+    if (kernel != null) {
+      // kind 5 = 行尾空白（len = 尾随空白个数）、kind 6 = 连续空行（len = 0）。
+      for (var k = 0; k + 3 < kernel.length; k += 4) {
+        final kind = kernel[k + 2];
+        if (kind == 5) {
+          _addTrailingSpace(kernel[k], kernel[k + 1], ctx, add);
+        } else if (kind == 6) {
+          _addBlankLines(kernel[k], ctx, add);
+        }
+      }
+      _addEofNewline(src, ctx, add);
+      return;
+    }
     final lines = src.split('\n');
     var offset = 0;
     var blankRun = 0;
@@ -1998,44 +2239,57 @@ class CodeLint {
       final body = raw.endsWith('\r') ? raw.substring(0, raw.length - 1) : raw;
       final trimmed = _trimRight(body);
       if (body.trim().isNotEmpty && trimmed.length != body.length) {
-        final trailing = body.length - trimmed.length;
-        add(
-          lineStart + trimmed.length,
-          trailing,
-          LintSeverity.info,
-          'trailing-space',
-          ctx.t('行尾有多余的空格', 'trailing whitespace'),
-          suggestion: ctx.t('删掉行尾空白', 'remove it'),
-          replacement: '',
-        );
+        _addTrailingSpace(lineStart + trimmed.length, body.length - trimmed.length, ctx, add);
       }
       if (body.trim().isEmpty) {
         blankRun++;
         if (blankRun == 3) {
-          add(
-            lineStart,
-            0,
-            LintSeverity.info,
-            'blank-lines',
-            ctx.t('连续空行超过两行', 'more than two consecutive blank lines'),
-            suggestion: ctx.t('留一两个空行就够', 'keep one or two blank lines'),
-          );
+          _addBlankLines(lineStart, ctx, add);
         }
       } else {
         blankRun = 0;
       }
     }
-    if (src.isNotEmpty && !src.endsWith('\n')) {
-      add(
-        src.length,
-        0,
-        LintSeverity.info,
-        'eof-newline',
-        ctx.t('文件末尾没有换行', 'no newline at end of file'),
-        suggestion: ctx.t('补一个换行', 'add a newline'),
-        replacement: '\n',
-      );
-    }
+    _addEofNewline(src, ctx, add);
+  }
+
+  /// 行尾有多余空白。
+  static void _addTrailingSpace(int at, int trailing, _Ctx ctx, _Add add) {
+    add(
+      at,
+      trailing,
+      LintSeverity.info,
+      'trailing-space',
+      ctx.t('行尾有多余的空格', 'trailing whitespace'),
+      suggestion: ctx.t('删掉行尾空白', 'remove it'),
+      replacement: '',
+    );
+  }
+
+  /// 连续空行超过两行（只在第 3 个空行上报一条）。
+  static void _addBlankLines(int lineStart, _Ctx ctx, _Add add) {
+    add(
+      lineStart,
+      0,
+      LintSeverity.info,
+      'blank-lines',
+      ctx.t('连续空行超过两行', 'more than two consecutive blank lines'),
+      suggestion: ctx.t('留一两个空行就够', 'keep one or two blank lines'),
+    );
+  }
+
+  /// 文件末尾没有换行（O(1) 判断，两条路径共用）。
+  static void _addEofNewline(String src, _Ctx ctx, _Add add) {
+    if (src.isEmpty || src.endsWith('\n')) return;
+    add(
+      src.length,
+      0,
+      LintSeverity.info,
+      'eof-newline',
+      ctx.t('文件末尾没有换行', 'no newline at end of file'),
+      suggestion: ctx.t('补一个换行', 'add a newline'),
+      replacement: '\n',
+    );
   }
 
   // ------------------------------ 工具 ------------------------------
@@ -2087,6 +2341,17 @@ class CodeLint {
       }
     }
     return end == s.length ? s : s.substring(0, end);
+  }
+
+  /// `offset` 所在那一行的内容（去掉首尾空白）。只切这一行，不做整份 `split('\n')`。
+  ///
+  /// 与 `src.split('\n')[lineOf(offset)].trim()` 逐字一致：行首 = 上一个 `\n` 之后，
+  /// 行尾 = 下一个 `\n`（没有则到文本末尾）。
+  static String _lineTextAt(String src, int offset) {
+    final start = offset <= 0 ? 0 : src.lastIndexOf('\n', offset - 1) + 1;
+    var end = src.indexOf('\n', offset);
+    if (end < 0) end = src.length;
+    return src.substring(start, end).trim();
   }
 
   static int _offsetOfLine(String src, int line) {

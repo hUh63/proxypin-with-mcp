@@ -33,6 +33,7 @@ import 'package:proxypin/mcp/capture/sensitive_data.dart';
 import 'package:proxypin/network/mcp/mcp_bridge.dart';
 import 'package:proxypin/network/mcp/mcp_runtime.dart';
 import 'package:proxypin/network/mcp/mcp_h2_server.dart';
+import 'package:proxypin/network/mcp/mcp_wait_gate.dart';
 import 'package:proxypin/network/util/logger.dart';
 import 'package:proxypin/network/util/request_action_runner.dart';
 import 'package:proxypin/utils/request_actions.dart';
@@ -688,6 +689,25 @@ class McpServer {
   Future<void> stop({bool persistState = true}) =>
       _synchronized(() => _stopNow(persistState: persistState));
 
+  /// 关闭监听：先优雅关（等在处理的请求收尾），2 秒没关干净就强制关。
+  ///
+  /// 旧实现直接 `await server.close()`：只要还有一个长调用（wait_for_flow 的
+  /// 超时上限是 120 秒）或一条客户端半开的连接，stop() 就永远不返回；而
+  /// start/stop/restart 全部串在 [_synchronized] 的锁上 —— 卡住一次之后，
+  /// 后面每一次启停都排队等死，MCP 服务再也起不来（UI 上就是「开关点不动」）。
+  static Future<void> _closeServerGracefully(io.HttpServer? srv) async {
+    if (srv == null) return;
+    try {
+      await srv.close().timeout(const Duration(seconds: 2));
+    } catch (e) {
+      try {
+        await srv.close(force: true);
+      } catch (_) {
+        // 已经关掉了
+      }
+    }
+  }
+
   Future<void> _stopNow({required bool persistState}) async {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
@@ -704,9 +724,12 @@ class McpServer {
     // 关闭所有 SSE 连接（先取快照再遍历）
     for (var conn in _snapshotSseConnections()) {
       try {
-        await conn.close();
+        // SSE 的另一端可能已经不再读了（写缓冲积压），close() 的 future 会一直挂着；
+        // 而 stop/start/restart 全串在同一把 [_synchronized] 锁上，这里卡一次，
+        // 之后所有启停都排队等死（服务再也起不来）。给它一个上限。
+        await conn.close().timeout(const Duration(seconds: 2));
       } catch (e) {
-        // ignore
+        // ignore（含超时）
       }
     }
     _sseConnections.clear();
@@ -714,9 +737,9 @@ class McpServer {
     // 清除回调
     McpBridge().onRequestCompleted = null;
 
-    await _server?.close();
+    await _closeServerGracefully(_server);
     _server = null;
-    await _unixServer?.close();
+    await _closeServerGracefully(_unixServer);
     _unixServer = null;
     await _h2Server?.stop();
     _h2Server = null;
@@ -2022,7 +2045,10 @@ class McpServer {
           // 2026-07-28 无状态客户端通常不再发 initialize，但保留兼容
           var negotiated = protocolVersion;
           final params = _paramsOf(request);
-          final clientVersion = params?['protocolVersion'] as String?;
+          // 不能 `as String?`：客户端把 protocolVersion 写成数字（1.0 / 2026）
+          // 时强转抛 TypeError，被外层 catch 收成 -32603 Internal error ——
+          // 一个普通的版本协商参数不该看起来像服务端崩了。
+          final clientVersion = mcpAsString(params?['protocolVersion'])?.trim();
           if (clientVersion != null) {
             if (legacyProtocolVersions.contains(clientVersion)) {
               // 旧版客户端：回复其版本，走有状态握手路径
@@ -2284,8 +2310,9 @@ class McpServer {
           if (promptParams == null) {
             return error(-32602, 'Missing params');
           }
-          final promptName = promptParams['name'] as String?;
-          if (promptName == null) {
+          // 同上：name 不是字符串时按「缺参数」回 -32602，而不是 TypeError → -32603
+          final promptName = mcpAsString(promptParams['name'])?.trim();
+          if (promptName == null || promptName.isEmpty) {
             return error(-32602, 'Missing prompt name');
           }
           final prompt = _getPrompt(promptName);
@@ -3983,24 +4010,33 @@ class McpServer {
         await tryMatch(view[i]);
         if (matched.isCompleted) break;
       }
-      while (!matched.isCompleted && sw.elapsedMilliseconds < timeoutMs) {
-        if (McpToolRuntime.isCurrentCancelled()) {
-          return {
-            'matched': false,
-            'cancelled': true,
-            'waited_ms': sw.elapsedMilliseconds,
-          };
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+      if (matched.isCompleted) return await matched.future;
+      // 事件驱动等待：命中由上面的监听回调 complete，超时是**单个** Timer，
+      // 取消直接等 cancel token 的 signal（见 mcpAwaitOnce）。
+      // 旧实现是 `while (!matched && elapsed < timeout) { await 20ms; }`：
+      // 默认 10s 要醒 500 次、最长 120s 要醒 6000 次，纯忙等；并发闸允许多个
+      // 调用同时在跑时，这些短定时器会一直占着事件循环。
+      final result = await mcpAwaitOnce<Map<String, dynamic>>(
+        matched: matched.future,
+        timeoutMs: timeoutMs,
+        cancelSignal: McpToolRuntime.currentCancelSignal,
+        isCancelled: McpToolRuntime.isCurrentCancelled,
+      );
+      if (result.outcome == McpWaitOutcome.matched) {
+        return result.value!;
       }
-      if (!matched.isCompleted) {
+      if (result.outcome == McpWaitOutcome.cancelled) {
         return {
           'matched': false,
+          'cancelled': true,
           'waited_ms': sw.elapsedMilliseconds,
-          'timeout_ms': timeoutMs,
         };
       }
-      return await matched.future;
+      return {
+        'matched': false,
+        'waited_ms': sw.elapsedMilliseconds,
+        'timeout_ms': timeoutMs,
+      };
     } finally {
       remove();
     }
@@ -6167,6 +6203,33 @@ class McpServer {
           };
         }
 
+        /// 轮询 [VirtualDisplay.status] 直到 [done] 成立或超时，返回最后一次快照。
+        ///
+        /// 为什么不是事件驱动：虚拟屏的状态（解锁完成 / 重建屏完成）是原生宿主
+        /// 通过 MethodChannel 回写的，**没有任何可订阅的事件源** —— 这里只能拉取。
+        /// 但「拉取到条件成立就立刻返回」远好于无条件 `Future.delayed(300~600ms)`：
+        /// 宿主实际上几十毫秒就写完 state，固定 sleep 等于白等 5~10 倍时间。
+        ///
+        /// 间隔 50ms、上限取旧实现的那个固定值 ⇒ 最坏耗时与原实现一致，典型耗时
+        /// 降到原来的 1/6 左右；而且不是忙等（每次只是判断一个已取回的对象）。
+        Future<VirtualDisplayState?> waitForStatus(
+          bool Function(VirtualDisplayState? s) done, {
+          required int maxWaitMs,
+        }) async {
+          final sw = Stopwatch()..start();
+          var state = await VirtualDisplay.status();
+          while (!done(state) && sw.elapsedMilliseconds < maxWaitMs) {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+            state = await VirtualDisplay.status();
+          }
+          return state;
+        }
+
+        /// 虚拟屏状态指纹：屏重建后 displayId / 尺寸 / dpi 会变，用它判断「变了吗」。
+        String stateSignature(VirtualDisplayState? s) => s == null
+            ? '-'
+            : '${s.displayId}/${s.width}x${s.height}@${s.dpi}';
+
         if (action == 'status') {
           final state = await VirtualDisplay.status();
           return state == null ? {'enabled': true, 'running': false} : stateJson(state);
@@ -6174,8 +6237,11 @@ class McpServer {
         // 主屏锁屏时虚拟屏会黑屏/收不到触摸：先解锁（无密码锁屏直接生效，有密码需用户手动）
         if (action == 'unlock') {
           final ok = await VirtualDisplay.unlock();
-          await Future.delayed(const Duration(milliseconds: 300));
-          final state = await VirtualDisplay.status();
+          // 等宿主把 locked 写成 false（旧实现是无条件睡满 300ms 再读一次）
+          final state = await waitForStatus(
+            (s) => s == null || !s.locked,
+            maxWaitMs: 300,
+          );
           return {
             'success': ok,
             if (state != null) ...stateJson(state) else 'running': false,
@@ -6322,10 +6388,14 @@ class McpServer {
           if (width == null || height == null || dpi == null) {
             return {'error': 'width, height and dpi are required for resize'};
           }
+          // 重建屏后 displayId 会变，宿主回写 state 是异步的：先记指纹，
+          // 改完等「指纹变」就立刻返回（旧实现无条件睡满 600ms）。
+          final before = stateSignature(await VirtualDisplay.status());
           final ok = await VirtualDisplay.resize(width, height, dpi);
-          // 重建屏后 displayId 可能变化，稍等宿主重新写 state 再回报
-          await Future.delayed(const Duration(milliseconds: 600));
-          final state = await VirtualDisplay.status();
+          final state = await waitForStatus(
+            (s) => s != null && stateSignature(s) != before,
+            maxWaitMs: 600,
+          );
           return state == null
               ? cmdResult(ok)
               : {...stateJson(state), ...cmdResult(ok)};
@@ -6396,18 +6466,39 @@ class McpServer {
           if (before == null) {
             return {'error': 'virtual display is not running, or the accessibility service is off'};
           }
+          // 界面变化**没有事件源**可订阅（无障碍事件没有接到 MCP 这条链路上，
+          // 虚拟屏的视图树只能靠 dumpUi 主动拉），所以这里天然只能是「轮询」；
+          // 能做的是把每一次「睡着等下一轮」换成对取消/超时敏感的事件等待：
+          //   - 取消（notifications/cancelled）立刻醒来返回，不用等这一觉睡完
+          //     （旧实现最多多等 250ms 才轮到下一圈的 isCurrentCancelled 检查）；
+          //   - 剩余时间不足 250ms 时按剩余时间等待并如实超时返回，不再「超时了
+          //     还多 dump 一次再报 changed:true」（旧实现 while 条件只在圈首判）。
+          // 轮询间隔仍是 250ms、dumpUi 的调用次数不变，返回结构不变。
           final sw = Stopwatch()..start();
-          while (sw.elapsedMilliseconds < timeoutMs) {
-            if (McpToolRuntime.isCurrentCancelled()) {
+          final cancelSignal = McpToolRuntime.currentCancelSignal;
+          while (true) {
+            final remaining = timeoutMs - sw.elapsedMilliseconds;
+            if (remaining <= 0) {
+              return {'changed': false, 'timeoutMs': timeoutMs};
+            }
+            final wait = await mcpAwaitOnce<int>(
+              matched: Future<int>.delayed(
+                  const Duration(milliseconds: 250), () => 0),
+              timeoutMs: remaining,
+              cancelSignal: cancelSignal,
+              isCancelled: McpToolRuntime.isCurrentCancelled,
+            );
+            if (wait.outcome == McpWaitOutcome.cancelled) {
               return {'changed': false, 'cancelled': true};
             }
-            await Future.delayed(const Duration(milliseconds: 250));
+            if (wait.outcome == McpWaitOutcome.timedOut) {
+              return {'changed': false, 'timeoutMs': timeoutMs};
+            }
             final now = await VirtualDisplay.dumpUi(compact: true);
             if (now != null && now != before) {
               return {'changed': true, 'elapsedMs': sw.elapsedMilliseconds};
             }
           }
-          return {'changed': false, 'timeoutMs': timeoutMs};
         }
         // 导航类：都在隐藏屏里执行，不会把用户的 App 拉到前台
         if (action == 'back') return cmdResult(await VirtualDisplay.back());

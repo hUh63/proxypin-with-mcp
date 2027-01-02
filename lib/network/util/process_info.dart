@@ -191,12 +191,16 @@ class ProcessInfo {
 
   /// 同一实例只发一次加载（列表重建/滚动时 FutureBuilder 反复取 Future 时复用同一个 Future，
   /// 否则会重复走平台通道查应用信息，且在解析完成前每帧重启 FutureBuilder）。
+  ///
+  /// 注意：**已经拿到结果时也必须复用同一个 Future 实例**。`Future.value(...)` 每次
+  /// 调用都是新对象，`FutureBuilder` 在 build 里看到新 Future 会重新订阅：于是
+  /// waiting → 完成 → setState → 又拿到新 Future → 再次 waiting，列表每一帧都在重建
+  /// （无图标的 App 尤其明显，等于 60fps 空转）。所以用 `??=` 把「已完成」的 Future 也固化。
   Future<Uint8List>? _iconFuture;
 
   Future<Uint8List> getIcon() {
-    if (icon != null) return Future.value(icon!);
-    final cached = _iconCache.get(id);
-    if (cached != null) return Future.value(cached);
+    final ready = icon ?? _iconCache.get(id);
+    if (ready != null) return _iconFuture ??= Future.value(ready);
     return _iconFuture ??= _loadIcon();
   }
 

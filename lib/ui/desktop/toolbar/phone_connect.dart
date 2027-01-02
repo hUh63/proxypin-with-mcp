@@ -48,7 +48,6 @@ class _PhoneConnectState extends State<PhoneConnect> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)),
         title: Row(children: [
           Text(localizations.mobileConnect, style: const TextStyle(fontSize: 18)),
           const Expanded(child: Align(alignment: Alignment.topRight, child: CloseButton()))

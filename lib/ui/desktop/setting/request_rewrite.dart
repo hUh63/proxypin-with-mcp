@@ -628,7 +628,6 @@ class _RewriteRuleEditState extends State<RewriteRuleEdit> {
               recognizer: TapGestureRecognizer()
                 ..onTap = () => showGuideArticle(context, 'rewrite'))),
         ]),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)),
         content: Container(
             width: 550,
             constraints: const BoxConstraints(minHeight: 200, maxHeight: 564),

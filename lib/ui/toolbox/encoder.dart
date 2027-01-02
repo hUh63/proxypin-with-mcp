@@ -117,6 +117,8 @@ class _EncoderState extends State<EncoderWidget> {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text ?? '';
     if (text.isEmpty) return;
+    // 读剪贴板是异步的，回来时页面可能已经 dispose。
+    if (!mounted) return;
     setState(() => _setInput(text));
   }
 

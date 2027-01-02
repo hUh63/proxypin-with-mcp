@@ -238,7 +238,6 @@ class _SslState extends State<SslWidget> {
         barrierDismissible: false,
         builder: (BuildContext context) {
           return SimpleDialog(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)),
               contentPadding: const EdgeInsets.symmetric(vertical: 5, horizontal: 15),
               title: Row(children: [
                 const Expanded(child: SizedBox()),
@@ -289,7 +288,6 @@ class _SslState extends State<SslWidget> {
         barrierDismissible: false,
         builder: (BuildContext context) {
           return AlertDialog(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)),
               contentPadding: const EdgeInsets.all(5),
               title: Row(children: [
                 const Expanded(child: SizedBox()),

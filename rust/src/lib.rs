@@ -20,6 +20,8 @@
 
 mod codelint;
 mod extras;
+mod linelint;
+mod tablecmp;
 mod textkit;
 mod zh_tables;
 mod textstats;

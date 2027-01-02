@@ -89,6 +89,14 @@ public final class VdHost {
     private static final Object clientsLock = new Object();
     private static final java.util.ArrayList<StreamClient> streamClients = new java.util.ArrayList<>();
     private static final int MAX_STREAM_CLIENTS = 4;
+
+    /** 一个 tick 最多放行的命令文件行数（见 serve() 里的 CMD_BATCH_TRUNC）。 */
+    private static final int MAX_CMD_BATCH = 64;
+
+    /** 当前活着的流连接数（含还没通过 hello 握手的）：未握手的连接也要算进来，
+     *  否则本机任意进程开几百条 socket 就能让宿主起几百个读线程（线程/内存暴涨）。 */
+    private static final java.util.concurrent.atomic.AtomicInteger liveStreamConns =
+            new java.util.concurrent.atomic.AtomicInteger(0);
     private static int lastFrameW = 0;
     private static int lastFrameH = 0;
     private static boolean forceFramePublish = true;
@@ -333,6 +341,25 @@ public final class VdHost {
             if (!cmd.exists()) continue;
             java.util.List<String> batch = readAndClear(cmd);
             if (batch.isEmpty()) continue;
+            if (batch.size() > MAX_CMD_BATCH) {
+                // 命令文件天生无界（脚本连发 / 外部 `echo >>` 堆积）：一个 tick 只放行有限条，
+                // 多出来的丢弃并留日志。否则 worker（单线程无界队列）会越积越多，
+                // 内存涨 + 每条命令都要排在几秒前的积压后面（点了半天才响应）。
+                boolean hasStop = false;
+                for (String s : batch) {
+                    if ("stop".equals(s.trim())) {
+                        hasStop = true;
+                        break;
+                    }
+                }
+                if (hasStop) {
+                    // stop 永远优先，不能被截断丢掉
+                    stopped = true;
+                    break;
+                }
+                System.out.println("CMD_BATCH_TRUNC " + batch.size());
+                batch = batch.subList(0, MAX_CMD_BATCH);
+            }
             for (String raw : batch) {
                 final String line = raw.trim();
                 if (line.isEmpty()) continue;
@@ -519,6 +546,20 @@ public final class VdHost {
         }
     }
 
+    /**
+     * 把坐标夹进虚拟屏范围：越界取边界值（[0, max-1]），max<=0 时返回 0。
+     *
+     * <p>命令里的坐标是『虚拟屏像素坐标』，来源有脚本、MCP、页面手势换算。任何一处算错
+     * （resize 前后尺寸不一致、比例换算除以 0、模型瞎猜）都会传出一个屏外的点，以前原样
+     * 注入：事件落在屏外完全没有反馈，用户看到的就是「点了没反应」，还查不出原因。
+     */
+    static int clampCoord(int v, int max) {
+        if (max <= 0) return 0;
+        if (v < 0) return 0;
+        if (v >= max) return max - 1;
+        return v;
+    }
+
     /** 执行一条命令（在单线程 worker 上按到达顺序串行执行）。
      *  [replyTo] 非 null 表示命令来自画面 socket：执行结果用 `ok <op>` / `err <原因>`
      *  回执给调用方（未知命令、displayId<=0 的注入以前都是静默 no-op）；
@@ -581,6 +622,16 @@ public final class VdHost {
                 reply(replyTo, seq, argError);
                 return;
             }
+            // 触摸类命令：先确认屏有合法尺寸，再把坐标夹进 [0, width-1] / [0, height-1]。
+            // 尺寸为 0 说明屏还没建好（或刚 release）：不能拿 0 去瞎注入。
+            if ("tap".equals(op) || "double_tap".equals(op) || "longpress".equals(op)
+                    || "swipe".equals(op)) {
+                if (width <= 0 || height <= 0) {
+                    reply(replyTo, seq,
+                            "err " + op + ": INJECT_SKIP invalid screen size " + width + "x" + height);
+                    return;
+                }
+            }
             boolean handled = false;
             // 已经被「专门的分支」回过执的命令，结尾不能再补一条 `ok <op>`：
             // Dart 侧按 FIFO 把回执一条条对到命令上，多出来的那条会把后续命令的回执
@@ -622,31 +673,42 @@ public final class VdHost {
             } else if ("tap".equals(op) && p.length >= 3) {
                 handled = true;
                 // 先试直注（不 fork 进程，快 100~300ms）；反射不可用再回退 `input -d`
-                tapOnce(parseInt(p[1], 0), parseInt(p[2], 0), p[1], p[2]);
+                // 越界坐标先夹进屏内，夹完再喂给回退的 `input`（否则 shell 那条路又用回原值）
+                int tx = clampCoord(parseInt(p[1], 0), width);
+                int ty = clampCoord(parseInt(p[2], 0), height);
+                tapOnce(tx, ty, Integer.toString(tx), Integer.toString(ty));
             } else if ("double_tap".equals(op) && p.length >= 3) {
                 handled = true;
                 // 双击 = 同一坐标连发两次 tap，间隔 ~90ms：两条 tap 命令之间可能被别的
                 // 命令插队（双击就散了），所以放在同一条命令里按序连发
-                int dx = parseInt(p[1], 0), dy = parseInt(p[2], 0);
-                tapOnce(dx, dy, p[1], p[2]);
+                int dx = clampCoord(parseInt(p[1], 0), width);
+                int dy = clampCoord(parseInt(p[2], 0), height);
+                String rawX = Integer.toString(dx), rawY = Integer.toString(dy);
+                tapOnce(dx, dy, rawX, rawY);
                 sleepQuietly(90);
-                tapOnce(dx, dy, p[1], p[2]);
+                tapOnce(dx, dy, rawX, rawY);
             } else if ("longpress".equals(op) && p.length >= 3) {
                 handled = true;
-                int tx = parseInt(p[1], 0), ty = parseInt(p[2], 0);
+                int tx = clampCoord(parseInt(p[1], 0), width);
+                int ty = clampCoord(parseInt(p[2], 0), height);
                 if (!gestureDirect(tx, ty, tx, ty, 600)) {
-                    shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[1] + " " + p[2] + " 600");
+                    String sx = Integer.toString(tx), sy = Integer.toString(ty);
+                    shell("input -d " + displayId + " swipe " + sx + " " + sy + " " + sx + " " + sy + " 600");
                 }
             } else if ("swipe".equals(op) && p.length >= 5) {
                 handled = true;
                 // 可选第 5 个参数是时长（毫秒）：用户在预览上拖动时按滑动距离给时长，
                 // 短拖是点拖、长拖是快滑，手感才对
-                String durArg = p.length >= 6 ? (" " + p[5]) : "";
-                int sx = parseInt(p[1], 0), sy = parseInt(p[2], 0);
-                int ex = parseInt(p[3], 0), ey = parseInt(p[4], 0);
-                int dur = p.length >= 6 ? parseInt(p[5], 300) : 300;
+                int sx = clampCoord(parseInt(p[1], 0), width);
+                int sy = clampCoord(parseInt(p[2], 0), height);
+                int ex = clampCoord(parseInt(p[3], 0), width);
+                int ey = clampCoord(parseInt(p[4], 0), height);
+                // 时长和 Dart 侧的 swipe 一样夹到 [30, 5000]：<=0 会让直注当成长按不放，
+                // 几万毫秒会把 worker 线程占住（单线程串行，后面的命令全得等）
+                int dur = clampInt(p.length >= 6 ? parseInt(p[5], 300) : 300, 30, 5000);
                 if (!gestureDirect(sx, sy, ex, ey, dur)) {
-                    shell("input -d " + displayId + " swipe " + p[1] + " " + p[2] + " " + p[3] + " " + p[4] + durArg);
+                    shell("input -d " + displayId + " swipe " + sx + " " + sy + " " + ex + " " + ey
+                            + " " + dur);
                 }
             } else if ("key".equals(op) && p.length >= 2) {
                 handled = true;
@@ -996,9 +1058,19 @@ public final class VdHost {
             if (imageReader != null) imageReader.close();
         } catch (Throwable ignored) {
         }
-        try {
-            if (imageThread != null) imageThread.quitSafely();
-        } catch (Throwable ignored) {
+        // 旧采集线程：quitSafely() 只是投递「退出请求」，线程还会把已排队的回调跑完。
+        // 快速连续 resize 时新旧两个 vd-img 线程会同时在跑 ImageReader 回调（新屏的采集
+        // 落到旧线程的 Handler 上 / 两个线程抢同一份帧缓冲）。这里 join 等它退干净，
+        // 但带 2 秒上限：不能因为某个线程卡死把 worker（单线程命令队列）堵住。
+        final HandlerThread oldImageThread = imageThread;
+        if (oldImageThread != null) {
+            try {
+                oldImageThread.quitSafely();
+                oldImageThread.join(2000);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            } catch (Throwable ignored) {
+            }
         }
         virtualDisplay = null;
         imageReader = null;
@@ -1006,6 +1078,19 @@ public final class VdHost {
         // 屏已销毁：必须清掉 displayId，否则后续 injectAllowed() 仍放行，把点击注入到不存在的屏
         // （某些 ROM 会回退到默认屏 → 点到用户主屏）
         displayId = -1;
+        // 屏没了，缓存的帧参数也不能留：resize 之后新屏尺寸不同，但 publishedFrame 里
+        // 还是旧尺寸的画面 —— 推流会继续按旧宽高发（客户端坐标映射全错），
+        // 空闲池里那几块旧尺寸缓冲白占内存。这里一并清掉并强制下一帧重新发布。
+        synchronized (frameLock) {
+            publishedFrame = null;
+            frameWidth = 0;
+            frameHeight = 0;
+            lastFrameW = 0;
+            lastFrameH = 0;
+            forceFramePublish = true;
+            freeFrames.clear();
+            frameLock.notifyAll();
+        }
     }
 
     /** 切换分辨率：release 后重建（屏上的任务会随之销毁，需要重新 launch）。
@@ -1707,8 +1792,22 @@ public final class VdHost {
                 public void run() {
                     while (!stopped) {
                         try {
-                            final Socket client = streamServer.accept();
+                            // 局部快照：closeStreamServer() 会把 streamServer 置 null，
+                            // 直接读字段可能 NPE（被 catch 成 VD_STREAM_ACCEPT_FAIL 日志噪声）
+                            final ServerSocket srv = streamServer;
+                            if (srv == null) break;
+                            final Socket client = srv.accept();
                             client.setTcpNoDelay(true);
+                            if (liveStreamConns.incrementAndGet() > MAX_STREAM_CLIENTS * 2) {
+                                // 连接数上限：超过就直接关掉，不再为它起一个读线程
+                                liveStreamConns.decrementAndGet();
+                                try {
+                                    client.close();
+                                } catch (Throwable ignored) {
+                                }
+                                System.out.println("VD_STREAM_BUSY");
+                                continue;
+                            }
                             final StreamClient sc = new StreamClient(client);
                             // 不在 accept 时就登记/踢旧连接：未通过 hello 握手的连接不应该占名额，
                             // 否则本机任意 App 开几条不发数据的连接就能把正常预览挤掉。
@@ -1874,6 +1973,8 @@ public final class VdHost {
                     }
                 } catch (Throwable ignored) {
                 } finally {
+                    // 读线程退出即释放一条连接名额（握手失败/超时也走这里）
+                    liveStreamConns.decrementAndGet();
                     removeStreamClient(sc);
                 }
             }

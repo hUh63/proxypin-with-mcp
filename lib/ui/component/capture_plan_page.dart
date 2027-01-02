@@ -592,7 +592,6 @@ class _CapturePlanEditorDialogState extends State<_CapturePlanEditorDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       title: Text(widget.plan == null ? localizations.capturePlanNew : localizations.capturePlanEdit,
           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
       content: ConstrainedBox(

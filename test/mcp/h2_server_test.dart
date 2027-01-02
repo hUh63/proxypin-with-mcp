@@ -207,4 +207,118 @@ void main() {
     ctx.socket.destroy();
     await ctx.server.stop();
   });
+
+  test('响应头长度 >127 字节时 HPACK 整数仍能正确解码', () async {
+    // 回归：旧实现把字符串长度写成 `len & 0x7f`，长度一旦 ≥128 就被截断
+    // （最高位还是 Huffman 标志位），对端按声明的长度读走的字节数和实际写入的
+    // 对不上 —— 整块 HPACK 从这里开始错位，连接上的后续响应全部解不出来。
+    final longValue = 'v' * 300;
+    final ctx = await _connect((req) async => McpH2Response(
+          200,
+          utf8.encode('{}'),
+          headers: <String, String>{'x-long': longValue},
+        ));
+    const sid = 9;
+    ctx.socket.add(_frame(0x1, 0x4, sid, [..._literal(':method', 'POST'), ..._literal(':path', '/mcp')]));
+    ctx.socket.add(_frame(0x0, 0x1, sid, utf8.encode('{"jsonrpc":"2.0"}')));
+    await ctx.socket.flush();
+
+    await _waitFor(() => ctx.sink.frames.any((f) => f.type == 0x0 && f.sid == sid));
+    final hdr = ctx.sink.frames.firstWhere((f) => f.type == 0x1 && f.sid == sid);
+    final decoded = HPackDecoder().decode(hdr.payload);
+    expect(decoded.firstWhere((h) => h.nameString == 'x-long').valueString, longValue,
+        reason: '300 字节的头值必须完整解出，不能因为长度字段被截断而错位');
+    expect(decoded.firstWhere((h) => h.nameString == 'content-length').valueString, '2');
+    ctx.socket.destroy();
+    await ctx.server.stop();
+  });
+
+  test('CONTINUATION 洪水（头部块超限）会被 RST_STREAM(ENHANCE_YOUR_CALM)', () async {
+    // 回归：头部块此前没有上限，「不给 END_HEADERS 一直续片」可以把整条连接
+    // 变成内存无底洞（CONTINUATION flood）。
+    final ctx = await _connect((req) async => McpH2Response.json(200, '{}'));
+    const sid = 11;
+    ctx.socket.add(_frame(0x1, 0x0, sid, _literal(':method', 'POST'))); // 无 END_HEADERS
+    final chunk = List<int>.filled(16384, 0);
+    for (var i = 0; i < 5; i++) {
+      ctx.socket.add(_frame(0x9, 0x0, sid, chunk)); // CONTINUATION，累计 80KB > 64KB
+    }
+    ctx.socket.add(_frame(0x9, 0x4, sid, const <int>[])); // 最后一片带 END_HEADERS
+    await ctx.socket.flush();
+
+    await _waitFor(() => ctx.sink.frames.any((f) => f.type == 0x3 && f.sid == sid));
+    final rst = ctx.sink.frames.firstWhere((f) => f.type == 0x3 && f.sid == sid);
+    expect(rst.payload.sublist(0, 4), [0, 0, 0, 0x0b],
+        reason: '超限应回 ENHANCE_YOUR_CALM');
+    ctx.socket.destroy();
+    await ctx.server.stop();
+  });
+
+  test('服务端首个 SETTINGS 通告 SETTINGS_MAX_HEADER_LIST_SIZE = 65536', () async {
+    final ctx = await _connect((req) async => McpH2Response.json(200, '{}'));
+    await _waitFor(() => ctx.sink.frames.any((f) => f.type == 0x4 && (f.flags & 0x1) == 0));
+    final srv = ctx.sink.frames.firstWhere((f) => f.type == 0x4 && (f.flags & 0x1) == 0);
+    expect(srv.sid, 0);
+    // id(2B)=0x0006 SETTINGS_MAX_HEADER_LIST_SIZE, value(4B)=0x00010000=65536
+    expect(srv.payload, [0x00, 0x06, 0x00, 0x01, 0x00, 0x00],
+        reason: '本地头部块上限是 64KB，应提前通告给对端');
+    ctx.socket.destroy();
+    await ctx.server.stop();
+  });
+
+  test('对端 SETTINGS_INITIAL_WINDOW_SIZE 作用到每条流的发送窗口（不是连接窗口）', () async {
+    // 回归：旧实现把 delta 加到连接级 _connSendWindow 上，流级窗口恒为 65535。
+    // 这里对端只给每条流 1000 字节额度：正确实现下两条流各能发 1000（共 2000，
+    // 因为连接窗口仍是 65535）；旧实现下连接窗口被改成 1000，两条流一共只能
+    // 发 1000 —— 差值正好把 bug 暴露出来。
+    final ctx = await _connect((req) async {
+      // 每条流回 8KB（远大于 1000 的流级额度）
+      return McpH2Response(200, List<int>.filled(8192, 0x61));
+    });
+    final settings = <int>[
+      0x00, 0x04, // SETTINGS_INITIAL_WINDOW_SIZE
+      0x00, 0x00, 0x03, 0xE8, // 1000
+    ];
+    ctx.socket.add(_frame(0x4, 0x0, 0, settings));
+    for (final sid in [1, 3]) {
+      ctx.socket.add(_frame(0x1, 0x4, sid, [..._literal(':method', 'POST'), ..._literal(':path', '/mcp')]));
+      ctx.socket.add(_frame(0x0, 0x1, sid, utf8.encode('{"jsonrpc":"2.0"}')));
+    }
+    await ctx.socket.flush();
+
+    // 两条流都能发出第一段 DATA（各 1000 字节）
+    await _waitFor(() =>
+        ctx.sink.frames.any((f) => f.type == 0x0 && f.sid == 1) &&
+        ctx.sink.frames.any((f) => f.type == 0x0 && f.sid == 3));
+    int sent(int sid) => ctx.sink.frames
+        .where((f) => f.type == 0x0 && f.sid == sid)
+        .fold<int>(0, (sum, f) => sum + f.payload.length);
+    expect(sent(1), 1000, reason: '流 1 的额度应是 SETTINGS 声明的 1000');
+    expect(sent(3), 1000, reason: '流 3 也应独立拥有 1000（不是和流 1 共享连接窗口）');
+    expect(sent(1) + sent(3), 2000, reason: '旧实现会把连接窗口压到 1000，两流合计只能 1000');
+
+    // 连接窗口没被这次 SETTINGS 动过：再给流 1 一次 WINDOW_UPDATE 应能继续发
+    ctx.socket.add(_frame(0x8, 0, 1, const [0x00, 0x00, 0x03, 0xE8])); // +1000
+    await ctx.socket.flush();
+    await _waitFor(() => sent(1) >= 2000);
+    expect(sent(1), 2000);
+    ctx.socket.destroy();
+    await ctx.server.stop();
+  });
+
+  test('SETTINGS_INITIAL_WINDOW_SIZE 超过 2^31-1 → GOAWAY(FLOW_CONTROL_ERROR)', () async {
+    // RFC 9113 §6.9.2：该值大于 2^31-1 必须按连接错误 FLOW_CONTROL_ERROR(0x3) 处理
+    final ctx = await _connect((req) async => McpH2Response.json(200, '{}'));
+    ctx.socket.add(_frame(0x4, 0x0, 0, const [
+      0x00, 0x04,
+      0x80, 0x00, 0x00, 0x00, // 0x80000000 = 2^31
+    ]));
+    await ctx.socket.flush();
+    await _waitFor(() => ctx.sink.frames.any((f) => f.type == 0x7));
+    final goaway = ctx.sink.frames.firstWhere((f) => f.type == 0x7);
+    expect(goaway.payload.sublist(4, 8), [0, 0, 0, 0x03],
+        reason: 'GOAWAY 的 error code 必须是 FLOW_CONTROL_ERROR');
+    ctx.socket.destroy();
+    await ctx.server.stop();
+  });
 }

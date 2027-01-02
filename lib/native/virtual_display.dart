@@ -48,6 +48,20 @@ class VirtualDisplay {
   /// 每个投屏包各自抓到的请求数（旧实现只有一个总数，多包时算不清是谁的流量）
   static final Map<String, int> _packageRequests = <String, int>{};
 
+  /// 最近一次 `status()` 读到的虚拟屏尺寸（只有 status 成功时才更新）。
+  ///
+  /// 给 [tap] / [swipe] 这些注入命令做**前置**坐标夹取用：夹取是纯本地计算，
+  /// 不能为了知道 width/height 再跑一趟 shell。真的越界由宿主按自己的真实尺寸再夹一次。
+  static int _cachedWidth = 0;
+  static int _cachedHeight = 0;
+
+  /// 最近一次「读到了 state 且可用」的状态。
+  ///
+  /// shell 通道本身失败（Shizuku 抖动 / 超时）时 stdout 里的东西不可信，
+  /// 不能据此判定「屏不可用」去清投屏包记录，也尽量别让调用方立刻显示「未运行」：
+  /// 这时把上一次可用状态还回去。
+  static VirtualDisplayState? _lastState;
+
   /// 本次投屏期间这些 App 被抓到的请求数（进页面就能看到，不用再翻列表找）。
   ///
   /// 必须保留成**可写字段**：mobile.dart 的流量打标处会直接 `VirtualDisplay.requestCount++`。
@@ -81,6 +95,10 @@ class VirtualDisplay {
     _packageRequests.clear();
     requestCount = 0;
     _launchedLast = null;
+    // 屏被判为不可用：缓存的尺寸/状态一并作废（下次 status() 成功会重新填）
+    _cachedWidth = 0;
+    _cachedHeight = 0;
+    _lastState = null;
   }
 
   /// 心跳：请求进来时由监听到匹配包名的地方调用
@@ -118,14 +136,31 @@ class VirtualDisplay {
   /// 在这期间启动宿主时，dumpUi 会连续 3 秒拿不到 displayId；只短暂抑制重复 status。
   static const int _displayIdNegTtlMs = 300;
 
-  static Future<int?> _currentDisplayId() async {
+  /// 在途的 displayId 探测（单飞）：并发调用共用同一次 `status()` shell。
+  ///
+  /// wait_text / 预览截图 / MCP 常常同时问 displayId，以前每个调用各自跑一趟
+  /// status()（cat state + kill -0），多花好几趟 Shizuku IPC 拿的是同一份结果。
+  static Future<int?>? _idProbe;
+
+  static Future<int?> _currentDisplayId() {
     final now = DateTime.now();
     // 注意：命中窗口必须由 TTL 决定，不能要求 _displayIdCache != null —— 以前那样写，
     // 未运行时（缓存值是 null）这个上限根本没生效，每次 dumpUi 都要多跑一趟 status shell。
     final ttl = _displayIdCache == null ? _displayIdNegTtlMs : _displayIdTtlMs;
     if (now.difference(_displayIdAt).inMilliseconds < ttl) {
-      return _displayIdCache;
+      return Future<int?>.value(_displayIdCache);
     }
+    final inflight = _idProbe;
+    if (inflight != null) return inflight;
+    final fut = _probeDisplayId();
+    _idProbe = fut;
+    fut.whenComplete(() {
+      if (identical(_idProbe, fut)) _idProbe = null;
+    }).catchError((Object _) => null);
+    return fut;
+  }
+
+  static Future<int?> _probeDisplayId() async {
     final state = await status();
     final id = state?.displayId;
     _displayIdCache = id;
@@ -158,7 +193,16 @@ class VirtualDisplay {
     try {
       final result = await _shell(command, timeoutMs: 8000, mode: mode);
       final stdout = (result['stdout'] ?? '').toString();
-      if (result['success'] != true && stdout.isEmpty) return null;
+      if (result['success'] != true) {
+        // shell 通道失败（Shizuku 没起来 / 超时 / 权限掉了）：stdout 里可能是错误文本，
+        // 拿它去 parse 一定得到「不可用 state」，接着 clearTracking() 就把「虚拟屏上的 App」
+        // 记录清掉了 —— 一次 Shizuku 抖动等于投屏包全部丢失。这里保留上一次状态。
+        if (stdout.isNotEmpty) {
+          logger.w('virtual display status shell failed, keep last state: '
+              '${(result['stderr'] ?? '').toString().trim()}');
+        }
+        return _lastState;
+      }
       final state = VirtualDisplayState.parse(stdout);
       if (!isUsableState(state)) {
         // display=-1 但 pid 存活（resize 建屏失败等）绝不是可用虚拟屏：
@@ -168,10 +212,14 @@ class VirtualDisplay {
         return null;
       }
       _rememberDisplayId(state.displayId);
+      _cachedWidth = state.width;
+      _cachedHeight = state.height;
+      _lastState = state;
       return state;
     } catch (e) {
       logger.w('virtual display status failed', error: e);
-      return null;
+      // 通道异常同上（不清 tracking、不改缓存），把上一次可用状态还回去
+      return _lastState;
     }
   }
 
@@ -438,20 +486,28 @@ class VirtualDisplay {
   }
 
   /// 长按（虚拟屏坐标）
-  static Future<bool> longPress(int x, int y, {String? mode}) =>
-      _sendCommand('longpress $x $y', mode: mode);
+  static Future<bool> longPress(num x, num y, {String? mode}) => _sendCommand(
+      'longpress ${clampVdCoord(x, _cachedWidth)} ${clampVdCoord(y, _cachedHeight)}',
+      mode: mode);
 
-  static Future<bool> tap(int x, int y, {String? mode}) => _sendCommand('tap $x $y', mode: mode);
+  static Future<bool> tap(num x, num y, {String? mode}) =>
+      _sendCommand('tap ${clampVdCoord(x, _cachedWidth)} ${clampVdCoord(y, _cachedHeight)}',
+          mode: mode);
 
   /// 双击（虚拟屏坐标）：宿主连发两次 tap，间隔约 90ms。
   ///
   /// 拆成两次 [tap] 会走两条命令，中间可能被别的命令插队（双击就失效了）。
-  static Future<bool> doubleTap(int x, int y, {String? mode}) =>
-      _sendCommand('double_tap $x $y', mode: mode);
+  static Future<bool> doubleTap(num x, num y, {String? mode}) =>
+      _sendCommand('double_tap ${clampVdCoord(x, _cachedWidth)} ${clampVdCoord(y, _cachedHeight)}',
+          mode: mode);
 
   /// 滑动/拖动。 [durationMs] 越大越慢（拖动时按住不放的感觉）。
-  static Future<bool> swipe(int x1, int y1, int x2, int y2, {int durationMs = 300, String? mode}) =>
-      _sendCommand('swipe $x1 $y1 $x2 $y2 ${durationMs.clamp(30, 5000)}', mode: mode);
+  static Future<bool> swipe(num x1, num y1, num x2, num y2, {int durationMs = 300, String? mode}) =>
+      _sendCommand(
+          'swipe ${clampVdCoord(x1, _cachedWidth)} ${clampVdCoord(y1, _cachedHeight)} '
+          '${clampVdCoord(x2, _cachedWidth)} ${clampVdCoord(y2, _cachedHeight)} '
+          '${durationMs.clamp(30, 5000)}',
+          mode: mode);
 
   static Future<bool> key(int keyCode, {String? mode}) => _sendCommand('key $keyCode', mode: mode);
 
@@ -566,17 +622,17 @@ class VirtualDisplay {
     var bestLabelLength = 1 << 30;
     for (final raw in nodes) {
       if (raw is! Map) continue;
-      final label = '${raw['text'] ?? ''} ${raw['contentDesc'] ?? ''}'.toLowerCase();
-      if (!label.contains(needle)) continue;
+      final labelLength = vdLabelMatchLength(raw, needle);
+      if (labelLength == null) continue;
       final clickable = raw['clickable'] == true;
       final bestClickable = best?['clickable'] == true;
       // 可点击的优先；同样可点击时取标签更短的（更精确的那一个）
       if (best != null) {
         if (bestClickable && !clickable) continue;
-        if (bestClickable == clickable && label.length >= bestLabelLength) continue;
+        if (bestClickable == clickable && labelLength >= bestLabelLength) continue;
       }
       best = raw;
-      bestLabelLength = label.length;
+      bestLabelLength = labelLength;
     }
     if (best == null) return null;
 
@@ -611,8 +667,7 @@ class VirtualDisplay {
       if (nodes is! List) return false;
       for (final raw in nodes) {
         if (raw is! Map) continue;
-        final label = '${raw['text'] ?? ''} ${raw['contentDesc'] ?? ''}'.toLowerCase();
-        if (label.contains(lowerNeedle)) return true;
+        if (vdLabelMatchLength(raw, lowerNeedle) != null) return true;
       }
       return false;
     } catch (_) {
@@ -633,7 +688,10 @@ class VirtualDisplay {
           'echo state >> $_cmdFile',
           timeoutMs: 10000,
           mode: mode);
-      return result['success'] == true;
+      if (result['success'] == true) return true;
+      // 失败别静默：调用方（页面/MCP）只能弹一个光秃秃的「失败」
+      lastCommandError = 'unlock failed: ${(result['stderr'] ?? '').toString().trim()}';
+      return false;
     } catch (e) {
       logger.w('virtual display unlock failed', error: e);
       return false;
@@ -666,6 +724,11 @@ class VirtualDisplay {
     if (!isSupported) return null;
     final hostShot = await _shotViaHost(mode: mode, maxWidth: maxWidth);
     if (hostShot != null) return hostShot;
+    if (displayId <= 0) {
+      // 没有有效 displayId：`screencap -d` 那一趟必然失败（还可能卡到 8 秒超时），
+      // 预览定时器每 1.2s 一拍就会白烧一次特权 shell
+      return null;
+    }
     try {
       return await McpScreen.screencapDisplay(displayId);
     } catch (e) {
@@ -969,4 +1032,40 @@ class VirtualDisplayState {
       token: token,
     );
   }
+}
+
+/// 把虚拟屏坐标夹进 `[0, max-1]`（纯函数，可单测）。
+///
+/// 坐标来源有三个：脚本、MCP、页面手势换算。任何一处算错（resize 前后尺寸不一致、
+/// 手势比例除以 0、模型瞎猜）都会传出负数 / 超大值 / NaN / Infinity —— 宿主以前会
+/// 原样注入，事件落到屏外完全没有反馈（看起来就是「点了没反应」）。
+///
+/// [max] <= 0 表示还不知道屏的尺寸（没跑过 `status()`）：这时只保证非负，
+/// 真正的上界夹取交给宿主（它手里有真实 width/height，见 VdHost.clampCoord）。
+int clampVdCoord(num value, int max) {
+  if (value.isNaN) return 0;
+  final int limit = max > 0 ? max - 1 : 0;
+  if (value.isInfinite) return value.isNegative ? 0 : limit;
+  var v = value.round();
+  if (v < 0) v = 0;
+  if (max > 0 && v > limit) v = limit;
+  return v;
+}
+
+/// 无障碍节点是否命中 [needle]：命中返回「标签长度」（[tapText] 用它挑最精确的候选），
+/// 不命中返回 null。[needle] 必须已经 trim + 转小写（调用方统一做，避免每个节点重复算）。
+///
+/// 这是解析热路径：一屏上百个节点，`wait_text` 每 300ms 一拍、`tapText` 每次找控件都跑一遍。
+/// 以前每个节点都拼一次 `'$text $contentDesc'` 再整体 `toLowerCase()`（每个节点 1 次字符串
+/// 插值 + 1 次全串小写 = 每拍几百次临时分配），现在直接判两个字段、不拼串。
+/// 同时修掉一个误匹配：needle 跨越 `text` 与 `contentDesc` 的边界（text="设置"、
+/// contentDesc="打开" 而 needle="置 打"）以前会命中 —— 那是两个互不相关的字段。
+int? vdLabelMatchLength(Map raw, String needle) {
+  if (needle.isEmpty) return null;
+  final text = raw['text'];
+  final desc = raw['contentDesc'];
+  final t = text == null ? '' : text.toString().toLowerCase();
+  final d = desc == null ? '' : desc.toString().toLowerCase();
+  if (!t.contains(needle) && !d.contains(needle)) return null;
+  return t.length + d.length;
 }

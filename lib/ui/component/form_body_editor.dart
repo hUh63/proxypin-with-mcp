@@ -53,12 +53,13 @@ class FormBodyEditorState extends State<FormBodyEditor> {
     final files = await FilePicker.pickFiles();
     if (files.isEmpty) return;
 
-    final parts = <FormPart>[];
-    for (final file in files) {
-      // 预读字节，发送时不再做异步 I/O
-      final bytes = await file.readAsBytes();
-      parts.add(FormPart(name: '', kind: FormPartKind.file, fileName: file.name, bytes: bytes));
-    }
+    // 预读字节，发送时不再做异步 I/O。多个文件并行读（Future.wait 保序），
+    // 原来是一个个 await，选 5 个大文件就要串行等 5 次磁盘读。
+    final parts = await Future.wait([
+      for (final file in files)
+        file.readAsBytes().then(
+            (bytes) => FormPart(name: '', kind: FormPartKind.file, fileName: file.name, bytes: bytes)),
+    ]);
     if (!mounted) return;
     setState(() => widget.form.parts.addAll(parts));
   }

@@ -492,15 +492,18 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
           child: Text(localizations.smartCompletion),
         ),
       ],
+      // 与 ToolActionButton 同尺寸：命中区 48×48（视觉图标仍 20dp）。
       child: SizedBox(
-        width: 40,
-        height: 40,
-        child: Icon(
-          ToolIcons.invisible,
-          size: 20,
-          color: (_invisible.showAscii || _invisible.showUnicode)
-              ? Theme.of(context).colorScheme.onSecondaryContainer
-              : Theme.of(context).colorScheme.onSurfaceVariant,
+        width: ToolActionMetrics.tapSize,
+        height: ToolActionMetrics.tapSize,
+        child: Center(
+          child: Icon(
+            ToolIcons.invisible,
+            size: ToolActionMetrics.iconSize,
+            color: (_invisible.showAscii || _invisible.showUnicode)
+                ? Theme.of(context).colorScheme.onSecondaryContainer
+                : Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
         ),
       ),
     );

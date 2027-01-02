@@ -5139,6 +5139,18 @@ class _TextEditorPageState extends State<TextEditorPage> {
     'return', 'new', 'throw', 'sizeof', 'typeof', 'nameof', 'default', 'assert',
   };
 
+  /// 「无返回类型的函数声明头」（Python / JS：`def foo(` / `function foo(` / `fn foo(`）。
+  ///
+  /// 这两个正则原来写在 `_looksLikeDeclHead` 里 —— 那个函数在「按回车自动缩进 /
+  /// 补全」的热路径上，每按一次键都会现编译两个正则（几十微秒 ×2）。RegExp 实例
+  /// 不可变，提到 static final 完全等价。
+  static final RegExp _declHeadNoTypeRe = RegExp(r'^\s*(?:def|fn|fun|function|func)\s+$');
+
+  /// 「修饰符 + 返回类型」的声明头。
+  static final RegExp _declHeadTypedRe = RegExp(
+      r'^(?:\s*)(?:(?:public|private|protected|internal|static|async|override|virtual|abstract|sealed|extern|unsafe|partial|synchronized|export|function|fun|def|fn)\s+)*'
+      r'[\w<>\[\],.?:]+\s+$');
+
   /// 声明前面应该有「修饰符 + 返回类型」，否则就是一次调用语句（`Foo();`）。
   static bool _looksLikeDeclHead(String text, int at) {
     final lineStart = at <= 0 ? 0 : text.lastIndexOf('\n', at - 1) + 1;
@@ -5147,11 +5159,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
     // 行内已经出现赋值/括号/逗号，说明我们在一个表达式里（`var x = Foo(`），不是声明。
     if (head.contains('=') || head.contains('(') || head.contains(',')) return false;
     // Python / JS 的函数声明没有返回类型：`def foo(` / `function foo(` / `fn foo(`。
-    if (RegExp(r'^\s*(?:def|fn|fun|function|func)\s+$').hasMatch(head)) return true;
-    return RegExp(
-            r'^(?:\s*)(?:(?:public|private|protected|internal|static|async|override|virtual|abstract|sealed|extern|unsafe|partial|synchronized|export|function|fun|def|fn)\s+)*'
-            r'[\w<>\[\],.?:]+\s+$')
-        .hasMatch(head);
+    if (_declHeadNoTypeRe.hasMatch(head)) return true;
+    return _declHeadTypedRe.hasMatch(head);
   }
 
   static final RegExp _paramRe = RegExp(
@@ -13954,7 +13963,8 @@ class _TextEditorPageState extends State<TextEditorPage> {
           ]),
         ),
         SizedBox(
-          height: 40,
+          // 图标按钮命中区 48×48（见 ToolActionMetrics），行高必须跟着长高，否则溢出。
+          height: ToolActionMetrics.tapSize,
           child: LayoutBuilder(builder: (context, box) {
             // 360dp 屏上第二行原本要塞 10 个 38dp 按钮（≈400dp），直接 Row overflow。
             // 窄屏把「新建 / 打开」收进第一行的「文件」菜单（那两项本来就在里面），

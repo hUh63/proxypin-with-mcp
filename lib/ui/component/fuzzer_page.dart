@@ -873,7 +873,6 @@ class _FuzzerPageState extends State<FuzzerPage> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         title: Text('${outcome.statusCode ?? outcome.error ?? ''} · ${outcome.payload}',
             style: const TextStyle(fontSize: 15), maxLines: 2, overflow: TextOverflow.ellipsis),
         content: ConstrainedBox(

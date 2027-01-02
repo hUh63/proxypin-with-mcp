@@ -432,8 +432,21 @@ class Action {
         return;
       }
 
-      final payload = params?['payload'] as Map<String, dynamic>? ?? {};
-      final headers = Map<String, String>.from(params?['headers'] ?? {});
+      // 必须拷贝一份再补字段：params 就是规则自己存着的那份 Map，
+      // 原地 `payload['timestamp'] = ...` 会把运行时数据写回规则定义
+      // （saveRules 时跟着落盘，每次评估都再长一层），若那份是 const/不可改
+      // Map 还会直接抛 UnsupportedError，webhook 一次都发不出去。
+      final rawPayload = params?['payload'];
+      final payload = rawPayload is Map
+          ? Map<String, dynamic>.from(rawPayload)
+          : <String, dynamic>{};
+      final headers = <String, String>{};
+      final rawHeaders = params?['headers'];
+      if (rawHeaders is Map) {
+        for (final entry in rawHeaders.entries) {
+          headers['${entry.key}'] = '${entry.value}';
+        }
+      }
       headers['Content-Type'] = 'application/json';
 
       // 从上下文获取请求信息
@@ -638,46 +651,61 @@ class McpRuleEngine {
     logger.d('移除规则：$ruleId');
   }
 
-  /// 启用规则
-  void enableRule(String ruleId) {
-    final rule = _rules.firstWhere((r) => r.id == ruleId, orElse: () => throw Exception('Rule not found'));
-    // 由于规则是不可变的，需要替换
+  /// 启用规则；返回是否真的找到并改到了那条规则。
+  ///
+  /// 找不到时的行为与 [disableRule] 统一：**不抛异常**，记一条日志并返回 false。
+  /// 旧实现是 `_rules.firstWhere(..., orElse: () => throw Exception('Rule not found'))`，
+  /// 而结构完全对称的 disableRule 是静默跳过 —— 两种失败语义并存，且 UI 的
+  /// `_toggleRule` 直接调用、外面没有任何 try/catch（点到一条刚被异步删掉的规则
+  /// 就是一次未捕获异常，UI 上表现为「点了没反应、还红了日志」）。
+  ///
+  /// 全仓调用点只有 UI 的 `_toggleRule` 与两个测试（都不看返回值、也都不靠这个
+  /// 异常做分支），所以改成 bool 不会有任何地方依赖 throw。
+  bool enableRule(String ruleId) {
     final index = _rules.indexWhere((r) => r.id == ruleId);
-    if (index != -1) {
-      _rules[index] = Rule(
-        id: rule.id,
-        name: rule.name,
-        description: rule.description,
-        conditions: rule.conditions,
-        actions: rule.actions,
-        priority: rule.priority,
-        enabled: true,
-        expiresAt: rule.expiresAt,
-      );
-      // 排序键里第一位就是 isAvailable（见 _sortRules）：不重排的话，
-      // 「被禁用 → 重新启用」的规则会一直待在列表尾部，
-      // 与 critical 优先级「执行后停止后续规则」的语义叠加就是错的执行顺序。
-      _sortRules();
+    if (index == -1) {
+      logger.w('启用规则失败：规则不存在 ($ruleId)');
+      return false;
     }
+    final rule = _rules[index];
+    // 由于规则是不可变的，需要替换
+    _rules[index] = Rule(
+      id: rule.id,
+      name: rule.name,
+      description: rule.description,
+      conditions: rule.conditions,
+      actions: rule.actions,
+      priority: rule.priority,
+      enabled: true,
+      expiresAt: rule.expiresAt,
+    );
+    // 排序键里第一位就是 isAvailable（见 _sortRules）：不重排的话，
+    // 「被禁用 → 重新启用」的规则会一直待在列表尾部，
+    // 与 critical 优先级「执行后停止后续规则」的语义叠加就是错的执行顺序。
+    _sortRules();
+    return true;
   }
 
-  /// 禁用规则
-  void disableRule(String ruleId) {
+  /// 禁用规则；返回是否真的找到并改到了那条规则（与 [enableRule] 同口径）。
+  bool disableRule(String ruleId) {
     final index = _rules.indexWhere((r) => r.id == ruleId);
-    if (index != -1) {
-      final rule = _rules[index];
-      _rules[index] = Rule(
-        id: rule.id,
-        name: rule.name,
-        description: rule.description,
-        conditions: rule.conditions,
-        actions: rule.actions,
-        priority: rule.priority,
-        enabled: false,
-        expiresAt: rule.expiresAt,
-      );
-      _sortRules();
+    if (index == -1) {
+      logger.w('禁用规则失败：规则不存在 ($ruleId)');
+      return false;
     }
+    final rule = _rules[index];
+    _rules[index] = Rule(
+      id: rule.id,
+      name: rule.name,
+      description: rule.description,
+      conditions: rule.conditions,
+      actions: rule.actions,
+      priority: rule.priority,
+      enabled: false,
+      expiresAt: rule.expiresAt,
+    );
+    _sortRules();
+    return true;
   }
 
   /// 按优先级排序规则

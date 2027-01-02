@@ -733,10 +733,16 @@ class MCPAutomationManager {
     }
     
     // 修改响应体
+    // 不用 `as String`：actionParams 来自工具入参/持久化 JSON，body 写成数字、
+    // 对象（比如直接给一段 JSON 模板）时强转会抛 TypeError，被 _executeTask 的
+    // 兜底 catch 吞成一条日志 —— 动作静默失效，用户以为「改了但没生效」。
     if (params.containsKey('body')) {
-      final body = params['body'] as String;
-      httpResponse.body = utf8.encode(body);
-      logger.i('[MCP Automation] Modified response body for task: ${task.name}');
+      final rawBody = params['body'];
+      if (rawBody != null) {
+        final body = rawBody is String ? rawBody : '$rawBody';
+        httpResponse.body = utf8.encode(body);
+        logger.i('[MCP Automation] Modified response body for task: ${task.name}');
+      }
     }
     
     // 修改状态码（真实修改，此前写入占位值 custom 且丢弃了用户传入的 statusCode）
@@ -1055,10 +1061,19 @@ class MCPAutomationManager {
         }
 
         bodyData = jsonEncode(enrichedBody);
+      } else if (body is String && body.isNotEmpty) {
+        // 字符串 / 模板型 body 以前被整段丢掉（只认 Map），配置里写好的
+        // 报文根本发不出去，而且没有任何日志。
+        bodyData = body;
+      } else if (body != null && body is! Map) {
+        bodyData = '$body';
       }
 
       final request = http.Request(method, uri);
-      request.headers['Content-Type'] = 'application/json';
+      // 只有「补过上下文的 Map 体」才一定是 JSON；字符串体（模板报文）不该被
+      // 硬标成 application/json，用户仍可用 headers 覆盖。
+      request.headers['Content-Type'] =
+          body is Map ? 'application/json' : 'text/plain; charset=utf-8';
       if (rawHeaders is Map) {
         for (final entry in rawHeaders.entries) {
           request.headers['${entry.key}'] = '${entry.value}';
@@ -1122,5 +1137,9 @@ class MCPAutomationManager {
 
   void dispose() {
     _intervalTimer?.cancel();
+    // 页面关闭时把「执行计数落盘」的节流定时器一并收掉，否则它会在页面
+    // 已经 dispose 之后再触发一次写盘（还钉着整个 manager 实例）。
+    _saveTasksDebounce?.cancel();
+    _saveTasksDebounce = null;
   }
 }

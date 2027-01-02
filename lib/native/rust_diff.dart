@@ -328,6 +328,79 @@ external int _ppCodeScan(
   ffi.Pointer<ffi.Int32> outCounts,
 );
 
+@ffi.Native<
+    ffi.Int32 Function(
+        ffi.Pointer<ffi.Uint16>,
+        ffi.Size,
+        ffi.Pointer<ffi.Uint16>,
+        ffi.Size,
+        ffi.Pointer<ffi.Int32>,
+        ffi.Size,
+        ffi.Pointer<ffi.Int32>,
+        ffi.Size,
+        ffi.Int32,
+        ffi.Pointer<ffi.Int32>,
+        ffi.Size,
+        ffi.Pointer<ffi.Int32>)>(symbol: 'pp_line_lint_scan')
+external int _ppLineLintScan(
+  ffi.Pointer<ffi.Uint16> src,
+  int srcLen,
+  ffi.Pointer<ffi.Uint16> masked,
+  int maskLen,
+  ffi.Pointer<ffi.Int32> tops,
+  int topsLen,
+  ffi.Pointer<ffi.Int32> deltas,
+  int deltasLen,
+  int flags,
+  ffi.Pointer<ffi.Int32> outEvents,
+  int outCap,
+  ffi.Pointer<ffi.Int32> outCount,
+);
+
+@ffi.Native<
+    ffi.Int32 Function(ffi.Pointer<ffi.Uint16>, ffi.Size, ffi.Pointer<ffi.Int32>, ffi.Size,
+        ffi.Pointer<ffi.Int32>)>(symbol: 'pp_control_paren_scan')
+external int _ppControlParenScan(
+  ffi.Pointer<ffi.Uint16> masked,
+  int maskLen,
+  ffi.Pointer<ffi.Int32> outEvents,
+  int outCap,
+  ffi.Pointer<ffi.Int32> outCount,
+);
+
+@ffi.Native<
+    ffi.Int32 Function(
+        ffi.Pointer<ffi.Uint16>,
+        ffi.Size,
+        ffi.Pointer<ffi.Uint16>,
+        ffi.Size,
+        ffi.Int32,
+        ffi.Int32,
+        ffi.Int32,
+        ffi.Pointer<ffi.Int32>,
+        ffi.Size,
+        ffi.Pointer<ffi.Uint8>,
+        ffi.Int32,
+        ffi.Pointer<ffi.Int32>,
+        ffi.Size,
+        ffi.Pointer<ffi.Int32>)>(symbol: 'pp_table_compare')
+external int _ppTableCompare(
+  ffi.Pointer<ffi.Uint16> left,
+  int leftLen,
+  ffi.Pointer<ffi.Uint16> right,
+  int rightLen,
+  int leftCells,
+  int rightCells,
+  int ncols,
+  ffi.Pointer<ffi.Int32> pairs,
+  int nPairs,
+  ffi.Pointer<ffi.Uint8> colMask,
+  int flags,
+  ffi.Pointer<ffi.Int32> outChanged,
+  int outCap,
+  ffi.Pointer<ffi.Int32> outCounts,
+);
+
 /// `pp_code_scan` 的结果视图（**指向 RustDiff 的复用缓冲区**，只能在下一次
 /// `RustDiff.codeScan` 调用之前消费完；调用方同步消费，不要存起来）。
 class RustCodeScan {
@@ -1356,6 +1429,213 @@ class RustDiff {
       return null;
     }
   }
+  // ---- v1.71 行级检查 / 控制关键字 / 表格逐格比较 ----
+
+  static final _ReusableUint16Buf _llSrcBuf = _ReusableUint16Buf();
+  static final _ReusableUint16Buf _llMaskBuf = _ReusableUint16Buf();
+  static final _ReusableInt32Buf _llTopsBuf = _ReusableInt32Buf();
+  static final _ReusableInt32Buf _llDeltasBuf = _ReusableInt32Buf();
+  static final _ReusableInt32Buf _llOutBuf = _ReusableInt32Buf();
+  static final _ReusableInt32Buf _llCntBuf = _ReusableInt32Buf();
+  static final _ReusableUint16Buf _cpInBuf = _ReusableUint16Buf();
+  static final _ReusableInt32Buf _cpOutBuf = _ReusableInt32Buf();
+  static final _ReusableInt32Buf _cpCntBuf = _ReusableInt32Buf();
+  static final _ReusableUint16Buf _tcLeftBuf = _ReusableUint16Buf();
+  static final _ReusableUint16Buf _tcRightBuf = _ReusableUint16Buf();
+  static final _ReusableInt32Buf _tcPairsBuf = _ReusableInt32Buf();
+  static final _ReusableInt32Buf _tcOutBuf = _ReusableInt32Buf();
+  static final _ReusableInt32Buf _tcCountsBuf = _ReusableInt32Buf();
+  static final _ReusableByteBuf _tcMaskBuf = _ReusableByteBuf();
+
+  /// 少于这么多个码元时不走 `pp_line_lint_scan` / `pp_control_paren_scan`：
+  /// 一次 FFI 往返 + 两份码元拷贝的固定开销在几百字符的短文本上比 Dart 循环还贵。
+  /// 测试可以把它设成 0，让最小用例也走内核。
+  static int lineScanMinUnits = 512;
+
+  /// `pp_line_lint_scan`：`code_lint.dart` 里「分号 / `case` 冒号 / 缩进」三段
+  /// 按行扫整篇文本的检查（Dart 那三份 `split('\n')` 都下沉到了内核）。
+  ///
+  /// [flags] 位：1 = 分号、2 = `case` 冒号、4 = 缩进（混合制表符）、8 = 块缩进、
+  /// 16 = 样式（行尾空白 / 连续空行）、32 = 预处理指令配对（`#if` / `#region`）。
+  /// [lineTops] / [lineDeltas] 是 `codeScan` 行表拆出来的两列（`lineDelta[l]` =
+  /// 第 l 行的栈深变化，`lineTop[l]` = 第 l 行行首的栈顶括号字符）。
+  ///
+  /// 返回 `[offset, len, kind, p1, ...]` 的**复用缓冲区视图**（下一次调用
+  /// `lineScan` / `controlParenScan` 之前必须消费完）。kind：
+  /// 0 = 缺分号、1 = 缺 `{`（类型声明）、2 = `case` 缺冒号、3 = 混合缩进、
+  /// 4 = 块缩进（此时 `p1` 是这一行的原始长度）、5 = 行尾空白（`len` = 尾随空白
+  /// 个数）、6 = 连续空行（`len` = 0）、7 = 多余的 `#endif`、8 = 多余的
+  /// `#endregion`（两者 `len` = 整个匹配长度）、9 = 未闭合的 `#if`（`len` = 3）、
+  /// 10 = 未闭合的 `#region`（`len` = 7）。
+  ///
+  /// null = 没走内核 / 入参不合适 / 调用失败，**调用方必须回退 Dart 实现**。
+  static Int32List? lineScan(
+    String src,
+    String masked,
+    List<int> lineTops,
+    List<int> lineDeltas,
+    int flags,
+  ) {
+    if (!available) return null;
+    final n = src.length;
+    if (n != masked.length) return null;
+    if (n < lineScanMinUnits) return null;
+    try {
+      var outCap = 256;
+      for (var attempt = 0; attempt < 6; attempt++) {
+        final sPtr = _llSrcBuf.ensure(n);
+        if (n > 0) sPtr.asTypedList(n).setRange(0, n, src.codeUnits);
+        final mPtr = _llMaskBuf.ensure(n);
+        if (n > 0) mPtr.asTypedList(n).setRange(0, n, masked.codeUnits);
+        final tLen = lineTops.length;
+        final dLen = lineDeltas.length;
+        final tPtr = _llTopsBuf.ensure(tLen);
+        if (tLen > 0) tPtr.asTypedList(tLen).setAll(0, lineTops);
+        final dPtr = _llDeltasBuf.ensure(dLen);
+        if (dLen > 0) dPtr.asTypedList(dLen).setAll(0, lineDeltas);
+        final outPtr = _llOutBuf.ensure(outCap);
+        final cntPtr = _llCntBuf.ensure(1);
+        final r = _ppLineLintScan(
+            sPtr, n, mPtr, n, tPtr, tLen, dPtr, dLen, flags, outPtr, outCap, cntPtr);
+        if (r == 0) return outPtr.asTypedList(cntPtr.asTypedList(1)[0]);
+        if (r != -2) return null; // -1 入参非法 / -3 含非 ASCII 空白 → 回退 Dart
+        final need = cntPtr.asTypedList(1)[0];
+        if (need <= outCap) return null;
+        outCap = need;
+      }
+      return null;
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  /// `pp_control_paren_scan`：`_checkControlParens`（`if` / `while` / … 后面没有
+  /// 跟 `(`）。返回 `[start, len, ...]` 的**复用缓冲区视图**（下一次调用
+  /// `lineScan` / `controlParenScan` 之前消费完；关键字本身由调用方从 [masked]
+  /// 的 `start..start+len` 取）。null = 回退 Dart 实现。
+  static Int32List? controlParenScan(String masked) {
+    if (!available) return null;
+    final n = masked.length;
+    if (n < lineScanMinUnits) return null;
+    try {
+      var outCap = 64;
+      for (var attempt = 0; attempt < 6; attempt++) {
+        final mPtr = _cpInBuf.ensure(n);
+        if (n > 0) mPtr.asTypedList(n).setRange(0, n, masked.codeUnits);
+        final outPtr = _cpOutBuf.ensure(outCap);
+        final cntPtr = _cpCntBuf.ensure(1);
+        final r = _ppControlParenScan(mPtr, n, outPtr, outCap, cntPtr);
+        if (r == 0) return outPtr.asTypedList(cntPtr.asTypedList(1)[0]);
+        if (r != -2) return null;
+        final need = cntPtr.asTypedList(1)[0];
+        if (need <= outCap) return null;
+        outCap = need;
+      }
+      return null;
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  /// 少于这么多格（行对数 × 列数）时不走 `pp_table_compare`：内核要把单元格拷进
+  /// 扁平缓冲，小表上这笔固定开销比 Dart 循环还贵。测试可以把它设成 0。
+  static int tableCompareMinCells = 2048;
+
+  /// `pp_table_compare`：表格「逐行对 × 逐格」比较（`table_diff.dart` 的
+  /// `_alignRowsByPosition` / `_alignRowsByKey`）。向量见
+  /// `rust/src/tablecmp_vectors.txt`。
+  ///
+  /// 单元格块由调用方按「对齐后的列顺序」铺平：每格 `[u32 长度][utf16]`
+  /// （u32 小端、拆成两个 u16）。[flags] 位：1 = 忽略空白（`\s+` → 单空格 +
+  /// 两端 trim）、2 = 忽略大小写（内核只折叠 ASCII；文本里出现可能有大小写映射
+  /// 的非 ASCII 字符时内核回 `-3`，这里返回 null 让调用方回退）。
+  ///
+  /// [pairs] 是 `[leftRow, rightRow]` 一串，任一侧 -1 = 该行只在另一侧存在。
+  /// [colMask] 每列 1 字节：1 = 参与比较。
+  ///
+  /// 返回与行对等长的「变化列下标」列表；null = 没走内核 / 入参不合适 /
+  /// 调用失败，**调用方必须回退 Dart 实现**。
+  static List<List<int>>? tableCompareCells({
+    required Uint16List leftCells,
+    required int leftRows,
+    required Uint16List rightCells,
+    required int rightRows,
+    required Int32List pairs,
+    required int ncols,
+    required Uint8List colMask,
+    required int flags,
+  }) {
+    if (!available) return null;
+    final nPairs = pairs.length ~/ 2;
+    if (nPairs == 0 || ncols <= 0) return const <List<int>>[];
+    if (colMask.length < ncols) return null;
+    if (nPairs * ncols < tableCompareMinCells) return null;
+    try {
+      final lPtr = _tcLeftBuf.ensure(leftCells.length);
+      if (leftCells.isNotEmpty) lPtr.asTypedList(leftCells.length).setAll(0, leftCells);
+      final rPtr = _tcRightBuf.ensure(rightCells.length);
+      if (rightCells.isNotEmpty) rPtr.asTypedList(rightCells.length).setAll(0, rightCells);
+      final pPtr = _tcPairsBuf.ensure(pairs.length);
+      pPtr.asTypedList(pairs.length).setAll(0, pairs);
+      final maskPtr = _tcMaskBuf.ensure(ncols);
+      maskPtr.asTypedList(ncols).setAll(0, colMask);
+      final cntPtr = _tcCountsBuf.ensure(nPairs);
+      var outCap = nPairs * 2;
+      for (var attempt = 0; attempt < 6; attempt++) {
+        final outPtr = _tcOutBuf.ensure(outCap);
+        final r = _ppTableCompare(
+            lPtr,
+            leftCells.length,
+            rPtr,
+            rightCells.length,
+            leftRows,
+            rightRows,
+            ncols,
+            pPtr,
+            nPairs,
+            maskPtr,
+            flags,
+            outPtr,
+            outCap,
+            cntPtr);
+        if (r == 0) {
+          final counts = cntPtr.asTypedList(nPairs);
+          var total = 0;
+          for (var i = 0; i < nPairs; i++) {
+            total += counts[i];
+          }
+          final out = outPtr.asTypedList(total);
+          final res = <List<int>>[];
+          var p = 0;
+          for (var i = 0; i < nPairs; i++) {
+            final k = counts[i];
+            if (k <= 0) {
+              res.add(const <int>[]);
+              continue;
+            }
+            res.add(<int>[for (var t = 0; t < k; t++) out[p + t]]);
+            p += k;
+          }
+          return res;
+        }
+        if (r != -2) return null; // -1 入参非法 / -3 含特殊字符 → 回退 Dart
+        final counts = cntPtr.asTypedList(nPairs);
+        var need = 0;
+        for (var i = 0; i < nPairs; i++) {
+          need += counts[i];
+        }
+        if (need <= outCap) return null;
+        outCap = need;
+      }
+      return null;
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
 }
 
 /// 复用原生缓冲：只增不减（上限随最大输入走），避免每次调用都 malloc/free。

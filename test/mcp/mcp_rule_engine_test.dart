@@ -198,6 +198,19 @@ void main() {
       expect(engine.getRules().single.enabled, isTrue);
     });
 
+    test('启用 / 禁用返回 bool，规则不存在时不抛异常（两者语义一致）', () {
+      engine.addRule(_rule(id: 'a'));
+      expect(engine.disableRule('a'), isTrue);
+      expect(engine.enableRule('a'), isTrue);
+      // 旧实现 enableRule 找不到会 throw Exception('Rule not found')，
+      // 而 disableRule 静默无操作 —— UI 的 _toggleRule 外面没有 try/catch。
+      expect(engine.enableRule('no-such-rule'), isFalse);
+      expect(engine.disableRule('no-such-rule'), isFalse);
+      // 且不能把已有规则改坏 / 变空
+      expect(engine.getRules().single.id, 'a');
+      expect(engine.getRules().single.enabled, isTrue);
+    });
+
     test('更新规则', () {
       engine.addRule(_rule(id: 'a'));
       engine.updateRule('a', _rule(id: 'a', enabled: false));

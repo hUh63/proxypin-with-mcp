@@ -475,6 +475,78 @@ bool _cellEq(String a, String b, {required bool ignoreCase, required bool ignore
   return x == y;
 }
 
+/// 把「按对齐后的列顺序取出」的单元格铺平成内核要的块：每格 `[u32 长度][utf16]`
+/// （u32 小端、拆成两个 u16）。列不在这张表里 / 行比列短时写长度 0（= 空串），
+/// 取值规则与 `_cellEq` 的调用点 `ci.leftIndex < lr.length ? lr[ci.leftIndex] : ''`
+/// 一致。
+Uint16List _encodeCellBlock(List<List<String>> rows, List<int> colIndex, int ncols) {
+  var total = 0;
+  for (final row in rows) {
+    for (var c = 0; c < ncols; c++) {
+      final ci = colIndex[c];
+      total += 2 + (ci >= 0 && ci < row.length ? row[ci].length : 0);
+    }
+  }
+  final out = Uint16List(total < 0 ? 0 : total);
+  var p = 0;
+  for (final row in rows) {
+    for (var c = 0; c < ncols; c++) {
+      final ci = colIndex[c];
+      final s = ci >= 0 && ci < row.length ? row[ci] : '';
+      final len = s.length;
+      out[p++] = len & 0xffff;
+      out[p++] = (len >> 16) & 0xffff;
+      for (var k = 0; k < len; k++) {
+        out[p++] = s.codeUnitAt(k);
+      }
+    }
+  }
+  return out;
+}
+
+/// 逐行对逐格比较（内核）。返回与 [pairs] 等长的「变化列下标」列表；null = 内核
+/// 不可用 / 不划算 / 出过错 → 调用方走原来的 Dart 循环。
+///
+/// 两个宽松选项都没勾时不走内核：那时 Dart 的 `==` 已经是最省事的写法，内核反而
+/// 要多拷一份单元格（bench 实测 0.3x），只有「忽略空白 / 忽略大小写」这类要逐格
+/// 归一化的工作才值得下沉。
+List<List<int>>? _compareChangedCells(
+  TableData left,
+  TableData right,
+  List<_ColumnPair> columns,
+  List<int> pairs,
+  Set<int> ignoredColumns, {
+  required bool ignoreCase,
+  required bool ignoreWhitespace,
+}) {
+  if (!ignoreCase && !ignoreWhitespace) return null;
+  if (!RustDiff.available) return null; // 没有原生 asset：连编码都省了
+  final ncols = columns.length;
+  if (ncols <= 0 || pairs.isEmpty) return null;
+  final colMask = Uint8List(ncols);
+  final lIdx = List<int>.filled(ncols, -1);
+  final rIdx = List<int>.filled(ncols, -1);
+  for (var c = 0; c < ncols; c++) {
+    final ci = columns[c];
+    lIdx[c] = ci.leftIndex;
+    rIdx[c] = ci.rightIndex;
+    colMask[c] = (ci.leftIndex >= 0 && ci.rightIndex >= 0 && !ignoredColumns.contains(c)) ? 1 : 0;
+  }
+  final leftBlock = _encodeCellBlock(left.rows, lIdx, ncols);
+  final rightBlock = _encodeCellBlock(right.rows, rIdx, ncols);
+  final pairsData = Int32List.fromList(pairs);
+  return RustDiff.tableCompareCells(
+    leftCells: leftBlock,
+    leftRows: left.rowCount,
+    rightCells: rightBlock,
+    rightRows: right.rowCount,
+    pairs: pairsData,
+    ncols: ncols,
+    colMask: colMask,
+    flags: (ignoreWhitespace ? 1 : 0) | (ignoreCase ? 2 : 0),
+  );
+}
+
 List<TableRowDiff> _alignRowsByPosition(
   TableData left,
   TableData right,
@@ -485,6 +557,17 @@ List<TableRowDiff> _alignRowsByPosition(
 }) {
   final out = <TableRowDiff>[];
   final n = left.rowCount > right.rowCount ? left.rowCount : right.rowCount;
+  // 内核快路径：先把「两侧都存在」的行摊平成 pairs，整表逐格比较一次交给内核。
+  final pairs = <int>[];
+  for (var i = 0; i < n; i++) {
+    if (i < left.rowCount && i < right.rowCount) {
+      pairs.add(i);
+      pairs.add(i);
+    }
+  }
+  final kernel = _compareChangedCells(left, right, columns, pairs, ignoredColumns,
+      ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace);
+  var kp = 0;
   for (var i = 0; i < n; i++) {
     final hasL = i < left.rowCount;
     final hasR = i < right.rowCount;
@@ -498,14 +581,19 @@ List<TableRowDiff> _alignRowsByPosition(
     }
     final lr = left.rows[i];
     final rr = right.rows[i];
-    final changed = <int>[];
-    for (var c = 0; c < columns.length; c++) {
-      final ci = columns[c];
-      if (ci.leftIndex < 0 || ci.rightIndex < 0) continue;
-      if (ignoredColumns.contains(c)) continue; // 用户选择忽略这一列
-      final lv = ci.leftIndex < lr.length ? lr[ci.leftIndex] : '';
-      final rv = ci.rightIndex < rr.length ? rr[ci.rightIndex] : '';
-      if (!_cellEq(lv, rv, ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace)) changed.add(c);
+    final List<int> changed;
+    if (kernel != null) {
+      changed = kernel[kp++];
+    } else {
+      changed = <int>[];
+      for (var c = 0; c < columns.length; c++) {
+        final ci = columns[c];
+        if (ci.leftIndex < 0 || ci.rightIndex < 0) continue;
+        if (ignoredColumns.contains(c)) continue; // 用户选择忽略这一列
+        final lv = ci.leftIndex < lr.length ? lr[ci.leftIndex] : '';
+        final rv = ci.rightIndex < rr.length ? rr[ci.rightIndex] : '';
+        if (!_cellEq(lv, rv, ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace)) changed.add(c);
+      }
     }
     out.add(TableRowDiff(
       leftIndex: i,
@@ -612,10 +700,18 @@ List<TableRowDiff> _alignRowsIgnoreOrder(
   for (var j = 0; j < nR; j++) {
     rightBySig.putIfAbsent(rightSig[j], () => <int>[]).add(j);
   }
+  // 消费游标：原来每配一行就 `cand.removeAt(0)`，同一个签名（重复行 / 全空行）
+  // 有 k 条时是 O(k²) 的整体搬移 —— 两张几千行、若干整行相同的表会白烧几十毫秒。
+  // 改成「按顺序取下一个」，语义（同签名按出现顺序依次消耗）完全一样，O(1)。
+  final sigCursor = <String, int>{};
   for (var i = 0; i < nL; i++) {
-    final cand = rightBySig[leftSig[i]];
-    if (cand == null || cand.isEmpty) continue;
-    final j = cand.removeAt(0);
+    final sig = leftSig[i];
+    final cand = rightBySig[sig];
+    if (cand == null) continue;
+    final at = sigCursor[sig] ?? 0;
+    if (at >= cand.length) continue;
+    sigCursor[sig] = at + 1;
+    final j = cand[at];
     matchedRight.add(j);
     byLeft[i] = TableRowDiff(
       leftIndex: i,
@@ -759,6 +855,9 @@ List<TableRowDiff> _alignRowsByKey(
   }
   final usedLeft = <int>{};
   final out = <TableRowDiff>[];
+  // 第一趟只做主键配对，落成 `[rightRow, leftRow, ...]`（leftRow = -1 表示右侧
+  // 新增行）。这样「逐格比较」可以整批交给内核，行顺序与语义都不变。
+  final matches = <int>[];
 
   for (var j = 0; j < right.rowCount; j++) {
     final k = keyOf(right.rows, j, rightKey);
@@ -773,20 +872,48 @@ List<TableRowDiff> _alignRowsByKey(
       }
     }
     if (li == null) {
-      out.add(TableRowDiff(leftIndex: -1, rightIndex: j, state: TableRowState.added, changedColumns: const <int>[]));
+      matches.add(j);
+      matches.add(-1);
       continue;
     }
     usedLeft.add(li);
-    final lr = left.rows[li];
-    final rr = right.rows[j];
-    final changed = <int>[];
-    for (var c = 0; c < columns.length; c++) {
-      final ci = columns[c];
-      if (ci.leftIndex < 0 || ci.rightIndex < 0) continue;
-      if (ignoredColumns.contains(c)) continue; // 用户选择忽略这一列
-      final lv = ci.leftIndex < lr.length ? lr[ci.leftIndex] : '';
-      final rv = ci.rightIndex < rr.length ? rr[ci.rightIndex] : '';
-      if (!_cellEq(lv, rv, ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace)) changed.add(c);
+    matches.add(j);
+    matches.add(li);
+  }
+
+  final pairs = <int>[];
+  for (var k = 0; k < matches.length; k += 2) {
+    if (matches[k + 1] >= 0) {
+      pairs.add(matches[k + 1]);
+      pairs.add(matches[k]);
+    }
+  }
+  final kernel = _compareChangedCells(left, right, columns, pairs, ignoredColumns,
+      ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace);
+  var kp = 0;
+
+  for (var k = 0; k < matches.length; k += 2) {
+    final j = matches[k];
+    final li = matches[k + 1];
+    if (li < 0) {
+      out.add(TableRowDiff(leftIndex: -1, rightIndex: j, state: TableRowState.added, changedColumns: const <int>[]));
+      continue;
+    }
+    final List<int> changed;
+    if (kernel != null) {
+      changed = kernel[kp++];
+    } else {
+      changed = <int>[];
+      final lr = left.rows[li];
+      final rr = right.rows[j];
+      for (var c = 0; c < columns.length; c++) {
+        final ci = columns[c];
+        if (ci.leftIndex < 0 || ci.rightIndex < 0) continue;
+        if (ignoredColumns.contains(c)) continue; // 用户选择忽略这一列
+        final lv = ci.leftIndex < lr.length ? lr[ci.leftIndex] : '';
+        final rv = ci.rightIndex < rr.length ? rr[ci.rightIndex] : '';
+        if (!_cellEq(lv, rv, ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace)) changed.add(c);
+      }
     }
     out.add(TableRowDiff(
       leftIndex: li,

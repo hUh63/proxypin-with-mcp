@@ -67,6 +67,13 @@ class McpScheduler {
     List<int>? weekdays,
     String? cronExpression,
   }) {
+    // 上限保护：任务表是整个 JSON 一次性落盘的，没有上限时重复添加
+    // （UI 误点 / 脚本循环）会让 mcp_tasks.json 无限增长，每 10 秒一次
+    // 全量 jsonEncode + 写盘也跟着变慢。
+    if (_tasks.length >= maxTasks) {
+      logger.w('定时任务数量已达上限 $maxTasks，忽略新增：$name');
+      return;
+    }
     // 兼容旧参数：未显式指定 repeatMode 时按 repeatDaily 推断
     final mode = (repeatMode == 'none' && repeatDaily) ? 'daily' : repeatMode;
     final task = ScheduledTask(
@@ -88,12 +95,27 @@ class McpScheduler {
     _startCheckTimer();
   }
 
+  /// 任务表条数上限（内存 + mcp_tasks.json 共用）。
+  static const int maxTasks = 200;
+
   /// 启动检查定时器
   void _startCheckTimer() {
     if (_checkTimer != null && _checkTimer!.isActive) return;
 
     _checkTimer = Timer.periodic(const Duration(seconds: 10), (_) => _checkTasks());
     logger.d('定时任务检查器已启动');
+  }
+
+  /// 没有任务时停掉 10 秒周期的检查器。
+  ///
+  /// 周期定时器一旦启动就再也不会停：任务全部跑完/被取消之后它仍然每 10 秒
+  /// 醒一次（手机上就是一次不会停的唤醒），而这个类没有任何别的收尾路径。
+  /// 空表时取消；[scheduleTask] / [loadTasks] 会再把它拉起来。
+  void _stopCheckTimerIfIdle() {
+    if (_tasks.isNotEmpty) return;
+    _checkTimer?.cancel();
+    _checkTimer = null;
+    logger.d('定时任务检查器已停止（无任务）');
   }
 
   /// 检查并执行到期的任务。
@@ -199,6 +221,8 @@ class McpScheduler {
 
     // 清理已取消的任务
     _tasks.removeWhere((task) => task.isCancelled);
+    // 任务表空了就把周期检查器停掉（否则空转的 10 秒唤醒会一直持续到进程退出）
+    _stopCheckTimerIfIdle();
   }
 
   /// 执行单个任务：优先闭包，否则按顺序跑动作列表。
@@ -338,8 +362,13 @@ class McpScheduler {
     } catch (e, st) {
       logger.e('加载定时任务失败', error: e, stackTrace: st);
     } finally {
-      // 无论加载成功与否都要启动检查器：否则一次读取失败之后所有定时任务永久停摆
-      _startCheckTimer();
+      // 无论加载成功与否都要启动检查器：否则一次读取失败之后所有定时任务永久停摆。
+      // 但真的一个任务都没有时不必起（空转的周期唤醒见 [_stopCheckTimerIfIdle]）。
+      if (_tasks.isNotEmpty) {
+        _startCheckTimer();
+      } else {
+        _stopCheckTimerIfIdle();
+      }
     }
   }
 }

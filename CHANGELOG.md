@@ -1,3 +1,39 @@
+## v1.69.205 (1.4.2+726)
+
+### 上一批「发现但未处理」点全部收尾
+- **代码检查行级扫描全部下沉 Rust**（`rust/src/linelint.rs::pp_line_lint_scan`）：`_checkSemicolons` / `_checkCaseLabels` / `_checkIndent` / `_checkStyle` / `_checkPreprocessor` 五段检查共用一趟行表（`line_starts` 只存行起点 u32，src/masked 换行位置一致时共用一张表），390 条向量（11 类事件全覆盖）+ 2000 例随机对拍 + 6 段真实语料对拍；Dart 回退路径保留。bench（512 KB / 11160 行）：Dart 直译 3.37ms → 内核纯算 0.77ms（654 MB/s，4.4×），五段全开 0.86ms
+- **控制关键字检查下沉**（`pp_control_paren_scan`）：`_checkControlParens` 的 `if/while/for/foreach/switch/lock/fixed` 扫描下沉，顺带干掉每命中一次 `substring(0, m.start)` 的 O(n·k) 拷贝：512 KB / 10182 处命中 Dart 直译 107.6ms → 内核 1.15ms（93×）；Dart 回退路径同步改成从命中位置往回扫，O(n·k) → O(k)
+- **表格逐格比较下沉**（`rust/src/tablecmp.rs::pp_table_compare`）：`compareTables` 的逐格比较 + 空白/ASCII 大小写折叠进内核（500×50 bench：忽略空白 3.3×、忽略空白+大小写 4.1×，内核纯算 8.8×/10.4×）。按实测 gate：**没勾宽松选项时走 Dart `==`（实测 0.4×，反而慢）**；遇可能带 Unicode 大小写映射的非 ASCII 回退 Dart 保证语义一致。`_alignRowsIgnoreOrder` 的 `removeAt(0)` 改消费游标（O(k²) → O(1)）
+- **`_checkBlockPairs` / `_checkUnknownIdentifiers` 零分配化**：去掉 `split('\n')` 整份行数组、`trim()` 分配、`allMatches().length` 改 `hasMatch`；3 处每次检查新建的 RegExp 提常量
+- **MCP `wait_for_flow` 去 20ms 忙等**：新增 `mcp_wait_gate.dart::mcpAwaitOnce`（命中 / 单个 Timer 超时 / 取消信号三路竞争，等待期间零唤醒），默认 10s 从 500 次唤醒降到 0；`wait_change` 的 250ms 睡眠同样改用它（取消即时生效、不再超时后多 dump 一次）；`virtual_display.unlock/resize` 的固定 300/600ms 睡眠改条件轮询早退（典型耗时 300ms→~50ms）
+- **MCP 遗留**：`script_workflow_engine.validate()` 每节点 `nodes.where` 线性查找 O(n²) + 递归（超深依赖链会 StackOverflowError）→ id 索引 Map + 三色显式栈迭代；`_executeNodeWithRetry` 同样查索引；`enableRule` 找不到规则时 throw 而 `disableRule` 静默 → 统一返回 bool；h2c 首帧 SETTINGS 通告 `MAX_HEADER_LIST_SIZE=65536`，`INITIAL_WINDOW_SIZE` 差值正确作用到**每条流**的发送窗口（原来错加到连接窗口），超 2^31-1 / SETTINGS 格式错走 GOAWAY
+- **虚拟屏遗留**：VdHost `tap/double_tap/longpress/swipe` 坐标夹进屏内（Dart `clampVdCoord` 同口径：NaN/±Inf/负数/小数），屏尺寸未知时报 `INJECT_SKIP invalid screen size` 不再拿 0 注入，swipe 时长夹 `[30,5000]`；`status()` 区分「shell 通道失败」（返回上次状态、**不清**投屏包记录）与「读到 state 但不可用」（才 clearTracking）；`imageThread.quitSafely()` 后 `join(2000)`；accept 循环用 `streamServer` 局部快照消 NPE 噪声；录制步骤上限 200（到顶停录并提示、不丢已录）；`treeHasText/_locateText` 去字符串插值+整串小写且修掉跨字段误命中；应用列表排序键预计算（n 次小写化替代 2n² 次）
+- **UI 遗留**：27 处对话框硬编码 `shape:` 全部删除回落主题 `dialogTheme.shape`（原来 10/12/18/20dp 混用，桌面移动端也不一致）；`ToolActionButton` 命中区 40→48（视觉胶囊仍 40，`ToolActionMetrics` 统一 48/40/20/10，`ToolActionBar` 高 44→48，json/xml_viewer 溢出菜单同改 48，text_editor 工具条行高同步）
+
+### Rust 内核（第二批）
+- 新增 `rust/src/linelint.rs`、`rust/src/tablecmp.rs`，向量 `linelint_vectors.txt`(390) / `ctrlparen_vectors.txt`(200) / `tablecmp_vectors.txt`(200)；Rust 单测 82 → **112 passed**
+- Dart 侧 `rust_diff.dart` 新增 `lineScan` / `controlParenScan` / `tableCompareCells`；新增 `test/rust_line_lint_test.dart`、`test/table_diff_kernel_test.dart`
+
+### MCP 传输层与生命周期
+- h2c：HPACK 长度按 RFC 7541 §5.1 多字节编码（旧写法 `& 0x7f` 在 ≥128 时截断导致整块错位、后续响应解不出）；头部块 64KB / 单流请求体 16MB / 单连接 128 并发流上限，超限 RST(ENHANCE_YOUR_CALM)；窗口等待兜底 Timer 可取消
+- 定时任务 webhook 的 `postUrl/close/drain` 加超时（对端回 chunked 不结束时 `_checking` 永久锁死、所有定时任务从此不触发）；调度器空表停掉 10s 周期检查器、任务上限 200
+- 规则引擎 webhook 拷贝 payload/headers 再补字段（不再把运行时数据写回规则定义、const Map 不再抛）；自动化 `_modifyResponse` 去 `as String` 强转、`_callWebhook` 支持字符串 body；`dispose` 补取消落盘节流 Timer
+- `_stopNow` 的 SSE `close()` 与 `server.close()` 加超时（长调用/不读数据的 SSE 连接会让 stop 挂死，之后启停全排队等锁）；`initialize` / `prompts/get` 参数改宽容取（数字版本号不再 -32603）
+- 新增 `test/mcp/mcp_wait_gate_test.dart`、`test/mcp/script_workflow_validate_test.dart`，扩充 h2_server_test / mcp_rule_engine_test
+
+### 虚拟屏（第三批）
+- `displayId` 探测单飞（并发 status 共用一趟 shell）；重连退避 `vdStreamRetryDelayMs`（900ms×n 上限 6s，连上清零）；`_refresh` 加刷新代际防旧状态覆盖新状态；悬浮小窗旋转/分屏后按新宽度重订阅帧
+- VdHost：命令批次上限 64（`stop` 优先不丢）、未握手 stream 连接总数上限 + `VD_STREAM_BUSY`、`releaseDisplay` 清帧缓存、`width/height` 夹取
+- VdOverlayService：缩放手势夹在屏内、拖拽实时读屏幕指标、`ACTION_CANCEL` 写回位置、新增 `onConfigurationChanged` 重新夹取窗口、收帧缓冲流（每帧 14 次读操作 → 1 次）、streamQueue 上限
+- 新增 `test/vd_batch205_test.dart`、`test/vd_coord_clamp_test.dart`
+
+### 其它域修复
+- 日志页：`_openSearch` await 后缺 mounted；**搜索会顶掉级别过滤**（先按级别筛完又被 `searchLogs` 结果整份覆盖）；500ms 轮询加 `revision` 判重，稳态从 2 次整表复制+过滤变成 2 次 getter 比较；底栏统计 5 遍全表扫 → 1 遍
+- `process_info.getIcon()` 每次返回新 `Future.value` → 已有图标也返回新 Future，FutureBuilder 每帧空转重建 → 缓存已完成的 Future
+- `LocalHistory.record()` 自动保存热路径对每份快照 `readAsStringSync` 数行（20 份×2MB）→ 只 stat 文件名 + 读最新 1 份；`list()` 行数改按字节计 0x0A
+- `encoder._paste` / `request_sequence` 高亮回调补 mounted；`mcp_tool_groups` 循环内 RegExp 提常量；`performance_dashboard` 被遮挡时跳过一次采样；`form_body_editor` 多文件读取 `Future.wait` 并行保序
+- 新增 `test/local_history_lines_test.dart`、`test/mcp_tool_groups_test.dart`、`test/log_viewer_filter_test.dart`
+
 ## v1.69.204 (1.4.2+725)
 
 ### 编辑器长按选中修复（code_forge 内核）

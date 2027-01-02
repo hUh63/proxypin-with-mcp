@@ -96,12 +96,26 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
   late VirtualDisplayState _state = widget.state;
   bool _refreshingState = false;
 
+  /// 上一次的屏幕尺寸（用来判断横竖屏 / 分屏变化，见 didChangeDependencies）
+  Size? _lastScreen;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_inited) return;
+    if (_inited) {
+      // 横竖屏切换 / 分屏 / 折叠屏展开：屏幕尺寸变了 → build 里的夹取会改 _w，
+      // 目标像素宽（_w * dpr）跟着变，必须按新的 maxWidth 重新登记画面需求，
+      // 否则流还按旧宽度推（放大后糊），小窗也会短暂跑出屏幕外。
+      final size = MediaQuery.sizeOf(context);
+      if (size != _lastScreen) {
+        _lastScreen = size;
+        _sendFrames();
+      }
+      return;
+    }
     _inited = true;
     final screen = MediaQuery.sizeOf(context);
+    _lastScreen = screen;
     final aspect = (_state.width > 0 && _state.height > 0) ? _state.width / _state.height : 0.5625;
     _w = clampVdFloatValue(screen.width * 0.5, 160.0, 300.0);
     _h = clampVdFloatValue(_w / aspect, 200.0, screen.height * 0.55);

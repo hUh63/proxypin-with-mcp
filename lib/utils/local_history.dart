@@ -103,6 +103,24 @@ class LocalHistory {
     return dir;
   }
 
+  /// 目录里所有快照的时间戳，**只看文件名**（不读文件内容），升序。
+  ///
+  /// 自动保存的路径上只需要「最新那份是哪一份」，把每份快照整篇读出来算行数
+  /// 纯属浪费：20 份 × 最大 2MB = 每次保存读几十 MB。所以这里只列目录。
+  static List<int> _epochsOf(Directory dir) {
+    final epochs = <int>[];
+    try {
+      for (final entity in dir.listSync(followLinks: false)) {
+        if (entity is! File) continue;
+        final name = entity.uri.pathSegments.last;
+        final epoch = int.tryParse(name.replaceAll('.txt', ''));
+        if (epoch != null) epochs.add(epoch);
+      }
+    } catch (_) {}
+    epochs.sort();
+    return epochs;
+  }
+
   /// 某个文件的全部快照，按时间**升序**。
   static Future<List<LocalSnapshot>> list(String path) async {
     if (path.isEmpty) return const <LocalSnapshot>[];
@@ -119,7 +137,10 @@ class LocalHistory {
         var lines = 1;
         try {
           bytes = entity.lengthSync();
-          lines = _countLines(entity.readAsStringSync());
+          // 数行数只按字节数 0x0A，不用把整份快照解码成 String（2MB 的文本解码出来
+          // 还要占几 MB 堆，一次列 20 份就够卡一下 UI 了）。0x0A 不会出现在
+          // UTF-8 多字节序列里，所以和「解码后数字符」的结果完全一致。
+          lines = _countLinesBytes(entity.readAsBytesSync());
         } catch (_) {
           continue;
         }
@@ -139,9 +160,11 @@ class LocalHistory {
     final dir = await _dirOf(path);
     if (dir == null) return false;
     try {
-      final existing = await list(path);
+      // 只列文件名找最新那份，读一份内容做去重判断 —— 不再为了拿「最新 epoch」
+      // 把全部快照读一遍（原来的 list() 会把 20 份大文件全读出来）。
+      final existing = _epochsOf(dir);
       if (existing.isNotEmpty) {
-        final latest = await read(path, existing.last.epoch);
+        final latest = await read(path, existing.last);
         if (latest == text) return false;
       }
       var stamp = epoch ?? DateTime.now().millisecondsSinceEpoch;
@@ -150,12 +173,14 @@ class LocalHistory {
         stamp++;
       }
       await _fileOf(dir, stamp).writeAsString(text, flush: true);
-      final after = await list(path);
+      final after = _epochsOf(dir);
+      after.add(stamp);
+      after.sort();
       if (after.length > maxEntries) {
         final drop = after.length - maxEntries;
         for (var i = 0; i < drop; i++) {
           try {
-            await _fileOf(dir, after[i].epoch).delete();
+            await _fileOf(dir, after[i]).delete();
           } catch (_) {}
         }
       }
@@ -202,14 +227,14 @@ class LocalHistory {
   static File _fileOf(Directory dir, int epoch) =>
       File('${dir.path}${Platform.pathSeparator}$epoch.txt');
 
-  static int _countLines(String text) {
-    if (text.isEmpty) return 0;
+  /// 按字节数行数：口径和编辑器状态栏一致 —— 以换行结尾时，最后那个空行不算一行。
+  static int _countLinesBytes(List<int> bytes) {
+    if (bytes.isEmpty) return 0;
     var lines = 1;
-    for (var i = 0; i < text.length; i++) {
-      if (text.codeUnitAt(i) == 10) lines++;
+    for (var i = 0; i < bytes.length; i++) {
+      if (bytes[i] == 10) lines++;
     }
-    // 以换行结尾时，最后那个空行不算一行（和编辑器状态栏的口径一致）。
-    if (text.endsWith('\n')) lines--;
+    if (bytes[bytes.length - 1] == 10) lines--;
     return lines;
   }
 

@@ -1,5 +1,32 @@
+// 对话框统一规范（勿在单个对话框里写 `shape:`）：
+//
+//   圆角由主题层的 `ThemeData.dialogTheme.shape` 统一给出
+//   （见 lib/main.dart 的 `theme()`：普通 10dp / Material 3 Expressive 28dp）。
+//   `AlertDialog` / `SimpleDialog` / `Dialog` 都会在 `shape == null` 时回落到
+//   `DialogTheme.shape`，所以任何一处硬编码 `shape: RoundedRectangleBorder(...)`
+//   都会让该对话框在 M3E 模式下和别的对话框不一样 —— 已全部移除，新增对话框请直接
+//   继承主题默认值；确实需要描边（side）时用 `dialogShapeRadius(context)` 取主题圆角。
+//
+// 本文件只提供对话框/提示的公共外壳。
+
 import 'package:flutter/material.dart';
 import 'package:toastification/toastification.dart';
+
+/// 取主题层统一的对话框圆角（`ThemeData.dialogTheme.shape` 的圆角）。
+///
+/// 对话框只需要额外加描边（`side`）时用：
+/// `shape: RoundedRectangleBorder(side: ..., borderRadius: dialogShapeRadius(context))`，
+/// 这样圆角仍然和全局统一 shape 一致，不会在 M3E 下掉队。
+/// 主题里没有配 dialogTheme.shape 时回落到普通模式的 10dp。
+BorderRadius dialogShapeRadius(BuildContext context) {
+  final shape = Theme.of(context).dialogTheme.shape;
+  if (shape is RoundedRectangleBorder) {
+    final radius = shape.borderRadius;
+    if (radius is BorderRadius) return radius;
+    return radius.resolve(Directionality.of(context));
+  }
+  return const BorderRadius.all(Radius.circular(10));
+}
 
 class AppAlertDialog extends StatelessWidget {
   const AppAlertDialog({

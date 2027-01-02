@@ -12,6 +12,10 @@ class McpToolGroup {
   const McpToolGroup(this.name, this.tools);
 }
 
+/// 工具描述里的 `[group] ` 前缀。提成常量：分组函数是「每次设置页搜索敲一个字
+/// 就重新跑一遍」的热路径，原来每个工具都 new 一个 RegExp。
+final RegExp _kGroupPrefix = RegExp(r'^\[([a-z_]+)\]');
+
 /// 按 `[group]` 前缀分组（组内保持原顺序），并按组名排序。
 ///
 /// [query] 非空时只保留「名字 / 备注 / 描述」命中的工具；
@@ -32,8 +36,7 @@ List<McpToolGroup> groupMcpTools(
         !desc.toLowerCase().contains(q)) {
       continue;
     }
-    final group =
-        RegExp(r'^\[([a-z_]+)\]').firstMatch(desc)?.group(1) ?? 'other';
+    final group = _kGroupPrefix.firstMatch(desc)?.group(1) ?? 'other';
     (buckets[group] ??= <Map<String, dynamic>>[]).add(t);
   }
   final keys = buckets.keys.toList()..sort();

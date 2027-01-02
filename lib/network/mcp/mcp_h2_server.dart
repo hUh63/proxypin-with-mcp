@@ -113,6 +113,11 @@ const int _flagPriority = 0x20;
 
 const int _settingInitialWindowSize = 0x4;
 const int _settingMaxFrameSize = 0x5;
+const int _settingMaxHeaderListSize = 0x6;
+
+/// GOAWAY / RST_STREAM 错误码（RFC 9113 §7）
+const int _errProtocol = 0x1;
+const int _errFlowControl = 0x3;
 
 const int _defaultWindow = 65535;
 const int _defaultMaxFrameSize = 16384;
@@ -146,10 +151,55 @@ class _H2Connection {
 
   int _connSendWindow = _defaultWindow;
   int _maxFrameSize = _defaultMaxFrameSize;
+
+  /// 对端在 SETTINGS 里声明的 `SETTINGS_INITIAL_WINDOW_SIZE`（默认 65535）。
+  ///
+  /// 它是**流级**发送窗口的初始值：所有新开的流都以它为初值，对端后来改动这个
+  /// 值时，差值要按 RFC 9113 §6.9.2 作用到每一条已经存在的流上（见 [_onFrame]
+  /// 的 SETTINGS 分支）。连接级窗口 `_connSendWindow` 只受 WINDOW_UPDATE 影响。
+  int _peerInitialWindowSize = _defaultWindow;
   final Map<int, _Stream> _streams = <int, _Stream>{};
   final Map<int, Completer<void>> _windowWaiters = <int, Completer<void>>{};
+
+  /// 等待窗口更新的兜底定时器，与 [_windowWaiters] 一一对应。
+  ///
+  /// 旧实现 `Timer(30s, ...)` 从不 cancel：对端正常回 WINDOW_UPDATE 之后这个
+  /// 定时器仍然挂着，最坏情况每个被流控卡住的流都留一个 30 秒的悬挂 Timer
+  /// （闭包还钉住连接对象）。现在 waiter 一结束就取消对应定时器。
+  final Map<int, Timer> _windowTimers = <int, Timer>{};
+
   /// 已经回了 RST_STREAM/GOAWAY、正在等 flush 结束再断连接：期间不再处理任何帧
   bool _closing = false;
+
+  /// 单流头部块（HEADERS + CONTINUATION 累计）上限。
+  ///
+  /// RFC 9113 没有硬上限，服务端必须自己设：否则「发一个不带头 END_HEADERS 的
+  /// HEADERS，然后无限续 CONTINUATION」可以把整条连接变成一个无底洞
+  /// （CONTINUATION flood），内存只涨不落。
+  static const int _maxHeaderBlockBytes = 64 * 1024;
+
+  /// 单请求体上限。MCP 的 JSON-RPC body 是 KB 级，16MB 已经非常宽松；
+  /// 超过就 RST_STREAM，不再往 `_Stream.body` 里堆字节。
+  static const int _maxBodyBytes = 16 * 1024 * 1024;
+
+  /// 单连接并发流上限（含还没 dispatch 的半成品流）。
+  static const int _maxConcurrentStreams = 128;
+
+  /// ENHANCE_YOUR_CALM = 0x0b：资源耗尽类拒绝统一用它。
+  static const List<int> _calmRst = <int>[0, 0, 0, 0x0b];
+
+  /// 我们发出的 SETTINGS 载荷：把本地硬限制（[_maxHeaderBlockBytes]）作为
+  /// `SETTINGS_MAX_HEADER_LIST_SIZE(0x6)` 提前告诉对端 —— RFC 9113 §6.5.2 里
+  /// 它只是「建议值」，但通告了对方就不会先轰轰烈烈发 1MB 头部再吃一发
+  /// RST_STREAM。用常量拼字节，保证通告值与本地判定上限永远同步。
+  static const List<int> _ourSettings = <int>[
+    (_settingMaxHeaderListSize >> 8) & 0xff,
+    _settingMaxHeaderListSize & 0xff,
+    (_maxHeaderBlockBytes >> 24) & 0xff,
+    (_maxHeaderBlockBytes >> 16) & 0xff,
+    (_maxHeaderBlockBytes >> 8) & 0xff,
+    _maxHeaderBlockBytes & 0xff,
+  ];
 
   void start() {
     _socket.listen(_onData, onError: (Object e) => destroy(), onDone: destroy);
@@ -161,11 +211,24 @@ class _H2Connection {
     try {
       _socket.destroy();
     } catch (_) {}
+    for (final t in _windowTimers.values) {
+      t.cancel();
+    }
+    _windowTimers.clear();
     for (final c in _windowWaiters.values) {
       if (!c.isCompleted) c.complete();
     }
     _windowWaiters.clear();
     onClosed(this);
+  }
+
+  /// 结束某个流的窗口等待：完成 waiter 并取消兜底定时器。
+  /// 所有完成路径（WINDOW_UPDATE / RST_STREAM / 定时器自己）都必须走这里，
+  /// 否则 30 秒的兜底 Timer 会空挂到超时点。
+  void _releaseWaiter(int sid, {bool complete = true}) {
+    _windowTimers.remove(sid)?.cancel();
+    final w = _windowWaiters.remove(sid);
+    if (complete && w != null && !w.isCompleted) w.complete();
   }
 
   // ------------------------------------------------------------ 读
@@ -185,7 +248,8 @@ class _H2Connection {
         }
         pos += 24;
         _prefaceOk = true;
-        _writeFrame(_frameSettings, 0, 0, const <int>[]);
+        // 首帧 SETTINGS 带着 MAX_HEADER_LIST_SIZE（见 [_ourSettings]）
+        _writeFrame(_frameSettings, 0, 0, _ourSettings);
       }
       while (!_closed && !_closing) {
         if (bytes.length - pos < 9) return;
@@ -221,13 +285,14 @@ class _H2Connection {
   ///
   /// 旧实现只 `destroy()`：对端只能看到「连接被重置」，分不清是自己发了坏帧
   /// 还是服务端崩了（也没有任何帧级线索）。现在对端至少能拿到错误码。
-  void _failConnection(int sid) {
+  void _failConnection(int sid, {int code = _errProtocol}) {
     if (_closed || _closing) return;
     _closing = true;
     try {
       if (sid != 0) {
-        // PROTOCOL_ERROR = 0x1
-        _writeFrame(_frameRstStream, 0, sid, const <int>[0, 0, 0, 0x01]);
+        // 流级错误先回 RST_STREAM（连接错误码传 code 时同样带上）
+        _writeFrame(
+            _frameRstStream, 0, sid, <int>[0, 0, 0, code & 0xff]);
       }
       // GOAWAY: last-stream-id(4B) + error code(4B)
       _writeFrame(_frameGoAway, 0, 0, <int>[
@@ -238,7 +303,7 @@ class _H2Connection {
         0,
         0,
         0,
-        0x01,
+        code & 0xff,
       ]);
     } catch (_) {
       // 写不出去就直接断
@@ -257,6 +322,11 @@ class _H2Connection {
     switch (type) {
       case _frameSettings:
         if ((flags & _flagAck) != 0) return;
+        // RFC 9113 §6.5：SETTINGS 必须挂在 stream 0 上，且长度是 6 的倍数
+        if (sid != 0 || payload.length % 6 != 0) {
+          _failConnection(0, code: _errProtocol);
+          return;
+        }
         // 对端声明它愿意收到的最大帧与初始窗口
         for (var i = 0; i + 6 <= payload.length; i += 6) {
           final id = (payload[i] << 8) | payload[i + 1];
@@ -264,9 +334,31 @@ class _H2Connection {
               (payload[i + 3] << 16) |
               (payload[i + 4] << 8) |
               payload[i + 5];
-          if (id == _settingInitialWindowSize && value >= 0) {
-            final delta = value - _defaultWindow;
-            _connSendWindow += delta;
+          if (id == _settingInitialWindowSize) {
+            // RFC 9113 §6.9.2：超过 2^31-1 的值必须按连接错误 FLOW_CONTROL_ERROR 处理
+            if (value > 0x7fffffff) {
+              _failConnection(0, code: _errFlowControl);
+              return;
+            }
+            // 关键：SETTINGS_INITIAL_WINDOW_SIZE 改的是**每一条流的发送窗口**，
+            // 差值 = 新值 - 旧值，并按 RFC 9113 §6.9.2 作用到所有已存在的流
+            // （新流的初值见 _onHeaders 里的 `sendWindow = _peerInitialWindowSize`）。
+            //
+            // 旧实现把 delta 加到了**连接级** `_connSendWindow` 上：既改错了对象
+            // （连接窗口只由 WINDOW_UPDATE 调整），又把流级窗口留在常量 65535
+            // 不动 —— 对端把初始窗口调小（很常见，比如 64KB→16KB）时我们照样按
+            // 65535 往里灌，直接违反流控；调大时又白白少发。
+            final delta = value - _peerInitialWindowSize;
+            _peerInitialWindowSize = value;
+            if (delta != 0) {
+              for (final st in _streams.values) {
+                // 允许变成负数：RFC 要求发送方**跟踪负窗口**并在收到
+                // WINDOW_UPDATE 补回正值之前不得发送流控帧（clamp 到 0 反而会让
+                // 我们多发对方装不下的数据）。`_sendResponse` 用 `sendWindow <= 0`
+                // 判定禁发，负值天然被挡住。
+                st.sendWindow += delta;
+              }
+            }
           } else if (id == _settingMaxFrameSize &&
               value >= 16384 &&
               value <= 16777215) {
@@ -295,8 +387,7 @@ class _H2Connection {
           final st = _streams[sid];
           if (st != null) st.sendWindow += inc;
         }
-        final waiter = _windowWaiters.remove(sid);
-        if (waiter != null && !waiter.isCompleted) waiter.complete();
+        _releaseWaiter(sid);
         return;
 
       case _frameHeaders:
@@ -314,8 +405,7 @@ class _H2Connection {
 
       case _frameRstStream:
         _streams.remove(sid);
-        final w = _windowWaiters.remove(sid);
-        if (w != null && !w.isCompleted) w.complete();
+        _releaseWaiter(sid);
         return;
 
       case _frameGoAway:
@@ -348,8 +438,24 @@ class _H2Connection {
     // `sublistView(payload, offset, end)` 直接 RangeError，既没回 RST_STREAM
     // 也留下了一个刚 putIfAbsent 出来的半成品流。
     if (offset > end) throw const FormatException('bad headers frame');
-    final st = _streams.putIfAbsent(sid, () => _Stream(sid));
-    st.headerBlock.add(Uint8List.sublistView(payload, offset, end));
+    var st = _streams[sid];
+    if (st == null) {
+      // 并发流上限：客户端可以开无限多个半成品流（只发 HEADERS 不发 END_STREAM
+      // 也不发 DATA），每个都占着 Buffer，没有上限就是内存放大器。
+      if (_streams.length >= _maxConcurrentStreams) {
+        _writeFrame(_frameRstStream, 0, sid, _calmRst);
+        return;
+      }
+      st = _streams[sid] = _Stream(sid)..sendWindow = _peerInitialWindowSize;
+    }
+    final chunk = Uint8List.sublistView(payload, offset, end);
+    if (st.headerBlock.length + chunk.length > _maxHeaderBlockBytes) {
+      // 头部块超限：丢掉这个流，不再累加 CONTINUATION
+      _streams.remove(sid);
+      _writeFrame(_frameRstStream, 0, sid, _calmRst);
+      return;
+    }
+    st.headerBlock.add(chunk);
     if ((flags & _flagEndStream) != 0) st.endStream = true;
     if ((flags & _flagEndHeaders) != 0) {
       _applyHeaders(st, st.headerBlock.takeBytes());
@@ -362,6 +468,12 @@ class _H2Connection {
     if (st == null || st.headersDone) {
       // PROTOCOL_ERROR（0x0b 是 ENHANCE_YOUR_CALM，那是资源耗尽用的码）
       _writeFrame(_frameRstStream, 0, sid, const <int>[0, 0, 0, 0x01]);
+      return;
+    }
+    if (st.headerBlock.length + payload.length > _maxHeaderBlockBytes) {
+      // CONTINUATION flood：只发续片不给 END_HEADERS 就能无限涨内存
+      _streams.remove(sid);
+      _writeFrame(_frameRstStream, 0, sid, _calmRst);
       return;
     }
     st.headerBlock.add(payload);
@@ -407,6 +519,14 @@ class _H2Connection {
         _writeFrame(_frameRstStream, 0, sid, const <int>[0, 0, 0, 0x07]);
         return;
       }
+      // 请求体上限：窗口机制只限制「速度」，不限制「总量」——对端只要一边发
+      // 一边读 WINDOW_UPDATE 就能把 body 堆到内存耗尽。
+      if (st.received + n > _maxBodyBytes) {
+        _streams.remove(sid);
+        _writeFrame(_frameRstStream, 0, sid, _calmRst);
+        return;
+      }
+      st.received += n;
       st.incoming.add(Uint8List.sublistView(payload, offset, end));
       st.buffered += n;
       _connRecvWindow -= n;
@@ -498,15 +618,34 @@ class _H2Connection {
     _writeFrame(_frameWindowUpdate, 0, sid, p);
   }
 
+  /// HPACK 整数字面量编码（RFC 7541 §5.1）。
+  ///
+  /// 旧实现把长度直接写成 `len & 0x7f`：小于 127 时凑巧正确，一旦超过 127 就被
+  /// 截断（而且最高位是 Huffman 标志位，不能当长度位用）→ 对端按声明的长度读
+  /// 走的字节数和实际写进去的对不上，从此整块 HPACK 解码错位、整条连接报废。
+  /// 这里按规范写「前缀全 1 + 续字节」的多字节形式。
+  static List<int> _hpackInt(int value, int prefixBits) {
+    final maxPrefix = (1 << prefixBits) - 1;
+    if (value < maxPrefix) return <int>[value];
+    final out = <int>[maxPrefix];
+    var v = value - maxPrefix;
+    while (v >= 128) {
+      out.add((v & 0x7f) | 0x80);
+      v >>= 7;
+    }
+    out.add(v);
+    return out;
+  }
+
   /// HPACK: literal header field without indexing, new name
   static List<int> _literal(String name, String value) {
     final n = ascii.encode(name.toLowerCase());
     final v = utf8.encode(value);
     return <int>[
       0x00,
-      n.length & 0x7f,
+      ..._hpackInt(n.length, 7),
       ...n,
-      v.length & 0x7f,
+      ..._hpackInt(v.length, 7),
       ...v,
     ];
   }
@@ -565,7 +704,8 @@ class _H2Connection {
     final c = Completer<void>();
     _windowWaiters[sid] = c;
     // 兜底：对端不发 WINDOW_UPDATE 时也不能永远挂住
-    Timer(const Duration(seconds: 30), () {
+    _windowTimers[sid] = Timer(const Duration(seconds: 30), () {
+      _windowTimers.remove(sid);
       // 先摘掉登记项再 complete：`_sendResponse` 的循环是
       // `if (窗口<=0) { await _awaitWindow(sid); continue; }`，
       // 若把「已完成」的 completer 留在表里，后续 `_awaitWindow` 会立刻返回，
@@ -590,6 +730,8 @@ class _Stream {
   /// 正在拼接的 HEADERS / CONTINUATION 分片
   final BytesBuilder headerBlock = BytesBuilder(copy: false);
   int buffered = 0;
+  /// 该流累计收到的 DATA 字节（用于 [_maxBodyBytes] 判定）
+  int received = 0;
   int recvWindow = _defaultWindow;
   int sendWindow = _defaultWindow;
   bool headersDone = false;

@@ -56,7 +56,6 @@ class _ExternalProxyDialogState extends State<ExternalProxyDialog> {
 
     return AlertDialog(
         scrollable: true,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)),
         title: Text(localizations.externalProxy, style: const TextStyle(fontSize: 15)),
         actions: [
           TextButton(

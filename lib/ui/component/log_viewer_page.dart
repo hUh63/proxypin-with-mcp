@@ -83,6 +83,25 @@ class LogManager {
   final int _maxLogs = 500;
   bool _isRecording = true;
 
+  /// 变更序号：日志增删时自增。日志页 500ms 轮询只要发现序号没变就直接返回，
+  /// 不用每次把 500 条日志整表复制一遍再过滤。
+  int _revision = 0;
+  int get revision => _revision;
+
+  /// 日志条数（不复制整表 —— 底部统计栏每次重建都要用）。
+  int get length => _logs.length;
+
+  /// 各等级条数一次扫完。底部统计栏原来一次重建要 `getLogs()` 复制整表 +
+  /// 4 次 `getLogsByLevel()` 全表过滤 = 5 遍全扫 + 5 个临时 List，日志刷新
+  /// 最快 500ms 一次，完全是白烧 CPU。
+  Map<LogLevel, int> get countsByLevel {
+    final counts = <LogLevel, int>{for (final level in LogLevel.values) level: 0};
+    for (final log in _logs) {
+      counts[log.level] = (counts[log.level] ?? 0) + 1;
+    }
+    return counts;
+  }
+
   /// 添加日志
   void addLog(LogLevel level, String tag, String message, {String? stackTrace}) {
     if (!_isRecording) return;
@@ -101,6 +120,7 @@ class LogManager {
     if (_logs.length > _maxLogs) {
       _logs.removeLast();
     }
+    _revision++;
   }
 
   /// 调试日志
@@ -144,9 +164,25 @@ class LogManager {
     }).toList();
   }
 
+  /// 级别 + 关键字一次过滤（日志页用）。
+  ///
+  /// 原来是「先按级别过滤出一个 list，再拿 searchLogs 整个覆盖掉」，于是只要开了搜索，
+  /// 级别过滤就悄悄失效（选了 ERROR 却能看到 INFO）。这里改成单遍同时套两个条件，
+  /// 也省掉两次整表复制。
+  List<LogEntry> filterLogs({LogLevel? level, String query = ''}) {
+    final q = query.toLowerCase();
+    if (level == null && q.isEmpty) return getLogs();
+    return _logs.where((log) {
+      if (level != null && log.level != level) return false;
+      if (q.isEmpty) return true;
+      return log.message.toLowerCase().contains(q) || log.tag.toLowerCase().contains(q);
+    }).toList();
+  }
+
   /// 清除日志
   void clear() {
     _logs.clear();
+    _revision++;
   }
 
   /// 导出日志到文件
@@ -241,27 +277,16 @@ class _LogViewerPageState extends State<LogViewerPage> {
   }
 
   void _refreshLogs() {
-    var logs = _logManager.getLogs();
-
-    // 按级别过滤
-    if (_selectedLevel != null) {
-      logs = logs.where((log) => log.level == _selectedLevel).toList();
-    }
-
-    // 按搜索词过滤
-    if (_searchQuery.isNotEmpty) {
-      logs = _logManager.searchLogs(_searchQuery);
-    }
-
-    // 内容无变化（筛选条件相同且条数/首条一致）时跳过重建，避免 500ms 空转
+    // 筛选条件 + 日志变更序号都没变 = 结果一定没变，直接返回。
+    // （原来每次都要 getLogs() 整表复制 + 过滤，500ms 一轮空转。）
     final filterKey = '${_selectedLevel?.name ?? 'all'}|$_searchQuery';
-    if (filterKey == _lastFilterKey &&
-        logs.isNotEmpty &&
-        _filteredLogs.length == logs.length &&
-        _filteredLogs.first.timestamp == logs.first.timestamp) {
-      return;
-    }
+    final revision = _logManager.revision;
+    if (filterKey == _lastFilterKey && revision == _lastRevision) return;
     _lastFilterKey = filterKey;
+    _lastRevision = revision;
+
+    final logs = _logManager.filterLogs(level: _selectedLevel, query: _searchQuery);
+    if (!mounted) return;
 
     setState(() {
       _filteredLogs = logs;
@@ -281,6 +306,7 @@ class _LogViewerPageState extends State<LogViewerPage> {
 
   int _lastTopId = -1;
   String _lastFilterKey = '';
+  int _lastRevision = -1;
 
   Future<void> _exportLogs() async {
     try {
@@ -349,6 +375,9 @@ class _LogViewerPageState extends State<LogViewerPage> {
       context: context,
       delegate: LogSearchDelegate(_logManager),
     );
+    // 搜索页开着的时候页面可能已经被关掉（dispose），此时 setState 会抛
+    // 「setState() called after dispose()」。
+    if (!mounted) return;
     // 空查询 = 清掉搜索过滤（之前搜索词只存在于弹层里，对列表毫无影响）
     if (query != null) {
       setState(() => _searchQuery = query);
@@ -359,6 +388,8 @@ class _LogViewerPageState extends State<LogViewerPage> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    // 底部统计栏要的各级别条数：一次扫完，别在 build 里反复过滤整表。
+    final levelCounts = _logManager.countsByLevel;
     final labels = <String>[
       localizations.all,
       for (final level in LogLevel.values) level.name.toUpperCase(),
@@ -459,14 +490,14 @@ class _LogViewerPageState extends State<LogViewerPage> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _buildStatItem(localizations.logViewStatTotal, _logManager.getLogs().length, cs.primary),
-                _buildStatItem(localizations.logViewStatDebug, _logManager.getLogsByLevel(LogLevel.debug).length,
+                _buildStatItem(localizations.logViewStatTotal, _logManager.length, cs.primary),
+                _buildStatItem(localizations.logViewStatDebug, levelCounts[LogLevel.debug] ?? 0,
                     logLevelColor(cs, LogLevel.debug)),
-                _buildStatItem(localizations.logViewStatInfo, _logManager.getLogsByLevel(LogLevel.info).length,
+                _buildStatItem(localizations.logViewStatInfo, levelCounts[LogLevel.info] ?? 0,
                     logLevelColor(cs, LogLevel.info)),
-                _buildStatItem(localizations.logViewStatWarning, _logManager.getLogsByLevel(LogLevel.warning).length,
+                _buildStatItem(localizations.logViewStatWarning, levelCounts[LogLevel.warning] ?? 0,
                     logLevelColor(cs, LogLevel.warning)),
-                _buildStatItem(localizations.logViewStatError, _logManager.getLogsByLevel(LogLevel.error).length,
+                _buildStatItem(localizations.logViewStatError, levelCounts[LogLevel.error] ?? 0,
                     logLevelColor(cs, LogLevel.error)),
               ],
             ),

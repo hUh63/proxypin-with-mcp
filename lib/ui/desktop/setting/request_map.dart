@@ -504,7 +504,6 @@ class _RequestMapEditState extends State<RequestMapEdit> {
         title: Row(children: [
           Text(localizations.requestMap, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
         ]),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)),
         content: Container(
             width: 550,
             constraints: const BoxConstraints(minHeight: 200, maxHeight: 530),
