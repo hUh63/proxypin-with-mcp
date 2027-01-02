@@ -344,7 +344,8 @@ class McpAuditLog {
       ring[matched % limit] = r;
       matched++;
     }
-    final   final out = <McpCallRecord>[];
+    final take = matched < limit ? matched : limit;
+    final out = <McpCallRecord>[];
     for (var i = matched - take; i < matched; i++) {
       out.add(ring[i % limit]!);
     }

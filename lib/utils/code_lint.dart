@@ -1011,7 +1011,7 @@ class CodeLint {
                 : 0x5d);
       }
       add(
-        n,
+        src.length,
         0,
         LintSeverity.error,
         'unclosed-bracket',
