@@ -1750,13 +1750,13 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
           child: Row(children: [
             _previewAction(Icons.arrow_back, localizations.virtualDisplayBack,
                 () => unawaited(_sendAndCapture(
-                    () => _recordOnSuccess('back', VirtualDisplay.back())))),
+                    () => _recordOnSuccess('back', () => VirtualDisplay.back())))),
             _previewAction(Icons.home_outlined, localizations.virtualDisplayHome,
                 () => unawaited(_sendAndCapture(
-                    () => _recordOnSuccess('home', VirtualDisplay.home())))),
+                    () => _recordOnSuccess('home', () => VirtualDisplay.home())))),
             _previewAction(Icons.apps_outlined, localizations.virtualDisplayRecents,
                 () => unawaited(_sendAndCapture(
-                    () => _recordOnSuccess('recents', VirtualDisplay.recents())))),
+                    () => _recordOnSuccess('recents', () => VirtualDisplay.recents())))),
             _previewAction(Icons.keyboard_alt_outlined, localizations.virtualDisplayTypeText,
                 () => unawaited(_typeText())),
             _previewAction(Icons.open_in_full, localizations.virtualDisplayTakeover,
