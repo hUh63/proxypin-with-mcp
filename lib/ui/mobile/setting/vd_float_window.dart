@@ -27,8 +27,10 @@ const String kVdFloatFramesId = 'float';
 /// 横屏浮窗下就可能小于下界，一抛就是整棵 OverlayEntry 构建失败（红屏）。
 /// 上界小于下界时按下界（宁可略微超出，也不炸）。
 double clampVdFloatValue(double value, double min, double max) {
+  // 区间本身无效（上界 < 下界）：一律按下界，不再看 value。
+  if (max < min) return min;
   if (value < min) return min;
-  if (max > min && value > max) return max;
+  if (value > max) return max;
   return value;
 }
 
