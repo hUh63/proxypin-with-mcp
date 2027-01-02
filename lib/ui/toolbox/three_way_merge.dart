@@ -144,7 +144,15 @@ class _ThreeWayMergePageState extends State<ThreeWayMergePage> {
     // 只会觉得按钮点下去没反应。
     await Future<void>.delayed(const Duration(milliseconds: 16));
     if (!mounted) return;
-    final result = mergeThreeWay(b, m, t);
+    MergeResult? result;
+    try {
+      result = mergeThreeWay(b, m, t);
+    } catch (e) {
+      // 合并失败也必须把 _busy 放回 false：否则「合并」按钮从此永久点不动。
+      _toast('$e');
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _result = result;

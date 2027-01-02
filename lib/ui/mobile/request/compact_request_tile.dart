@@ -116,6 +116,7 @@ class CompactRequestTile extends StatelessWidget {
                         Text(
                           _methodLabel(),
                           maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 11,
@@ -129,6 +130,7 @@ class CompactRequestTile extends StatelessWidget {
                         Text(
                           _statusLabel(),
                           maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 11,
@@ -210,6 +212,7 @@ class CompactRequestTile extends StatelessWidget {
                       Text(
                         durationText,
                         maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
@@ -223,6 +226,7 @@ class CompactRequestTile extends StatelessWidget {
                       Text(
                         '#$index',
                         maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 10,
                           fontFamily: 'monospace',
@@ -395,6 +399,7 @@ class CompactRequestTile extends StatelessWidget {
         Text(
           label,
           maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 10.5,
             fontWeight: FontWeight.w600,

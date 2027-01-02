@@ -448,7 +448,6 @@ class VdScriptRunner {
     final results = <VdStepResult>[];
     final ctx = _VdRunContext();
     void cancel() => ctx.canceled = true;
-    VirtualDisplay.onStop(cancel);
     // 断言起点固定在脚本起点，**消费式**推进（expect_* 命中后才往前走）：
     // 旧实现每步开头 `if (current > sinceIndex) sinceIndex = current` 会把
     // 「wait_text 之前的 tap 触发的请求」整段跳过 → expect_request 假失败。
@@ -481,6 +480,8 @@ class VdScriptRunner {
     }
 
     try {
+      // 停屏取消：注册放在 try 里（finally 里摘），中途抛异常也不会把监听器漏在 VirtualDisplay 上
+      VirtualDisplay.onStop(cancel);
       for (final step in steps) {
         ctx.check();
         final remainingMs = timeout.inMilliseconds - total.elapsedMilliseconds;

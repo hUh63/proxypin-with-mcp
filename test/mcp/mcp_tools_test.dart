@@ -274,4 +274,93 @@ void main() {
       expect(names.where((n) => n == 'list_hosts').length, 1);
     });
   });
+
+  group('rewrite 工具（Mock / 重写规则，v1.69.203 新增）', () {
+    // 规则读的是 homeDir 下的 request_rewrite.json；极端环境下（拿不到 homeDir）
+    // 工具应当回明确错误而不是崩，这里把这种情形显式放行。
+    bool unavailable(Map r) {
+      if (!r.containsKey('error')) return false;
+      expect(r['error'], contains('rewrite manager unavailable'));
+      return true;
+    }
+
+    test('list 返回规则表、场景与总开关', () async {
+      final r = await server.executeTool('rewrite', {'action': 'list'}) as Map;
+      if (unavailable(r)) return;
+      expect(r['rules'], isA<List>());
+      expect(r['total'], (r['rules'] as List).length);
+      expect(r['scenarios'], isA<List>());
+      expect(r['enabled'], isA<bool>());
+    });
+
+    test('match 同时测试完整 URL 与 host+path 两种形态，first 自洽', () async {
+      final r = await server.executeTool('rewrite', {
+        'action': 'match',
+        'url': 'https://api.example.com/v1/user?id=1',
+      }) as Map;
+      if (unavailable(r)) return;
+      final tested = r['tested'] as List;
+      expect(tested, contains('https://api.example.com/v1/user?id=1'));
+      expect(tested, contains('api.example.com/v1/user'),
+          reason: '规则里存的是 host+path，必须同时试这个形态');
+      final matched = r['matched'] as List;
+      expect(r['first'], matched.isEmpty ? null : (matched.first as Map)['index']);
+      expect(r['note'], isA<String>());
+    });
+
+    test('match 缺 url → 明确报错', () async {
+      final r = await server.executeTool('rewrite', {'action': 'match'}) as Map;
+      if (unavailable(r)) return;
+      expect(r['error'], contains('url is required'));
+    });
+
+    test('add 缺 url / 缺 type → 明确报错并列出可选类型', () async {
+      final noUrl = await server.executeTool('rewrite', {'action': 'add'}) as Map;
+      if (unavailable(noUrl)) return;
+      expect(noUrl['error'], contains('url is required'));
+      final noType = await server.executeTool('rewrite', {
+        'action': 'add',
+        'url': '*api.example.com/v1/user*',
+      }) as Map;
+      expect(noType['error'], contains('type is required'));
+      expect(noType['supported'], contains('responseReplace'));
+    });
+
+    test('items 里不认识的类型 → 报错并给出全部类型名', () async {
+      final r = await server.executeTool('rewrite', {
+        'action': 'add',
+        'url': '*x*',
+        'type': 'responseReplace',
+        'items': [
+          {'type': 'nope'}
+        ],
+      }) as Map;
+      if (unavailable(r)) return;
+      expect(r['error'], contains('unknown item type'));
+      expect(r['error'], contains('replaceResponseBody'));
+    });
+
+    test('update / remove / toggle 越界 index → 报错而不是 RangeError', () async {
+      for (final action in ['update', 'remove', 'toggle']) {
+        final r = await server.executeTool(
+            'rewrite', {'action': action, 'index': 99999}) as Map;
+        if (unavailable(r)) return;
+        expect(r['error'], contains('out of range'), reason: action);
+      }
+    });
+
+    test('scenario 缺名 → 明确报错', () async {
+      final r = await server.executeTool('rewrite', {'action': 'scenario'}) as Map;
+      if (unavailable(r)) return;
+      expect(r['error'], contains('scenario is required'));
+    });
+
+    test('scenarios 返回场景清单', () async {
+      final r =
+          await server.executeTool('rewrite', {'action': 'scenarios'}) as Map;
+      if (unavailable(r)) return;
+      expect(r['scenarios'], isA<List>());
+      expect(r['unassigned'], isA<int>());
+    });
+  });
 }

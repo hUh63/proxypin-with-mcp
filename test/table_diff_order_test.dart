@@ -3,6 +3,7 @@
 // 场景：两份从不同系统导出的表，内容基本一样、行顺序不同。
 // 按行号对齐会把几乎每行都标成「变了」，看不出真正多了哪几行。
 import 'package:flutter_test/flutter_test.dart';
+import 'package:proxypin/native/rust_diff.dart';
 import 'package:proxypin/utils/table_diff.dart';
 
 TableDiffResult _cmp(String left, String right,
@@ -156,6 +157,153 @@ void main() {
     test('名字和列号可以混着用', () {
       final r = _cmp(left, right, key: 'id', ignoreColumns: {'#1', 'v'});
       expect(r.changedRowCount, 0);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Rust 内核（pp_table_pair）：第二轮「按内容贪心配对行」的整数内核。
+  // 期望值由独立 Python 模型（`table_pair_model.py`，逐行直译原 Dart 三重循环）
+  // 算出来写死；同时拿「关掉内核的 Dart 回退」做逐条对拍。
+  // ---------------------------------------------------------------------------
+  group('按内容配对行（内核 vs Dart 回退）', () {
+    String dump(TableDiffResult r) => [
+          'key=${r.rowKey}',
+          for (final c in r.columns)
+            'col ${c.name} ${c.leftIndex}/${c.rightIndex} ${c.state.name} ${c.changedCells}',
+          for (final x in r.rows)
+            'row ${x.leftIndex}/${x.rightIndex} ${x.state.name} ${x.changedColumns.join("+")}',
+          'summary ${r.changedRowCount}/${r.addedRows}/${r.removedRows}/${r.changedColumnCount}',
+        ].join(' | ');
+
+    TableDiffResult run(String l, String r,
+        {bool ignoreCase = false,
+        bool ignoreWhitespace = false,
+        Set<String> ignoreColumns = const <String>{},
+        String? key}) {
+      return compareTables(
+        parseTable(l),
+        parseTable(r),
+        keyColumn: key,
+        ignoreCase: ignoreCase,
+        ignoreWhitespace: ignoreWhitespace,
+        ignoreRowOrder: true,
+        ignoreColumns: ignoreColumns,
+      );
+    }
+
+    TableDiffResult dartOnly(String l, String r,
+        {bool ignoreCase = false,
+        bool ignoreWhitespace = false,
+        Set<String> ignoreColumns = const <String>{},
+        String? key}) {
+      final keep = RustDiff.enabled;
+      RustDiff.enabled = false;
+      try {
+        return run(l, r,
+            ignoreCase: ignoreCase,
+            ignoreWhitespace: ignoreWhitespace,
+            ignoreColumns: ignoreColumns,
+            key: key);
+      } finally {
+        RustDiff.enabled = keep;
+      }
+    }
+
+    test('行序不同 + 改一格 → 配对成「修改」（Python 模型期望值）', () {
+      const l = 'name,age,city\nTom,3,NY\nAmy,4,LA\nBob,5,SF';
+      const r = 'name,age,city\nBob,5,SF\nTom,3,BJ\nAmy,4,LA';
+      final res = run(l, r);
+      expect(res.rows.map((x) => [x.leftIndex, x.rightIndex, x.state.name, x.changedColumns]).toList(), [
+        [0, 1, 'changed', [2]],
+        [1, 2, 'unchanged', []],
+        [2, 0, 'unchanged', []],
+      ]);
+      expect(dump(res), dump(dartOnly(l, r)));
+    });
+
+    test('相似度不到一半 → 配不上（删 + 增），50% 时刚好配上', () {
+      const l = 'name,age\nTom,3\nAmy,4\nBob,5';
+      const r = 'name,age\nAmy,4\nTom,9\nZoe,1';
+      final res = run(l, r);
+      expect(res.rows.map((x) => [x.leftIndex, x.rightIndex, x.state.name, x.changedColumns]).toList(), [
+        [0, 1, 'changed', [1]],
+        [1, 0, 'unchanged', []],
+        [2, -1, 'removed', []],
+        [-1, 2, 'added', []],
+      ]);
+      expect(dump(res), dump(dartOnly(l, r)));
+    });
+
+    test('三列表：2/3 列相同 → 配上并指出变化的列', () {
+      const l = 'a,b,c\nx,y,z\n1,2,3\np,q,r';
+      const r = 'a,b,c\nu,v,w\n1,2,3\np,q,zz';
+      final res = run(l, r);
+      expect(res.rows.map((x) => [x.leftIndex, x.rightIndex, x.state.name, x.changedColumns]).toList(), [
+        [0, -1, 'removed', []],
+        [1, 1, 'unchanged', []],
+        [2, 2, 'changed', [2]],
+        [-1, 0, 'added', []],
+      ]);
+      expect(dump(res), dump(dartOnly(l, r)));
+    });
+
+    test('忽略大小写 + 忽略空白：归一化后一致的行直接配对', () {
+      const l = 'name,note\nTom,"A  B"\nAmy,x';
+      const r = 'name,note\nAmy,x\nTom,"a b"';
+      final res = run(l, r, ignoreCase: true, ignoreWhitespace: true);
+      expect(res.rows.map((x) => [x.leftIndex, x.rightIndex, x.state.name]).toList(), [
+        [0, 1, 'unchanged'],
+        [1, 0, 'unchanged'],
+      ]);
+      expect(dump(res), dump(dartOnly(l, r, ignoreCase: true, ignoreWhitespace: true)));
+    });
+
+    test('被忽略的列既不参与相似度、也不会出现在 changedColumns 里', () {
+      const l = 'name,note\nTom,A\nAmy,B';
+      const r = 'name,note\nAmy,B2\nTom,A';
+      final res = run(l, r, ignoreColumns: {'note'});
+      expect(res.rows.map((x) => [x.leftIndex, x.rightIndex, x.state.name]).toList(), [
+        [0, 1, 'unchanged'],
+        [1, 0, 'unchanged'],
+      ]);
+      expect(dump(res), dump(dartOnly(l, r, ignoreColumns: {'note'})));
+    });
+
+    test('随机表：内核与 Dart 回退逐位一致（含重复行 / 空表 / 行列不等长）', () {
+      // 固定种子的伪随机，保证可复现。
+      var seed = 0x2545F491;
+      int next() {
+        seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF;
+        return seed;
+      }
+
+      const pool = ['', 'a', 'A', ' a ', 'a  b', 'b', 'x', '中', '中 文', '1', '10'];
+      String mkTable(int rows, int cols) {
+        final sb = StringBuffer();
+        sb.write([for (var c = 0; c < cols; c++) 'h$c'].join(','));
+        for (var i = 0; i < rows; i++) {
+          sb.write('\n');
+          // 每行 85% 概率给足列数，剩下故意少几列（parseTable 会补齐，但直接构造
+          // TableData 时不会 —— 这里主要压在「补齐后仍有空单元格」的路径上）。
+          final w = next() % 10 < 8 ? cols : (next() % (cols + 1));
+          sb.write([for (var c = 0; c < w; c++) pool[next() % pool.length]].join(','));
+        }
+        return sb.toString();
+      }
+
+      for (var round = 0; round < 60; round++) {
+        final cols = 1 + next() % 4;
+        final l = mkTable(next() % 7, cols);
+        final r = mkTable(next() % 7, cols);
+        final ignoreCase = next() % 2 == 0;
+        final ignoreWhitespace = next() % 2 == 0;
+        final ignored = <String>{if (next() % 5 == 0) 'h0'};
+        final a = run(l, r,
+            ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace, ignoreColumns: ignored);
+        final b = dartOnly(l, r,
+            ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace, ignoreColumns: ignored);
+        expect(dump(a), dump(b), reason: 'L=$l\nR=$r');
+      }
     });
   });
 }

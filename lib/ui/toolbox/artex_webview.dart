@@ -432,7 +432,7 @@ class _ArtexWebPageState extends State<ArtexWebPage> {
           await web.goBack();
           return;
         }
-        if (mounted) Navigator.of(context).pop();
+        if (context.mounted) Navigator.of(context).pop();
       },
       child: Scaffold(
       appBar: AppBar(

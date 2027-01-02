@@ -249,6 +249,9 @@ class McpBridge implements EventListener {
   /// 清空所有请求（对应垃圾桶按钮）
   void clear() {
     _requestContainer?.clear();
+    // 抓包数据没了，缓存的 body 就没有意义了：不清会一直钉住最多 32 份
+    // （每份 ≤256KB）的解码结果，等于一次「清空」之后还漏着几 MB 内存。
+    clearBodyCache();
   }
   
   /// 通过UI清除（调用真正的UI清除方法）
@@ -549,26 +552,41 @@ class McpBridge implements EventListener {
   /// `get_flow` 时不重复解压 + 转码 + base64。
   ///
   /// 上限 32 条、单条 body ≤ 256KB —— 再大就每次现算（缓存比解码还占内存）。
-  static final Map<int, Map<String, dynamic>> _bodyCache = <int, Map<String, dynamic>>{};
+  ///
+  /// key 用 [identityHashCode] 合成出来的 30bit 整数**会发生碰撞**（两个不同
+  /// 对象算出同一个 key 是必然事件，只是频率低），旧实现命中后直接返回，
+  /// 等于把 A 请求的 body 当成 B 请求的 body 发出去。现在条目里存着对象引用，
+  /// 命中后再 `identical` 复核一次，不一致按未命中处理。
+  static final Map<int, _BodyCacheEntry> _bodyCache = <int, _BodyCacheEntry>{};
   static const int _bodyCacheMax = 32;
+
+  /// 清空 body 缓存（抓包数据被清空/切换后调用，避免白占最多 8MB 内存）。
+  static void clearBodyCache() => _bodyCache.clear();
 
   static Future<Map<String, dynamic>> _decodedBody(HttpMessage message) async {
     final body = message.body;
     // key 里必须带上 body 自己的 identity：断点/重写/重放都可能把同一个
     // HttpMessage 的 body 换成新对象（长度还可能一样），只按 message 缓存会读到旧内容。
-    final cacheKey = (body != null && body.isNotEmpty && body.length <= 256 * 1024)
+    final cacheable = body != null && body.isNotEmpty && body.length <= 256 * 1024;
+    final cacheKey = cacheable
         ? Object.hash(identityHashCode(message), identityHashCode(body), body.length)
         : null;
     if (cacheKey != null) {
-      final hit = _bodyCache[cacheKey];
-      if (hit != null) return hit;
+      final hit = _bodyCache.remove(cacheKey);
+      if (hit != null) {
+        // 只有 message 与 body 都是同一个对象才算命中（挡住 identityHashCode 碰撞）
+        if (identical(hit.message, message) && identical(hit.body, body)) {
+          _bodyCache[cacheKey] = hit; // 真 LRU：命中后挪到队尾
+          return hit.value;
+        }
+      }
     }
     final result = await _decodedBodyUncached(message);
     if (cacheKey != null) {
-      if (_bodyCache.length >= _bodyCacheMax) {
+      _bodyCache[cacheKey] = _BodyCacheEntry(message, body!, result);
+      while (_bodyCache.length > _bodyCacheMax) {
         _bodyCache.remove(_bodyCache.keys.first);
       }
-      _bodyCache[cacheKey] = result;
     }
     return result;
   }
@@ -680,3 +698,15 @@ class McpBridge implements EventListener {
   }
 }
 
+
+/// `McpBridge._bodyCache` 的条目：值 + 生成它的两个对象引用。
+///
+/// 存引用有两个作用：命中时 `identical` 复核（挡住 identityHashCode 碰撞），
+/// 以及钉住这两个对象不放（对象只要活着，identityHashCode 就不会被别的对象复用）。
+class _BodyCacheEntry {
+  _BodyCacheEntry(this.message, this.body, this.value);
+
+  final HttpMessage message;
+  final List<int> body;
+  final Map<String, dynamic> value;
+}

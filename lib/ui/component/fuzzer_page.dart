@@ -836,7 +836,10 @@ class _FuzzerPageState extends State<FuzzerPage> {
             if (outcome.error != null)
               Padding(
                 padding: const EdgeInsets.only(left: 30, top: 2),
-                child: Text(outcome.error!, style: TextStyle(fontSize: 11, color: cs.error), maxLines: 2),
+                child: Text(outcome.error!,
+                    style: TextStyle(fontSize: 11, color: cs.error),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis),
               ),
             if (_anomalyHits[outcome.index]?.isNotEmpty == true)
               Padding(

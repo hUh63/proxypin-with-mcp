@@ -52,9 +52,9 @@ const int kVdMaxFrameBytes = 32 * 1024 * 1024;
 /// 宿主推送的**文本行**（与二进制帧共用同一条 socket，以 `\n` 分隔、UTF-8、恒为 ASCII）。
 ///
 ///  - `ack hello v2`：握手成功（宿主从此开始对每条控制命令回执）；
-///  - `ok <op>`：命令执行成功；
-///  - `err <msg>`：命令被拒绝/失败，例如 `err tap: INJECT_SKIP invalid displayId=-1`
-///    或 `err unknown foobar`；
+///  - `ok @<seq> <op>`：命令执行成功（`@<seq>` 是客户端下发的命令序号，宿主原样带回）；
+///  - `err @<seq> <msg>`：命令被拒绝/失败，例如 `err @7 tap: INJECT_SKIP invalid displayId=-1`
+///    或 `err @8 unknown foobar`；
 ///  - `size <w> <h>`：resize 之后虚拟屏的新逻辑尺寸（触摸坐标换算必须跟着换）；
 ///  - 其它：调试日志（Dart 侧只记 logger）。
 class VdTextLine {
@@ -64,11 +64,19 @@ class VdTextLine {
   /// 握手回执（`ack hello v2`）
   final bool helloAck;
 
-  /// 命令成功回执（`ok <op>`）
+  /// 命令成功回执（`ok @<seq> <op>`）
   final bool commandOk;
 
-  /// 命令失败原因（`err <msg>`），非 null 即失败
+  /// 命令失败原因（`err @<seq> <msg>`），非 null 即失败
   final String? commandError;
+
+  /// 回执对应的命令序号（0 = 这一行没有带序号，例如宿主对「没有序号的命令」的回执、
+  /// 或 `size W H` 这种广播行）。
+  ///
+  /// 回执按序号配对而不是按 FIFO 猜：以前 FIFO 队列要靠「超时的等待者继续占位」来避免
+  /// 回执错配，占位对象永远没人认领（每条等不到回执的命令留一个，无限增长）；
+  /// 序号回执可以当场把迟到的回执丢掉。
+  final int seq;
 
   /// `size <w> <h>` 解出的逻辑尺寸；不是尺寸行时为 0
   final int sizeWidth;
@@ -79,6 +87,7 @@ class VdTextLine {
     this.helloAck = false,
     this.commandOk = false,
     this.commandError,
+    this.seq = 0,
     this.sizeWidth = 0,
     this.sizeHeight = 0,
   });
@@ -87,6 +96,22 @@ class VdTextLine {
 
   @override
   String toString() => raw;
+}
+
+/// 从回执正文里拆出命令序号：`@12 tap 10 20` → `(12, 'tap 10 20')`；
+/// 没有序号前缀 → `(0, 原文)`。序号必须是正整数，`@abc` 这类按原文处理。
+(int, String) splitVdAckSeq(String body) {
+  if (!body.startsWith('@')) return (0, body);
+  final space = body.indexOf(' ');
+  final token = space < 0 ? body.substring(1) : body.substring(1, space);
+  if (token.isEmpty) return (0, body);
+  for (var i = 0; i < token.length; i++) {
+    final c = token.codeUnitAt(i);
+    if (c < 0x30 || c > 0x39) return (0, body);
+  }
+  final seq = int.tryParse(token);
+  if (seq == null || seq <= 0) return (0, body);
+  return (seq, space < 0 ? '' : body.substring(space + 1).trim());
 }
 
 /// 解析一条宿主文本行。纯函数（可单测）。
@@ -98,12 +123,14 @@ VdTextLine parseVdTextLine(String line) {
     return VdTextLine(raw: raw, helloAck: true);
   }
   if (lower == 'ok' || lower.startsWith('ok ')) {
-    return VdTextLine(raw: raw, commandOk: true);
+    final seq = raw.length > 3 ? splitVdAckSeq(raw.substring(3).trim()).$1 : 0;
+    return VdTextLine(raw: raw, commandOk: true, seq: seq);
   }
   if (lower == 'err') return VdTextLine(raw: raw, commandError: 'error');
   if (lower.startsWith('err ')) {
-    final msg = raw.substring(4).trim();
-    return VdTextLine(raw: raw, commandError: msg.isEmpty ? 'error' : msg);
+    final (seq, rest) = splitVdAckSeq(raw.substring(4).trim());
+    final msg = rest.isEmpty ? 'error' : rest;
+    return VdTextLine(raw: raw, commandError: msg, seq: seq);
   }
   if (lower.startsWith('size ')) {
     final parts = raw.split(RegExp(r'\s+'));

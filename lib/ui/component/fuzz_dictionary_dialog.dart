@@ -78,6 +78,9 @@ class _FuzzDictionaryDialogState extends State<FuzzDictionaryDialog> {
     final text = utf8.decode(bytes, allowMalformed: true);
     final name = file.name.replaceAll(RegExp(r'\.[A-Za-z0-9]+$'), '');
 
+    // 读文件是异步的：上传/选择期间对话框可能已被关掉，必须先确认页面还在，
+    // 否则下面 AppLocalizations.of(context) 会抛 "Looking up a deactivated widget's ancestor"。
+    if (!mounted) return;
     final isScript = file.name.toLowerCase().endsWith('.js');
     final dictionary = FuzzDictionary(
       name: name.isEmpty ? AppLocalizations.of(context)!.fuzzDictDefaultName : name,

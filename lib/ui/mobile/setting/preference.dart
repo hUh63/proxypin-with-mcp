@@ -193,6 +193,7 @@ class _PreferenceState extends State<Preference> {
                   : localizations.prefSplashSubtitleUnsupported,
               style: TextStyle(fontSize: 12, color: splashDetailEditable ? null : Colors.grey),
               maxLines: 2,
+              overflow: TextOverflow.ellipsis,
             ),
             trailing: Icon(Icons.edit_outlined, size: 18,
                 color: splashDetailEditable ? null : Colors.grey),

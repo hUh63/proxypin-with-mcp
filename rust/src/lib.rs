@@ -21,6 +21,7 @@
 mod extras;
 mod textkit;
 mod zh_tables;
+mod textstats;
 
 #[cfg(test)]
 mod bench;

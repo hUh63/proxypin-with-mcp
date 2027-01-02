@@ -1800,5 +1800,106 @@ List<Map<String, dynamic>> _nativeToolsJson() {
           'required': ['task_id', 'path'],
         },
       },
+      {
+        'name': 'rewrite',
+        'description':
+            'Read and edit the mock / rewrite rules (the same list as Settings > Request '
+                'rewrite) - the rules-group entry point for "why was this response not '
+                'rewritten?" and "turn this mock on". Actions: list (default, with indicators), '
+                'match (which rule a URL hits, evaluated top-down - the first match wins), '
+                'add / update / remove / toggle, enable_all / disable_all, scenarios (mock '
+                'groups with counts) and scenario (batch enable / solo / clear one group). '
+                'A rule is {url pattern, type, enabled, optional method, optional scenario} plus '
+                'rewrite items; type=responseReplace + body mocks a whole response without '
+                'touching the server. Everything is persisted to request_rewrite.json at once.',
+        'inputSchema': {
+          'type': 'object',
+          'properties': {
+            'action': {
+              'type': 'string',
+              'enum': [
+                'list', 'match', 'add', 'update', 'remove', 'toggle',
+                'scenarios', 'scenario', 'enable_all', 'disable_all',
+              ],
+              'description': 'Which operation to run (default list)',
+            },
+            'index': {
+              'type': 'integer',
+              'description': 'Rule index from list (update / remove / toggle)',
+            },
+            'indexes': {
+              'type': 'array',
+              'items': {'type': 'integer'},
+              'description': 'remove: several rule indexes at once',
+            },
+            'url': {
+              'type': 'string',
+              'description':
+                  'add / update: wildcard pattern such as *api.example.com/v1/user*; '
+                      'match: the URL to test (full URL or host+path both work)',
+            },
+            'type': {
+              'type': 'string',
+              'enum': [
+                'requestReplace', 'responseReplace', 'requestUpdate',
+                'responseUpdate', 'redirect',
+              ],
+              'description': 'add: rule type (which phase the rule applies to)',
+            },
+            'name': {'type': 'string', 'description': 'Rule label (optional)'},
+            'scenario': {
+              'type': 'string',
+              'description':
+                  'add / update: mock group this rule belongs to; scenario action: the group '
+                      'to operate on',
+            },
+            'method': {
+              'type': 'string',
+              'description': 'Only match this HTTP method (omit = any method)',
+            },
+            'enabled': {'type': 'boolean', 'description': 'Rule enabled flag'},
+            'body': {
+              'type': 'string',
+              'description':
+                  'add / update shortcut: replacement body text. Builds a '
+                      'replaceResponseBody (or replaceRequestBody for request rules) item for you.',
+            },
+            'items': {
+              'type': 'array',
+              'description':
+                  'Raw rewrite items. Each {type, enabled, values}; values keys depend on the '
+                      'type - replaceResponseBody/replaceRequestBody use body (or bodyFile + '
+                      'bodyType=file), header items use key/value, redirect uses redirectUrl, '
+                      'query items use key/value, replaceResponseStatus uses statusCode.',
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'type': {'type': 'string'},
+                  'enabled': {'type': 'boolean'},
+                  'values': {'type': 'object'},
+                },
+                'required': ['type'],
+              },
+            },
+            'include_items': {
+              'type': 'boolean',
+              'description': 'list: also return each rule\'s items (extra file reads)',
+            },
+            'filter_scenario': {
+              'type': 'string',
+              'description': 'list: only rules of this scenario',
+            },
+            'solo': {
+              'type': 'boolean',
+              'description':
+                  'scenario: enable only this group and disable every other rule',
+            },
+            'clear': {
+              'type': 'boolean',
+              'description': 'scenario: detach its rules from the group (rules are kept)',
+            },
+          },
+        },
+      },
   ];
 }

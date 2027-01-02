@@ -142,7 +142,10 @@ class _SocketLaunchState extends State<SocketLaunch> with WindowListener, Widget
           builder: (ctx) {
             return AlertDialog(
               title: Text(localizations.minimizeToTrayTitle),
-              content: SizedBox(width: 320, child: Text(maxLines: 3, localizations.trayClosePromptContent)),
+              content: SizedBox(
+                  width: 320,
+                  child: Text(localizations.trayClosePromptContent,
+                      maxLines: 3, overflow: TextOverflow.ellipsis)),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(ctx).pop(false),

@@ -16,6 +16,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 ///  - 在小窗里点按 / 长按 / 滑动直接转发到虚拟屏，等于在小窗里操作隐藏屏里的 App。
 ///
 /// 用根 Overlay 实现，所以离开虚拟屏页面（去抓包列表 / 设置 / 任意页）小窗仍然在。
+/// 悬浮小窗在 [VirtualDisplayStream] 里的帧消费者标识（和页面预览的 'page' 区分开）。
+/// 页面退出/暂停预览时只摘掉自己那份订阅，小窗还在看画面就不许把推流停掉。
+const String kVdFloatFramesId = 'float';
+
 class VdFloatWindow {
   static OverlayEntry? _entry;
 
@@ -36,8 +40,11 @@ class VdFloatWindow {
     try {
       entry?.remove();
     } catch (_) {}
-    // 小窗关闭后没人看画面了：断开推流（虚拟屏页若还开着，会通过 connected 监听自动重连）
-    unawaited(VirtualDisplayStream.instance.close());
+    // 先摘掉小窗这份帧订阅（state 的 dispose 下一帧才跑，这里立刻摘保证判断准确）
+    final stream = VirtualDisplayStream.instance;
+    stream.detachFrames(kVdFloatFramesId);
+    // 没有别的消费者了才断开推流（虚拟屏页若还开着，会通过 connected 监听自动重连）
+    if (!stream.hasFrameSubscribers) unawaited(stream.close());
   }
 }
 
@@ -91,6 +98,8 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
     unawaited(_restoreGeom(screen));
     VirtualDisplayStream.instance.connected.addListener(_onConnectedChanged);
     VirtualDisplayStream.instance.displaySize.addListener(_onDisplaySizeChanged);
+    // 登记小窗自己的画面需求：页面退出/暂停预览时不会把小窗的推流一起停掉
+    VirtualDisplayStream.instance.attachFrames(kVdFloatFramesId, maxWidth: _targetWidth(), fps: _fps);
     WidgetsBinding.instance.addPostFrameCallback((_) => _ensureStream());
   }
 
@@ -183,6 +192,7 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
   void dispose() {
     VirtualDisplayStream.instance.connected.removeListener(_onConnectedChanged);
     VirtualDisplayStream.instance.displaySize.removeListener(_onDisplaySizeChanged);
+    VirtualDisplayStream.instance.detachFrames(kVdFloatFramesId);
     _saveGeom();
     super.dispose();
   }
@@ -204,7 +214,9 @@ class _VdFloatWindowState extends State<_VdFloatWindow> {
     if (port <= 0) return;
     final targetWidth = _targetWidth();
     if (VirtualDisplayStream.instance.isConnected) {
-      VirtualDisplayStream.instance.requestFrames(maxWidth: targetWidth, fps: _fps);
+      // 用 attachFrames（按消费者聚合）而不是直接 requestFrames：页面也在看画面时不能互相顶掉
+      VirtualDisplayStream.instance
+          .attachFrames(kVdFloatFramesId, maxWidth: targetWidth, fps: _fps);
     } else if (!VirtualDisplayStream.instance.isReconnecting) {
       unawaited(VirtualDisplayStream.instance
           .connect(port, maxWidth: targetWidth, fps: _fps, token: _state.token));

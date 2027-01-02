@@ -1,3 +1,44 @@
+## v1.69.203 (1.4.2+724)
+
+### Rust 内核：表格配对 / 文本统计下沉
+- 新增 `pp_table_pair`（`rust/src/textkit.rs`）：`table_diff.dart::_alignRowsIgnoreOrder` 第二轮「按内容贪心配对行」内核。单元格归一化（`\s+`→空格、trim、toLowerCase 的 Unicode 语义）留在 Dart 只做一次并编成 u32，内核只比整数 —— 归一化次数从 **O(行²·列) 降到 O(行·列)**，同时避免 `String.toLowerCase` 与 Rust `to_lowercase` 在非 ASCII 上分叉。**400×400 行 × 8 列（16 万对候选）：Dart 结构直译 122.1ms → 本轮 1.157ms（105×），内核单独 82.7µs**
+- 新增 `rust/src/textstats.rs`：`pp_utf8_len` / `pp_text_stats` / `pp_text_structure`（UTF-8 字节数、字符/行/词统计、换行风格）—— `TextStats.ofRange` 顺带不再 `substring` 复制整段选区；2MB 混合文本实测 `pp_utf8_len` 931µs（2149 MB/s）、`pp_text_stats` 4.09ms、`pp_text_structure` 3.87ms（诚实说明：这条收益主要来自 Dart→Rust 而非算法）
+- Rust 单测 65 → **78 项**（264 条 Python 模型向量、160 条表格配对向量 + 2000 例随机差分、FFI 协议）；Dart 侧新增 `test/text_stats_kernel_test.dart`、`table_diff_order_test.dart` 追加内核/回退对拍
+
+### 文本工具 / 表格对比（真 bug）
+- `table_diff_page`：`_recompute()` 每次拨开关（忽略大小写/空白/主键列…）都重新 `parseTable` 两侧几 MB CSV → 按「文本 + 分隔符」缓存解析结果
+- `merge_conflicts`：`_isMarker` 容忍行首缩进，但取标签用 `lines[i].substring(7)`（从行首数 7 字符）→ 缩进的 `  <<<<<<< HEAD` 标签变成垃圾串；改 `trimLeft().substring(7).trim()`
+- `three_way_merge`：`_merge()` 先 `_busy = true` 再同步合并、无 try/finally —— 一抛异常「合并」按钮永久禁用 → try/catch + 复位
+- `rust_diff.dart`：`tablePairRows` 复用缓冲必须先拷入 `matchedIn`（否则上次残留被内核当「已占用」，本轮自查发现并修）
+
+### MCP：整合 + 性能 + 正确性
+- **新增工具 `rewrite`**（rules 组）：Mock/重写规则（`request_rewrite.json`）读写 + 命中调试 —— `list` / `match`（给 URL 返回按顺序命中的所有规则与首条生效项，完整 URL 与 host+path 两种形态） / `add` / `update` / `remove` / `toggle` / `enable_all` / `disable_all` / `scenarios` / `scenario`（整组启停/solo/clear）；`add/update` 支持 `body` 快捷参数一条命令 mock 一个响应；所有写操作落盘 + 广播 config_changed；此前 MCP 完全没有规则调试入口
+- **三处 POST 分派合并**为 `_handleRpcPost`（原 `/messages`、legacy `/mcp`、Streamable `/mcp` 逐行复制各自漂移出真 bug）：`/messages` 与 legacy `/mcp` 缺 `Allow-Methods/Allow-Headers/Expose-Headers` CORS 头（浏览器来源预检过不去、读不到 Mcp-Session-Id）→ 统一 `_setCorsHeaders()`；Streamable 路径漏「body 既非对象也非数组」校验（传 `123` 返回 200 而不是 400 + -32600）；两条 SSE 建立路径合并为 `_handleSse({endpoint,label})`
+- `tools/call` 结果**两层 JSON 编码合一**（`toolCallResultBytes` + `writeEscapedJson`）：原来先 `jsonEncode(result)` 再由外层 `jsonEncode` 逐字符转义一遍（引号多、体积再涨 ~35%）→ 一遍直接写出已转义的 JSON 文本；批量分支逐条走缓存路径（批量中的 `tools/list` 命中结果缓存）
+- `_readOnlyTools` 只读白名单：工具整合后读工具改叫 `flows/flow/stats/inspect/compare`，前缀全对不上 → 批量里最该并发的读工具退化成串行；现显式白名单（前缀兜底）
+- `McpAuditLog.recent` 真正零拷贝环形收集（上一批注释说从队尾取够即停，代码仍在整表复制）
+- `mcp_bridge._bodyCache`：30bit 合成 key 碰撞会返回**另一个请求的 body** → 存引用 `identical` 复核 + 真 LRU + `clearBodyCache()`（清空抓包时释放最多 8MB）
+- `mcp_h2_server`：畸形帧回 `RST_STREAM(PROTOCOL_ERROR)` + `GOAWAY` 再关（原来只 destroy）；CONTINUATION 未知流回复码 0x0b(ENHANCE_YOUR_CALM) → 0x01(PROTOCOL_ERROR)
+- `sendRequest` 结果预编码后 `as Map` 会 TypeError → 按类型解码回 Map
+
+### 虚拟屏：序号回执协议 + 按消费者聚合推流
+- **命令序号回执**（`@<seq> <cmd>` ↔ `ok @<seq> <op>` / `err @<seq> <msg>`，Dart `VdTextLine.seq` / `splitVdAckSeq` + 宿主 `reply(c, seq, line)`）：彻底解决上一批记录的两条遗留 —— `_ackWaiters` 超时占位每 ~900ms 泄漏一个对象（无限增长）；迟到的回执会被错配成下一条命令成功（**假成功**）。超时/断开都 `remove(seq)`，迟到回执按 seq 找不到等待者直接丢弃；`pendingAckCount` 可观测
+- 断开时在途命令不再用 `''` 结束被当成功：统一 `ackLostError`，返回 `(sent, error, lost)` 三态
+- **按消费者聚合推流**：`attachFrames(id,…)` / `detachFrames(id)` / `hasFrameSubscribers` —— 页面预览（'page'）与悬浮小窗（'float'）各自登记宽度/帧率/格式，宿主按「最宽 + 最高帧率」推，一个都没有了才 `stream stop`；页面暂停/退出/`dispose` 不再把悬浮小窗画面一起停掉（删掉裸 stop 的 `pauseFrames`）
+- `VdHost`：`serve()` 在 `startStreamServer()` **之前**就写 state（`port=0`）→ Dart 先读到 port=0 首屏连不上实时流只能退回 1.2s 截图；改为建流后再首次写 state
+- `VdHost` 命令参数校验：`tap/longpress/double_tap/swipe/key/resize` 用 `parseInt(x,0)`，`tap abc def` 静默点在 (0,0)、`scroll sideways` 变长按、`resize abc` 用当前尺寸重建；统一 `parseIntStrict` + `err <op>: bad arguments`
+- 虚拟屏页：`_start/_resize/_stop` 的 `_busy` 在异常路径永久为 true（按钮永久禁用）；`LIVE` 徽标没推流时也显示；录制把宿主拒绝（`injectAllowed`）的操作也记进脚本 → 改「宿主接受才记录」+ 失败按 `lastCommandError` 提示；分辨率行 Text 加 Flexible/ellipsis 防溢出
+- `vd_script`：`VirtualDisplay.onStop(cancel)` 注册在 try 之外（注册与 try 之间异常会把监听器永久留在 `_stopListeners`）
+- `VdOverlayService`：删永远不会执行的重复 `ACTION_CANCEL` 分支
+
+### 其它域 bug 修复（全仓排查）
+- `host_filter.dart`：`HostList.add/remove` 仍用 `replaceAll("*",".*")`，`?` 未转义 → `example.com/search?a=1` 编译成 `searc`+`h?`+`a=1` **真实 URL 匹配不上**还误命中；`re:` 前缀不被识别 → 统一走 `UrlPattern.toRegExpString`（add/remove 对称）+ 新测试 `host_filter_rule_test`
+- `js/xhr.dart`：`getResponseHeader()` 分隔符条件写反 `if (ret === "") ret += ", "` → 同名多值响应头（Set-Cookie 等）返回值永远以逗号开头
+- `json_viewer`（toolbox）：isolate 解析无轮次号，慢的旧结果覆盖新文本、且 `_parsing` 不复位一直转圈；`_openFile` await 后无 mounted 检查
+- `request_map`（desktop/mobile）：删除 header 行把两个 `TextEditingController` 直接丢了（每删一行泄漏 2 个 ChangeNotifier）
+- 一批 `context.mounted` / `mounted` 误用与缺失（`config_management` desktop/mobile、`backup_management`、`fuzz_dictionary_dialog`、`cloud_page`、`app_update_repository`、`report_servers`、`favorite`、`json_viewer`、`artex_webview`、`device_info_page` 共 30+ 处）
+- UI：一批 `Text(maxLines: N)` 缺 `overflow`（抓包面板 Tab 标题、左侧导航、状态码/方法名等窄列、确认弹窗正文）统一补 `ellipsis`，不改行数版式
+
 ## v1.69.202 (1.4.2+723)
 
 ### Rust 内核：CSV 解析 / 简繁转换下沉（UTF-16 in→out，与 Dart 回退逐位一致）

@@ -92,6 +92,65 @@ network_condition / websocket / quic / artex），模型看到的组名和 tools
   ↔ `args['...']` 的读取）无「声明了但从不读」或「读了但没声明」的工具参数；
   `calculator` 的 `algorithm/precision/widthBytes/...` 由 `lib/network/util/calc_engine.dart` 读取。
 
+## v1.69.203 整合 / 性能 / 正确性（MCP 模块）
+
+### 三条 POST 分派合成一条
+
+`/messages`、legacy `/mcp`、Streamable HTTP `/mcp` 三处 POST 分派此前是**三份逐行拷贝**，
+各自漂移出了实打实的差异。现在只有一个实现 `_handleRpcPost(request, {streamable, sessionId})`，
+`/messages` 与 legacy `/mcp` 都直接调它，`_handleMcp` 的 GET 与 `/sse` 也合成了同一个
+`_handleSse(endpoint:, label:)`。差异项（都是旧拷贝留下的 bug）：
+
+| 差异 | 影响 | 现在 |
+|------|------|------|
+| 只有 Streamable 那条用 `_setCorsHeaders`，另两条只 `add('Access-Control-Allow-Origin', '*')` | 缺 `Allow-Methods` / `Allow-Headers` / `Expose-Headers`，浏览器来源的客户端预检过不去、读不到 `Mcp-Session-Id` | 三个入口统一 `_setCorsHeaders`（含 SSE GET） |
+| Streamable 那条**没有**「body 既不是对象也不是数组」校验 | 传 `123` 会回 `200 + -32600`，另两条回 `400 + -32600` | 统一 `400 + -32600` |
+| `_handleSse` / legacy GET 各写一份 SSE 建连 + 清理（`response.done` 回收） | 一处改了心跳/清理，另一处不会跟着改 | 只有一份实现，`endpoint` 与日志标签作为参数 |
+
+### 热路径
+
+| 位置 | 原来 | 现在 | 收益 |
+|------|------|------|------|
+| `mcp_server.dart` `tools/call` 结果体 | `jsonEncode(result)` 产出 N 字符 → 外层响应 `jsonEncode` 再把这段文本逐字符转义一遍（JSON 引号密度约 1/3，输出再涨 ~35%） | `McpServer.toolCallResultBytes()`：内层 JSON 编码与外层字符串转义**合成一遍**写出（`"`→`\\\"`、`\`→`\\\\`、控制字符→`\\u00XX`），外层 `_encodeJsonCached` 遇到 `_PreEncodedJson` 直接按字节拼信封 | 大结果少一次全量扫描 + 少一份 N 字符临时串（约 -25~35% 编码耗时 / 内存） |
+| 同上 `_encodeJsonCached` 批量分支 | 整批 `jsonEncode(data)`：批量里的 `tools/list`（120KB schema）每次重编码，`_cacheKey` 只能靠剥离 | 逐条走单条编码再拼数组：批量中的 `tools/list` 现在**命中结果缓存**，`tools/call` 也走预编码快路径 | 批量重复拉工具表从「每次全编码」变成命中缓存 |
+| `_isReadOnlyToolName` | 按前缀猜只读（`get_` / `list_` / `find_` …）。工具整合后读工具改叫 `flows` / `flow` / `stats` / `inspect` / `compare`，前缀全对不上 → 批量里最该并发的读工具退化成**串行** | 显式只读白名单 `_readOnlyTools`（含 `artex_*` 查询类），前缀只作兜底 | 8 条 read 的批量从 8 个串行往返变成 `width` 路并发 |
+| `mcp_runtime.dart` `McpAuditLog.recent` | v1.69.202 说「从队尾往前取够 limit 就停」，但代码里仍是 `_records.toList()` 复制整条 500 条缓冲 + `reversed` 再出一个列表 | 正序遍历 Queue（零拷贝）+ 定长环形收集，只留 `limit` 个槽位 | 每次 `get_mcp_audit` 省一次 500 元素复制 + 一次结果复制 |
+| `mcp_bridge.dart` `_decodedBody` | `identityHashCode` 合成的 30bit key 直接当缓存键，碰撞就返回**另一个请求的 body**；且只在插入时摘掉一条，不是真 LRU | 缓存条目里存 message/body 引用，命中后 `identical` 复核（不一致按未命中），命中时 `remove + put` 挪到队尾（真 LRU）；`McpBridge.clear()` 一并清空（此前清空抓包后仍钉住最多 8MB 解码结果） | 消除跨请求 body 串味的正确性 bug + 清空后不再漏内存 |
+
+### 正确性
+
+| 文件 | 问题 | 修法 |
+|------|------|------|
+| `mcp_h2_server.dart` `_onData` | 畸形帧（bad padding / 优先级字段越界 / HPACK 解码失败）只 `destroy()`：对端只看到「连接被重置」，分不清是自己发了坏帧还是服务端崩了 | `_failConnection(sid)`：先回 `RST_STREAM(PROTOCOL_ERROR)`（流级）+ `GOAWAY(last-stream-id, PROTOCOL_ERROR)`，flush 完再关；期间 `_closing` 置位拒绝后续帧（否则剩余的 buffer 会在下一次 `_onData` 里接着被解析） |
+| 同上 `_onContinuation` | 未知流的 CONTINUATION 回 `RST_STREAM 0x0b`（ENHANCE_YOUR_CALM，那是资源耗尽用的码） | 改回 `0x01` PROTOCOL_ERROR |
+| `mcp_bridge.dart` `_bodyCache` | 见上表 | 引用复核 + 真 LRU + 显式清空接口 |
+
+### 新工具 / 新参数
+
+| 工具 | 说明 |
+|------|------|
+| `rewrite`（rules 组，**新增**） | Mock / 重写规则（`request_rewrite.json`）的读写 + 命中调试。此前 MCP 里完全没有入口：模型读得到流量、能重放，却回答不了「这个响应为什么没被重写」「把这条 mock 打开」 |
+
+`rewrite` 的 action：`list`（默认；`include_items` 带 items、`filter_scenario` 过滤）、
+`match`（给一条 URL，回报按顺序命中的所有规则与 `first`——**第一条命中即生效**；
+完整 URL 与 `host+path` 两种形态都会试，规则里存的是后者）、`add` / `update` / `remove` /
+`toggle`、`enable_all` / `disable_all`、`scenarios`（场景 + 组内条数/启用数）、
+`scenario`（`enabled` 整组启停 / `solo` 只启用该组 / `clear` 把规则移出分组）。
+
+- `add` 支持 `body` 快捷方式：只给替换文本即可，工具按规则类型自动生成
+  `replaceResponseBody`（或 request 系的 `replaceRequestBody`）item —— 一条命令 mock 一个响应。
+- `update` 的 `items` 不传就传 null（保留原 items 文件），传空数组才会清空；
+  `rewritePath` 强制继承，否则规则会「看起来还在、其实什么都不改」。
+- 每个写操作都 `flushRequestRewriteConfig()` 落盘并广播 `config_changed`（category=rewrite）。
+
+### 测试
+
+| 文件 | 覆盖 |
+|------|------|
+| `test/mcp/mcp_tool_result_encoding_test.dart`（新） | `toolCallResultBytes` 与「两次 jsonEncode」逐值等价（引号 / 反斜杠 / 控制字符 / Unicode / 嵌套 / 标量 / `isError`）、`\u00XX` 是合成转义；`tools/call` 经 `/mcp` 与**批量**都能还原成结果对象；非对象 body 两条入口都 `400 + -32600`；`/messages` 带齐 CORS 头；两条入口非 POST 都 405 |
+| `test/mcp/mcp_runtime_hotpath_test.dart`（新） | `McpAuditLog.recent` 的顺序 / 工具过滤 / `onlyFailed` / `limit` 边界 / 环形裁剪（换算法后语义必须与旧实现一致） |
+| `test/mcp/mcp_tools_test.dart`（追加） | `rewrite` 的 `list` / `match` / `scenarios` 结构，以及 `add` 缺 url、缺 type、items 类型不认识、`update|remove|toggle` 越界 index、`scenario` 缺名这些**错误路径** |
+
 ## MCP 架构
 
 ```
@@ -157,12 +216,13 @@ network_condition / websocket / quic / artex），模型看到的组名和 tools
 每条工具的 `description` 都以 `[<分组>]` 开头；旧名字（`list_flows` / `search_flows` /
 `get_flow_detail` / `batch_call` / `diff_flows` …）一律不再暴露，调用会直接报 `Unknown tool`。
 
-### 两个入口型工具（v1.4.x 新增）
+### 入口型工具
 
 | 工具名 | 作用 |
 |--------|------|
 | `config_transaction` | 把一批配置改动当成**一笔事务**：`ops` 顺序执行，任一失败回滚到快照，成功路径只 `flushConfig` 一次。`dry_run: true` 只校验并回报 before/after；`ops: []` 返回可写键清单。值会归一到与当前值同型（`"true"` → true、`"50"` → 50）。**不做**系统代理 / VPN 副作用 —— 那是 `set_config` 的活 |
 | `replay_matrix` | 同一条抓到的请求 + 多个 `variants` 一次重放完，返回每个变体的 status / 耗时 / 字节数 / 响应 `sha256`，以及相对 baseline 的 unified diff。并发有上限（默认 4，最大 8），避免把目标服务打挂 |
+| `rewrite` | Mock / 重写规则的读写与命中调试（`list` / `match` / `add` / `update` / `remove` / `toggle` / `enable_all` / `disable_all` / `scenarios` / `scenario`）。`match` 回答「这条 URL 会被哪条规则改写」，`add` + `body` 一条命令 mock 一个响应。详见 v1.69.203 一节 |
 
 ## Android 无障碍服务 MethodChannel 方法
 

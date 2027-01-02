@@ -76,7 +76,9 @@ List<ConflictBlock> findConflicts(String text) {
 
   for (var i = 0; i < lines.length; i++) {
     if (!_isMarker(lines[i], '<<<<<<<')) continue;
-    final label = lines[i].substring(7).trim();
+    // `_isMarker` 容忍行首缩进，取标签也要先 trimLeft，否则缩进过的块标签会变成
+    // 「<`< HEAD」这种垃圾（substring(7) 是从行首数 7 个字符，不是从标记起点数）。
+    final label = lines[i].trimLeft().substring(7).trim();
     var baseAt = -1;
     var midAt = -1;
     var endAt = -1;

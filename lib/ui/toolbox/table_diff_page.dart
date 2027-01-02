@@ -83,6 +83,14 @@ class _TableDiffPageState extends State<TableDiffPage> {
   TableData? _rightTable;
   TableDiffResult? _result;
 
+  /// 上一次 `parseTable` 用的文本 + 分隔符。
+  /// 解析结果只跟这两样有关，而 `_recompute` 会被**每个勾选项**（忽略大小写 /
+  /// 忽略空白 / 主键列 / 忽略列…）触发 —— 原来每拨一个开关就要把两侧几 MB 的
+  /// CSV 重新解析一遍（几十万次 substring），开关一拨就卡一下。
+  String? _parsedLeftSrc;
+  String? _parsedRightSrc;
+  String? _parsedDelim;
+
   @override
   void initState() {
     super.initState();
@@ -94,8 +102,18 @@ class _TableDiffPageState extends State<TableDiffPage> {
   }
 
   void _recompute() {
-    _leftTable = parseTable(_leftText, delimiter: _delimiter);
-    _rightTable = parseTable(_rightText, delimiter: _delimiter);
+    // 文本 / 分隔符没变就别重新解析（见字段注释）：这一层是「按单元格解析」，
+    // 开销跟文件大小成正比，而下面这些勾选项只影响 compareTables。
+    final delimChanged = _parsedDelim != _delimiter;
+    if (delimChanged || _parsedLeftSrc != _leftText) {
+      _leftTable = parseTable(_leftText, delimiter: _delimiter);
+      _parsedLeftSrc = _leftText;
+    }
+    if (delimChanged || _parsedRightSrc != _rightText) {
+      _rightTable = parseTable(_rightText, delimiter: _delimiter);
+      _parsedRightSrc = _rightText;
+    }
+    _parsedDelim = _delimiter;
     if (_leftTable!.headers.isEmpty || _rightTable!.headers.isEmpty) {
       _result = null;
       // 表换了（或清空了），原来选的主键列可能已经不存在。

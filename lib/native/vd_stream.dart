@@ -50,8 +50,35 @@ class VirtualDisplayStream {
   /// 握手 ack 等待者：只有宿主回 `ack hello` 才把连接标为 connected。
   Completer<bool>? _helloCompleter;
 
-  /// 等待回执的命令（FIFO，与宿主单线程 worker 的执行顺序一一对应）。
-  final List<Completer<String>> _ackWaiters = [];
+  /// 命令序号：宿主把序号原样带回（`ok @12 tap` / `err @12 ...`），回执按序号配对。
+  ///
+  /// 旧实现是「FIFO 等待者队列 + 超时后继续占位」，两个真问题：
+  ///  - 每条等不到回执的命令都会在队列里留下一个永远没人认领的 Completer
+  ///    （对不回执的命令每 ~900ms 多一个，长期运行无限增长）；
+  ///  - 断开时 `_failAllAcks()` 用 '' 结束等待者，调用方看到 `error == null`
+  ///    就把「宿主根本没执行」的命令当成了成功。
+  /// 序号回执两个一起解决：迟到的回执按序号直接丢弃，断开时如实报错。
+  int _ackSeq = 0;
+
+  /// 序号 → 等待者。回执到达、超时、断开都会把条目删掉（绝不残留）。
+  final Map<int, Completer<String?>> _ackWaiters = <int, Completer<String?>>{};
+
+  /// 连接在回执到达前断掉：命令是否被执行无从得知，绝不能报成功。
+  static const String ackLostError = 'command lost: the stream closed before the host replied';
+
+  /// 还在等回执的命令数（诊断/测试用）
+  int get pendingAckCount => _ackWaiters.length;
+
+  /// 帧消费者登记表（页面预览 / 悬浮小窗各自登记）。
+  ///
+  /// 宿主一条连接只有一路推流，旧做法是谁退出就直接 `stream stop`：页面开着悬浮小窗时
+  /// 关掉页面/暂停预览 → 小窗里那张画面跟着一起冻住。这里按消费者聚合：
+  /// 还有消费者就按「最宽宽度 + 最高帧率」重新下发 `stream start`，一个都没有了才 stop。
+  final Map<String, ({int maxWidth, int fps, int format})> _frameSubs =
+      <String, ({int maxWidth, int fps, int format})>{};
+
+  /// 是否还有人在看画面（决定能不能断流/断连）
+  bool get hasFrameSubscribers => _frameSubs.isNotEmpty;
 
   /// 宿主推送的虚拟屏逻辑尺寸（`size W H` 文本行）：resize 之后会变，
   /// 悬浮小窗/原生悬浮窗的触摸坐标换算必须跟着刷新。
@@ -116,7 +143,7 @@ class VirtualDisplayStream {
     final tokenChanged = nextToken != _token;
     _token = nextToken;
     if (!tokenChanged && _socket != null && _port == port && connected.value && _helloCompleter == null) {
-      requestFrames();
+      _requestStream();
       return true;
     }
     // 重连循环里不能把用户刚 close() 掉的 _wantConnected 又置回 true
@@ -174,7 +201,7 @@ class VirtualDisplayStream {
         }
         return false;
       }
-      requestFrames();
+      _requestStream();
       return true;
     } catch (e) {
       logger.w('vd stream connect failed: $e');
@@ -201,8 +228,51 @@ class VirtualDisplayStream {
     sendCommand('stream start $_maxWidth $_fps $_format');
   }
 
-  /// 暂停推流（连接保留，命令仍可走 socket）
-  void pauseFrames() => sendCommand('stream stop');
+  /// 登记/更新一个消费者的画面需求（已连接时立刻按聚合结果下发推流参数）。
+  void attachFrames(String consumer, {int maxWidth = 360, int fps = 60, int format = 0}) {
+    _frameSubs[consumer] = (
+      maxWidth: maxWidth.clamp(60, 2160).toInt(),
+      fps: clampFps(fps),
+      format: format.clamp(0, 2).toInt(),
+    );
+    _applyFrames();
+  }
+
+  /// 消费者不再需要画面：还有别人在看就重新下发参数，没人了才停推。
+  void detachFrames(String consumer) {
+    if (_frameSubs.remove(consumer) == null) return;
+    _applyFrames();
+  }
+
+  /// 按登记表聚合推流参数并下发。没有消费者时 stop（连接保留，控制命令仍可走 socket）。
+  void _applyFrames() {
+    if (_frameSubs.isEmpty) {
+      if (isConnected) sendCommand('stream stop');
+      return;
+    }
+    var w = 0;
+    var f = 0;
+    var fmt = _frameSubs.values.first.format;
+    for (final s in _frameSubs.values) {
+      if (s.maxWidth > w) w = s.maxWidth;
+      if (s.fps > f) f = s.fps;
+      // 两个消费者要求不同格式时交回宿主自动选（0）
+      if (s.format != fmt) fmt = 0;
+    }
+    _maxWidth = w.clamp(60, 2160).toInt();
+    _fps = clampFps(f);
+    _format = fmt;
+    if (isConnected) requestFrames();
+  }
+
+  /// 建连成功后的推流请求：有消费者登记就以聚合结果为准，否则用 connect 传进来的参数。
+  void _requestStream() {
+    if (_frameSubs.isEmpty) {
+      requestFrames();
+    } else {
+      _applyFrames();
+    }
+  }
 
   /// 底层单行写入（仅用于握手；控制命令必须走 [sendCommand] 且等握手完成）。
   bool _writeLine(String line, [Socket? s]) {
@@ -228,46 +298,59 @@ class VirtualDisplayStream {
   /// 发一条控制命令并**等宿主回执**，用于把「宿主其实拒绝了」（未知命令 /
   /// displayId<=0 注入被拦 / resize 失败）变成调用方能感知的失败。
   ///
-  /// 返回 `(sent, error)`：
+  /// 命令前带 `@<seq>`：宿主把序号原样回带（`ok @12 tap` / `err @12 ...`），
+  /// 回执按序号配对而不是按 FIFO 猜。
+  ///
+  /// 返回 `(sent, error, lost)`：
   ///  - `sent=false`：这条 socket 用不了（没连接 / 写失败），调用方该回退 shell 通道；
-  ///  - `sent=true, error==null`：成功（回执 `ok <op>`，或宿主超时没回执 —— 按成功处理，不误报失败）；
-  ///  - `sent=true, error!=null`：宿主明确报错（如 `INJECT_SKIP invalid displayId=-1`）。
-  Future<({bool sent, String? error})> sendCommandWithAck(String line,
+  ///  - `sent=true, error==null`：成功（回执 `ok @seq <op>`，或宿主超时没回执 ——
+  ///    命令已经写进 socket，按成功处理，不误报失败；`lost=true` 表示没等到回执）。
+  ///    **超时后等待者条目立刻删掉**，宿主迟到的回执带序号回来找不到等待者，直接丢弃：
+  ///    既不会错配到后面的命令，也不会留下永远没人认领的占位对象；
+  ///  - `sent=true, error!=null`：宿主明确报错（如 `INJECT_SKIP invalid displayId=-1`），
+  ///    或者连接在回执到达前断掉（[ackLostError]，命令是否执行无从得知，绝不算成功）。
+  Future<({bool sent, String? error, bool lost})> sendCommandWithAck(String line,
       {int timeoutMs = 900}) async {
     final s = _socket;
-    if (s == null || !connected.value) return (sent: false, error: null);
-    final waiter = Completer<String>();
-    _ackWaiters.add(waiter);
-    if (!_writeLine(line, s)) {
-      _ackWaiters.remove(waiter);
-      return (sent: false, error: null);
+    if (s == null || !connected.value) return (sent: false, error: null, lost: false);
+    final seq = ++_ackSeq;
+    final waiter = Completer<String?>();
+    _ackWaiters[seq] = waiter;
+    if (!_writeLine('@$seq $line', s)) {
+      _ackWaiters.remove(seq);
+      return (sent: false, error: null, lost: false);
     }
-    String error;
+    String? error;
+    var lost = false;
     try {
-      // 超时按成功处理并保留在队列里占位：宿主迟到的回执仍然对应这条命令，
-      // 不能让它把后面某条命令的回执错认成自己的（_completeAck 会跳过已完成的）。
       error = await waiter.future.timeout(Duration(milliseconds: timeoutMs), onTimeout: () {
-        if (!waiter.isCompleted) waiter.complete('');
-        return '';
+        // 超时：命令已经发出，宿主可能只是慢（比如一次 swipe 要按住 300ms）；
+        // 不误报失败，但记下「没等到回执」。
+        if (!waiter.isCompleted) lost = true;
+        return null;
       });
-    } catch (_) {
-      error = '';
+    } catch (e) {
+      error = '$e';
+    } finally {
+      _ackWaiters.remove(seq);
     }
-    return (sent: true, error: error.isEmpty ? null : error);
+    return (sent: true, error: error, lost: lost);
   }
 
-  /// 收到一条回执文本行（`ok ...` / `err ...`）：按 FIFO 交给最早的等待者。
-  void _completeAck(String error) {
-    if (_ackWaiters.isEmpty) return;
-    final waiter = _ackWaiters.removeAt(0);
-    if (!waiter.isCompleted) waiter.complete(error);
+  /// 收到一条回执文本行（`ok @seq ...` / `err @seq ...`）：按序号交给对应的等待者。
+  /// 序号对不上（已超时/已断开/无序号）的回执直接丢弃，不会错配到别的命令上。
+  void _completeAck(int seq, String? error) {
+    if (seq <= 0) return;
+    final waiter = _ackWaiters.remove(seq);
+    if (waiter != null && !waiter.isCompleted) waiter.complete(error);
   }
 
+  /// 连接断了：还在等回执的命令一律按「丢失」结束（不再谎报成功）。
   void _failAllAcks() {
-    final pending = List<Completer<String>>.of(_ackWaiters);
+    final pending = List<Completer<String?>>.of(_ackWaiters.values);
     _ackWaiters.clear();
     for (final w in pending) {
-      if (!w.isCompleted) w.complete('');
+      if (!w.isCompleted) w.complete(ackLostError);
     }
   }
 
@@ -436,11 +519,11 @@ class VirtualDisplayStream {
           continue;
         }
         if (parsed.commandOk) {
-          _completeAck('');
+          _completeAck(parsed.seq, null);
           continue;
         }
         if (parsed.commandError != null) {
-          _completeAck(parsed.commandError!);
+          _completeAck(parsed.seq, parsed.commandError);
           continue;
         }
         if (parsed.hasSize) {

@@ -518,8 +518,11 @@ void showJsonCopyMenu(BuildContext context, Offset position, Object? value) {
               if (value == null) {
                 return;
               }
+              // 剪贴板写入异步完成；回调时菜单/页面可能已经销毁
               Clipboard.setData(ClipboardData(text: value is String ? value : jsonEncode(value)))
-                  .then((value) => Toast.show(localizations.copied, context));
+                  .then((value) {
+                if (context.mounted) Toast.show(localizations.copied, context);
+              });
             })
       ]);
 }

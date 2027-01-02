@@ -15,6 +15,7 @@
  */
 
 import 'package:proxypin/network/util/logger.dart';
+import 'package:proxypin/network/util/url_pattern.dart';
 
 /// @author wanghongen
 /// 2023/7/26
@@ -112,7 +113,7 @@ abstract class HostList {
   }
 
   void add(String reg) {
-    final regExp = _compile(reg.replaceAll("*", ".*"));
+    final regExp = _compile(_sourceOf(reg));
     if (regExp == null) {
       return;
     }
@@ -121,7 +122,20 @@ abstract class HostList {
   }
 
   void remove(String reg) {
-    list.removeWhere((element) => element.pattern == reg.replaceAll("*", ".*"));
+    list.removeWhere((element) => element.pattern == _sourceOf(reg));
+  }
+
+  /// 规则文本 → 正则源码，与 [UrlPattern] 保持同一套约定：
+  ///
+  ///  * `*` → `.*`；`?` → `\?`（旧的 `replaceAll('*', '.*')` 漏了问号，写
+  ///    `example.com/search?a=1` 这类带查询串的规则时，`?` 在正则里成了
+  ///    「前一项可选」的量词，规则永远匹配不到真实 URL）；
+  ///  * `re:` 前缀表示用户写的就是正则（与其它规则类一致）。
+  static String _sourceOf(String reg) {
+    if (UrlPattern.isRegexPattern(reg)) {
+      return reg.substring(UrlPattern.regexPrefix.length);
+    }
+    return UrlPattern.toRegExpString(reg);
   }
 
   void removeIndex(List<int> index) {

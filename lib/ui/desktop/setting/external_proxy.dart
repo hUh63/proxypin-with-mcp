@@ -214,7 +214,9 @@ class _ExternalProxyDialogState extends State<ExternalProxyDialog> {
                     content: SizedBox(
                         width: 230,
                         child: Text(localizations.externalProxyFailureConfirm,
-                            style: const TextStyle(fontSize: 12), maxLines: 3)),
+                            style: const TextStyle(fontSize: 12),
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis)),
                     actions: [
                       TextButton(
                           onPressed: () {

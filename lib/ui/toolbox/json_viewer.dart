@@ -76,6 +76,11 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
   /// 树视图解析中（大 JSON 走 isolate，避免卡主线程）
   bool _parsing = false;
 
+  /// 解析轮次号：只有最新一轮的结果才允许写回状态。
+  /// isolate 往返期间用户又改了文本时，上一次的结果必须丢弃，
+  /// 否则慢的那次「先发后到」会把新的树视图 / 错误信息覆盖掉。
+  int _parseSeq = 0;
+
   /// 小于这个长度直接同步解析；超过则丢 isolate（主线程 jsonDecode 会掉帧）
   static const int _treeSyncParseLimit = 262144;
 
@@ -176,6 +181,7 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
     final text = _controller.text.trim();
     if (text == _parsedSource && !_parsing) return;
     _parsedSource = text;
+    final seq = ++_parseSeq;
 
     if (text.isEmpty) {
       if (_parsed != null || _parseError != null || _parsing) {
@@ -188,11 +194,14 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
       return;
     }
 
-    // 大 JSON：解析 + 节点计数丢到 isolate，主线程不掉帧
+    // 大 JSON：解析 + 节点计数丢到 isolate，主线程掉帧都在这段
     if (text.length > _treeSyncParseLimit) {
       setState(() => _parsing = true);
       final result = await compute(_parseJsonForTree, text);
       if (!mounted) return;
+      // isolate 往返期间用户又改了文本：本次结果已经过期，直接丢弃
+      // （旧实现无条件写回，慢的那次先发后到会把新的树视图 / 错误信息冲掉）。
+      if (seq != _parseSeq) return;
       if (result['ok'] != true) {
         setState(() {
           _parsed = null;
@@ -219,6 +228,9 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
       final value = jsonDecode(text);
       final nodes = _jsonNodeCount(value);
       setState(() {
+        // 同步路径本来就是「当前最新结果」，顺手把残留的 parsing 标记清掉：
+        // 否则上一次 isolate 解析被 seq 判为过期后，_parsing 会永远停在 true。
+        _parsing = false;
         if (nodes > _treeNodeLimit) {
           _parsed = null;
           _parseError = localizations.jsonTreeTooManyNodes(nodes);
@@ -231,6 +243,7 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
       logger.w('JSON parse error: ${e.message} at ${e.offset}', error: e, stackTrace: st);
       // 失败时清掉旧的解析结果，让树视图显示错误
       setState(() {
+        _parsing = false;
         _parsed = null;
         _parseError = e.toString();
       });
@@ -313,6 +326,9 @@ class _JsonViewerPageState extends State<JsonViewerPage> with SingleTickerProvid
     if (path == null) return;
     try {
       final content = await File(path).readAsString();
+      // 读文件期间页面可能已被关闭：dispose() 里已经释放了 _controller，
+      // 此时再赋值会抛 "used after being disposed"。
+      if (!mounted) return;
       _controller.text = content;
     } catch (e) {
       _toast('${localizations.fail}: $e');

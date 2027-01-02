@@ -37,7 +37,7 @@ import java.net.Socket;
  * App 投到这块屏上（用 {@code settings put global overlay_display_devices} 建的屏 owner 是
  * system，会被 {@code SafeActivityOptions.checkPermissions} 直接拒绝）。
  *
- * <p>控制方式：宿主每 200ms 读一次命令文件（读一条删一条），命令都是一行文本：
+ * <p>控制方式：宿主读命令文件（读一条删一条，60ms 一拍）+ 画面 socket 一行一条命令，命令都是一行文本：
  * <ul>
  *   <li>{@code launch <pkg> [activity]} —— 把应用启动到虚拟屏（activity 可省）</li>
  *   <li>{@code takeover <pkg>} —— 把应用拉回主屏（用户接管）</li>
@@ -48,7 +48,9 @@ import java.net.Socket;
  * </ul>
  * 走画面 socket 下发的命令还会收到一行回执：{@code ok <op>} 或 {@code err <原因>}
  * （未知命令 `err unknown <op>`、displayId<=0 时注入被拦 `err tap: INJECT_SKIP ...`）；
- * 握手回执带版本号 `ack hello v2`：回执是硬约定（客户端每条命令都按 FIFO 等一条 ok/err）。
+ * 客户端给命令加 `@<seq> ` 前缀时，回执把序号原样带回（`ok @12 tap` / `err @12 ...`），
+ * 客户端按序号把回执配对回命令 —— 迟到的回执直接丢弃，不会错配到后面的命令上。
+ * 握手回执带版本号 `ack hello v2`：回执是硬约定（客户端会对每条控制命令等一条 ok/err）。
  * resize 成功后还会向所有画面客户端推一行 `size W H`（Dart / 悬浮窗据此刷新触摸坐标映射）。
  * 选文件而不是 socket：命令文件由 shell 侧用 echo 写入，App 侧不需要长连接、不担心断线重连。
  *
@@ -267,7 +269,10 @@ public final class VdHost {
             System.out.println("VD_FAIL createVirtualDisplay returned null");
             return;
         }
-        writeState(stateFile);
+        // 注意：这里不能先写一份 state —— 那时流服务还没起来，state 里的 port= 是 0，
+        // Dart 侧 `start()` 的 shell 循环「等 state 出现」很可能就拿到那一份：
+        // 页面拿到的 port=0，connect(0) 直接失败 → 首屏只能退回定时截图（1.2s 一帧），
+        // 得等用户手动刷新才连上实时流。state 一律在 startStreamServer() 之后写。
         System.out.println("VD_READY display=" + displayId + " " + width + "x" + height + "@" + dpi);
 
         // 命令在单线程 worker 上按到达顺序串行执行：轮询循环只负责「读文件 + 入队」，
@@ -279,6 +284,7 @@ public final class VdHost {
         commandWorker = worker;
         activeStateFile = stateFile;
         startStreamServer();
+        // 流服务起来之后再写 state：port= / token= 一定是最新的，Dart 拿到就能连
         writeState(stateFile);
         File cmd = new File(cmdFile);
         int tick = 0;
@@ -334,7 +340,7 @@ public final class VdHost {
                 worker.execute(new Runnable() {
                     @Override
                     public void run() {
-                        handleCommand(ctx, line, stateFileFinal, null);
+                        handleCommand(ctx, line, stateFileFinal, null, 0);
                     }
                 });
             }
@@ -450,12 +456,22 @@ public final class VdHost {
     }
 
     /** 命令回执：只写给发起命令的那个 socket 客户端（写在同一把客户端锁上，不会和帧字节交错）。
-     *  Dart 侧按 FIFO 把每条 ok/err 对回命令，所以同一条命令只允许回执一次。 */
-    private static void reply(StreamClient c, String line) {
+     *
+     *  <p>[seq] > 0 时把客户端下发的序号原样回带（`ok @12 tap` / `err @12 ...`）：
+     *  Dart 侧按序号把回执配对回命令，迟到的回执直接丢掉，不会错配到后面的命令上
+     *  （以前是靠「超时的等待者继续占位」来对齐 FIFO，占位对象永远没人认领、无限增长）。
+     * 同一条命令只允许回执一次 —— 多出来的那条会被当成别条命令的回执。 */
+    private static void reply(StreamClient c, int seq, String line) {
         if (c == null || c.closed) return;
+        String out = line;
+        if (seq > 0) {
+            // 序号插在 ok/err 之后、正文之前：`ok tap` → `ok @12 tap`
+            int sp = line.indexOf(' ');
+            out = sp < 0 ? (line + " @" + seq) : (line.substring(0, sp) + " @" + seq + line.substring(sp));
+        }
         synchronized (c) {
             try {
-                c.out.write((line + "\n").getBytes("UTF-8"));
+                c.out.write((out + "\n").getBytes("UTF-8"));
                 c.out.flush();
             } catch (Throwable ignored) {
             }
@@ -469,7 +485,7 @@ public final class VdHost {
             snapshot = streamClients.toArray(new StreamClient[0]);
         }
         for (StreamClient sc : snapshot) {
-            reply(sc, line);
+            reply(sc, 0, line);
         }
     }
 
@@ -501,8 +517,9 @@ public final class VdHost {
 
     /** 执行一条命令（在单线程 worker 上按到达顺序串行执行）。
      *  [replyTo] 非 null 表示命令来自画面 socket：执行结果用 `ok <op>` / `err <原因>`
-     *  回执给调用方（未知命令、displayId<=0 的注入以前都是静默 no-op）。 */
-    private static void handleCommand(Context ctx, String line, String stateFile, StreamClient replyTo) {
+     *  回执给调用方（未知命令、displayId<=0 的注入以前都是静默 no-op）；
+     *  [seq] > 0 时把客户端下发的序号原样回带（`ok @12 tap`），回执按序号配对。 */
+    private static void handleCommand(Context ctx, String line, String stateFile, StreamClient replyTo, int seq) {
         if (stopped || line.isEmpty()) return;
         System.out.println("CMD " + line);
         String[] p = line.split("\\s+");
@@ -514,7 +531,40 @@ public final class VdHost {
             }
             // 统一兜底：displayId<=0（例如 resize 建屏失败）时注入类命令一律拒绝并回执错误
             if (INJECT_OPS.contains(op) && !injectAllowed()) {
-                reply(replyTo, "err " + op + ": INJECT_SKIP invalid displayId=" + displayId);
+                reply(replyTo, seq, "err " + op + ": INJECT_SKIP invalid displayId=" + displayId);
+                return;
+            }
+            // 参数校验：坐标 / 时长 / keycode 必须是整数，滚动方向必须是枚举内的值。
+            // 以前坏参数被 parseInt(x, 0) 静默当成 0（`tap abc def` 点在左上角，
+            // `scroll sideways` 变成在屏幕中心按住不动），用户看不出是命令写错了。
+            String argError = null;
+            if ("tap".equals(op) || "double_tap".equals(op) || "longpress".equals(op)) {
+                if (p.length < 3 || parseIntStrict(p[1]) == null || parseIntStrict(p[2]) == null) {
+                    argError = "err " + op + ": bad arguments";
+                }
+            } else if ("swipe".equals(op)) {
+                if (p.length < 5 || parseIntStrict(p[1]) == null || parseIntStrict(p[2]) == null
+                        || parseIntStrict(p[3]) == null || parseIntStrict(p[4]) == null
+                        || (p.length >= 6 && parseIntStrict(p[5]) == null)) {
+                    argError = "err swipe: bad arguments";
+                }
+            } else if ("key".equals(op)) {
+                if (p.length < 2 || parseIntStrict(p[1]) == null) {
+                    argError = "err key: bad arguments";
+                }
+            } else if ("resize".equals(op)) {
+                if (p.length < 4 || parseIntStrict(p[1]) == null || parseIntStrict(p[2]) == null
+                        || parseIntStrict(p[3]) == null) {
+                    argError = "err resize: bad arguments";
+                }
+            } else if ("scroll".equals(op)) {
+                if (p.length < 2 || !("down".equals(p[1]) || "up".equals(p[1])
+                        || "left".equals(p[1]) || "right".equals(p[1]))) {
+                    argError = "err scroll: bad arguments";
+                }
+            }
+            if (argError != null) {
+                reply(replyTo, seq, argError);
                 return;
             }
             boolean handled = false;
@@ -531,24 +581,24 @@ public final class VdHost {
                 // 直接把 App 投到用户主屏 —— 必须在 launch 前拦住
                 if (displayId <= 0) {
                     System.out.println("LAUNCH_FAIL invalid displayId=" + displayId);
-                    reply(replyTo, "err launch: INJECT_SKIP invalid displayId=" + displayId);
+                    reply(replyTo, seq, "err launch: INJECT_SKIP invalid displayId=" + displayId);
                     replied = true;
                 } else if (!launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, displayId)) {
-                    reply(replyTo, "err launch: cannot resolve a launch activity for " + p[1]);
+                    reply(replyTo, seq, "err launch: cannot resolve a launch activity for " + p[1]);
                     replied = true;
                 }
             } else if ("takeover".equals(op) && p.length >= 2) {
                 handled = true;
                 // 拉回主屏：不指定 display，用户就能直接接管这个 App
                 if (!launchToDisplay(ctx, p[1], p.length >= 3 ? p[2] : null, -1)) {
-                    reply(replyTo, "err takeover: cannot resolve a launch activity for " + p[1]);
+                    reply(replyTo, seq, "err takeover: cannot resolve a launch activity for " + p[1]);
                     replied = true;
                 }
             } else if ("resize".equals(op) && p.length >= 4) {
                 handled = true;
                 int nw = parseInt(p[1], width), nh = parseInt(p[2], height), nd = parseInt(p[3], dpi);
                 boolean ok = resize(ctx, nw, nh, nd, stateFile);
-                reply(replyTo, ok ? ("ok resize " + width + " " + height + " " + dpi)
+                reply(replyTo, seq, ok ? ("ok resize " + width + " " + height + " " + dpi)
                         : ("err resize failed (kept " + width + "x" + height + ")"));
                 replied = true;
             } else if ("state".equals(op)) {
@@ -635,17 +685,17 @@ public final class VdHost {
                 // 兜底：以前未知命令直接落到 if 链末尾，什么也不做也不回声 ——
                 // Dart 只看到「命令已写入 socket」就当成功了
                 if (KNOWN_OPS.contains(op)) {
-                    reply(replyTo, "err " + op + ": bad arguments");
+                    reply(replyTo, seq, "err " + op + ": bad arguments");
                 } else {
                     System.out.println("CMD_UNKNOWN " + line);
-                    reply(replyTo, "err unknown " + op);
+                    reply(replyTo, seq, "err unknown " + op);
                 }
                 return;
             }
-            if (!replied) reply(replyTo, "ok " + op);
+            if (!replied) reply(replyTo, seq, "ok " + op);
         } catch (Throwable t) {
             System.out.println("CMD_FAIL " + t);
-            reply(replyTo, "err " + op + ": " + t);
+            reply(replyTo, seq, "err " + op + ": " + t);
         }
     }
 
@@ -1737,9 +1787,27 @@ public final class VdHost {
                             }
                             continue;
                         }
-                        if (cmd.startsWith("stream ")) {
-                            System.out.println("CMD " + cmd);
-                            String[] p = cmd.split("\\s+");
+                        // 客户端等下发的命令形如 `@<seq> <cmd>`：拆出序号（回执里原样带回），
+                        // 剩下的部分再当普通命令处理。没有 `@` 前缀 = 不需要回执序号（旧命令文件通道同格式）。
+                        int cmdSeq = 0;
+                        final String body;
+                        if (cmd.startsWith("@")) {
+                            int sp = cmd.indexOf(' ');
+                            String head = sp < 0 ? cmd.substring(1) : cmd.substring(1, sp);
+                            int parsed = parseInt(head, 0);
+                            if (parsed > 0) {
+                                cmdSeq = parsed;
+                                body = sp < 0 ? "" : cmd.substring(sp + 1).trim();
+                            } else {
+                                body = cmd;
+                            }
+                        } else {
+                            body = cmd;
+                        }
+                        if (body.isEmpty()) continue;
+                        if (body.startsWith("stream ")) {
+                            System.out.println("CMD " + body);
+                            String[] p = body.split("\\s+");
                             if (p.length >= 2 && "stop".equals(p[1])) {
                                 sc.enabled = false;
                             } else if (p.length >= 2 && "start".equals(p[1])) {
@@ -1758,10 +1826,11 @@ public final class VdHost {
                         }
                         final java.util.concurrent.ExecutorService w = commandWorker;
                         if (w == null) continue;
+                        final int seqForCmd = cmdSeq;
                         w.execute(new Runnable() {
                             @Override
                             public void run() {
-                                handleCommand(hostCtx, cmd, activeStateFile, sc);
+                                handleCommand(hostCtx, body, activeStateFile, sc, seqForCmd);
                             }
                         });
                     }
@@ -2021,6 +2090,16 @@ public final class VdHost {
             return Integer.parseInt(value.trim());
         } catch (Throwable t) {
             return fallback;
+        }
+    }
+
+    /** 严格整数解析：畸形参数返回 null。
+     *  以前坐标/时长都靠 parseInt(x, 0) 兜底成 0 —— `tap abc def` 会静默点成左上角 (0,0)。 */
+    private static Integer parseIntStrict(String value) {
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (Throwable t) {
+            return null;
         }
     }
 }

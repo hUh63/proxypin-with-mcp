@@ -348,7 +348,7 @@ class _BackupManagementState extends State<BackupManagement> {
       // 全量备份（BackupService 生成）：含配置 + 证书 + 脚本 + 工作区
       if (decoded is Map && decoded['format'] == 'proxypin-backup') {
         final result = await BackupService.restore(file);
-        if (mounted) {
+        if (context.mounted) {
           FlutterToastr.show(
             result.configApplied
                 ? localizations.backupRestoredApplied(result.restored)
@@ -374,7 +374,7 @@ class _BackupManagementState extends State<BackupManagement> {
       // 刷新配置
       await config.flushConfig();
 
-      if (mounted) {
+      if (context.mounted) {
         FlutterToastr.show(
           localizations.backupConfigRestored,
           context,
@@ -385,7 +385,7 @@ class _BackupManagementState extends State<BackupManagement> {
       }
     } catch (e) {
       logger.e('恢复备份失败', error: e, stackTrace: StackTrace.current);
-      if (mounted) {
+      if (context.mounted) {
         FlutterToastr.show(
           localizations.backupRestoreFailed(e.toString()),
           context,
@@ -411,7 +411,7 @@ class _BackupManagementState extends State<BackupManagement> {
         bytes: bytes,
       );
 
-      if (outputPath != null && mounted) {
+      if (outputPath != null && context.mounted) {
         FlutterToastr.show(
           localizations.backupExportedTo(outputPath.path),
           context,
@@ -421,7 +421,7 @@ class _BackupManagementState extends State<BackupManagement> {
       }
     } catch (e) {
       logger.e('导出备份失败', error: e, stackTrace: StackTrace.current);
-      if (mounted) {
+      if (context.mounted) {
         FlutterToastr.show(
           localizations.backupExportFailed(e.toString()),
           context,
@@ -461,7 +461,7 @@ class _BackupManagementState extends State<BackupManagement> {
       await file.delete();
       await _loadBackups();
 
-      if (mounted) {
+      if (context.mounted) {
         FlutterToastr.show(
           localizations.backupDeleted,
           context,
@@ -471,7 +471,7 @@ class _BackupManagementState extends State<BackupManagement> {
       }
     } catch (e) {
       logger.e('删除备份失败', error: e, stackTrace: StackTrace.current);
-      if (mounted) {
+      if (context.mounted) {
         FlutterToastr.show(
           localizations.backupDeleteFailed(e.toString()),
           context,

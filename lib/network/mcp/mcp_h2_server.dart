@@ -148,6 +148,8 @@ class _H2Connection {
   int _maxFrameSize = _defaultMaxFrameSize;
   final Map<int, _Stream> _streams = <int, _Stream>{};
   final Map<int, Completer<void>> _windowWaiters = <int, Completer<void>>{};
+  /// 已经回了 RST_STREAM/GOAWAY、正在等 flush 结束再断连接：期间不再处理任何帧
+  bool _closing = false;
 
   void start() {
     _socket.listen(_onData, onError: (Object e) => destroy(), onDone: destroy);
@@ -168,7 +170,7 @@ class _H2Connection {
 
   // ------------------------------------------------------------ 读
   void _onData(Uint8List chunk) {
-    if (_closed) return;
+    if (_closed || _closing) return;
     _in.add(chunk);
     final bytes = _in.takeBytes();
     var pos = 0;
@@ -185,7 +187,7 @@ class _H2Connection {
         _prefaceOk = true;
         _writeFrame(_frameSettings, 0, 0, const <int>[]);
       }
-      while (!_closed) {
+      while (!_closed && !_closing) {
         if (bytes.length - pos < 9) return;
         final len = (bytes[pos] << 16) | (bytes[pos + 1] << 8) | bytes[pos + 2];
         if (bytes.length - pos < 9 + len) return;
@@ -202,16 +204,53 @@ class _H2Connection {
           _onFrame(type, flags, sid, payload);
         } catch (e) {
           logger.w('MCP h2 frame error (type=$type sid=$sid)', error: e);
-          destroy();
+          _failConnection(sid);
           return;
         }
       }
     } finally {
       // 未消费的尾巴用视图交回 BytesBuilder（无拷贝、O(1)）
-      if (!_closed && pos < bytes.length) {
+      if (!_closed && !_closing && pos < bytes.length) {
         _in.add(Uint8List.sublistView(bytes, pos));
       }
     }
+  }
+
+  /// 畸形帧的处理：先按 RFC 9113 回 `RST_STREAM(PROTOCOL_ERROR)`（流级）与
+  /// `GOAWAY(PROTOCOL_ERROR, last-stream-id)`，flush 完再关连接。
+  ///
+  /// 旧实现只 `destroy()`：对端只能看到「连接被重置」，分不清是自己发了坏帧
+  /// 还是服务端崩了（也没有任何帧级线索）。现在对端至少能拿到错误码。
+  void _failConnection(int sid) {
+    if (_closed || _closing) return;
+    _closing = true;
+    try {
+      if (sid != 0) {
+        // PROTOCOL_ERROR = 0x1
+        _writeFrame(_frameRstStream, 0, sid, const <int>[0, 0, 0, 0x01]);
+      }
+      // GOAWAY: last-stream-id(4B) + error code(4B)
+      _writeFrame(_frameGoAway, 0, 0, <int>[
+        (sid >> 24) & 0x7f,
+        (sid >> 16) & 0xff,
+        (sid >> 8) & 0xff,
+        sid & 0xff,
+        0,
+        0,
+        0,
+        0x01,
+      ]);
+    } catch (_) {
+      // 写不出去就直接断
+      destroy();
+      return;
+    }
+    // 必须先 flush：destroy() 会立刻丢掉还没写出去的字节，对端就看不到上面两帧。
+    unawaited(_socket.flush().then<void>((_) {
+      destroy();
+    }).catchError((Object _) {
+      destroy();
+    }));
   }
 
   void _onFrame(int type, int flags, int sid, Uint8List payload) {
@@ -321,7 +360,8 @@ class _H2Connection {
   void _onContinuation(int flags, int sid, Uint8List payload) {
     final st = _streams[sid];
     if (st == null || st.headersDone) {
-      _writeFrame(_frameRstStream, 0, sid, const <int>[0, 0, 0, 0x0b]);
+      // PROTOCOL_ERROR（0x0b 是 ENHANCE_YOUR_CALM，那是资源耗尽用的码）
+      _writeFrame(_frameRstStream, 0, sid, const <int>[0, 0, 0, 0x01]);
       return;
     }
     st.headerBlock.add(payload);

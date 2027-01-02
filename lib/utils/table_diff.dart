@@ -7,6 +7,8 @@
 /// 纯 Dart，无 Flutter 依赖，可直接单测。
 library;
 
+import 'dart:typed_data';
+
 import 'package:proxypin/native/rust_diff.dart';
 
 /// 一张解析好的表格。
@@ -541,32 +543,64 @@ List<TableRowDiff> _alignRowsIgnoreOrder(
     return v;
   }
 
-  String sigLeft(int i) {
-    final row = left.rows[i];
-    final parts = <String>[];
-    for (var c = 0; c < columns.length; c++) {
-      final ci = columns[c];
-      if (ignoredColumns.contains(c)) {
-        parts.add('');
-        continue;
-      }
-      parts.add(ci.leftIndex >= 0 && ci.leftIndex < row.length ? norm(row[ci.leftIndex]) : '\u0000');
-    }
-    return parts.join('\u0001');
-  }
+  final cols = columns.length;
+  final nL = left.rowCount;
+  final nR = right.rowCount;
 
-  String sigRight(int j) {
-    final row = right.rows[j];
-    final parts = <String>[];
-    for (var c = 0; c < columns.length; c++) {
+  // 每格只归一化一次，一趟同时产出两样东西：
+  //   1) 「行签名」字符串（第一轮精确配对用，构造方式与原实现逐字一致：
+  //      忽略列给 ''、这一侧缺这一列给 '\u0000'、用 '\u0001' 连接）；
+  //   2) 整数编号（同内容 → 同 id），第二轮内核只比 u32。
+  // 原来第二轮的三重循环对每个 (左行, 右行, 列) 三元组都要归一化两遍 ——
+  // 20 万对候选 × 列数是百万级的「正则替换 + toLowerCase」，全在白烧 CPU；
+  // 现在归一化次数从 O(行²·列) 降到 O(行·列)，配对本身交给 Rust 内核。
+  final idOf = <String, int>{};
+  var nextId = 1;
+  int idFor(String v) => idOf.putIfAbsent(v, () => nextId++);
+  final leftIds = Uint32List(nL * cols);
+  final rightIds = Uint32List(nR * cols);
+  final leftSig = List<String>.filled(nL, '');
+  final rightSig = List<String>.filled(nR, '');
+  final parts = List<String>.filled(cols, '');
+  for (var i = 0; i < nL; i++) {
+    final row = left.rows[i];
+    for (var c = 0; c < cols; c++) {
       final ci = columns[c];
       if (ignoredColumns.contains(c)) {
-        parts.add('');
+        parts[c] = '';
         continue;
       }
-      parts.add(ci.rightIndex >= 0 && ci.rightIndex < row.length ? norm(row[ci.rightIndex]) : '\u0000');
+      if (ci.leftIndex >= 0 && ci.leftIndex < row.length) {
+        final v = norm(row[ci.leftIndex]);
+        parts[c] = v;
+        leftIds[i * cols + c] = idFor(v);
+      } else {
+        // 签名里缺的列用 '\u0000' 占位（与原实现一致）；
+        // 「两格是否相等」时空的一侧按 '' 算（与 _cellEq 里的取值一致）。
+        parts[c] = '\u0000';
+        leftIds[i * cols + c] = idFor('');
+      }
     }
-    return parts.join('\u0001');
+    leftSig[i] = parts.join('\u0001');
+  }
+  for (var j = 0; j < nR; j++) {
+    final row = right.rows[j];
+    for (var c = 0; c < cols; c++) {
+      final ci = columns[c];
+      if (ignoredColumns.contains(c)) {
+        parts[c] = '';
+        continue;
+      }
+      if (ci.rightIndex >= 0 && ci.rightIndex < row.length) {
+        final v = norm(row[ci.rightIndex]);
+        parts[c] = v;
+        rightIds[j * cols + c] = idFor(v);
+      } else {
+        parts[c] = '\u0000';
+        rightIds[j * cols + c] = idFor('');
+      }
+    }
+    rightSig[j] = parts.join('\u0001');
   }
 
   final byLeft = <int, TableRowDiff>{};
@@ -574,11 +608,11 @@ List<TableRowDiff> _alignRowsIgnoreOrder(
 
   // 第一轮：内容完全一致
   final rightBySig = <String, List<int>>{};
-  for (var j = 0; j < right.rowCount; j++) {
-    rightBySig.putIfAbsent(sigRight(j), () => <int>[]).add(j);
+  for (var j = 0; j < nR; j++) {
+    rightBySig.putIfAbsent(rightSig[j], () => <int>[]).add(j);
   }
-  for (var i = 0; i < left.rowCount; i++) {
-    final cand = rightBySig[sigLeft(i)];
+  for (var i = 0; i < nL; i++) {
+    final cand = rightBySig[leftSig[i]];
     if (cand == null || cand.isEmpty) continue;
     final j = cand.removeAt(0);
     matchedRight.add(j);
@@ -591,59 +625,108 @@ List<TableRowDiff> _alignRowsIgnoreOrder(
   }
 
   // 第二轮：相似配对。行数乘积太大就跳过（这是 O(n·m·列) 的，几百行以内才值得）。
-  final comparable = <int>[
-    for (var c = 0; c < columns.length; c++)
-      if (columns[c].leftIndex >= 0 && columns[c].rightIndex >= 0 && !ignoredColumns.contains(c)) c,
-  ].length;
-  final leftRest = <int>[for (var i = 0; i < left.rowCount; i++) if (!byLeft.containsKey(i)) i];
-  final rightRest = <int>[for (var j = 0; j < right.rowCount; j++) if (!matchedRight.contains(j)) j];
+  var comparable = 0;
+  final mask = Uint32List(cols);
+  for (var c = 0; c < cols; c++) {
+    final ci = columns[c];
+    if (ci.leftIndex >= 0 && ci.rightIndex >= 0 && !ignoredColumns.contains(c)) {
+      mask[c] = 1;
+      comparable++;
+    }
+  }
+  final leftRest = <int>[for (var i = 0; i < nL; i++) if (!byLeft.containsKey(i)) i];
+  final rightRest = <int>[for (var j = 0; j < nR; j++) if (!matchedRight.contains(j)) j];
   if (comparable > 0 && leftRest.length * rightRest.length <= 200000) {
-    for (final i in leftRest) {
-      var bestJ = -1;
-      var bestSame = 0;
-      var bestChanged = const <int>[];
-      for (final j in rightRest) {
-        if (matchedRight.contains(j)) continue;
-        var same = 0;
-        final changed = <int>[];
-        for (var c = 0; c < columns.length; c++) {
-          final ci = columns[c];
-          if (ci.leftIndex < 0 || ci.rightIndex < 0) continue;
-          if (ignoredColumns.contains(c)) continue;
-          final lr = left.rows[i];
-          final rr = right.rows[j];
-          final lv = ci.leftIndex < lr.length ? lr[ci.leftIndex] : '';
-          final rv = ci.rightIndex < rr.length ? rr[ci.rightIndex] : '';
-          if (_cellEq(lv, rv, ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace)) {
-            same++;
-          } else {
-            changed.add(c);
-          }
-        }
-        if (same > bestSame) {
-          bestSame = same;
-          bestJ = j;
-          bestChanged = changed;
-        }
+    final nl = leftRest.length;
+    final nr = rightRest.length;
+    // 候选行的编号压平成 (候选行 × 列) 矩阵；内核只比整数，
+    // 「谁跟谁相等」完全由上面那套 Dart 归一化决定，不会出现语义分叉。
+    final candLeft = Uint32List(nl * cols);
+    for (var a = 0; a < nl; a++) {
+      final base = leftRest[a] * cols;
+      for (var c = 0; c < cols; c++) {
+        candLeft[a * cols + c] = leftIds[base + c];
       }
-      if (bestJ >= 0 && bestSame * 2 >= comparable) {
-        matchedRight.add(bestJ);
+    }
+    final candRight = Uint32List(nr * cols);
+    for (var b = 0; b < nr; b++) {
+      final base = rightRest[b] * cols;
+      for (var c = 0; c < cols; c++) {
+        candRight[b * cols + c] = rightIds[base + c];
+      }
+    }
+    final paired = RustDiff.tablePairRows(
+      nl: nl,
+      nr: nr,
+      cols: cols,
+      leftIds: candLeft,
+      rightIds: candRight,
+      mask: mask,
+      matchedIn: Uint32List(nr),
+    );
+    if (paired != null) {
+      for (var a = 0; a < nl; a++) {
+        final p = paired[a];
+        if (p.bestJ < 0) continue;
+        final i = leftRest[a];
+        final j = rightRest[p.bestJ];
+        matchedRight.add(j);
         byLeft[i] = TableRowDiff(
           leftIndex: i,
-          rightIndex: bestJ,
-          state: bestChanged.isEmpty ? TableRowState.unchanged : TableRowState.changed,
-          changedColumns: bestChanged,
+          rightIndex: j,
+          state: p.changed.isEmpty ? TableRowState.unchanged : TableRowState.changed,
+          changedColumns: p.changed,
         );
+      }
+    } else {
+      // 内核不可用：原样回退 Dart 三重循环。
+      for (final i in leftRest) {
+        var bestJ = -1;
+        var bestSame = 0;
+        var bestChanged = const <int>[];
+        for (final j in rightRest) {
+          if (matchedRight.contains(j)) continue;
+          var same = 0;
+          final changed = <int>[];
+          for (var c = 0; c < cols; c++) {
+            final ci = columns[c];
+            if (ci.leftIndex < 0 || ci.rightIndex < 0) continue;
+            if (ignoredColumns.contains(c)) continue;
+            final lr = left.rows[i];
+            final rr = right.rows[j];
+            final lv = ci.leftIndex < lr.length ? lr[ci.leftIndex] : '';
+            final rv = ci.rightIndex < rr.length ? rr[ci.rightIndex] : '';
+            if (_cellEq(lv, rv, ignoreCase: ignoreCase, ignoreWhitespace: ignoreWhitespace)) {
+              same++;
+            } else {
+              changed.add(c);
+            }
+          }
+          if (same > bestSame) {
+            bestSame = same;
+            bestJ = j;
+            bestChanged = changed;
+          }
+        }
+        if (bestJ >= 0 && bestSame * 2 >= comparable) {
+          matchedRight.add(bestJ);
+          byLeft[i] = TableRowDiff(
+            leftIndex: i,
+            rightIndex: bestJ,
+            state: bestChanged.isEmpty ? TableRowState.unchanged : TableRowState.changed,
+            changedColumns: bestChanged,
+          );
+        }
       }
     }
   }
 
   final rows = <TableRowDiff>[];
-  for (var i = 0; i < left.rowCount; i++) {
+  for (var i = 0; i < nL; i++) {
     rows.add(byLeft[i] ??
         TableRowDiff(leftIndex: i, rightIndex: -1, state: TableRowState.removed, changedColumns: const <int>[]));
   }
-  for (var j = 0; j < right.rowCount; j++) {
+  for (var j = 0; j < nR; j++) {
     if (matchedRight.contains(j)) continue;
     rows.add(TableRowDiff(leftIndex: -1, rightIndex: j, state: TableRowState.added, changedColumns: const <int>[]));
   }

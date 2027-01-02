@@ -239,7 +239,7 @@ class _DeviceInfoPageState extends State<DeviceInfoPage> {
                 }
               });
               await Clipboard.setData(ClipboardData(text: buf.toString()));
-              if (!mounted) return;
+              if (!context.mounted) return;
               FlutterToastr.show(loc.copied, context, duration: 1);
             },
           ),

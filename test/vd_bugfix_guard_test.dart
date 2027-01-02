@@ -55,7 +55,23 @@ void main() {
       final src = _src(_vdHost);
       expect(src.contains('boolean replied = false;'), isTrue,
           reason: '专门分支已回执时，结尾不能再补一条 ok <op>');
-      expect(src.contains('if (!replied) reply(replyTo, "ok " + op);'), isTrue);
+      expect(src.contains('if (!replied) reply(replyTo, seq, "ok " + op);'), isTrue);
+    });
+
+    test('回执带命令序号：客户端按序号配对，不靠 FIFO 占位', () {
+      final host = _src(_vdHost);
+      expect(host.contains('private static void reply(StreamClient c, int seq, String line)'), isTrue,
+          reason: '回执必须能带 @<seq>，否则 Dart 侧只能靠 FIFO 猜对应关系');
+      expect(host.contains('out = sp < 0 ? (line + " @" + seq) : (line.substring(0, sp) + " @" + seq + line.substring(sp));'),
+          isTrue,
+          reason: '序号插在 ok/err 之后（ok @12 tap），Dart 的 splitVdAckSeq 按这个格式解析');
+      expect(host.contains('int cmdSeq = 0;'), isTrue,
+          reason: 'socket 下行命令要拆出 `@<seq> ` 前缀');
+      final stream = _src('lib/native/vd_stream.dart');
+      expect(stream.contains("_writeLine('@\$seq \$line', s)"), isTrue,
+          reason: 'Dart 侧下发命令必须带序号');
+      expect(stream.contains('_ackWaiters.remove(seq)'), isTrue,
+          reason: '超时/断开都必须把等待者条目删掉，不能像 FIFO 占位那样无限堆积');
     });
 
     test('launchToDisplay 返回是否真的投出去了', () {
@@ -66,6 +82,49 @@ void main() {
           isTrue,
           reason: '投不出去（无 launcher intent）必须回执 err，不能让 Dart 记成已投屏');
       expect(src.contains('err launch: cannot resolve a launch activity for '), isTrue);
+    });
+  });
+
+  group('共享连接：帧订阅按消费者区分（页面退出不再停掉悬浮小窗的推流）', () {
+    test('页面 / 小窗各自登记与摘除自己的订阅', () {
+      final page = _src(_vdPage);
+      expect(page.contains('attachFrames(_framesId'), isTrue,
+          reason: '页面要登记自己的画面需求');
+      expect(page.contains('detachFrames(_framesId'), isTrue,
+          reason: '页面退出/暂停预览只能摘自己那份订阅');
+      expect(page.contains('pauseFrames'), isFalse,
+          reason: 'pauseFrames 发的是裸 stream stop，会把悬浮小窗的画面一起停掉');
+
+      final float = _src(_vdFloat);
+      expect(float.contains('attachFrames(kVdFloatFramesId'), isTrue);
+      expect(float.contains('detachFrames(kVdFloatFramesId)'), isTrue,
+          reason: '小窗 dispose 必须摘掉自己的订阅');
+      expect(float.contains('if (!stream.hasFrameSubscribers) unawaited(stream.close());'), isTrue,
+          reason: '还有别的消费者在看画面时不许断连接');
+    });
+
+    test('自动刷新开着但推流没连上时不能显示 LIVE', () {
+      final page = _src(_vdPage);
+      expect(page.contains('if (!_streaming) {'), isTrue,
+          reason: '兜底定时截图期间挂 LIVE 是假状态');
+    });
+  });
+
+  group('VdHost 启动顺序', () {
+    test('state 一定要在 startStreamServer() 之后第一次写出', () {
+      final host = _src(_vdHost);
+      final startStream = host.indexOf('startStreamServer();');
+      final firstStateWrite = host.indexOf('writeState(stateFile);');
+      expect(startStream, greaterThanOrEqualTo(0));
+      expect(firstStateWrite, greaterThan(startStream),
+          reason: '先写 state 会把 port=0 写进文件，Dart start() 拿到后首屏连不上实时流');
+    });
+
+    test('畸形参数回执 err 而不是静默当 0', () {
+      final host = _src(_vdHost);
+      expect(host.contains('private static Integer parseIntStrict(String value)'), isTrue);
+      expect(host.contains('argError = "err " + op + ": bad arguments";'), isTrue);
+      expect(host.contains('if (argError != null) {'), isTrue);
     });
   });
 

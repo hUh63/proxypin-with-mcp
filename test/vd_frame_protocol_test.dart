@@ -98,4 +98,35 @@ void main() {
     expect(parseVdFrameHeader(raw, 0, end: 10), isA<VdHeaderNeedMore>());
     expect(parseVdFrameHeader(raw, 0, end: 8), isA<VdHeaderNeedMore>());
   });
+
+  group('文本行：命令序号回执', () {
+    test('ok @seq <op> / err @seq <msg> 把序号带出来', () {
+      final ok = parseVdTextLine('ok @12 tap');
+      expect(ok.commandOk, isTrue);
+      expect(ok.seq, 12);
+
+      final err = parseVdTextLine('err @7 tap: INJECT_SKIP invalid displayId=-1');
+      expect(err.commandError, 'tap: INJECT_SKIP invalid displayId=-1');
+      expect(err.seq, 7);
+
+      // 只有 ok/err 一行（宿主没带正文）也能拆出序号
+      expect(parseVdTextLine('ok @3').commandOk, isTrue);
+      expect(parseVdTextLine('ok @3').seq, 3);
+    });
+
+    test('没有序号的回执 / 非数字 @ 前缀都不当序号', () {
+      expect(parseVdTextLine('ok launch').seq, 0);
+      expect(parseVdTextLine('ok launch').commandOk, isTrue);
+      expect(parseVdTextLine('err unknown foobar').seq, 0);
+      expect(parseVdTextLine('err unknown foobar').commandError, 'unknown foobar');
+      expect(parseVdTextLine('err @abc bad').seq, 0);
+      expect(parseVdTextLine('err @abc bad').commandError, '@abc bad');
+      expect(parseVdTextLine('err @0 bad').seq, 0);
+      expect(parseVdTextLine('size 1080 1920').seq, 0);
+      expect(parseVdTextLine('size 1080 1920').hasSize, isTrue);
+      expect(parseVdTextLine('ack hello v2').helloAck, isTrue);
+      expect(parseVdTextLine('@9 something').commandOk, isFalse);
+      expect(parseVdTextLine('@9 something').seq, 0);
+    });
+  });
 }

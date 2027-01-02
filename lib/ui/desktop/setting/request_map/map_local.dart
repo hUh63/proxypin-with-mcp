@@ -360,8 +360,15 @@ class HeadersState extends State<Headers> with AutomaticKeepAliveClientMixin {
               padding: const EdgeInsets.only(right: 15),
               child: InkWell(
                   onTap: () {
-                    setState(() {
-                      _headers.remove(key);
+                    // 表格行删除后这两个 controller 就该释放：只从 map 里摘掉不管的话
+                    // 每删一行泄漏两个 ChangeNotifier（表单反复增删很常见）。
+                    // 不能当场 dispose —— 本帧的 TextField 还持有它们，放到本帧结束后再放。
+                    final removedValue = _headers.remove(key);
+                    if (removedValue == null) return; // 已被删过，避免重复 dispose 同一个 controller
+                    setState(() {});
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      key.dispose();
+                      removedValue.dispose();
                     });
                   },
                   child: const Icon(Icons.remove_circle_outline, size: 16)))));

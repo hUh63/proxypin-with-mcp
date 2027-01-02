@@ -233,7 +233,7 @@ class _ConfigManagementState extends State<ConfigManagement> {
         return;
       }
 
-      if (mounted) {
+      if (context.mounted) {
         FlutterToastr.show(
           localizations.cfgExportedTo(outputPath.path),
           context,
@@ -248,7 +248,7 @@ class _ConfigManagementState extends State<ConfigManagement> {
       if (dialogContext != null && dialogContext!.mounted) {
         Navigator.of(dialogContext!).pop();
       }
-      if (mounted) {
+      if (context.mounted) {
         FlutterToastr.show(
           localizations.cfgExportFailed(e.toString()),
           context,
@@ -308,7 +308,7 @@ class _ConfigManagementState extends State<ConfigManagement> {
       final newConfig = await ConfigImportExport.importConfig(jsonStr);
       _applyImportedConfig(newConfig);
 
-      if (mounted) {
+      if (context.mounted) {
         FlutterToastr.show(
           localizations.cfgImportSuccessRestart,
           context,
@@ -322,7 +322,7 @@ class _ConfigManagementState extends State<ConfigManagement> {
       }
     } catch (e) {
       logger.e('导入配置失败', error: e, stackTrace: StackTrace.current);
-      if (mounted) {
+      if (context.mounted) {
         FlutterToastr.show(
           localizations.cfgImportFailed(e.toString()),
           context,
@@ -339,13 +339,13 @@ class _ConfigManagementState extends State<ConfigManagement> {
     try {
       final jsonStr = configuration.exportConfig();
       await Clipboard.setData(ClipboardData(text: jsonStr));
-      if (mounted) {
+      if (context.mounted) {
         FlutterToastr.show(localizations.cfgCopied, context, duration: 3, backgroundColor: Colors.green);
         logger.i('配置已复制到剪贴板');
       }
     } catch (e) {
       logger.e('复制配置到剪贴板失败', error: e, stackTrace: StackTrace.current);
-      if (mounted) {
+      if (context.mounted) {
         FlutterToastr.show(localizations.cfgCopyFailed(e.toString()), context, duration: 3, backgroundColor: Colors.red);
       }
     }
@@ -368,13 +368,13 @@ class _ConfigManagementState extends State<ConfigManagement> {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
       final text = data?.text?.trim();
       if (text == null || text.isEmpty) {
-        if (mounted) {
+        if (context.mounted) {
           FlutterToastr.show(localizations.cfgClipboardEmpty, context, duration: 2, backgroundColor: Colors.orange);
         }
         return;
       }
       if (!text.startsWith('{')) {
-        if (mounted) {
+        if (context.mounted) {
           FlutterToastr.show(localizations.cfgClipboardNotConfig, context, duration: 3, backgroundColor: Colors.red);
         }
         return;
@@ -383,14 +383,14 @@ class _ConfigManagementState extends State<ConfigManagement> {
       final newConfig = await ConfigImportExport.importConfig(text);
       _applyImportedConfig(newConfig);
 
-      if (mounted) {
+      if (context.mounted) {
         FlutterToastr.show(localizations.cfgImportSuccessRestart, context, duration: 3, backgroundColor: Colors.green);
         logger.i('配置已从剪贴板导入');
         setState(() {});
       }
     } catch (e) {
       logger.e('从剪贴板导入配置失败', error: e, stackTrace: StackTrace.current);
-      if (mounted) {
+      if (context.mounted) {
         FlutterToastr.show(localizations.cfgImportFailed(e.toString()), context, duration: 3, backgroundColor: Colors.red);
       }
     }

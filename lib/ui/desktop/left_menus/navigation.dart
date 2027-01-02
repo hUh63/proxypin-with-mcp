@@ -136,6 +136,7 @@ class _RailItem extends StatelessWidget {
                         const SizedBox(height: 4),
                         Text(label,
                             maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                                 fontSize: 10.5,
                                 height: 1.1,

@@ -74,6 +74,9 @@ class AppUpdateRepository {
       if (target == null) {
         logger.i("already using latest version[${AppConfiguration.version}]");
         if (showToast) {
+          // 前面有好几次 await（两个 release 源的网络请求 + SharedPreferences）：
+          // 期间调用页可能已经销毁（自动检查时尤其常见），必须先确认 context 还活着。
+          if (!context.mounted) return;
           AppLocalizations localizations = AppLocalizations.of(context)!;
           CustomToast.success(localizations.appUpdateNotAvailableMsg).show(context);
         }
@@ -102,7 +105,7 @@ class AppUpdateRepository {
       ).show(context);
     } catch (e) {
       logger.e("Error checking for updates: $e");
-      if (showToast) {
+      if (showToast && context.mounted) {
         CustomToast.error(e.toString()).show(context);
       }
     }

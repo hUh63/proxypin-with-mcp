@@ -567,10 +567,6 @@ class VdOverlayService : Service() {
                     }
                     true
                 }
-                MotionEvent.ACTION_CANCEL -> {
-                    handler.removeCallbacks(longTask)
-                    true
-                }
                 else -> true
             }
         }

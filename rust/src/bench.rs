@@ -342,3 +342,266 @@ fn bench_zh_map_1mb() {
         naive.as_secs_f64() / fast.as_secs_f64(),
     );
 }
+
+// ---------------------------------------------------------------------------
+// v1.69 / v1.70：表格按内容配对行 + 文本统计
+// ---------------------------------------------------------------------------
+
+/// Dart `_cellEq` 归一化的直译（trim + `\s+` 折叠成单空格 + toLowerCase）。
+/// 数据是 ASCII，所以 `make_ascii_lowercase` 与 Dart 的 `toLowerCase` 等价。
+fn norm_cell(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut pending_space = false;
+    for ch in s.chars() {
+        if ch.is_whitespace() {
+            pending_space = true;
+        } else {
+            if pending_space && !out.is_empty() {
+                out.push(' ');
+            }
+            pending_space = false;
+            out.push(ch);
+        }
+    }
+    out.make_ascii_lowercase();
+    out
+}
+
+/// 造一张 rows × cols 的表：单元格里带多余空白与大小写差异，逼归一化真干活。
+fn sample_table(rows: usize, cols: usize, offset: usize) -> Vec<Vec<String>> {
+    let mut t = Vec::with_capacity(rows);
+    for i in 0..rows {
+        let mut row = Vec::with_capacity(cols);
+        for c in 0..cols {
+            row.push(match c % 4 {
+                0 => format!("  User_{}_{}  ", i + offset, c),
+                1 => format!("订单  {} 号", i * 7 + offset),
+                2 => format!("2026-01-{:02} 12:00:0{}", (i % 28) + 1, c),
+                _ => format!("  ACTIVE-{} ", (i + offset) % 5),
+            });
+        }
+        t.push(row);
+    }
+    t
+}
+
+/// Rust 侧实测：400×400 行 × 8 列的表格「按内容配贪婪配对」（`_alignRowsIgnoreOrder` 第二轮）。
+///
+/// 对照 A（naive）= Dart 旧结构直译：O(行²·列) 次「归一化两个单元格 + 比较字符串」；
+/// 本轮 B    = 每格归一化一次 → 编号成 u32 → `pp_table_pair` 只比整数。
+#[test]
+fn bench_table_pair_400x400() {
+    let nl = 400usize;
+    let nr = 400usize;
+    let cols = 8usize;
+    let left = sample_table(nl, cols, 0);
+    // 右侧：同样的行但顺序不同 + 改了一格，逼第二轮真配对（第一轮签名全不中）
+    let mut right = sample_table(nr, cols, 0);
+    right.reverse();
+    for (k, row) in right.iter_mut().enumerate() {
+        if k % 3 == 0 {
+            row[1] = format!("{} 改", row[1]);
+        }
+    }
+    let mask = vec![1u32; cols];
+
+    // ---- A：Dart 旧结构直译 ----
+    let naive_fn = || -> Vec<(i32, i64)> {
+        let mut matched = vec![0u32; nr];
+        let mut out: Vec<(i32, i64)> = Vec::with_capacity(nl);
+        for i in 0..nl {
+            let mut best_j: i32 = -1;
+            let mut best_same: i64 = 0;
+            for j in 0..nr {
+                if matched[j] != 0 {
+                    continue;
+                }
+                let mut same = 0i64;
+                let mut changed: Vec<usize> = Vec::new();
+                for c in 0..cols {
+                    if mask[c] == 0 {
+                        continue;
+                    }
+                    if norm_cell(&left[i][c]) == norm_cell(&right[j][c]) {
+                        same += 1;
+                    } else {
+                        changed.push(c);
+                    }
+                }
+                if same > best_same {
+                    best_same = same;
+                    best_j = j as i32;
+                }
+            }
+            if best_j >= 0 && best_same * 2 >= cols as i64 {
+                matched[best_j as usize] = 1;
+                out.push((best_j, best_same));
+            } else {
+                out.push((-1, 0));
+            }
+        }
+        out
+    };
+
+    // ---- B：本轮（归一化一次 + u32 编号 + 内核）----
+    let fast_fn = || -> Vec<(i32, i64)> {
+        use std::collections::HashMap;
+        let mut ids: HashMap<String, u32> = HashMap::new();
+        let mut next = 1u32;
+        let mut id_of = |s: &str| -> u32 {
+            match ids.get(s) {
+                Some(v) => *v,
+                None => {
+                    let v = next;
+                    next += 1;
+                    ids.insert(s.to_string(), v);
+                    v
+                }
+            }
+        };
+        let mut lf: Vec<u32> = Vec::with_capacity(nl * cols);
+        for r in &left {
+            for s in r {
+                lf.push(id_of(s));
+            }
+        }
+        let mut rf: Vec<u32> = Vec::with_capacity(nr * cols);
+        for r in &right {
+            for s in r {
+                rf.push(id_of(s));
+            }
+        }
+        let mut matched = vec![0u32; nr];
+        let stride = 3 + cols;
+        let mut out = vec![0i32; nl * stride];
+        let r = crate::textkit::pp_table_pair(
+            nl as i32,
+            nr as i32,
+            cols as i32,
+            lf.as_ptr(),
+            rf.as_ptr(),
+            mask.as_ptr(),
+            matched.as_mut_ptr(),
+            out.as_mut_ptr(),
+            out.len(),
+        );
+        assert_eq!(r, nl as i32);
+        (0..nl).map(|i| (out[i * stride], out[i * stride + 1] as i64)).collect()
+    };
+
+    let a = naive_fn();
+    let b = fast_fn();
+    assert_eq!(a, b, "两条路径必须给出同一份配对结果");
+    let naive = min_of(5, || {
+        std::hint::black_box(naive_fn());
+    });
+    let fast = min_of(5, || {
+        std::hint::black_box(fast_fn());
+    });
+    // 内核单独跑（不含归一化）：剩下的只有整数比较
+    let mut matched = vec![0u32; nr];
+    let mut out = vec![0i32; nl * (3 + cols)];
+    let lf: Vec<u32> = left.iter().flatten().map(|s| (s.len() % 97) as u32).collect();
+    let rf: Vec<u32> = right.iter().flatten().map(|s| (s.len() % 97) as u32).collect();
+    let kernel_only = min_of(5, || {
+        let r = crate::textkit::pp_table_pair(
+            nl as i32,
+            nr as i32,
+            cols as i32,
+            lf.as_ptr(),
+            rf.as_ptr(),
+            mask.as_ptr(),
+            matched.as_mut_ptr(),
+            out.as_mut_ptr(),
+            out.len(),
+        );
+        std::hint::black_box(r);
+    });
+    let pairs = a.iter().filter(|(j, _)| *j >= 0).count();
+    eprintln!(
+        "bench_table_pair_400x400: {}×{} 行 × {} 列（{} 对候选、{} 次单元格比较）→ 配上 {} 行；naive(Dart 结构：逐次归一化)={:?} | 本轮(归一化一次+u32 编号+内核)={:?} | 提速 {:.1}x | 内核单独={:?}",
+        nl, nr, cols, nl * nr, nl * nr * cols, pairs,
+        naive, fast, naive.as_secs_f64() / fast.as_secs_f64(), kernel_only,
+    );
+}
+
+/// 造一份约 `target` 字节的混合文本（ASCII + 中文 + emoji + 换行）。
+fn sample_mixed(target: usize) -> String {
+    let unit = "  final value = compute(i, \"item\"); // 注释：说明一下\n\tlogger.info(\"步骤 {} 完成\", i);\n😀 表情与中文混排，检查代理对计数。\r\n";
+    let mut s = String::with_capacity(target + unit.len());
+    while s.len() < target {
+        s.push_str(unit);
+    }
+    s
+}
+
+/// Rust 侧实测：`pp_utf8_len` / `pp_text_stats` / `pp_text_structure` 在 2 MB 混合文本上的吞吐。
+///
+/// 对照 `naive_utf8` 直译 Dart 的 `codeUnitAt` 循环（每步带一次边界检查），
+/// 以及 `naive_stats` 直译 `TextStats.of`。
+#[test]
+fn bench_text_stats_2mb() {
+    let text = sample_mixed(2 * 1024 * 1024);
+    let mb = text.len() as f64 / 1048576.0;
+    let units: Vec<u16> = text.encode_utf16().collect();
+
+    let naive_utf8 = || -> i64 {
+        let mut bytes = 0i64;
+        let n = units.len();
+        let mut i = 0usize;
+        while i < n {
+            let c = units[i] as u32;
+            if c < 0x80 {
+                bytes += 1;
+            } else if c < 0x800 {
+                bytes += 2;
+            } else if (0xD800..=0xDBFF).contains(&c) {
+                if i + 1 < n {
+                    let d = units[i + 1] as u32;
+                    if (0xDC00..=0xDFFF).contains(&d) {
+                        bytes += 4;
+                        i += 1;
+                    } else {
+                        bytes += 3;
+                    }
+                } else {
+                    bytes += 3;
+                }
+            } else {
+                bytes += 3;
+            }
+            i += 1;
+        }
+        bytes
+    };
+    let fast_res = crate::textstats::pp_utf8_len(units.as_ptr(), units.len(), 0, units.len());
+    assert_eq!(naive_utf8(), fast_res, "字节数必须一致");
+    let a = min_of(10, || {
+        std::hint::black_box(naive_utf8());
+    });
+    let b = min_of(10, || {
+        std::hint::black_box(crate::textstats::pp_utf8_len(units.as_ptr(), units.len(), 0, units.len()));
+    });
+
+    let mut out = [0i64; 8];
+    let r = crate::textstats::pp_text_stats(units.as_ptr(), units.len(), 0, units.len(), out.as_mut_ptr());
+    assert_eq!(r, 0);
+    let stats_t = min_of(10, || {
+        let mut o = [0i64; 8];
+        std::hint::black_box(crate::textstats::pp_text_stats(
+            units.as_ptr(), units.len(), 0, units.len(), o.as_mut_ptr(),
+        ));
+    });
+    let struct_t = min_of(10, || {
+        let mut o = [0i64; 9];
+        std::hint::black_box(crate::textstats::pp_text_structure(
+            units.as_ptr(), units.len(), o.as_mut_ptr(),
+        ));
+    });
+    eprintln!(
+        "bench_text_stats_2mb: 输入 {:.2} MB({} code units)；pp_utf8_len={:?} ({:.0} MB/s) | naive(codeUnitAt 直译)={:?} ({:.0} MB/s) | pp_text_stats={:?} ({:.0} MB/s) | pp_text_structure={:?} ({:.0} MB/s) | 行={} 词={} 段落={}",
+        mb, units.len(), b, mb / b.as_secs_f64(), a, mb / a.as_secs_f64(),
+        stats_t, mb / stats_t.as_secs_f64(), struct_t, mb / struct_t.as_secs_f64(),
+        out[0], out[1], out[7],
+    );
+}

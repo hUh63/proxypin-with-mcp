@@ -175,6 +175,8 @@ class _CloudPageState extends State<CloudPage> {
   /// 把选中的本地工作区推到云端。
   Future<void> _pushLocal() async {
     final storage = await WorkspaceStorage.instance;
+    // 读磁盘是异步的：页面可能已经关掉，下面还要弹 dialog，先确认还活着。
+    if (!mounted) return;
     final locals = storage.items;
     if (locals.isEmpty) {
       _toast(localizations.cloudNoLocalWorkspace);

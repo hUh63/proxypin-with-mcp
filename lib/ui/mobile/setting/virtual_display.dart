@@ -67,6 +67,10 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   /// 实时画面流（宿主推帧）；连接失败时自动回退到定时截图
   bool _streaming = false;
   bool _streamRetryScheduled = false;
+
+  /// 本页在 [VirtualDisplayStream] 里的帧消费者标识：页面只摘自己这一份订阅，
+  /// 悬浮小窗（'float'）还在看画面时绝不会把推流一起停掉。
+  static const String _framesId = 'page';
   /// 连续几次「状态探测也看不到虚拟屏」：单次 Shizuku 抖动会让 status() 返回 null，
   /// 误判成停机比迟钝更糟，所以连续两次才把页面收回「未运行」。
   int _missedAlive = 0;
@@ -114,6 +118,23 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     final single = line.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
     if (single.isEmpty) return;
     setState(() => _recorded.add(single));
+  }
+
+  /// 先把命令发给宿主，**真的被接受**了才记进录制缓冲。
+  ///
+  /// 以前不管成败先 `_record(...)`：宿主拒绝（例如 `INJECT_SKIP invalid displayId=-1`
+  /// —— resize 建屏失败之后）时，录出来的脚本里全是根本没发生过的步骤，重放也不会成功。
+  Future<void> _recordOnSuccess(String line, Future<bool> action) async {
+    final ok = await action();
+    if (!ok) {
+      final reason = VirtualDisplay.lastCommandError;
+      logger.w('vd preview action failed: $line · ${reason ?? ''}');
+      if (mounted) {
+        _toast(reason == null || reason.isEmpty ? localizations.fail : '${localizations.fail}: $reason');
+      }
+      return;
+    }
+    _record(line);
   }
 
   void _toggleRecording() {
@@ -308,9 +329,11 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   void dispose() {
     _dragState.dispose();
     _autoTimer?.cancel();
+    // 只是不再需要画面：还有别的消费者（悬浮小窗）就不停推
+    VirtualDisplayStream.instance.detachFrames(_framesId);
     VirtualDisplayStream.instance.connected.removeListener(_onStreamState);
     // 页面关了又没开悬浮小窗：断开画面流（悬浮小窗自己会用着）
-    if (!VdFloatWindow.isShowing) {
+    if (!VdFloatWindow.isShowing && !VirtualDisplayStream.instance.hasFrameSubscribers) {
       unawaited(VirtualDisplayStream.instance.close());
     }
     super.dispose();
@@ -448,6 +471,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   Future<void> _startStream() async {
     final state = _state;
     if (state == null) return;
+    // 登记本页的画面需求（按消费者聚合：小窗也开着时不会互相顶掉参数）
+    VirtualDisplayStream.instance
+        .attachFrames(_framesId, maxWidth: _streamTargetWidth(), fps: _effectiveFps());
     // 宿主没起来流服务（port=0，绑端口失败）时不在这里特判：connect(0) 直接返回 false，
     // 走下面的失败分支回退到定时截图，行为一致又少一条兼容旁路
     final ok = await VirtualDisplayStream.instance
@@ -624,6 +650,18 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   Future<void> _start() async {
     if (_busy) return;
     setState(() => _busy = true);
+    try {
+      await _startFlow();
+    } catch (e) {
+      logger.w('virtual display start failed', error: e);
+      if (mounted) _toast(localizations.fail);
+    } finally {
+      // 任何异常路径都必须放开 _busy：否则「启动」按钮会永久禁用（转圈再也回不来）
+      if (mounted && _busy) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _startFlow() async {
     // 没授权时先弹授权面板（Shizuku / Root / Dhizuku 任选），以前直接失败只弹一个「失败」
     final allowed = await _ensurePrivilege();
     if (!mounted) return;
@@ -685,8 +723,14 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     if (_busy) return;
     setState(() => _busy = true);
     _stopAutoRefresh();
-    await VirtualDisplayStream.instance.close();
-    await VirtualDisplay.stop();
+    try {
+      // 摘掉本页订阅再关连接（停屏后推流也没了）
+      VirtualDisplayStream.instance.detachFrames(_framesId);
+      await VirtualDisplayStream.instance.close();
+      await VirtualDisplay.stop();
+    } catch (e) {
+      logger.w('virtual display stop failed', error: e);
+    }
     if (!mounted) return;
     setState(() {
       _busy = false;
@@ -706,26 +750,33 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     final size = _sizeAt(_sizeIndex);
     if (size.width == state.width && size.height == state.height && size.dpi == state.dpi) return;
     setState(() => _busy = true);
-    // resize 现在是「发命令 + 轮询校验新尺寸」：失败时宿主会保留旧尺寸（或直接停机），
-    // 旧实现把返回值丢掉，用户只看到点了一下什么都没发生 —— 把原因显式提示出来
-    final ok = await VirtualDisplay.resize(size.width, size.height, size.dpi);
-    if (!mounted) return;
-    if (!ok) {
-      final reason = VirtualDisplay.lastCommandError;
-      _toast(reason == null || reason.isEmpty ? localizations.fail : '${localizations.fail}: $reason');
-    }
-    setState(() {
-      _shot = null;
-      _shotFailed = false;
-    });
-    await Future.delayed(const Duration(milliseconds: 600));
-    await _refresh();
-    if (!mounted) return;
-    setState(() => _busy = false);
-    final last = _launchedPackage ?? _lastPackage;
-    if (last != null && last.isNotEmpty) {
-      // resize 会销毁屏上的任务，重新拉起刚才那个应用
-      unawaited(_launchByPackage(last));
+    try {
+      // resize 现在是「发命令 + 轮询校验新尺寸」：失败时宿主会保留旧尺寸（或直接停机），
+      // 旧实现把返回值丢掉，用户只看到点了一下什么都没发生 —— 把原因显式提示出来
+      final ok = await VirtualDisplay.resize(size.width, size.height, size.dpi);
+      if (!mounted) return;
+      if (!ok) {
+        final reason = VirtualDisplay.lastCommandError;
+        _toast(reason == null || reason.isEmpty ? localizations.fail : '${localizations.fail}: $reason');
+      }
+      setState(() {
+        _shot = null;
+        _shotFailed = false;
+      });
+      await Future.delayed(const Duration(milliseconds: 600));
+      await _refresh();
+      if (!mounted) return;
+      setState(() => _busy = false);
+      final last = _launchedPackage ?? _lastPackage;
+      if (last != null && last.isNotEmpty) {
+        // resize 会销毁屏上的任务，重新拉起刚才那个应用
+        unawaited(_launchByPackage(last));
+      }
+    } catch (e) {
+      logger.w('virtual display resize failed', error: e);
+    } finally {
+      // 异常路径也要放开 _busy，否则「调整分辨率」按钮永久禁用
+      if (mounted && _busy) setState(() => _busy = false);
     }
   }
 
@@ -777,16 +828,16 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   void _handleShotTap(TapUpDetails details, Size boxSize) {
     final point = _toDisplayPoint(details.localPosition, boxSize);
     if (point == null) return;
-    _record('tap ${point.$1} ${point.$2}');
-    unawaited(VirtualDisplay.tap(point.$1, point.$2));
+    unawaited(_recordOnSuccess(
+        'tap ${point.$1} ${point.$2}', VirtualDisplay.tap(point.$1, point.$2)));
     _scheduleCapture(220);
   }
 
   void _handleShotLongPress(LongPressStartDetails details, Size boxSize) {
     final point = _toDisplayPoint(details.localPosition, boxSize);
     if (point == null) return;
-    _record('longpress ${point.$1} ${point.$2}');
-    unawaited(VirtualDisplay.longPress(point.$1, point.$2));
+    unawaited(_recordOnSuccess('longpress ${point.$1} ${point.$2}',
+        VirtualDisplay.longPress(point.$1, point.$2)));
     _scheduleCapture(350);
   }
 
@@ -819,8 +870,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     var duration = (80 + dist / span * 600).round();
     if (duration < 80) duration = 80;
     if (duration > 800) duration = 800;
-    _record('swipe ${a.$1} ${a.$2} ${b.$1} ${b.$2} $duration');
-    unawaited(VirtualDisplay.swipe(a.$1, a.$2, b.$1, b.$2, durationMs: duration));
+    unawaited(_recordOnSuccess(
+        'swipe ${a.$1} ${a.$2} ${b.$1} ${b.$2} $duration',
+        VirtualDisplay.swipe(a.$1, a.$2, b.$1, b.$2, durationMs: duration)));
     _scheduleCapture(duration + 180);
   }
 
@@ -1350,7 +1402,11 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
           Text(localizations.virtualDisplayDesc, style: theme.textTheme.bodySmall),
           const SizedBox(height: 12),
           Row(children: [
-            Text(localizations.virtualDisplayResolution, style: theme.textTheme.bodySmall),
+            // Flexible + ellipsis：窄屏 / 大字体 / 横屏下「分辨率」标签缩短，而不是把 Dropdown 和按钮挤出 Overflow
+            Flexible(
+              child: Text(localizations.virtualDisplayResolution,
+                  style: theme.textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
             const SizedBox(width: 10),
             DropdownButton<int>(
               value: _sizeIndex,
@@ -1528,7 +1584,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     );
   }
 
-  Future<void> _sendAndCapture(Future<bool> Function() action) async {
+  Future<void> _sendAndCapture(Future<void> Function() action) async {
     await action();
     _scheduleCapture(260);
   }
@@ -1560,7 +1616,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     setState(() => _streamFps = chosen);
     unawaited(SharedPreferencesAsync().setInt(_kFpsKey, chosen).catchError((Object _) {}));
     if (_streaming || _autoRefresh) {
-      VirtualDisplayStream.instance.requestFrames(fps: _effectiveFps());
+      // 重新登记（而不是直接 requestFrames）：还有别的消费者时按聚合结果下发
+      VirtualDisplayStream.instance
+          .attachFrames(_framesId, maxWidth: _streamTargetWidth(), fps: _effectiveFps());
     }
   }
 
@@ -1667,12 +1725,21 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
             if (_autoRefresh)
               ValueListenableBuilder<int>(
                 valueListenable: VirtualDisplayStream.instance.fps,
-                builder: (_, liveFps, __) => Text(
-                    _streaming && liveFps > 0 ? 'LIVE $liveFps' : 'LIVE',
-                    style: TextStyle(
-                        fontSize: 10,
-                        color: theme.colorScheme.primary,
-                        fontWeight: FontWeight.bold)),
+                builder: (_, liveFps, __) {
+                  if (!_streaming) {
+                    // 自动刷新开着但推流没连上 = 在走兜底定时截图：这里挂「LIVE」是骗人的
+                    return Tooltip(
+                      message: localizations.virtualDisplayRefreshShot,
+                      child: Icon(Icons.photo_camera_outlined,
+                          size: 12, color: theme.colorScheme.outline),
+                    );
+                  }
+                  return Text(_streaming && liveFps > 0 ? 'LIVE $liveFps' : 'LIVE',
+                      style: TextStyle(
+                          fontSize: 10,
+                          color: theme.colorScheme.primary,
+                          fontWeight: FontWeight.bold));
+                },
               ),
           ]),
         ),
@@ -1682,20 +1749,14 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Row(children: [
             _previewAction(Icons.arrow_back, localizations.virtualDisplayBack,
-                () => unawaited(_sendAndCapture(() {
-                      _record('back');
-                      return VirtualDisplay.back();
-                    }))),
+                () => unawaited(_sendAndCapture(
+                    () => _recordOnSuccess('back', VirtualDisplay.back())))),
             _previewAction(Icons.home_outlined, localizations.virtualDisplayHome,
-                () => unawaited(_sendAndCapture(() {
-                      _record('home');
-                      return VirtualDisplay.home();
-                    }))),
+                () => unawaited(_sendAndCapture(
+                    () => _recordOnSuccess('home', VirtualDisplay.home())))),
             _previewAction(Icons.apps_outlined, localizations.virtualDisplayRecents,
-                () => unawaited(_sendAndCapture(() {
-                      _record('recents');
-                      return VirtualDisplay.recents();
-                    }))),
+                () => unawaited(_sendAndCapture(
+                    () => _recordOnSuccess('recents', VirtualDisplay.recents())))),
             _previewAction(Icons.keyboard_alt_outlined, localizations.virtualDisplayTypeText,
                 () => unawaited(_typeText())),
             _previewAction(Icons.open_in_full, localizations.virtualDisplayTakeover,
@@ -1709,7 +1770,8 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
                   unawaited(_startStream());
                 } else {
                   _stopAutoRefresh();
-                  VirtualDisplayStream.instance.pauseFrames();
+                  // 只摘掉本页这份订阅：悬浮小窗还在看画面就不许停推
+                  VirtualDisplayStream.instance.detachFrames(_framesId);
                   setState(() => _streaming = false);
                 }
               },
@@ -1834,7 +1896,11 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 4, 6),
           child: Row(children: [
-            Text(localizations.virtualDisplayResolution, style: theme.textTheme.bodySmall),
+            // Flexible + ellipsis：窄屏 / 大字体 / 横屏下「分辨率」标签缩短，而不是把 Dropdown 和按钮挤出 Overflow
+            Flexible(
+              child: Text(localizations.virtualDisplayResolution,
+                  style: theme.textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
             const SizedBox(width: 8),
             DropdownButton<int>(
               value: _sizeIndex,

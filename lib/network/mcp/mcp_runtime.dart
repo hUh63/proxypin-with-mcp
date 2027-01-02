@@ -330,16 +330,26 @@ class McpAuditLog {
     // 从队尾（最新）往前取够 limit 条就停：旧实现先 `toList()` 把整张过滤结果
     // 复制一遍（环形缓冲满时是 500 条），再 sublist 砍掉前面那 400 条 ——
     // `get_mcp_audit` 每次都要白复制 500 个记录对象。
-    final picked = <McpCallRecord>[];
+    //
+    // 但「从队尾往前」在 Queue 上要么复制快照、要么反向迭代；这里换成
+    // 正序遍历 + 定长环形收集：Queue 直接迭代（零拷贝），只留 limit 个槽，
+    // 记满就是最后 limit 条，再按时间顺序拼出来。
     final filterTool = tool != null && tool.isNotEmpty ? tool : null;
     final failedOnly = onlyFailed == true;
-    for (final r in _records.toList(growable: false).reversed) {
+    final ring = List<McpCallRecord?>.filled(limit, null);
+    var matched = 0;
+    for (final r in _records) {
       if (filterTool != null && r.tool != filterTool) continue;
       if (failedOnly && r.ok) continue;
-      picked.add(r);
-      if (picked.length >= limit) break;
+      ring[matched % limit] = r;
+      matched++;
     }
-    return picked.reversed.toList(growable: false);
+    final take = matched < limit ? matched : limit;
+    final out = <McpCallRecord>[];
+    for (var i = matched - take; i < matched; i++) {
+      out.add(ring[i % limit]!);
+    }
+    return out;
   }
 }
 

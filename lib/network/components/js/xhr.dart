@@ -193,7 +193,9 @@ XMLHttpRequest.prototype.getResponseHeader = function(name) {
   for (var i = 0; i < this._responseHeaders.length; i++) {
     var keyValue = this._responseHeaders[i];
     if (keyValue[0] !== name) continue;
-    if (ret === "") ret += ", ";
+    // 分隔符要加在「已有值之后」，旧写法 `if (ret === "") ret += ", "` 恰好相反：
+    // 第一个值前面就被塞了 ", "，同名多值响应头永远以 ", " 开头（如 Set-Cookie）。
+    if (ret !== "") ret += ", ";
     ret += keyValue[1];
   }
   return ret;

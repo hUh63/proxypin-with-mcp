@@ -239,6 +239,58 @@ class RustCharDiff {
   const RustCharDiff(this.leftRanges, this.rightRanges);
 }
 
+@ffi.Native<
+    ffi.Int32 Function(
+        ffi.Int32,
+        ffi.Int32,
+        ffi.Int32,
+        ffi.Pointer<ffi.Uint32>,
+        ffi.Pointer<ffi.Uint32>,
+        ffi.Pointer<ffi.Uint32>,
+        ffi.Pointer<ffi.Uint32>,
+        ffi.Pointer<ffi.Int32>,
+        ffi.Size)>(symbol: 'pp_table_pair')
+external int _ppTablePair(
+  int nl,
+  int nr,
+  int cols,
+  ffi.Pointer<ffi.Uint32> leftIds,
+  ffi.Pointer<ffi.Uint32> rightIds,
+  ffi.Pointer<ffi.Uint32> mask,
+  ffi.Pointer<ffi.Uint32> matched,
+  ffi.Pointer<ffi.Int32> out,
+  int outCap,
+);
+
+@ffi.Native<ffi.Int64 Function(ffi.Pointer<ffi.Uint16>, ffi.Size, ffi.Size, ffi.Size)>(
+    symbol: 'pp_utf8_len')
+external int _ppUtf8Len(
+  ffi.Pointer<ffi.Uint16> units,
+  int len,
+  int start,
+  int end,
+);
+
+@ffi.Native<
+    ffi.Int32 Function(
+        ffi.Pointer<ffi.Uint16>, ffi.Size, ffi.Size, ffi.Size, ffi.Pointer<ffi.Int64>)>(
+    symbol: 'pp_text_stats')
+external int _ppTextStats(
+  ffi.Pointer<ffi.Uint16> units,
+  int len,
+  int start,
+  int end,
+  ffi.Pointer<ffi.Int64> out,
+);
+
+@ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Uint16>, ffi.Size, ffi.Pointer<ffi.Int64>)>(
+    symbol: 'pp_text_structure')
+external int _ppTextStructure(
+  ffi.Pointer<ffi.Uint16> units,
+  int len,
+  ffi.Pointer<ffi.Int64> out,
+);
+
 class RustDiff {
   RustDiff._();
 
@@ -1016,6 +1068,154 @@ class RustDiff {
       return null;
     }
   }
+
+  // ---- v1.70 表格按内容配对行 / 文本统计内核 ----
+
+  static final _ReusableUint32Buf _tpLeftBuf = _ReusableUint32Buf();
+  static final _ReusableUint32Buf _tpRightBuf = _ReusableUint32Buf();
+  static final _ReusableUint32Buf _tpMaskBuf = _ReusableUint32Buf();
+  static final _ReusableUint32Buf _tpMatchedBuf = _ReusableUint32Buf();
+  static final _ReusableInt32Buf _tpOutBuf = _ReusableInt32Buf();
+
+  /// 表格「按内容贪心配对行」的内核（`table_diff.dart::_alignRowsIgnoreOrder` 第二轮）。
+  ///
+  /// 入参是**已经归一化并编号**的整数矩阵 —— 归一化（`\s+` 折叠 / trim / toLowerCase）
+  /// 的语义只有 Dart 说了算，这里只比 u32，两边不可能分叉。
+  ///
+  /// 返回长度 [nl] 的列表，元素 `(bestJ, same, changed)`：bestJ = -1 表示这行没配上，
+  /// [changed] 是「值不一样的对齐列下标」（升序）。[matchedIn] 是右侧候选行已有的
+  /// 占用标记（长度 [nr]），内核按顺序处理、就地占用，返回前把它回填进同一个列表。
+  ///
+  /// null = 不可用/失败（调用方回退 Dart 三重循环）。
+  static List<({int bestJ, int same, List<int> changed})>? tablePairRows({
+    required int nl,
+    required int nr,
+    required int cols,
+    required Uint32List leftIds,
+    required Uint32List rightIds,
+    required Uint32List mask,
+    required Uint32List matchedIn,
+  }) {
+    if (!available) return null;
+    if (nl < 0 || nr < 0 || cols < 0) return null;
+    if (leftIds.length < nl * cols) return null;
+    if (rightIds.length < nr * cols) return null;
+    if (mask.length < cols || matchedIn.length < nr) return null;
+    if (nl == 0) return const <({int bestJ, int same, List<int> changed})>[];
+    try {
+      final stride = 3 + cols;
+      final need = nl * stride;
+      final lPtr = _tpLeftBuf.ensure(nl * cols);
+      if (nl * cols > 0) lPtr.asTypedList(nl * cols).setAll(0, leftIds);
+      final rPtr = _tpRightBuf.ensure(nr * cols);
+      if (nr * cols > 0) rPtr.asTypedList(nr * cols).setAll(0, rightIds);
+      final mPtr = _tpMaskBuf.ensure(cols);
+      if (cols > 0) mPtr.asTypedList(cols).setAll(0, mask);
+      final mtPtr = _tpMatchedBuf.ensure(nr);
+      // 占用标记必须拷进去：缓冲是复用的，上一次调用的残留会被内核当成「已占用」。
+      if (nr > 0) mtPtr.asTypedList(nr).setAll(0, matchedIn);
+      final outPtr = _tpOutBuf.ensure(need);
+      final r = _ppTablePair(
+        nl,
+        nr,
+        cols,
+        lPtr,
+        rPtr,
+        mPtr,
+        nr > 0 ? mtPtr : ffi.nullptr,
+        outPtr,
+        need,
+      );
+      if (r != nl) return null;
+      if (nr > 0) {
+        final seen = mtPtr.asTypedList(nr);
+        for (var i = 0; i < nr; i++) {
+          matchedIn[i] = seen[i];
+        }
+      }
+      final out = outPtr.asTypedList(need);
+      final res = <({int bestJ, int same, List<int> changed})>[];
+      for (var i = 0; i < nl; i++) {
+        final base = i * stride;
+        final k = out[base + 2];
+        // 没变化 / 没配上的行不给新 list（多数行都落在这一支）。
+        final changed = k == 0
+            ? const <int>[]
+            : <int>[for (var t = 0; t < k; t++) out[base + 3 + t]];
+        res.add((bestJ: out[base], same: out[base + 1], changed: changed));
+      }
+      return res;
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  static final _ReusableUint16Buf _tsInBuf = _ReusableUint16Buf();
+  static final _ReusableInt64Buf _tsOutBuf = _ReusableInt64Buf();
+
+  /// 少于这么多个码元时不走内核：一次 FFI 往返 + 码元拷贝的固定开销（百纳秒级）
+  /// 在几十个字符的短文本上比 Dart 循环还贵，而 `utf8LengthOf` 会在
+  /// 「每条消息体 / 每条抓包记录」这种小字符串上被高频调用。
+  static const int _utf8MinUnits = 64;
+
+  /// `[start, end)` 区间的 UTF-8 字节数（与 Dart `utf8LengthOfRange` 逐位一致）。
+  ///
+  /// 区间由调用方先 clamp 好（越界 / 反序过不了内核的入参校验 → 返回 null 回退）。
+  /// 返回 null 表示「没走内核」（不可用 / 太短 / 入参非法），调用方走 Dart 实现。
+  static int? utf8Length(String text, int start, int end) {
+    if (!available) return null;
+    if (end - start < _utf8MinUnits) return null;
+    try {
+      final n = text.length;
+      final inPtr = _tsInBuf.ensure(n);
+      if (n > 0) inPtr.asTypedList(n).setRange(0, n, text.codeUnits);
+      final r = _ppUtf8Len(inPtr, n, start, end);
+      return r < 0 ? null : r;
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  /// 文档统计 8 项（与 Dart `TextStats.of` / `ofRange` 逐位一致）：
+  /// `[行数, 词数, 字符数, 去空白字符数, 字节数, 最长行长, 最长行号, 段落数]`。
+  static List<int>? textStats(String text, int start, int end) {
+    if (!available) return null;
+    try {
+      final n = text.length;
+      final inPtr = _tsInBuf.ensure(n);
+      if (n > 0) inPtr.asTypedList(n).setRange(0, n, text.codeUnits);
+      final outPtr = _tsOutBuf.ensure(8);
+      final r = _ppTextStats(inPtr, n, start, end, outPtr);
+      if (r != 0) return null;
+      final v = outPtr.asTypedList(8);
+      return <int>[for (var i = 0; i < 8; i++) v[i]];
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
+
+  /// 结构统计 9 项（与 Dart `TextStructure.of` 逐位一致）：
+  /// `[空行数, 末尾连续空行数, 行尾带空白的行数, 最大缩进, Tab 缩进(0/1),
+  ///   LF 数, CRLF 数, CR 数, 换行风格码]`；风格码 0=none 1=lf 2=crlf 3=cr 4=mixed。
+  static List<int>? textStructure(String text) {
+    if (!available) return null;
+    try {
+      final n = text.length;
+      final inPtr = _tsInBuf.ensure(n);
+      if (n > 0) inPtr.asTypedList(n).setRange(0, n, text.codeUnits);
+      final outPtr = _tsOutBuf.ensure(9);
+      final r = _ppTextStructure(inPtr, n, outPtr);
+      if (r != 0) return null;
+      final v = outPtr.asTypedList(9);
+      return <int>[for (var i = 0; i < 9; i++) v[i]];
+    } catch (_) {
+      _failed = true;
+      return null;
+    }
+  }
 }
 
 /// 复用原生缓冲：只增不减（上限随最大输入走），避免每次调用都 malloc/free。
@@ -1073,6 +1273,21 @@ class _ReusableUint32Buf {
     if (_ptr == null || _cap < need) {
       if (_ptr != null) malloc.free(_ptr!);
       _ptr = malloc.allocate<ffi.Uint32>(need * ffi.sizeOf<ffi.Uint32>());
+      _cap = need;
+    }
+    return _ptr!;
+  }
+}
+
+class _ReusableInt64Buf {
+  ffi.Pointer<ffi.Int64>? _ptr;
+  int _cap = 0;
+
+  ffi.Pointer<ffi.Int64> ensure(int count) {
+    final need = count < 16 ? 16 : count;
+    if (_ptr == null || _cap < need) {
+      if (_ptr != null) malloc.free(_ptr!);
+      _ptr = malloc.allocate<ffi.Int64>(need * ffi.sizeOf<ffi.Int64>());
       _cap = need;
     }
     return _ptr!;

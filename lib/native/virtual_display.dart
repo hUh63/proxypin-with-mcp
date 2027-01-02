@@ -322,10 +322,14 @@ class VirtualDisplay {
       final r = await stream.sendCommandWithAck(clean);
       if (r.sent) {
         if (r.error != null) {
+          // 宿主明确拒绝（INJECT_SKIP / unknown ...），或者连接在回执到达前断掉
+          // （[VirtualDisplayStream.ackLostError]：命令是否执行无从得知，绝不能当成功）
           lastCommandError = r.error;
           logger.w('virtual display command rejected by host: $clean · ${r.error}');
           return false;
         }
+        // error==null：拿到 ok 回执，或宿主只是慢（r.lost=true 表示没等到回执，
+        // 命令已经写进 socket，按成功处理不误报失败）
         lastCommandError = null;
         return true;
       }

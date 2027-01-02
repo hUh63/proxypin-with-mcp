@@ -78,7 +78,9 @@ class RewriteUpdateState extends State<MobileRewriteUpdate> {
             SizedBox(
                 width: 260,
                 child: Text(i18n.requestRewriteRule,
-                    maxLines: 1, style: const TextStyle(fontSize: 13, color: Colors.grey))),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, color: Colors.grey))),
             Expanded(
                 child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
@@ -495,7 +497,10 @@ class _UpdateListState extends State<UpdateList> {
                   const SizedBox(width: 20),
                   Expanded(
                       child:
-                          Text(getText(list[index]).fixAutoLines(), maxLines: 2, style: const TextStyle(fontSize: 13))),
+                          Text(getText(list[index]).fixAutoLines(),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13))),
                 ],
               )));
     });

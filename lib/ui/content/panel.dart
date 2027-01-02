@@ -251,7 +251,10 @@ class NetworkTabState extends State<NetworkTabController> with TickerProviderSta
       unselectedLabelColor: isDesktop ? Theme.of(context).colorScheme.onSurfaceVariant : null,
       tabs: tabs
           .map((title) =>
-              Tab(height: isDesktop ? 34 : null, child: Text(tabLabel(title), style: widget.tabStyle, maxLines: 1)))
+              Tab(
+                  height: isDesktop ? 34 : null,
+                  child: Text(tabLabel(title),
+                      style: widget.tabStyle, maxLines: 1, overflow: TextOverflow.ellipsis)))
           .toList(),
     );
 

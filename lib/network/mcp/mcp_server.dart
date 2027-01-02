@@ -14,6 +14,8 @@ import 'package:proxypin/network/reverse/reverse_proxy_server.dart';
 import 'package:proxypin/network/bin/server.dart';
 import 'package:proxypin/network/components/manager/script_manager.dart';
 import 'package:proxypin/network/components/manager/request_breakpoint_manager.dart';
+import 'package:proxypin/network/components/manager/request_rewrite_manager.dart';
+import 'package:proxypin/network/components/manager/rewrite_rule.dart';
 import 'package:proxypin/network/components/manager/network_condition_manager.dart';
 import 'package:proxypin/network/components/manager/environment_manager.dart';
 import 'package:proxypin/network/components/request_breakpoint.dart';
@@ -135,6 +137,21 @@ class McpBodyParseException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// 已经编码好的 JSON 文本（结果体）。
+///
+/// `tools/call` 的 `content[0].text` 必须是「工具结果自己的 JSON 文本」：
+/// 旧实现先 `jsonEncode(result)` 得到一段文本，再被外层响应的 `jsonEncode`
+/// 逐字符转义第二遍 —— 两遍扫描、两份内存（大结果时是几百 KB 的临时字符串）。
+/// 现在 McpServer.toolCallResultBytes 一次写成「已为外层字符串转义」的 JSON 文本，
+/// 外层 `_encodeJsonCached` 遇到它就按字节拼进信封，
+/// 不再对整棵结果树做 `jsonEncode`。
+class _PreEncodedJson {
+  const _PreEncodedJson(this.bytes);
+
+  /// 一段完整、合法的 JSON 文本的 UTF-8 字节（不带外层引号/转义）。
+  final List<int> bytes;
 }
 
 /// 严格解码 JSON-RPC 请求体。
@@ -1001,8 +1018,16 @@ class McpServer {
     response.close();
   }
 
-  void _handleSse(io.HttpRequest request) {
+  /// SSE 长连接（`/sse` 与 legacy `/mcp` 的 GET 共用）。
+  ///
+  /// [endpoint] 是回给客户端的 POST 地址，[label] 只用于日志区分两条入口。
+  void _handleSse(
+    io.HttpRequest request, {
+    String endpoint = '/messages',
+    String label = 'SSE',
+  }) {
     final response = request.response;
+    _setCorsHeaders(response);
     // SSE 必须关掉 dart:io 的输出缓冲：默认 bufferOutput=true 时首帧（endpoint 事件）
     // 要等缓冲写满 8KB 或连接关闭才会真正发出去 —— 客户端拿不到 endpoint，
     // 表现成「连上了但一直不回话」（GET /mcp 那条 SSE 流同因）。
@@ -1010,10 +1035,8 @@ class McpServer {
     response.headers.contentType = io.ContentType('text', 'event-stream');
     response.headers.add('Cache-Control', 'no-cache');
     response.headers.add('Connection', 'keep-alive');
-    response.headers.add('Access-Control-Allow-Origin', '*');
 
     // 发送 endpoint 告知客户端 POST 地址
-    final endpoint = '/messages';
     response.write('event: endpoint\ndata: $endpoint\n\n');
     response.flush();
 
@@ -1023,34 +1046,53 @@ class McpServer {
       return;
     }
 
-    logger.i('New MCP SSE connection');
+    logger.i('New MCP $label connection');
 
     response.done
         .then((_) {
           _removeSseConnection(response);
-          logger.i('MCP SSE connection closed');
+          logger.i('MCP $label connection closed');
         })
         .catchError((e) {
           _removeSseConnection(response);
         });
   }
 
-  Future<void> _handleMessages(io.HttpRequest request) async {
+  /// JSON-RPC 2.0「body 既不是对象也不是数组」的统一错误体。
+  static Map<String, dynamic> _invalidRequestResponse() => {
+        'jsonrpc': '2.0',
+        'id': null,
+        'error': {'code': -32600, 'message': 'Invalid Request'},
+      };
+
+  /// `/messages`、`/mcp`（legacy）、`/mcp`（Streamable HTTP）三条 POST 路径的
+  /// **唯一实现**。三者此前的差异全是「三份逐行拷贝各自漂移」的结果：
+  ///   - `/messages` 与 legacy `/mcp` 只回一个 `Access-Control-Allow-Origin`
+  ///     （缺 Allow-Methods / Allow-Headers / Expose-Headers，浏览器端预检过不去）；
+  ///   - Streamable 那条漏了「body 既不是对象也不是数组」的校验，会回 200 +
+  ///     -32600 而不是 400（-32700 的畸形 JSON 分支倒是补上了）。
+  /// 现在差别只剩两个参数：[streamable]（无状态头校验 + 会话建立/回传）与
+  /// [sessionId]（作用域隔离用的入站会话 id）。
+  Future<void> _handleRpcPost(
+    io.HttpRequest request, {
+    bool streamable = false,
+    String? sessionId,
+  }) async {
+    final response = request.response;
     if (request.method != 'POST') {
-      final response = request.response;
-      response.headers.add('Access-Control-Allow-Origin', '*');
-      response.statusCode = 405; // Method Not Allowed
+      _setCorsHeaders(response);
+      response.statusCode = io.HttpStatus.methodNotAllowed;
       response.close();
       return;
     }
 
     try {
       // 先设置 CORS 和 Content-Type，确保异常时响应也包含 CORS 头
-      final response = request.response;
+      _setCorsHeaders(response);
       response.headers.contentType = io.ContentType.json;
-      response.headers.add('Access-Control-Allow-Origin', '*');
 
-      // 畸形 JSON / 非法 UTF-8 → 400 + -32700（旧实现落进下面的 catch 变 500）
+      // 畸形 JSON / 非法 UTF-8 → 400 + -32700（旧实现 jsonDecode 抛
+      // FormatException 被外层 catch 收成 500）
       final body = await _decodeRpcRequest(request);
       if (body.error != null) {
         response.statusCode = io.HttpStatus.badRequest;
@@ -1061,32 +1103,49 @@ class McpServer {
       final decoded = body.value;
       if (decoded is! Map && decoded is! List) {
         response.statusCode = io.HttpStatus.badRequest;
-        response.write(jsonEncode({
-          'jsonrpc': '2.0',
-          'id': null,
-          'error': {'code': -32600, 'message': 'Invalid Request'}
-        }));
-        response.close();
+        response.write(jsonEncode(_invalidRequestResponse()));
+        await response.close();
         return;
       }
-      final results =
-          await _processRpcBody(decoded, scope: scopeOf(request));
-      if (results == null || results.isEmpty) {
-        response.statusCode = 202;
-      } else if (decoded is List) {
-        await _writeJsonBody(response, results, request: request);
-      } else {
-        await _writeJsonBody(response, results.first, request: request);
+
+      // 2026-07-28 无状态模式：客户端通过 MCP-Protocol-Version 头声明协议版本，
+      // 并校验 Mcp-Method / Mcp-Name 与 body 一致。只有 Streamable 这条走无状态。
+      final clientProtocol = request.headers.value('MCP-Protocol-Version');
+      final checkStateless = streamable &&
+          statelessEnabled &&
+          clientProtocol != null &&
+          clientProtocol != '2024-11-05';
+      final responses = await _processRpcBody(
+        decoded,
+        preCheck: checkStateless
+            ? (jsonRpc) => _applyStatelessHeaders(request, jsonRpc)
+            : null,
+        scope: scopeOf(request, sessionId: sessionId),
+      );
+
+      // 会话建立：仅旧版（2024-11-05 等握手协议）在 initialize 成功后返回会话 ID；
+      // 无状态模式（2026-07-28）不创建会话。续期只在 _getOrCreateSession 里做一次
+      // （旧实现在调用点先 touch 一次、进去又 touch 一次，同一请求重置两遍窗口）。
+      if (streamable) {
+        final created = _getOrCreateSession(request, decoded);
+        if (created != null) response.headers.set('Mcp-Session-Id', created);
       }
-      response.close();
+
+      if (responses == null || responses.isEmpty) {
+        // 纯通知批：按规范不返回响应体
+        response.statusCode = io.HttpStatus.accepted;
+      } else if (decoded is List) {
+        await _writeJsonBody(response, responses, request: request);
+      } else {
+        await _writeJsonBody(response, responses.first, request: request);
+      }
+      await response.close();
     } catch (e) {
-      logger.e('MCP Message Error', error: e);
+      logger.e('MCP rpc post error (streamable=$streamable)', error: e);
       // 客户端在长调用期间断开连接时，response 已经关闭：这里再 write/close
-      // 会二次抛错，从 listen 回调里冒出去变成未捕获异步错误（/mcp 那条路径
-      // 早就加了同样的保护，这里补齐）。
+      // 会二次抛错，从 listen 回调里冒出去变成未捕获异步错误。
       try {
-        final response = request.response;
-        response.headers.set('Access-Control-Allow-Origin', '*');
+        _setCorsHeaders(response);
         response.statusCode = io.HttpStatus.internalServerError;
         response.write(jsonEncode({'error': e.toString()}));
         await response.close();
@@ -1096,101 +1155,21 @@ class McpServer {
     }
   }
 
+  /// SSE 传输的 POST 端点（`/messages`）。
+  Future<void> _handleMessages(io.HttpRequest request) =>
+      _handleRpcPost(request);
+
   /// 处理 /mcp 端点 - Streamable HTTP 传输
   /// POST: JSON-RPC 请求/响应
   /// GET: SSE 流式连接
   Future<void> _handleMcp(io.HttpRequest request) async {
     if (request.method == 'GET') {
-      // SSE 流式连接
-      final response = request.response;
-      response.headers.add('Access-Control-Allow-Origin', '*');
-      // SSE 关掉输出缓冲，否则 endpoint 事件被攒在缓冲里发不出去（同 _handleSse）。
-      response.bufferOutput = false;
-      response.headers.contentType = io.ContentType('text', 'event-stream');
-      response.headers.add('Cache-Control', 'no-cache');
-      response.headers.add('Connection', 'keep-alive');
-
-      final endpoint = '/mcp';
-      response.write('event: endpoint\ndata: $endpoint\n\n');
-      response.flush();
-
-      if (!_addSseConnection(response)) {
-        response.write('event: error\ndata: too many concurrent connections\n\n');
-        await response.close();
-        return;
-      }
-
-      logger.i('New MCP streamable HTTP connection');
-
-      response.done
-          .then((_) {
-            _removeSseConnection(response);
-            logger.i('MCP streamable HTTP connection closed');
-          })
-          .catchError((e) {
-            _removeSseConnection(response);
-          });
+      // SSE 流式连接（POST 地址就是本端点）
+      _handleSse(request, endpoint: '/mcp', label: 'streamable HTTP');
       return;
     }
 
-    if (request.method != 'POST') {
-      final response = request.response;
-      response.headers.add('Access-Control-Allow-Origin', '*');
-      response.statusCode = 405;
-      response.close();
-      return;
-    }
-
-    try {
-      // 先设置 CORS 和 Content-Type，确保异常时响应也包含 CORS 头
-      final response = request.response;
-      response.headers.add('Access-Control-Allow-Origin', '*');
-      response.headers.contentType = io.ContentType.json;
-
-      // 支持批量请求（只读 tools/call 并发分派复用统一入口）
-      // 畸形 JSON / 非法 UTF-8 → 400 + -32700
-      final body = await _decodeRpcRequest(request);
-      if (body.error != null) {
-        response.statusCode = io.HttpStatus.badRequest;
-        response.write(jsonEncode(parseErrorResponse(body.error!)));
-        await response.close();
-        return;
-      }
-      final decoded = body.value;
-      if (decoded is! Map && decoded is! List) {
-        response.statusCode = io.HttpStatus.badRequest;
-        response.write(jsonEncode({
-          'jsonrpc': '2.0',
-          'id': null,
-          'error': {'code': -32600, 'message': 'Invalid Request'}
-        }));
-        response.close();
-        return;
-      }
-      final results =
-          await _processRpcBody(decoded, scope: scopeOf(request));
-      if (results == null || results.isEmpty) {
-        // 纯通知批：按规范不返回响应体
-        response.statusCode = 202;
-      } else if (decoded is List) {
-        await _writeJsonBody(response, results, request: request);
-      } else {
-        await _writeJsonBody(response, results.first, request: request);
-      }
-      response.close();
-    } catch (e) {
-      logger.e('MCP /mcp Error', error: e);
-      // 同上：客户端断开后 response 已关闭，二次抛错会变成未捕获异步错误。
-      try {
-        final response = request.response;
-        response.headers.set('Access-Control-Allow-Origin', '*');
-        response.statusCode = io.HttpStatus.internalServerError;
-        response.write(jsonEncode({'error': e.toString()}));
-        await response.close();
-      } catch (_) {
-        // response already closed
-      }
-    }
+    return _handleRpcPost(request);
   }
 
   /// 生成 MCP 会话 ID
@@ -1218,74 +1197,7 @@ class McpServer {
       _handleStreamableHttpGet(request);
       return;
     }
-    if (request.method != 'POST') {
-      final response = request.response;
-      _setCorsHeaders(response);
-      response.statusCode = io.HttpStatus.methodNotAllowed;
-      response.close();
-      return;
-    }
-
-    try {
-      final response = request.response;
-      _setCorsHeaders(response);
-      response.headers.contentType = io.ContentType.json;
-
-      // 畸形 JSON / 非法 UTF-8 → 400 + -32700（旧实现 jsonDecode 抛
-      // FormatException 被外层 catch 收成 500）
-      final body = await _decodeRpcRequest(request);
-      if (body.error != null) {
-        response.statusCode = io.HttpStatus.badRequest;
-        response.write(jsonEncode(parseErrorResponse(body.error!)));
-        await response.close();
-        return;
-      }
-      final decoded = body.value;
-
-      // 2026-07-28 无状态模式：客户端通过 MCP-Protocol-Version 头声明协议版本
-      // 无状态模式不使用会话，直接处理请求；复用统一批量分派（只读并发）
-      final clientProtocol = request.headers.value('MCP-Protocol-Version');
-      final checkStateless = statelessEnabled &&
-          clientProtocol != null &&
-          clientProtocol != '2024-11-05';
-      final scope = scopeOf(request, sessionId: incomingSession);
-      final responses = await _processRpcBody(
-        decoded,
-        preCheck: checkStateless
-            ? (jsonRpc) => _applyStatelessHeaders(request, jsonRpc)
-            : null,
-        scope: scope,
-      );
-
-      // 会话续期只在 _getOrCreateSession 里做一次：旧实现在这里先 touch 一次、
-      // 进 _getOrCreateSession 又 touch 一次，同一个请求重置两遍 LRU 与过期窗口。
-      // 会话建立：仅旧版（2024-11-05 等握手协议）在 initialize 成功后返回会话 ID
-      // 无状态模式（2026-07-28）不创建会话
-      final sessionId = _getOrCreateSession(request, decoded);
-      if (sessionId != null) {
-        response.headers.set('Mcp-Session-Id', sessionId);
-      }
-
-      if (responses == null || responses.isEmpty) {
-        response.statusCode = io.HttpStatus.accepted;
-      } else if (decoded is List) {
-        await _writeJsonBody(response, responses, request: request);
-      } else {
-        await _writeJsonBody(response, responses.first, request: request);
-      }
-      await response.close();
-    } catch (e) {
-      logger.e('MCP /mcp streamable error', error: e);
-      try {
-        final response = request.response;
-        _setCorsHeaders(response);
-        response.statusCode = io.HttpStatus.internalServerError;
-        response.write(jsonEncode({'error': e.toString()}));
-        await response.close();
-      } catch (_) {
-        // response already closed
-      }
-    }
+    return _handleRpcPost(request, streamable: true, sessionId: incomingSession);
   }
 
   /// 2026-07-28 无状态模式：校验 MCP-Protocol-Version / Mcp-Method / Mcp-Name 头
@@ -2001,7 +1913,25 @@ class McpServer {
     return out;
   }
 
+  /// 只读（不改任何状态）的**公开工具名**白名单。
+  ///
+  /// 以前只按名字前缀猜（`get_` / `list_` / `search_` / `find_` …）。工具整合之后
+  /// 大部分读工具改叫 `flows` / `flow` / `stats` / `inspect` / `compare`，
+  /// 前缀全对不上 —— 批量里最该并发的几个读工具反而退化成串行，
+  /// 一批 8 条 flows 就等于白等 7 个来回；`artex_*` 的查询类同样全落空。
+  static const Set<String> _readOnlyTools = {
+    'flows', 'flow', 'stats', 'inspect', 'compare',
+    'diff_texts', 'diff_three_way', 'diff_flow_to_text', 'text_stats',
+    'get_json_path', 'decode_grpc', 'calculator', 'generate_code',
+    'apply_patch_to_text', 'wait_for_flow',
+    'artex_health', 'artex_stats', 'artex_list_tasks', 'artex_get_task',
+    'artex_list_findings', 'artex_get_finding', 'artex_logs',
+    'artex_list_tools', 'artex_workspace_list', 'artex_workspace_read',
+  };
+
   static bool _isReadOnlyToolName(String name) {
+    if (_readOnlyTools.contains(name)) return true;
+    // 前缀兜底：给后续新增的 get_xxx / list_xxx 用（含内部实现名）
     return name.startsWith('get_') ||
         name.startsWith('list_') ||
         name.startsWith('search_') ||
@@ -2011,8 +1941,6 @@ class McpServer {
         name.startsWith('decode_') ||
         name.startsWith('calculate') ||
         // 纯计算、不碰任何状态：并发批处理里安全。
-        name == 'text_stats' ||
-        name == 'wait_for_flow' ||
         name.startsWith('generate_code');
   }
 
@@ -2199,12 +2127,11 @@ class McpServer {
                   cancelToken: reg?.token);
               // 统一错误语义：工具内部以 {'error': ...} 表示失败时，按 MCP 规范标记 isError
               final isErr = result is Map && result.containsKey('error');
-              return response({
-                'content': [
-                  {'type': 'text', 'text': jsonEncode(result)},
-                ],
-                if (isErr) 'isError': true,
-              });
+              // content[0].text 就是「结果的 JSON 文本」。这里直接用字节级
+              // 编码器一次写成（内层 JSON + 外层字符串转义合并为一遍），
+              // 外层 _encodeJsonCached 不再对这棵树重新 jsonEncode。
+              return response(_PreEncodedJson(
+                  toolCallResultBytes(result, isError: isErr)));
             } finally {
               if (reg != null) McpToolRuntime.clearCancellation(reg.key);
             }
@@ -2385,7 +2312,13 @@ class McpServer {
       };
       final result = await _processJsonRpc(request);
       if (result is Map<String, dynamic>) {
-        return result['result'] as Map<String, dynamic>?;
+        final r = result['result'];
+        // tools/call 的 result 是预编码片段（见 _PreEncodedJson），UI 要的是
+        // 解码后的 Map，这里解回来（旧的 `as Map<String, dynamic>?` 会直接抛）。
+        if (r is _PreEncodedJson) {
+          return jsonDecode(utf8.decode(r.bytes)) as Map<String, dynamic>;
+        }
+        return r as Map<String, dynamic>?;
       }
       return null;
     } catch (e) {
@@ -3253,24 +3186,31 @@ class McpServer {
   /// 按 String.length（UTF-16 码元）计的 120 万上限，实际内存约翻倍。
   static const int _resultJsonCacheMaxChars = 1200000;
 
-  static List<int> _encodeJsonCached(Object data) {
+  static List<int> _encodeJsonCached(Object? data) {
     // 批量响应不缓存（id 各自不同、条数组合无穷），但必须把 _cacheKey 剥掉，
-    // 否则这个内部标记会原样发给客户端。
+    // 否则这个内部标记会原样发给客户端。改为**逐条走单条编码再拼数组**：
+    //   - 批量里的 tools/list（带 _cacheKey）现在也能命中结果缓存，旧实现是整批
+    //     jsonEncode，等于每次批量都重编码一遍 120KB 的工具表；
+    //   - 批量里的 tools/call 走 [_PreEncodedJson] 快路径。
     if (data is List) {
-      for (final item in data) {
-        if (item is Map) {
-          final r = item['result'];
-          if (r is Map) r.remove('_cacheKey');
-        }
+      final out = BytesBuilder(copy: false);
+      out.addByte(0x5b); // '['
+      for (var i = 0; i < data.length; i++) {
+        if (i > 0) out.addByte(0x2c); // ','
+        out.add(_encodeJsonCached(data[i]));
       }
-      return utf8.encode(jsonEncode(data));
+      out.addByte(0x5d); // ']'
+      return out.takeBytes();
     }
     if (data is Map) {
       final result = data['result'];
+      // 结果已经是 JSON 文本（tools/call）：直接拼信封，跳过整棵树的 jsonEncode
+      if (result is _PreEncodedJson) {
+        return _wrapJsonRpcBytes(data['id'], result.bytes);
+      }
       if (result is Map) {
         final key = result['_cacheKey'];
         if (key is String) {
-          final idJson = jsonEncode(data['id']);
           final hit = _resultJsonCache.remove(key);
           Uint8List body;
           if (hit != null) {
@@ -3291,16 +3231,170 @@ class McpServer {
               _resultJsonCacheChars -= removed.length;
             }
           }
-          final prefix = utf8.encode('{"jsonrpc":"2.0","id":$idJson,"result":');
-          final out = Uint8List(prefix.length + body.length + 1);
-          out.setRange(0, prefix.length, prefix);
-          out.setRange(prefix.length, prefix.length + body.length, body);
-          out[out.length - 1] = 0x7d; // '}'
-          return out;
+          return _wrapJsonRpcBytes(data['id'], body);
         }
       }
     }
     return utf8.encode(jsonEncode(data));
+  }
+
+  /// `{"jsonrpc":"2.0","id":<id>,"result":` + [body] + `}` 的字节级拼接：
+  /// 前缀与后缀都是常量，只有 id 需要编码。
+  static Uint8List _wrapJsonRpcBytes(Object? id, List<int> body) {
+    final prefix = utf8.encode('{"jsonrpc":"2.0","id":${jsonEncode(id)},"result":');
+    final out = Uint8List(prefix.length + body.length + 1);
+    out.setRange(0, prefix.length, prefix);
+    out.setRange(prefix.length, prefix.length + body.length, body);
+    out[out.length - 1] = 0x7d; // '}'
+    return out;
+  }
+
+  static const String _hexDigits = '0123456789abcdef';
+
+  /// `tools/call` 的 result 体（`{"content":[{"type":"text","text":"..."}],"isError"?}`）
+  /// 一次写成 UTF-8 字节。
+  ///
+  /// 关键点：`content[0].text` 是「结果自己的 JSON 文本」，它在**外层**又是一个
+  /// JSON 字符串，所以文本里的每个 `"`/`\`/控制字符都要经过两层转义。旧实现
+  /// 老老实实做两遍：`jsonEncode(result)` 扫一遍产出 N 字符，外层 `jsonEncode`
+  /// 再把这段文本逐字符转义一遍（JSON 里引号密度约 1/3，输出还要再涨 ~35%）。
+  /// [writeEscapedJson] 把两层转义合并成一次写出：结构字符原样写，字符串内容按
+  /// 「内层转义 ∘ 外层转义」的合成规则写。语义与旧实现完全一致（单测逐条比
+  /// `jsonDecode(jsonDecode(响应).result.content[0].text)` 与原始结果相等）。
+  static Uint8List toolCallResultBytes(Object? result, {required bool isError}) {
+    final out = StringBuffer('{"content":[{"type":"text","text":"');
+    writeEscapedJson(out, result);
+    out.write('"}]');
+    if (isError) out.write(',"isError":true');
+    out.write('}');
+    return utf8.encode(out.toString());
+  }
+
+  /// 把 [value] 按 JSON 写出，且**结果已经是一个合法 JSON 字符串的内容**
+  /// （可以直接放进一对双引号里，无需再转义）。
+  static void writeEscapedJson(StringBuffer out, Object? value) {
+    if (value == null) {
+      out.write('null');
+    } else if (value is bool) {
+      out.write(value ? 'true' : 'false');
+    } else if (value is int) {
+      out.write(value);
+    } else if (value is double) {
+      // 交给 dart:convert：浮点格式（以及 NaN/Infinity 抛错）与 jsonEncode 完全一致
+      out.write(jsonEncode(value));
+    } else if (value is String) {
+      _writeEscapedString(out, value);
+    } else if (value is List) {
+      out.write('[');
+      for (var i = 0; i < value.length; i++) {
+        if (i > 0) out.write(',');
+        writeEscapedJson(out, value[i]);
+      }
+      out.write(']');
+    } else if (value is Map) {
+      out.write('{');
+      var first = true;
+      for (final entry in value.entries) {
+        final k = entry.key;
+        // 与 jsonEncode 一致：非字符串 key 视为不可编码
+        if (k is! String) throw JsonUnsupportedObjectError(value);
+        if (!first) out.write(',');
+        first = false;
+        _writeEscapedString(out, k);
+        out.write(':');
+        writeEscapedJson(out, entry.value);
+      }
+      out.write('}');
+    } else {
+      // DateTime / 带 toJson() 的对象等：交给 dart:convert 得到一段 JSON，
+      // 再对它做一次外层转义（少见路径，正确性优先）。
+      _writeEscapedRaw(out, jsonEncode(value));
+    }
+  }
+
+  /// 字符串内容：内层 JSON 转义 + 外层 JSON 字符串转义，合成一次写出。
+  ///
+  /// 合成规则（内层 → 外层）：
+  ///   `"`  → `\"`  → `\\\"`；  `\`  → `\\` → `\\\\`
+  ///   `\n` → `\n`  → `\\n`；   0x00..0x1F → `\u00XX` → `\\u00XX`
+  /// 其余字符（含非 ASCII）两层都不需要转义，原样写。
+  static void _writeEscapedString(StringBuffer out, String s) {
+    var start = 0;
+    for (var i = 0; i < s.length; i++) {
+      final c = s.codeUnitAt(i);
+      // 快路径：只有 `"`、`\` 与 0x00..0x1F 需要转义（与 dart:convert 一致，
+      // 非 ASCII 与 0x7F 都原样写）
+      if (c >= 0x20 && c != 0x22 && c != 0x5c) continue;
+      if (start < i) out.write(s.substring(start, i));
+      start = i + 1;
+      switch (c) {
+        case 0x22:
+          out.write(r'\\\"');
+          break;
+        case 0x5c:
+          out.write(r'\\\\');
+          break;
+        case 0x0a:
+          out.write(r'\\n');
+          break;
+        case 0x0d:
+          out.write(r'\\r');
+          break;
+        case 0x09:
+          out.write(r'\\t');
+          break;
+        case 0x08:
+          out.write(r'\\b');
+          break;
+        case 0x0c:
+          out.write(r'\\f');
+          break;
+        default:
+          out.write(r'\\u00');
+          out.write(_hexDigits[c >> 4]);
+          out.write(_hexDigits[c & 0xf]);
+      }
+    }
+    if (start < s.length) out.write(s.substring(start));
+  }
+
+  /// 对一段**已经是 JSON 的文本**做一次外层字符串转义后写出。
+  static void _writeEscapedRaw(StringBuffer out, String raw) {
+    var start = 0;
+    for (var i = 0; i < raw.length; i++) {
+      final c = raw.codeUnitAt(i);
+      if (c >= 0x20 && c != 0x22 && c != 0x5c) continue;
+      if (start < i) out.write(raw.substring(start, i));
+      start = i + 1;
+      switch (c) {
+        case 0x22:
+          out.write(r'\"');
+          break;
+        case 0x5c:
+          out.write(r'\\');
+          break;
+        case 0x0a:
+          out.write(r'\n');
+          break;
+        case 0x0d:
+          out.write(r'\r');
+          break;
+        case 0x09:
+          out.write(r'\t');
+          break;
+        case 0x08:
+          out.write(r'\b');
+          break;
+        case 0x0c:
+          out.write(r'\f');
+          break;
+        default:
+          out.write(r'\u00');
+          out.write(_hexDigits[c >> 4]);
+          out.write(_hexDigits[c & 0xf]);
+      }
+    }
+    if (start < raw.length) out.write(raw.substring(start));
   }
 
   /// 写 JSON 响应体：超过 1KB 且客户端支持时走 gzip。
@@ -7200,6 +7294,9 @@ class McpServer {
           return out;
         }
 
+      case 'rewrite':
+        return await _handleRewriteTool(args);
+
       case 'list_hosts':
         try {
           var manager = await HostsManager.instance;
@@ -7532,6 +7629,349 @@ class McpServer {
           return {'error': e.message, 'tool': name};
         }
     }
+  }
+
+  // ==================== rewrite 工具（Mock / 重写规则） ====================
+
+  /// `rewrite` 工具的实现：读写 request_rewrite.json 里的那套 Mock/重写规则，
+  /// 外加「某条 URL 到底命中哪条规则」的调试入口。
+  ///
+  /// 这块能力之前 MCP 里完全没有入口：模型读得到流量、能重放，却回答不了
+  /// 「这个响应为什么没被重写」「把这条 mock 打开」——
+  /// 只能让用户自己去设置页里翻。
+  Future<dynamic> _handleRewriteTool(Map<String, dynamic> args) async {
+    final action = (mcpAsString(args['action']) ?? 'list').toLowerCase();
+    final RequestRewriteManager manager;
+    try {
+      manager = await RequestRewriteManager.instance;
+    } catch (e) {
+      return {'error': 'rewrite manager unavailable: $e'};
+    }
+    final rules = manager.rules;
+
+    Future<Map<String, dynamic>> pack(int i, {bool withItems = false}) async {
+      final rule = rules[i];
+      final json = <String, dynamic>{'index': i, ...rule.toJson()};
+      if (withItems) {
+        final items = await manager.getRewriteItems(rule);
+        json['items'] = items?.map((it) => it.toJson()).toList();
+      }
+      return json;
+    }
+
+    switch (action) {
+      case 'list': {
+        final withItems = args['include_items'] == true;
+        final scenarioFilter = mcpAsString(args['filter_scenario'])?.trim();
+        final out = <Map<String, dynamic>>[];
+        for (var i = 0; i < rules.length; i++) {
+          if (scenarioFilter != null && scenarioFilter.isNotEmpty) {
+            if ((rules[i].scenario ?? '').trim() != scenarioFilter) continue;
+          }
+          out.add(await pack(i, withItems: withItems));
+        }
+        return {
+          'enabled': manager.enabled,
+          'total': rules.length,
+          'rules': out,
+          'scenarios': manager.scenarios,
+          'unassigned': manager.unassignedCount,
+        };
+      }
+
+      case 'match': {
+        // 「这条 URL 会被哪条规则改写」：规则按顺序匹配，第一条命中即生效。
+        final url = (mcpAsString(args['url']) ?? '').trim();
+        if (url.isEmpty) return {'error': 'url is required'};
+        final method = _httpMethodOf(mcpAsString(args['method']));
+        // 规则里存的是 domainPath 形态（host + path），模型多半给完整 URL：
+        // 两种形态都试，避免「明明有规则却说没命中」。
+        final candidates = <String>[url];
+        final derived = _domainPathOfUrl(url);
+        if (derived != null && derived != url) candidates.add(derived);
+        final hits = <int>[];
+        for (var i = 0; i < rules.length; i++) {
+          for (final c in candidates) {
+            if (rules[i].match(c, method: method)) {
+              hits.add(i);
+              break;
+            }
+          }
+        }
+        return {
+          'url': url,
+          'tested': candidates,
+          'rewrite_enabled': manager.enabled,
+          'matched': [for (final i in hits) await pack(i)],
+          'first': hits.isEmpty ? null : hits.first,
+          'note': !manager.enabled
+              ? 'request rewrite is globally disabled (Settings > Request rewrite)'
+              : (hits.isEmpty
+                  ? 'no rule matched: enabled rules are evaluated top-down on "host + path"'
+                  : 'rules are evaluated top-down; the rule at "first" is the one that applies'),
+        };
+      }
+
+      case 'add': {
+        final url = (mcpAsString(args['url']) ?? '').trim();
+        if (url.isEmpty) {
+          return {
+            'error': 'url is required (a wildcard pattern such as '
+                '*api.example.com/v1/user*)',
+          };
+        }
+        final type = _ruleTypeOf(mcpAsString(args['type']));
+        if (type == null) {
+          return {
+            'error': 'type is required',
+            'supported': [for (final t in RuleType.values) t.name],
+          };
+        }
+        final built = _rewriteItemsOf(args['items'], type, mcpAsString(args['body']));
+        if (built.error != null) return {'error': built.error};
+        final rule = RequestRewriteRule(
+          enabled: args['enabled'] != false,
+          name: mcpAsString(args['name']),
+          url: url,
+          type: type,
+          scenario: mcpAsString(args['scenario']),
+          method: _httpMethodOf(mcpAsString(args['method'])),
+        );
+        await manager.addRule(rule, built.items!);
+        await manager.flushRequestRewriteConfig();
+        _notifyConfigChanged('rewrite', {'action': 'add', 'url': url});
+        return {
+          'status': 'success',
+          'index': rules.length - 1,
+          'rule': await pack(rules.length - 1, withItems: true),
+        };
+      }
+
+      case 'update': {
+        final index = mcpAsInt(args['index']);
+        if (index == null || index < 0 || index >= rules.length) {
+          return {'error': 'index out of range (0..${rules.length - 1})'};
+        }
+        final old = rules[index];
+        final url = (mcpAsString(args['url']) ?? old.url).trim();
+        final type = args['type'] == null ? old.type : _ruleTypeOf(mcpAsString(args['type']));
+        if (type == null) {
+          return {
+            'error': 'unknown type',
+            'supported': [for (final t in RuleType.values) t.name],
+          };
+        }
+        final built = _rewriteItemsOf(args['items'], type, mcpAsString(args['body']));
+        if (built.error != null) return {'error': built.error};
+        final rule = RequestRewriteRule(
+          enabled: args['enabled'] == null ? old.enabled : args['enabled'] == true,
+          name: args['name'] == null ? old.name : mcpAsString(args['name']),
+          url: url,
+          type: type,
+          scenario: args['scenario'] == null ? old.scenario : mcpAsString(args['scenario']),
+          method: args['method'] == null
+              ? old.method
+              : _httpMethodOf(mcpAsString(args['method'])),
+        );
+        final hasItems = args['items'] != null || mcpAsString(args['body']) != null;
+        // rewritePath 指向上一次写下的 items 文件：不继承就会指向空，
+        // 下次读 items 得到 null，规则变成「看起来还在、其实什么都不改」。
+        rule.rewritePath = old.rewritePath;
+        // items 不传就传 null：updateRule 会保留原来的 items 文件，
+        // 传空数组等于把它们抹掉。
+        await manager.updateRule(index, rule, hasItems ? built.items : null);
+        await manager.flushRequestRewriteConfig();
+        _notifyConfigChanged('rewrite', {'action': 'update', 'index': index, 'url': url});
+        return {'status': 'success', 'rule': await pack(index, withItems: true)};
+      }
+
+      case 'remove': {
+        final many = args['indexes'];
+        final single = mcpAsInt(args['index']);
+        final picked = <int>[];
+        if (many is List) {
+          for (final e in many) {
+            final v = mcpAsInt(e);
+            if (v != null) picked.add(v);
+          }
+        }
+        if (single != null) picked.add(single);
+        final targets = picked.toSet().toList()..sort();
+        if (targets.isEmpty) return {'error': 'index or indexes is required'};
+        final bad = targets.where((i) => i < 0 || i >= rules.length).toList();
+        if (bad.isNotEmpty) return {'error': 'index out of range: $bad'};
+        await manager.removeIndex(targets);
+        _notifyConfigChanged('rewrite', {'action': 'remove', 'indexes': targets});
+        return {
+          'status': 'success',
+          'removed': targets.length,
+          'remaining': manager.rules.length,
+        };
+      }
+
+      case 'toggle': {
+        final index = mcpAsInt(args['index']);
+        if (index == null || index < 0 || index >= rules.length) {
+          return {'error': 'index out of range (0..${rules.length - 1})'};
+        }
+        final enabled = mcpAsBool(args['enabled']) ?? !rules[index].enabled;
+        rules[index].enabled = enabled;
+        await manager.flushRequestRewriteConfig();
+        _notifyConfigChanged('rewrite', {
+          'action': 'toggle',
+          'index': index,
+          'enabled': enabled,
+        });
+        return {'status': 'success', 'index': index, 'enabled': enabled};
+      }
+
+      case 'enable_all':
+      case 'disable_all': {
+        final enabled = action == 'enable_all';
+        manager.enabled = enabled;
+        await manager.flushRequestRewriteConfig();
+        _notifyConfigChanged('rewrite', {'action': action, 'enabled': enabled});
+        return {'status': 'success', 'enabled': enabled};
+      }
+
+      case 'scenarios': {
+        return {
+          'enabled': manager.enabled,
+          'scenarios': [
+            for (final s in manager.scenarios)
+              {
+                'name': s,
+                'total': manager.scenarioTotal(s),
+                'enabled': manager.scenarioEnabledCount(s),
+              }
+          ],
+          'unassigned': manager.unassignedCount,
+        };
+      }
+
+      case 'scenario': {
+        // 一个 action 做场景的批量开关：给 scenario + enabled 就是整组启停，
+        // solo=true 表示「只启用这个场景」，clear=true 表示把规则移出该分组。
+        final scenario = (mcpAsString(args['scenario']) ?? '').trim();
+        if (scenario.isEmpty) return {'error': 'scenario is required'};
+        if (manager.scenarioTotal(scenario) == 0) {
+          return {
+            'error': 'no rule belongs to scenario "$scenario"',
+            'scenarios': manager.scenarios,
+          };
+        }
+        if (args['clear'] == true) {
+          await manager.clearScenario(scenario);
+        } else if (args['solo'] == true) {
+          await manager.soloScenario(scenario);
+        } else {
+          final enabled = mcpAsBool(args['enabled']) ?? true;
+          await manager.setScenarioEnabled(scenario, enabled);
+        }
+        _notifyConfigChanged('rewrite', {'action': 'scenario', 'scenario': scenario});
+        return {
+          'status': 'success',
+          'scenario': scenario,
+          'total': manager.scenarioTotal(scenario),
+          'enabled': manager.scenarioEnabledCount(scenario),
+          'rewrite_enabled': manager.enabled,
+        };
+      }
+
+      default:
+        return {
+          'error': 'unknown action: $action',
+          'actions': const [
+            'list', 'match', 'add', 'update', 'remove', 'toggle',
+            'scenarios', 'scenario', 'enable_all', 'disable_all',
+          ],
+        };
+    }
+  }
+
+  /// 规则类型名的宽容解析（大小写 / 下划线 / 连字符都不敏感）。
+  static RuleType? _ruleTypeOf(String? raw) {
+    if (raw == null) return null;
+    final want = raw.trim().toLowerCase().replaceAll('_', '').replaceAll('-', '');
+    if (want.isEmpty) return null;
+    for (final t in RuleType.values) {
+      if (t.name.toLowerCase() == want) return t;
+    }
+    return null;
+  }
+
+  /// HTTP 方法名 → [HttpMethod]；未知/空一律当作「不按方法过滤」。
+  static HttpMethod? _httpMethodOf(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final parsed = HttpMethod.valueOf(raw.trim().toUpperCase());
+    return parsed == HttpMethod.unknown ? null : parsed;
+  }
+
+  /// 完整 URL → 规则匹配用的 domainPath（`host + path`）。
+  static String? _domainPathOfUrl(String url) {
+    try {
+      final uri = Uri.parse(url.contains('://') ? url : 'http://$url');
+      if (!uri.hasAuthority) return null;
+      return '${uri.host}${uri.path}';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 解析 `items` / `body` 两个入口，产出 [RewriteItem] 列表。
+  ///
+  /// `body` 是给最常见场景的快捷方式（「把这条响应 mock 成 ...」），
+  /// 按规则类型自动挑 replaceRequestBody / replaceResponseBody。
+  static ({List<RewriteItem>? items, String? error}) _rewriteItemsOf(
+      dynamic raw, RuleType ruleType, String? body) {
+    final items = <RewriteItem>[];
+    if (raw != null) {
+      if (raw is! List) {
+        return (
+          items: null,
+          error: 'items must be an array of {type, enabled, values}; '
+              'item types: ${RewriteType.values.map((e) => e.name).join(", ")}'
+        );
+      }
+      for (final e in raw) {
+        if (e is! Map) {
+          return (items: null, error: 'each item must be an object');
+        }
+        final t = (e['type'] ?? '').toString().trim().toLowerCase();
+        RewriteType? type;
+        for (final v in RewriteType.values) {
+          if (v.name.toLowerCase() == t) {
+            type = v;
+            break;
+          }
+        }
+        if (type == null) {
+          return (
+            items: null,
+            error: 'unknown item type "$t"; '
+                'item types: ${RewriteType.values.map((e) => e.name).join(", ")}'
+          );
+        }
+        final values = e['values'];
+        items.add(RewriteItem(
+          type,
+          e['enabled'] != false,
+          values: values is Map ? Map<String, dynamic>.from(values) : null,
+        ));
+      }
+    }
+    if (body != null) {
+      final isRequest = ruleType == RuleType.requestReplace ||
+          ruleType == RuleType.requestUpdate;
+      items.add(RewriteItem(
+        isRequest
+            ? RewriteType.replaceRequestBody
+            : RewriteType.replaceResponseBody,
+        true,
+        values: {'body': body},
+      ));
+    }
+    return (items: items, error: null);
   }
 
   /// headers -> JSON（按脱敏开关处理敏感头），与 `McpBridge._headersToJson` 同一口径。
