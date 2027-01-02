@@ -52,7 +52,45 @@ v1.24.5 起合流为一套；**v1.69.201 起不再兼容旧版：上游那套协
 ### 工具分组（`get_tool_catalog` 可自助查询）
 
 capture / rules / breakpoint / scripts / ssl / environment / network_condition / websocket / quic /
-device / security / runtime / server / meta
+device / security / runtime / server / meta / analyze / mutate / history / diagnose / artex / other
+
+分组清单不再手写进 `initialize.instructions`：图例由当前**启用工具**现算（`_groupLegend()`，
+按启用指纹缓存），`initialize.instructions` 与 `get_tool_catalog` 的 `group_notes` 同源。
+手写过的那份只有 10 个组（少了 analyze / mutate / history / diagnose / security /
+network_condition / websocket / quic / artex），模型看到的组名和 tools/list 描述前缀
+`[group]` 对不上，也没法先判断某组值不值得拉 schema。
+
+## v1.69.202 性能与正确性（MCP 模块）
+
+### 热路径（每次工具调用 / 每次 tools/list 都会走的地方）
+
+| 位置 | 原来 | 现在 | 收益 |
+|------|------|------|------|
+| `lib/mcp/capture/flow_view.dart` `_truncateToBytes` | 每个字符 `String.fromCharCode(rune)` + `utf8.encode(...)` 各分配一次对象，最后再 `runes.take(end)` 重扫两遍 | 按 UTF-16 码元一趟算 UTF-8 字节数（代理对 4 / 孤立代理 3），零分配、只切一刀 `substring`，顺带返回字节数 | 一段 1.2MB 中文 WS 帧从 120 万次分配降到 0 |
+| 同上 `messages()` | 每帧 `utf8.encode(text).length` 求预算（1MB 上限的帧表 = 每次最多 1MB 临时垃圾），截断时再算一遍 | `utf8LengthOf()`（`lib/utils/text_stats.dart`，零分配）；截断后不再重算 | 每帧 1~2 次全量编码分配 → 0 |
+| 同上 `messages()` | 循环里 `items.insert(0, item)`（200 帧 = 约 2 万元素搬移，O(n²)） | 倒序 `add` + 结尾 `reversed` | O(n²) → O(n) |
+| `lib/network/mcp/mcp_bridge.dart` `_decodedBodyUncached` | `utf8.encode(text).length >= 64KB` 只为比一个阈值，每次读 body 白分配最多 64KB | `utf8LengthOf(text)` | 每次 `flow(part=body)` 省一次 64KB 分配 |
+| `lib/network/mcp/mcp_runtime.dart` `McpAuditLog.recent` | 先 `toList()` 整张过滤结果（环形缓冲满 = 500 条）再 `sublist` 砍掉前面 | 从队尾往前取够 `limit` 就停 | `get_mcp_audit` 少复制 500 个记录对象 |
+| 同上 `McpGate.run` | 「先 `_running--` 再唤醒等待者」，等待者要到下一个 microtask 才 `_running++` —— 空档里新任务会再抢一个名额，在飞并发瞬时超上限 | 槽位**直接交接**（`_handOffSlot()`：有等待者就不减 `_running`，没人排队才归还） | 在飞数恒 ≤ `maxConcurrent`，峰值指标可信 |
+| `lib/network/mcp/mcp_server.dart` `_serverInstructions()` / `get_tool_catalog` | instructions 是编译期常量；catalog 每次重建分组 | 分组图例按启用指纹缓存（`_instructionsCache`），失效点在 `invalidateToolCaches()` | 反复 initialize / catalog 不再重复拼串、重复分组 |
+
+### 正确性
+
+| 文件 | 问题 | 修法 |
+|------|------|------|
+| `mcp_server.dart` `_handleStreamableHttpGet` | `Mcp-Session-Id` 头存在但**为空串**时，`if (sessionId != null)` 成立 → `_streamSessions['']!` 空值断言抛错；该入口是 fire-and-forget 调用、外面没有 try，异常变成未捕获异步错误，且 `response` 永不 close（连接挂到超时） | 空串归一成「没带会话」；`_streamSessions[sessionId]` 用空安全访问；整个 GET 入口包 try/catch，异常时回 500 并 close |
+| `mcp_runtime.dart` `McpGate` | 槽位交接存在「额度真空」窗口（见上表） | 交接式释放 |
+| `lib/mcp/transport/mcp_stdio_bridge.dart` | stdin 用严格模式 `utf8.decoder`：混进一个非 UTF-8 字节就抛 FormatException 并**取消订阅** —— 桥进程从此不再读任何输入，客户端表现为「服务端一直不回话」，只能重启 IDE | 改用 `Utf8Decoder(allowMalformed: true)` |
+
+### 工具元信息
+
+- `get_tool_catalog` 新增 `group_notes`：每个分组一句话说明（与 `initialize.instructions`
+  的分组图例同源），模型先看目录就能判断该拉哪一组 schema，不必把 20 个组全拉一遍。
+- `initialize.instructions` 的分组图例现在由**启用工具现算**，与 `tools/list` 描述前缀
+  `[group]`、`get_tool_catalog.groups` 永远一致（此前手写 10 组，实际 20 组）。
+- 全仓对账（`mcp_tools_defs.dart` / `mcp_actions.dart` 的 `inputSchema.properties`
+  ↔ `args['...']` 的读取）无「声明了但从不读」或「读了但没声明」的工具参数；
+  `calculator` 的 `algorithm/precision/widthBytes/...` 由 `lib/network/util/calc_engine.dart` 读取。
 
 ## MCP 架构
 
@@ -110,7 +148,7 @@ device / security / runtime / server / meta
 
 | 想干什么 | 怎么查 |
 |----------|--------|
-| 看有哪些工具、分几组 | `tools/call` → `get_tool_catalog`（返回 groups：capture / rules / breakpoint / scripts / ssl / environment / network_condition / websocket / quic / device / security / runtime / server / meta / analyze / mutate / history / diagnose / artex / other） |
+| 看有哪些工具、分几组 | `tools/call` → `get_tool_catalog`（返回 `groups`：capture / rules / breakpoint / scripts / ssl / environment / network_condition / websocket / quic / device / security / runtime / server / meta / analyze / mutate / history / diagnose / artex / other，以及每组一句话说明 `group_notes`） |
 | 看某一组工具 | `tools/list` 带 `{"group": "<name>"}` |
 | 只看名字 + 一句话摘要 | `tools/list` 带 `{"compact": true}` |
 | 精确 schema | `tools/list` 带 `{"names": [...]}` |

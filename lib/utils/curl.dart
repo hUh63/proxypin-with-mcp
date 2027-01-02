@@ -118,7 +118,7 @@ String? _buildMultipartFormData(HttpRequest request) {
       final name = _extractDispositionParam(part, 'name');
       final filename = _extractDispositionParam(part, 'filename');
       if (name != null && filename != null) {
-        formFields.add('  -F "${_fixMojibake(name)}=@${_fixMojibake(filename)}" ');
+        formFields.add("  -F ${_shQuote("${_fixMojibake(name)}=@${_fixMojibake(filename)}")} ");
       }
       continue;
     }
@@ -132,7 +132,9 @@ String? _buildMultipartFormData(HttpRequest request) {
 
     final filename = _extractDispositionParam(headerSection, 'filename');
     if (filename != null) {
-      formFields.add('  -F "${_fixMojibake(name)}=@${_fixMojibake(filename)}" ');
+      // 文件名里的 `$` / 反引号 / 双引号会让 shell 展开或提前闭合引号，
+      // 和前面 header、--data 一样统一走单引号转义（_shQuote）。
+      formFields.add("  -F ${_shQuote("${_fixMojibake(name)}=@${_fixMojibake(filename)}")} ");
     } else {
       final escaped = _fixMojibake(valueSection).replaceAll("'", "'\\''");
       formFields.add("  -F '${_fixMojibake(name)}=$escaped' ");
@@ -179,11 +181,6 @@ String? _extractDispositionParam(String header, String paramName) {
   regExp = RegExp('(?:^|[;\\s])$paramName=([^\\s;]+)', caseSensitive: false);
   match = regExp.firstMatch(header);
   return match?.group(1);
-}
-
-void main() {
-  print(Curl.parse(
-      "curl -X POST 'https://example.com/api' -H 'Content-Type: application/json' -d '{\"key\":\"value\"}'"));
 }
 
 class Curl {

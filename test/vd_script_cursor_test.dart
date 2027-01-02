@@ -92,6 +92,46 @@ void main() {
       expect(cursor.poll(), isEmpty);
       expect(cursor.items, isEmpty);
     });
+
+    test('pending 只往下走（命中项按 index 降序，遇小即停）', () {
+      final cursor = VdCaptureCursor(base: 4);
+      cursor.debugSeed(9, {'method': 'GET', 'url': 'https://a.com/9'});
+      cursor.debugSeed(6, {'method': 'GET', 'url': 'https://a.com/6'});
+      cursor.debugSeed(1, {'method': 'GET', 'url': 'https://a.com/1'});
+      expect(cursor.pending.map((h) => h.index).toList(), [9, 6]);
+
+      cursor.consume(6); // 起点推到 7：更小的那几条不再参与断言
+      expect(cursor.pending.map((h) => h.index).toList(), [9]);
+      cursor.consume(9);
+      expect(cursor.pending.isEmpty, isTrue);
+      // 已消费的命中项仍然留在 captured 里（items 不受起点影响）
+      expect(cursor.items.map((e) => e['url']).toList(),
+          ['https://a.com/9', 'https://a.com/6', 'https://a.com/1']);
+    });
+
+    test('抓包列表被清空：resetTo 丢掉已经不存在的旧命中项（不假命中）', () {
+      final cursor = VdCaptureCursor(base: 100);
+      cursor.debugSeed(150, {'method': 'GET', 'url': 'https://a.com/old'});
+      expect(cursor.pending.map((h) => h.index).toList(), [150]);
+
+      // 列表被清空/缩短到 120：下标 150 的请求已经不存在了，不能再被当成待断言
+      cursor.resetTo(120);
+      expect(cursor.sinceIndex, 100, reason: '起点只能被夹回，不能被抬高');
+      expect(cursor.pending.isEmpty, isTrue, reason: '不存在的命中项必须被丢掉，否则 expect_* 假成功');
+      expect(cursor.items, isEmpty);
+      // index < 新长度的命中项仍然算数
+      cursor.debugSeed(110, {'method': 'GET', 'url': 'https://a.com/alive'});
+      expect(cursor.pending.map((h) => h.index).toList(), [110]);
+    });
+
+    test('resetTo 把起点夹回当前长度，负数按 0 处理', () {
+      final cursor = VdCaptureCursor(base: 100);
+      cursor.resetTo(50);
+      expect(cursor.sinceIndex, 50);
+      cursor.resetTo(-5);
+      expect(cursor.sinceIndex, 0);
+      expect(cursor.pending.isEmpty, isTrue);
+    });
   });
 
   group('宿主文本行解析', () {

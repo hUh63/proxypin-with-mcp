@@ -19,6 +19,8 @@
 //! - 复用跨行的 scratch（两次 `resize` 只在变长时发生）。
 
 mod extras;
+mod textkit;
+mod zh_tables;
 
 #[cfg(test)]
 mod bench;

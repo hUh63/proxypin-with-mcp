@@ -21,6 +21,7 @@ import 'package:proxypin/mcp/capture/sensitive_data.dart';
 import 'package:proxypin/network/http/http.dart';
 import 'package:proxypin/network/http/websocket.dart';
 import 'package:proxypin/network/util/crypto.dart';
+import 'package:proxypin/utils/text_stats.dart' show utf8LengthOf;
 
 /// 抓包数据的精简序列化层 —— MCP 与未来内嵌 AI 的唯一数据出口。
 ///
@@ -251,6 +252,10 @@ class FlowView {
     // 倒序挑选后再正序输出，保证最新的帧优先获得字节预算。
     // 预算按 UTF-8 **字节**算：按字符算时中文帧实际字节是预算的 3 倍，
     // 一百多帧下来能把上下文撑爆。
+    //
+    // 倒序收集、最后一次性反转：旧实现在循环里 `items.insert(0, item)`，
+    // 200 帧就是 200 次「整表前移」（约 2 万次元素搬移）。倒序 add + 结尾
+    // `<reversed>` 得到同样的正序结果，且是 O(n)。
     for (var i = end - 1; i >= offset; i--) {
       var frame = frames[i];
       var item = <String, dynamic>{
@@ -264,11 +269,15 @@ class FlowView {
       if (frame.isText) {
         var full = frame.payloadDataAsString;
         var text = full;
-        // 预算按 UTF-8 字节算（中文一字符 3 字节），否则一百多帧中文能把上下文撑爆
-        var cost = utf8.encode(text).length;
+        // 预算按 UTF-8 字节算（中文一字符 3 字节），否则一百多帧中文能把上下文撑爆。
+        // 长度必须**不分配**地算：旧实现 `utf8.encode(text).length` 每帧都要把
+        // 整段 payload 编成一份 Uint8List（总量上限 1MB 的帧表 = 每次多分配
+        // 最多 1MB 垃圾），截断时还会再编一遍。
+        var cost = utf8LengthOf(text);
         if (cost > budget) {
-          text = _truncateToBytes(text, budget);
-          cost = utf8.encode(text).length;
+          final cut = _truncateToBytes(text, budget);
+          text = cut.text;
+          cost = cut.bytes;
         }
         budget -= cost;
         item['truncated'] = text.length < full.length;
@@ -289,10 +298,11 @@ class FlowView {
           item['truncated'] = includeBinary && raw.isNotEmpty;
         }
       }
-      items.insert(0, item);
+      items.add(item);
 
       if (budget <= 0 && (!includeBinary || binaryBudget <= 0)) break;
     }
+    items = items.reversed.toList(growable: true);
 
     return {'total': total, 'offset': offset, 'returned': items.length, 'truncated': end < total, 'frames': items};
   }
@@ -333,18 +343,46 @@ class FlowView {
         mime.contains('protobuf');
   }
 
-  /// 按 UTF-8 字节上限截断字符串（不劈开多字节字符）。
-  static String _truncateToBytes(String text, int maxBytes) {
-    if (maxBytes <= 0) return '';
+  /// 按 UTF-8 字节上限截断字符串（不劈开多字节字符），同时返回截断后的字节数。
+  ///
+  /// 旧实现是 `for (final rune in text.runes) utf8.encode(String.fromCharCode(rune)).length`：
+  /// **每个字符**都 `String.fromCharCode` + `utf8.encode` 各分配一次对象 —— 一段
+  /// 500KB 的 WebSocket 文本帧就是 50 万次 String + 50 万次 Uint8List 分配（几秒级），
+  /// 而且 `text.runes.take(end)` 又把整串重新扫了两遍。
+  ///
+  /// 现在直接按 UTF-16 码元算 UTF-8 字节数（与 `utf8LengthOf` 同一套口径：
+  /// 代理对 4 字节、孤立代理按替换符 3 字节），单趟扫描、零分配，最后只切一刀
+  /// `substring`，字节数顺带返回，调用方不必再算第二遍。
+  static ({String text, int bytes}) _truncateToBytes(String text, int maxBytes) {
+    if (maxBytes <= 0) return (text: '', bytes: 0);
+    final n = text.length;
     var used = 0;
-    var end = 0;
-    for (final rune in text.runes) {
-      final size = utf8.encode(String.fromCharCode(rune)).length;
+    var i = 0;
+    while (i < n) {
+      final c = text.codeUnitAt(i);
+      int size;
+      var units = 1;
+      if (c < 0x80) {
+        size = 1;
+      } else if (c < 0x800) {
+        size = 2;
+      } else if (c >= 0xD800 && c <= 0xDBFF) {
+        // 高位代理：后面跟低位代理才合成 4 字节的字符，否则按孤立代理（3 字节）算
+        final d = i + 1 < n ? text.codeUnitAt(i + 1) : 0;
+        if (d >= 0xDC00 && d <= 0xDFFF) {
+          size = 4;
+          units = 2;
+        } else {
+          size = 3;
+        }
+      } else {
+        size = 3;
+      }
       if (used + size > maxBytes) break;
       used += size;
-      end++;
+      i += units;
     }
-    return String.fromCharCodes(text.runes.take(end));
+    return (text: i == 0 ? '' : text.substring(0, i), bytes: used);
   }
 
   static String? _sha256(List<int>? bytes) {

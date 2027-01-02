@@ -8,8 +8,10 @@
  * 仅使用本地回环 ServerSocket，无 Android / 特权 shell 依赖。
  */
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxypin/native/virtual_display.dart';
@@ -111,5 +113,75 @@ void main() {
     expect(VirtualDisplayStream.clampFps(-5), 1);
     expect(VirtualDisplayStream.clampFps(60), 60);
     expect(VirtualDisplayStream.clampFps(999), VirtualDisplayStream.maxFps);
+  });
+
+  test('帧分片 / 粘包 / 与文本行混排：解析不丢帧、不串位', () async {
+    // 载荷里故意塞满 0xFF 和 0x0A（换行）：按长度取载荷才不会把帧拆错
+    List<int> payloadOf(int seed, int len) =>
+        List<int>.generate(len, (i) => (i + seed) % 7 == 0 ? 0xFF : (i % 5 == 0 ? 0x0A : (seed + i) % 251));
+
+    Uint8List frame(int w, int h, List<int> payload) {
+      final hdr = ByteData(14);
+      hdr.setUint8(0, 0xFF);
+      hdr.setUint8(1, 1); // PNG
+      hdr.setInt32(2, w);
+      hdr.setInt32(6, h);
+      hdr.setInt32(10, payload.length);
+      final out = Uint8List(14 + payload.length);
+      out.setRange(0, 14, hdr.buffer.asUint8List());
+      out.setRange(14, 14 + payload.length, payload);
+      return out;
+    }
+
+    final a = payloadOf(3, 1500);
+    final b = payloadOf(11, 900);
+    final frameA = frame(360, 640, a);
+    final frameB = frame(360, 640, b);
+
+    final server = await ServerSocket.bind('127.0.0.1', 0);
+    addTearDown(() => server.close());
+    server.listen((socket) {
+      socket.done.catchError((Object _) {});
+      socket.listen((chunk) {
+        if (!utf8.decode(chunk).contains('hello ')) return;
+        socket.add(utf8.encode('ack hello v2\n'));
+        // 第一帧的帧头 + 半截载荷先到（模拟 TCP 分片）
+        socket.add(frameA.sublist(0, 14 + 700));
+        Future<void>.delayed(const Duration(milliseconds: 40), () {
+          try {
+            // 第一帧剩下的一半 + 第二帧整帧粘在一起发（模拟粘包）
+            socket.add(frameA.sublist(14 + 700));
+            socket.add(frameB);
+            // 紧接着再来一条文本行（与二进制帧共用同一条流）
+            socket.add(utf8.encode('size 1080 1920\n'));
+          } catch (_) {}
+        });
+      });
+    });
+
+    final stream = VirtualDisplayStream.instance;
+    final baseCount = stream.frameCount.value;
+    final done = Completer<void>();
+    void onCount() {
+      if (!done.isCompleted && stream.frameCount.value >= baseCount + 2) done.complete();
+    }
+
+    // 监听必须在 connect 之前挂上：宿主收到 hello 会连着 ack 一起把帧推过来
+    stream.frameCount.addListener(onCount);
+    addTearDown(() => stream.frameCount.removeListener(onCount));
+
+    expect(await stream.connect(server.port, token: 'tok', autoReconnect: false), isTrue);
+    await done.future.timeout(const Duration(seconds: 3));
+    // 给紧跟在帧后面的那条文本行一点处理时间
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    expect(stream.frameCount.value, baseCount + 2);
+    expect(stream.frameWidth, 360);
+    expect(stream.frameHeight, 640);
+    expect(stream.frameFormat, 1);
+    expect(stream.frame.value, b, reason: '最新一帧必须是第二帧的完整载荷（粘包不能串位）');
+    expect(stream.displaySize.value, [1080, 1920],
+        reason: '夹在帧后面的文本行也要被识别（不能被当成载荷吞掉）');
+    await stream.close();
   });
 }

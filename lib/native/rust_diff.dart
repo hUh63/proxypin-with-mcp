@@ -180,6 +180,46 @@ external int _ppProtoDump(
   int outNodesCapacity,
 );
 
+@ffi.Native<
+    ffi.Int32 Function(
+        ffi.Pointer<ffi.Uint16>,
+        ffi.Size,
+        ffi.Int32,
+        ffi.Pointer<ffi.Uint32>,
+        ffi.Size,
+        ffi.Pointer<ffi.Uint32>,
+        ffi.Size,
+        ffi.Pointer<ffi.Uint16>,
+        ffi.Size)>(symbol: 'pp_csv_records')
+external int _ppCsvRecords(
+  ffi.Pointer<ffi.Uint16> text,
+  int textLen,
+  int delim,
+  ffi.Pointer<ffi.Uint32> rows,
+  int rowsCapacity,
+  ffi.Pointer<ffi.Uint32> ends,
+  int endsCapacity,
+  ffi.Pointer<ffi.Uint16> blob,
+  int blobCapacity,
+);
+
+@ffi.Native<
+    ffi.Int32 Function(ffi.Pointer<ffi.Uint16>, ffi.Size, ffi.Int32, ffi.Pointer<ffi.Uint16>,
+        ffi.Size)>(symbol: 'pp_zh_map')
+external int _ppZhMap(
+  ffi.Pointer<ffi.Uint16> input,
+  int inLen,
+  int toTrad,
+  ffi.Pointer<ffi.Uint16> out,
+  int outCapacity,
+);
+
+@ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Uint16>, ffi.Size)>(symbol: 'pp_zh_looks_trad')
+external int _ppZhLooksTrad(
+  ffi.Pointer<ffi.Uint16> input,
+  int inLen,
+);
+
 /// 行级 diff（Patience Diff）结果：三元组 `[type, aIdx, bIdx]` 平铺在 [triples] 里。
 /// type：0 = equal，1 = insert，2 = delete；缺失的一侧为 -1。
 class RustLineDiff {
@@ -874,6 +914,108 @@ class RustDiff {
       return null;
     }
   }
+
+  // ---- v1.69 文本工具内核：CSV 记录切分 / 简繁单字映射 ----
+
+  static final _ReusableUint16Buf _csvTextBuf = _ReusableUint16Buf();
+  static final _ReusableUint32Buf _csvRowsBuf = _ReusableUint32Buf();
+  static final _ReusableUint32Buf _csvEndsBuf = _ReusableUint32Buf();
+  static final _ReusableUint16Buf _csvBlobBuf = _ReusableUint16Buf();
+
+  /// CSV/TSV 记录切分，与 `table_diff.dart::_splitRecords` **逐位等价**：
+  /// 引号只在单元格开头才生效（`ab"cd` 里的引号是普通字符）、`""` 折成一个字面引号、
+  /// 引号内的分隔符与换行不切分、引号外的 `\r` 丢弃（引号内保留）、
+  /// 末尾没有换行时补一行、「以换行结尾」不多出空行。
+  ///
+  /// [delim] 必须是单个 UTF-16 code unit —— Dart 侧是 `text[i] == delim`（单字符比较），
+  /// 多字符分隔符永远匹配不上，这里直接返回 null 让调用方走原实现。
+  /// null = 不可用/失败（调用方回退 Dart 实现）。
+  static List<List<String>>? csvRecords(String text, String delim) {
+    if (!available || text.isEmpty || delim.length != 1) return null;
+    try {
+      final n = text.length;
+      final textPtr = _csvTextBuf.ensure(n);
+      textPtr.asTypedList(n).setRange(0, n, text.codeUnits);
+      var rowsCap = 32;
+      var endsCap = 128;
+      for (var attempt = 0; attempt < 6; attempt++) {
+        // rows 容量至少给 3：返回 -2 时内核要把「所需尺寸」三个数写回 rows[0..3]
+        final rowsCapArg = rowsCap < 3 ? 3 : rowsCap;
+        final rowsPtr = _csvRowsBuf.ensure(rowsCapArg);
+        final endsPtr = _csvEndsBuf.ensure(endsCap);
+        final blobPtr = _csvBlobBuf.ensure(n);
+        final r = _ppCsvRecords(
+            textPtr, n, delim.codeUnitAt(0), rowsPtr, rowsCapArg, endsPtr, endsCap, blobPtr, n);
+        if (r == -2) {
+          // 容量不足：内核把所需尺寸写回 rows[0..3]（行数 / 单元格数 / 字符数）
+          final need = rowsPtr.asTypedList(3);
+          rowsCap = need[0] < 1 ? 1 : need[0];
+          endsCap = need[1] < 1 ? 1 : need[1];
+          continue;
+        }
+        if (r < 0) return null;
+        if (r == 0) return <List<String>>[];
+        final counts = rowsPtr.asTypedList(r);
+        final ends = endsPtr.asTypedList(endsCap);
+        final blob = blobPtr.asTypedList(n);
+        final out = <List<String>>[];
+        var idx = 0;
+        for (var row = 0; row < r; row++) {
+          final cells = counts[row];
+          final line = <String>[];
+          for (var k = 0; k < cells; k++) {
+            final endOff = ends[idx];
+            final startOff = idx == 0 ? 0 : ends[idx - 1];
+            line.add(startOff == endOff ? '' : String.fromCharCodes(blob, startOff, endOff));
+            idx++;
+          }
+          out.add(line);
+        }
+        return out;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static final _ReusableUint16Buf _zhInBuf = _ReusableUint16Buf();
+  static final _ReusableUint16Buf _zhOutBuf = _ReusableUint16Buf();
+
+  /// 简繁单字映射（与 `ZhConvert._map` 逐位等价，长度恒等）。
+  /// [toTraditional] true = 简→繁，false = 繁→简。
+  /// null = 不可用/失败（调用方回退 Dart 实现）。
+  static String? zhConvert(String input, {required bool toTraditional}) {
+    if (!available || input.isEmpty) return null;
+    try {
+      final n = input.length;
+      final inPtr = _zhInBuf.ensure(n);
+      inPtr.asTypedList(n).setRange(0, n, input.codeUnits);
+      final outPtr = _zhOutBuf.ensure(n);
+      final r = _ppZhMap(inPtr, n, toTraditional ? 1 : 0, outPtr, n);
+      if (r != n) return null;
+      return String.fromCharCodes(outPtr.asTypedList(n));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 是否「看起来像繁体」（与 `ZhConvert.looksTraditional` 等价：命中任一简→繁表的键）。
+  /// null = 不可用/失败（调用方回退 Dart 实现）。
+  static bool? zhLooksTraditional(String input) {
+    if (!available) return null;
+    if (input.isEmpty) return false;
+    try {
+      final n = input.length;
+      final inPtr = _zhInBuf.ensure(n);
+      inPtr.asTypedList(n).setRange(0, n, input.codeUnits);
+      final r = _ppZhLooksTrad(inPtr, n);
+      if (r < 0) return null;
+      return r == 1;
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 /// 复用原生缓冲：只增不减（上限随最大输入走），避免每次调用都 malloc/free。
@@ -901,6 +1043,36 @@ class _ReusableInt32Buf {
     if (_ptr == null || _cap < need) {
       if (_ptr != null) malloc.free(_ptr!);
       _ptr = malloc.allocate<ffi.Int32>(need * ffi.sizeOf<ffi.Int32>());
+      _cap = need;
+    }
+    return _ptr!;
+  }
+}
+
+class _ReusableUint16Buf {
+  ffi.Pointer<ffi.Uint16>? _ptr;
+  int _cap = 0;
+
+  ffi.Pointer<ffi.Uint16> ensure(int count) {
+    final need = count < 16 ? 16 : count;
+    if (_ptr == null || _cap < need) {
+      if (_ptr != null) malloc.free(_ptr!);
+      _ptr = malloc.allocate<ffi.Uint16>(need * ffi.sizeOf<ffi.Uint16>());
+      _cap = need;
+    }
+    return _ptr!;
+  }
+}
+
+class _ReusableUint32Buf {
+  ffi.Pointer<ffi.Uint32>? _ptr;
+  int _cap = 0;
+
+  ffi.Pointer<ffi.Uint32> ensure(int count) {
+    final need = count < 16 ? 16 : count;
+    if (_ptr == null || _cap < need) {
+      if (_ptr != null) malloc.free(_ptr!);
+      _ptr = malloc.allocate<ffi.Uint32>(need * ffi.sizeOf<ffi.Uint32>());
       _cap = need;
     }
     return _ptr!;

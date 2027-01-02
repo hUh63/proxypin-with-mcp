@@ -209,10 +209,9 @@ class VdOverlayService : Service() {
     }
 
     override fun onDestroy() {
-        try {
-            sendCmd("stream stop")
-        } catch (_: Throwable) {
-        }
+        // 断开连接就够了：宿主在 socket EOF 时会把这个客户端彻底摘掉（不再编码/推帧），
+        // 这里再排一条 stream stop 也发不出去 —— 下面的 stopNetwork() 会把队列清空并
+        // 置 out=null，那条命令只会永远留在队列里。
         saveGeom()
         running = false
         isRunning = false
@@ -460,6 +459,10 @@ class VdOverlayService : Service() {
         }
         root = null
         imageView = null
+        // 这两个也必须清掉：它们是被移除的那棵 View 树的子节点，留着引用等于把
+        // 整棵窗口（含 ImageView 上的位图）挂在 Service 上一路带到下次 showWindow。
+        handleView = null
+        collapseBtn = null
         lp = null
     }
 
@@ -660,6 +663,19 @@ class VdOverlayService : Service() {
         synchronized(cmdLock) {
             streamQueue.clear()
             ctrlQueue.clear()
+        }
+        // 丢掉还没画上去的那一帧：换端口 / 宿主重启后它属于上一条连接，残留下来会被
+        // flushFrame 当成新画面画出来（旧宿主的最后一帧），而且位图还得等有关闭回。
+        val stale = synchronized(frameLock) {
+            val b = pendingBmp
+            pendingBmp = null
+            b
+        }
+        if (stale != null && !stale.isRecycled) {
+            try {
+                stale.recycle()
+            } catch (_: Throwable) {
+            }
         }
         val s: Socket?
         synchronized(sockLock) {

@@ -114,6 +114,11 @@ class _XmlViewerPageState extends State<XmlViewerPage> {
     SmartCompletion.load();
     SmartCompletion.enabled.addListener(_onSmartChanged);
     _applySmart();
+    // 语法检查要挂上 controller 监听才会随输入自动重跑：
+    // 以前只在 dispose 里 removeListener、却没有 addListener，也没有首次 schedule，
+    // 于是 XML 语法检查永远不会自动触发（只有手点刷新按钮才出结果）。
+    _controller.addListener(_onLintChanged);
+    _lintBinding.schedule(_controller, langLabel: 'XML', langKey: 'xml');
 
     if (Platforms.isDesktop() && widget.windowId != null) {
       HardwareKeyboard.instance.addHandler(_onKeyEvent);

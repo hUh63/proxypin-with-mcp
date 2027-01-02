@@ -295,6 +295,7 @@ class _H2Connection {
     var offset = 0;
     var end = payload.length;
     if ((flags & _flagPadded) != 0) {
+      if (payload.isEmpty) throw const FormatException('bad padding');
       final pad = payload[0];
       offset = 1;
       end -= pad;
@@ -304,6 +305,10 @@ class _H2Connection {
       // stream dependency (4B) + weight (1B)
       offset += 5;
     }
+    // 畸形帧（优先级字段越界 / 载荷为空）要在改状态之前就判掉：否则
+    // `sublistView(payload, offset, end)` 直接 RangeError，既没回 RST_STREAM
+    // 也留下了一个刚 putIfAbsent 出来的半成品流。
+    if (offset > end) throw const FormatException('bad headers frame');
     final st = _streams.putIfAbsent(sid, () => _Stream(sid));
     st.headerBlock.add(Uint8List.sublistView(payload, offset, end));
     if ((flags & _flagEndStream) != 0) st.endStream = true;
@@ -344,6 +349,7 @@ class _H2Connection {
     var offset = 0;
     var end = payload.length;
     if ((flags & _flagPadded) != 0) {
+      if (payload.isEmpty) throw const FormatException('bad padding');
       final pad = payload[0];
       offset = 1;
       end -= pad;

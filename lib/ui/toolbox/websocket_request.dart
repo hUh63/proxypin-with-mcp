@@ -541,8 +541,9 @@ class _WsMessage {
   bool get isSystem => bytes.isEmpty;
 
   String textPreview() {
-    if (isSystem) return utf8.decode(bytes);
-    return utf8.decode(bytes);
+    // 文本帧理论上都是合法 UTF-8，但对端发畸形帧时 utf8.decode 会抛 FormatException，
+    // 而这里是在 build 里调的 —— 一抛就是整页红屏。退化用 allowMalformed 兜住。
+    return utf8.decode(bytes, allowMalformed: true);
   }
 
   @override
@@ -567,11 +568,49 @@ class _PreviewDialog extends StatefulWidget {
 class _PreviewDialogState extends State<_PreviewDialog> {
   int tabIndex = 0; // 0: HEX, 1: TEXT
 
+  /// 预览内容按「这一份 bytes」缓存。
+  ///
+  /// 旧实现每次 build 都重新 utf8.decode + json.decode（jsonView 里还解了两遍），
+  /// 切页签/重建就整份重算一遍：几十 KB 的帧在切页签时会明显掉帧。
+  /// 这里解一次就好，字节换了（同一个 State 被复用到别的消息）才失效。
+  List<int>? _cacheFor;
+  bool _isJson = false;
+  String _textCache = '';
+  String _safePreviewCache = '';
+  String _hexCache = '';
+  dynamic _jsonValue;
+  bool _jsonParsed = false;
+
+  void _ensureCache() {
+    final bytes = widget.bytes;
+    if (identical(_cacheFor, bytes)) return;
+    _cacheFor = bytes;
+    _isJson = _isJsonBytes(bytes);
+    try {
+      _textCache = utf8.decode(bytes, allowMalformed: true);
+    } catch (_) {
+      _textCache = String.fromCharCodes(bytes);
+    }
+    _safePreviewCache = _safeTextPreview(bytes);
+    _hexCache = bytes.map(_intToHex).join(' ');
+    _jsonParsed = false;
+    _jsonValue = null;
+    if (_isJson) {
+      try {
+        _jsonValue = json.decode(_textCache);
+        _jsonParsed = true;
+      } catch (_) {
+        // 首字节像 JSON 但整体不是合法 JSON：按纯文本降级显示
+        _jsonParsed = false;
+        _jsonValue = null;
+      }
+    }
+  }
+
   List<String> get _tabLabels {
-    final isJson = isJsonText(widget.bytes);
     return [
-      if (isJson) 'JSON Text',
-      if (isJson) 'JSON',
+      if (_isJson) 'JSON Text',
+      if (_isJson) 'JSON',
       'TEXT',
       'HEX',
     ];
@@ -579,6 +618,7 @@ class _PreviewDialogState extends State<_PreviewDialog> {
 
   @override
   Widget build(BuildContext context) {
+    _ensureCache();
     final labels = _tabLabels;
     final index = tabIndex < labels.length ? tabIndex : 0;
     final Widget body;
@@ -590,14 +630,12 @@ class _PreviewDialogState extends State<_PreviewDialog> {
       case 'HEX':
         body = SingleChildScrollView(
           padding: const EdgeInsets.all(8),
-          child: SelectableText(widget.bytes.map(intToHex).join(" "),
-              contextMenuBuilder: ui_cm.contextMenu),
+          child: SelectableText(_hexCache, contextMenuBuilder: ui_cm.contextMenu),
         );
       default:
         body = SingleChildScrollView(
           padding: const EdgeInsets.all(8),
-          child: SelectableText(safeTextPreview(widget.bytes),
-              contextMenuBuilder: ui_cm.contextMenu),
+          child: SelectableText(_safePreviewCache, contextMenuBuilder: ui_cm.contextMenu),
         );
     }
     return AlertDialog(
@@ -623,46 +661,32 @@ class _PreviewDialogState extends State<_PreviewDialog> {
   }
 
   Widget jsonText() {
-    String body = utf8.decode(widget.bytes, allowMalformed: true);
-    dynamic jsonData;
-    try {
-      jsonData = json.decode(body);
-    } catch (e) {
-      jsonData = null;
-    }
-
+    final jsonData = _jsonParsed ? _jsonValue : null;
     if (jsonData == null) {
-      return SelectableText(safeTextPreview(widget.bytes), contextMenuBuilder: ui_cm.contextMenu);
+      return SelectableText(_safePreviewCache, contextMenuBuilder: ui_cm.contextMenu);
     }
 
     return JsonText(json: jsonData, indent: '    ', colorTheme: ColorTheme.of(context));
   }
 
   Widget jsonView() {
-    String body = utf8.decode(widget.bytes, allowMalformed: true);
-    dynamic jsonData;
-    try {
-      jsonData = json.decode(body);
-    } catch (e) {
-      jsonData = null;
-    }
-
+    final jsonData = _jsonParsed ? _jsonValue : null;
     if (jsonData == null) {
-      return SelectableText(safeTextPreview(widget.bytes), contextMenuBuilder: ui_cm.contextMenu);
+      return SelectableText(_safePreviewCache, contextMenuBuilder: ui_cm.contextMenu);
     }
 
-    return JsonViewer(json.decode(body), colorTheme: ColorTheme.of(context));
+    return JsonViewer(jsonData, colorTheme: ColorTheme.of(context));
   }
 
   //判断是否是json格式
-  bool isJsonText(List<int> bytes) {
+  bool _isJsonBytes(List<int> bytes) {
     return bytes.isNotEmpty && (bytes[0] == 0x7B || bytes[0] == 0x5B);
   }
 
-  String intToHex(int b) => b.toRadixString(16).padLeft(2, '0');
+  String _intToHex(int b) => b.toRadixString(16).padLeft(2, '0');
 
   /// Decode bytes to string, non-printable as '.'
-  String safeTextPreview(List<int> bytes) {
+  String _safeTextPreview(List<int> bytes) {
     try {
       return utf8.decode(bytes);
     } catch (_) {

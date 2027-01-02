@@ -1,3 +1,40 @@
+## v1.69.202 (1.4.2+723)
+
+### Rust 内核：CSV 解析 / 简繁转换下沉（UTF-16 in→out，与 Dart 回退逐位一致）
+- 新增 `pp_csv_records`（`rust/src/textkit.rs`）：`table_diff.dart::_splitRecords` 的等价内核，输出压平成 blob + 每格累计尾偏移 + 每行格数；**5.36 MB / 400 010 格的表 Rust 3.37ms（1594 MB/s），同算法结构的 Rust 复刻 20.4ms → 6.1×**（`cargo test --release -- bench_ --nocapture` 可复现）
+- 新增 `pp_zh_map` / `pp_zh_looks_trad` + `rust/src/zh_tables.rs`（从 Dart 表脚本生成的 2553 字常量表）：简繁单字映射按 UTF-16 码元直查静态表，**1 MB 文本 162.9µs（6147 MB/s）vs 复刻 2.83ms → 17.4×**
+- Dart 侧 `RustDiff.csvRecords/zhConvert/zhLooksTraditional`（`lib/native/rust_diff.dart`，复用缓冲 + null 回退），接入 `table_diff.dart::_splitRecords` 与 `zh_convert.dart`（原 Dart 实现一行未删，内核不可用时自动走回退）；Rust 单测 49 → 65 项，另加独立 Python 模型生成的随机向量对拍
+- `table_diff.dart`：`_cellEq` / 忽略顺序归一 / 按 key 取键三处**每格重编译一次 `RegExp(r'\s+')`** 的浪费 → 提升为文件级常量（忽略空白比较时 20 万次编译 → 0）
+
+### MCP：性能 + 正确性
+- `flow_view.dart` 帧文本截断以前对每个字符各分配一个 `String` + `Uint8List`（1.2MB 中文帧 ≈ 120 万次分配）→ 按 UTF-16 码元一趟算 UTF-8 字节数、零分配 substring；`messages()` 预算估算改 `utf8LengthOf`（每次少 1~2 遍全量 `utf8.encode` 分配）；`items.insert(0, …)` O(n²) → 倒序 add + reversed
+- `mcp_gate`（`McpGate.run`）：并发槽位改为**直接交接**（有等待者时不减计数，没人排队才归还）—— 修掉「先 `_running--` 再唤醒等待者」之间到达的新任务抢到额外名额导致在飞并发瞬时超过 `maxConcurrent` 的真空窗口
+- `mcp_scheduler`：到期任务动作抛异常时原先跳过「推进 executeAt」→ **失败动作每 10 秒重试一次、永不停止**（webhook 打爆对端 / HAR 反复写盘）；现在异常只记 ok=false，调度照常推进，失败不计入 `executedCount`
+- `mcp_server.dart` `Mcp-Session-Id` 为**空串**时 `_streamSessions['']!` 空值断言抛错且响应永不 close（GET /mcp 挂死）→ 空串归一为「未带会话」+ 空安全取值 + GET 入口 try/catch
+- `mcp_stdio_bridge`：stdin 改 `Utf8Decoder(allowMalformed: true)` —— 混进一个非 UTF-8 字节旧实现直接取消订阅，桥从此不再读任何输入（表现成「服务端一直不回话」）
+- 元信息深化：`initialize.instructions` 的分组图例改为**从当前启用工具现算**（原来手写 10 组，实际 20 组，漏了 analyze/mutate/diagnose/security/…）；`get_tool_catalog` 新增 `group_notes`（每组一句话说明，与图例同源）；`_serverInstructions()` 按启用指纹缓存
+- `McpAuditLog.recent` 不再整表 toList 再 sublist；`mcp_bridge` 64KB 体量判断改 `utf8LengthOf` 零分配
+- `mcp_h2_server`：HEADERS/DATA 帧 `PADDED`/`PRIORITY` 分支补边界检查（空载荷取 `payload[0]`、offset+5 越过 end 会 RangeError 且留下半成品流）
+
+### 虚拟屏：全面 bug 排查
+- `VdHost.java`：`serve()` 提前 return / 抛异常时进程**永不退出**（主线程仍卡在 Looper.loop），留下占着 VirtualDisplay + ImageReader 的僵尸宿主 → `finally` 里 `System.exit(1)`；`createDisplay()` 失败分支不释放刚申请的 ImageReader/HandlerThread（resize 回滚每失败一次多留一组）→ 走 `releaseDisplay()`；`releaseDisplay()` 先摘 onImageAvailable 回调再 close
+- `VdOverlayService.kt`：`onDestroy` 里那条 `sendCmd("stream stop")` 紧接 `stopNetwork()` 清队列，永远发不出去 → 删；`removeWindow` 漏清 `handleView/collapseBtn`（整棵 View 树 + 位图挂在 Service 上）；`stopNetwork` 丢弃残留 `pendingBmp`（换端口/宿主重启后旧宿主最后一帧会被当新画面画出来）
+- `vd_stream.dart`：`_connecting` bool → `_connectInFlight` 计数（两个入口同时 connect 时先结束的那个把 `isReconnecting` 提前清成 false，断线监听随即重复插重连）；`_connectInFlight++` 移到 try 内（`_closeSocket` 通知监听者抛异常会让计数永不归零→`isReconnecting` 永久 true）；`_reconnectLoop` 让位给在途建连（不再顶掉对方的 `_connSeq` 导致调用方误判连不上、退回 1.2s 截图）；删只写不读的 `_pending`
+- `vd_script.dart`：`VdCaptureCursor` 抓包列表变短/被清空时旧 `_hits` 未清 → 同 index 复用会**假命中**（`expect_request` 假成功）→ 新增 `resetTo()`；`pending` getter 降序遍历、遇小即停（不再每次轮询全量扫）
+- 虚拟屏页：宿主被系统杀后页面**永远停在「运行中」** → 截图失败时用 `currentDisplayId()`（3s 缓存）确认、连续两次判定停机并 `_markNotRunning()` 收回状态；`_previewW.clamp(120.0, maxWidth)` 在窄屏/分屏 maxWidth<120 时抛 ArgumentError（整卡红屏）→ 修下界
+- `vd_frame_view.dart`：frames 变 null（断流/清帧）时不清上一帧、在途解码回来又把旧帧画回去 → 加解码代次 + 清帧释放
+- `VirtualDisplay.scroll()` 非法方向写入 `lastCommandError`（之前只回 false，调用方看不到原因）
+
+### 其它工具 / UI / 安全
+- `lib/utils/curl.dart`：「复制为 cURL」multipart 文件名仍是双引号拼接 → `filename="$(whoami).txt"` 复制出来会在本机执行 `$(…)`；两处文件字段统一走 `_shQuote`（单引号 + `'\''`）；顺手删掉库文件里遗留的 `void main()` 示例
+- `xml_viewer.dart`：`initState` 从未 `addListener(_onLintChanged)` 也没首次 schedule → XML 语法检查永远不自动跑（只有手点刷新才出结果）；补齐（同 `json_viewer`）
+- `js_run.dart`：static 共享的 JS 引擎被任一窗口 dispose 无条件释放（多窗口互杀 → 另一页下一次运行空指针）；改引用计数只在最后一个页面关闭时释放；`_runCode` 先取局部引擎引用；`postFrame` 补 `mounted`
+- `num_convert.dart`：`hexToDouble` float64 分支缺上界检查（`BigInt.toInt()` 静默截断）→ 超 64 位输入返回假值 4.9e-324 → 加 `_maxUint64` 检查
+- `websocket_request.dart`：预览对话框 `json.decode` 解两遍 + hex 化/build 重算 → 按当前 bytes 懒缓存一次；`textPreview` 两个分支一模一样且无 `allowMalformed`（非法 UTF-8 整页红屏）→ 修
+- `web_socket.dart`（抓包详情 WS 预览）：同一份「每次 build 重复 `json.decode`」→ 懒缓存解析结果
+- `tool_action_bar.dart` `ToolPillTabs`：窄屏 / 系统大字体下胶囊内 Row 溢出、`Text(maxLines: 1)` 无 overflow 被硬切 → 内容整块 `FittedBox(scaleDown)`（放得下 scale=1 视觉不变，放不下等比缩小，不截断不溢出）
+- 测试：`rust_textkit_test`、`curl_quote_test`、`num_convert_test`、`tool_pill_tabs_overflow_test`，以及 MCP/虚拟屏新增用例（并发闸门交接、空 Session-Id、flow 消息预算、instructions 分组、连接在途计数、帧分片粘包、游标 resetTo）
+
 ## v1.69.201 (1.4.2+722)
 
 ### 不再兼容旧版：旧 MCP 协议栈与兼容层整体删除

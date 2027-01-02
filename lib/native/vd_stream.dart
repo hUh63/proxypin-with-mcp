@@ -26,7 +26,6 @@ class VirtualDisplayStream {
 
   Socket? _socket;
   StreamSubscription<Uint8List>? _sub;
-  Uint8List _pending = Uint8List(0);
   int _port = 0;
   int _maxWidth = 360;
   int _fps = 60;
@@ -41,7 +40,11 @@ class VirtualDisplayStream {
   /// 用户主动关闭时置 false，停止自动重连
   bool _wantConnected = false;
   bool _reconnecting = false;
-  bool _connecting = false;
+
+  /// 在途的 connect() 数量（不是 bool：页面预览 + 悬浮小窗 + 自动重连可能同时在建连，
+  /// 用 bool 的话先完成的那次会把标志清掉，isReconnecting 提前变 false，
+  /// 断线监听就会在另一次建连还在握手时又插一次 status()+connect()）。
+  int _connectInFlight = 0;
   int _connSeq = 0;
 
   /// 握手 ack 等待者：只有宿主回 `ack hello` 才把连接标为 connected。
@@ -78,7 +81,7 @@ class VirtualDisplayStream {
 
   /// 正在主动建连 / 自动重连中：UI 的断线回调应跳过这个窗口，
   /// 否则主动 connect() 内的临时断开会触发重复 status()+connect() 竞态。
-  bool get isReconnecting => _connecting || _reconnecting;
+  bool get isReconnecting => _connectInFlight > 0 || _reconnecting;
 
   /// 当前请求的目标帧率 / 宽度 / 格式
   int get targetFps => _fps;
@@ -118,14 +121,16 @@ class VirtualDisplayStream {
     }
     // 重连循环里不能把用户刚 close() 掉的 _wantConnected 又置回 true
     if (autoReconnect) _wantConnected = true;
-    _connecting = true;
+    _connectInFlight++;
     final seq = ++_connSeq;
-    // 主动重连窗口内不把 connected 置 false，避免通知 UI 触发重复 status()+connect() 竞态
-    await _closeSocket(keepConnected: true);
-    _port = port;
-    final helloDone = Completer<bool>();
-    _helloCompleter = helloDone;
     try {
+      // 主动重连窗口内不把 connected 置 false，避免通知 UI 触发重复 status()+connect() 竞态
+      // （放在 try 里：关闭旧连接要通知监听者，万一监听者抛异常也不能让
+      //  _connectInFlight 永远减不回去 —— 那样 isReconnecting 会永远为 true）
+      await _closeSocket(keepConnected: true);
+      _port = port;
+      final helloDone = Completer<bool>();
+      _helloCompleter = helloDone;
       final socket = await Socket.connect('127.0.0.1', port, timeout: const Duration(seconds: 2));
       // 期间又换了连接/已关闭：丢弃这次结果（close() 会递增 _connSeq，
       // 因此不能拿 _wantConnected 判断：autoReconnect=false 单独 connect 时它为 false）
@@ -141,7 +146,6 @@ class VirtualDisplayStream {
         socket.setOption(SocketOption.tcpNoDelay, true);
       } catch (_) {}
       _socket = socket;
-      _pending = Uint8List(0);
       _resetFpsWindow();
       _sub = socket.listen(
         (chunk) => _onData(chunk, socket),
@@ -185,7 +189,7 @@ class VirtualDisplayStream {
       }
       return false;
     } finally {
-      _connecting = false;
+      _connectInFlight--;
     }
   }
 
@@ -291,7 +295,6 @@ class VirtualDisplayStream {
     try {
       s?.destroy();
     } catch (_) {}
-    _pending = Uint8List(0);
     _accLen = 0;
   }
 
@@ -323,7 +326,6 @@ class VirtualDisplayStream {
     try {
       old?.destroy();
     } catch (_) {}
-    _pending = Uint8List(0);
     _accLen = 0;
   }
 
@@ -335,6 +337,10 @@ class VirtualDisplayStream {
         if (!_wantConnected) return;
         // 别的入口（页面重新 connect / 切了端口）已经连上了：让位退出，别把它顶掉。
         if (isConnected) return;
+        // 别的入口正在建连（页面/悬浮窗刚发起的 connect 还在握手）：这时再插一次
+        // connect 会把它的 _connSeq 顶掉，那边返回 false 后调用方就会误以为
+        // 「连不上」并切回定时截图 —— 等它出结果，下一拍再看。
+        if (_connectInFlight > 0) continue;
         if (await connect(_port, maxWidth: _maxWidth, fps: _fps, format: _format, autoReconnect: false)) {
           return;
         }

@@ -39,6 +39,9 @@ class _VdFrameViewState extends State<VdFrameView> {
   Uint8List? _pending;
   int _decodeWidth = 0;
 
+  /// 解码代次：清帧（bytes 变 null）时递增，让在途解码回来时作废，避免旧帧把画面又画回去。
+  int _gen = 0;
+
   @override
   void initState() {
     super.initState();
@@ -53,7 +56,18 @@ class _VdFrameViewState extends State<VdFrameView> {
     final widthChanged = (widget.decodeWidth ?? 0) != _decodeWidth;
     if (widthChanged) _decodeWidth = widget.decodeWidth ?? 0;
     final b = widget.bytes;
-    if (b != null && b.isNotEmpty && (b != oldWidget.bytes || widthChanged)) {
+    if (b == null || b.isEmpty) {
+      // 断流 / 清帧：必须把上一帧清掉并作废排队中的解码，否则画面会永远停在最后一帧。
+      _gen++;
+      _pending = null;
+      final old = _image;
+      if (old != null) {
+        _image = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+      }
+      return;
+    }
+    if (b != oldWidget.bytes || widthChanged) {
       _enqueue(b);
     }
   }
@@ -68,6 +82,7 @@ class _VdFrameViewState extends State<VdFrameView> {
   }
 
   Future<void> _decode(Uint8List bytes) async {
+    final gen = _gen;
     ui.Codec? codec;
     ui.Image? img;
     try {
@@ -81,7 +96,7 @@ class _VdFrameViewState extends State<VdFrameView> {
       // getNextFrame 抛异常时也必须释放 codec，否则每帧坏数据都会泄漏原生解码器
       codec?.dispose();
     }
-    if (!mounted) {
+    if (!mounted || gen != _gen) {
       img?.dispose();
       _decoding = false;
       _pending = null;

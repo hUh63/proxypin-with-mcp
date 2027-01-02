@@ -7,6 +7,8 @@
 /// 纯 Dart，无 Flutter 依赖，可直接单测。
 library;
 
+import 'package:proxypin/native/rust_diff.dart';
+
 /// 一张解析好的表格。
 class TableData {
   /// 表头。取第一行。
@@ -137,6 +139,10 @@ List<String> _syntheticHeader(int n) => <String>[for (var i = 0; i < n; i++) '�
 
 /// 按分隔符切记录，处理引号包裹与引号内换行。
 List<List<String>> _splitRecords(String text, String delim) {
+  // Rust 内核（UTF-16 in/out，语义与下面的 Dart 实现逐位一致，两侧单测对拍）。
+  // 大文件（几十 MB 的 CSV）上省掉的是「逐字符 StringBuffer 拼 + 每格一次 toString」。
+  final native = RustDiff.csvRecords(text, delim);
+  if (native != null) return native;
   final rows = <List<String>>[];
   var row = <String>[];
   final cell = StringBuffer();
@@ -194,6 +200,11 @@ List<List<String>> _splitRecords(String text, String delim) {
   }
   return rows;
 }
+
+/// 单元格归一化用的空白正则。**必须复用这一个实例**：原来在 `_cellEq` 里每比较
+/// 一个单元格就 `RegExp(r'\s+')` 一次（紧凑循环里等于每格重编译一次正则），
+/// 大表 + 「忽略空白」勾上时是最大的一处白烧 CPU。RegExp 实例不可变，复用完全等价。
+final RegExp _wsRun = RegExp(r'\s+');
 
 /// 列的状态。
 enum TableColumnState { unchanged, changed, added, removed }
@@ -454,8 +465,8 @@ bool _cellEq(String a, String b, {required bool ignoreCase, required bool ignore
   var x = a;
   var y = b;
   if (ignoreWhitespace) {
-    x = x.replaceAll(RegExp(r'\s+'), ' ').trim();
-    y = y.replaceAll(RegExp(r'\s+'), ' ').trim();
+    x = x.replaceAll(_wsRun, ' ').trim();
+    y = y.replaceAll(_wsRun, ' ').trim();
   }
   if (ignoreCase) return x.toLowerCase() == y.toLowerCase();
   return x == y;
@@ -525,7 +536,7 @@ List<TableRowDiff> _alignRowsIgnoreOrder(
 }) {
   String norm(String s) {
     var v = s;
-    if (ignoreWhitespace) v = v.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (ignoreWhitespace) v = v.replaceAll(_wsRun, ' ').trim();
     if (ignoreCase) v = v.toLowerCase();
     return v;
   }
@@ -653,7 +664,7 @@ List<TableRowDiff> _alignRowsByKey(
     if (rowIdx >= rows.length) return '';
     final r = rows[rowIdx];
     if (keyIdx >= r.length) return '';
-    final v = ignoreWhitespace ? r[keyIdx].replaceAll(RegExp(r'\s+'), ' ').trim() : r[keyIdx];
+    final v = ignoreWhitespace ? r[keyIdx].replaceAll(_wsRun, ' ').trim() : r[keyIdx];
     return ignoreCase ? v.toLowerCase() : v;
   }
 

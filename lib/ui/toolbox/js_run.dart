@@ -41,6 +41,14 @@ class _JavaScriptState extends State<JavaScript> {
 
   static JavascriptRuntime? flutterJs;
 
+  /// 还活着的 JS 工具页数量。
+  ///
+  /// [flutterJs] 是 static 共享的（桌面多窗口会同时开两个 JS 页）：以前 dispose
+  /// 无条件 `flutterJs?.dispose(); flutterJs = null;`，关掉其中一个窗口就把另一个
+  /// 正在用的引擎释放掉，剩下那个页面下一次「运行」直接空指针崩溃。改成引用计数，
+  /// 最后一个页面关闭时才释放。
+  static int _livePages = 0;
+
   late CodeForgeController code;
 
   late final LintBinding _lintBinding = LintBinding();
@@ -61,6 +69,7 @@ class _JavaScriptState extends State<JavaScript> {
   @override
   void initState() {
     super.initState();
+    _livePages++;
     if (resetEnvironment || flutterJs == null) {
       flutterJs = getJavascriptRuntime(xhr: false);
     }
@@ -86,7 +95,8 @@ class _JavaScriptState extends State<JavaScript> {
     _lintBinding.dispose();
     code.dispose();
     outputScrollController.dispose();
-    if (resetEnvironment) {
+    if (_livePages > 0) _livePages--;
+    if (resetEnvironment && _livePages == 0) {
       flutterJs?.dispose();
       flutterJs = null;
     }
@@ -101,9 +111,9 @@ class _JavaScriptState extends State<JavaScript> {
 
   void _scrollOutputToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (outputScrollController.hasClients) {
-        outputScrollController.jumpTo(outputScrollController.position.maxScrollExtent);
-      }
+      // 回调是下一帧才跑的：这期间页面可能已经销毁（controller 也一起 dispose 了）。
+      if (!mounted || !outputScrollController.hasClients) return;
+      outputScrollController.jumpTo(outputScrollController.position.maxScrollExtent);
     });
   }
 
@@ -127,6 +137,10 @@ class _JavaScriptState extends State<JavaScript> {
 
   Future<void> _runCode() async {
     final cs = Theme.of(context).colorScheme;
+    // 取本地的引擎引用：跑的过程中页面可能被关掉（dispose 会把静态 flutterJs 置空），
+    // 继续用 `flutterJs!` 会在 await 之后空指针崩溃。
+    final runtime = flutterJs;
+    if (runtime == null) return;
     FocusScope.of(context).unfocus();
     setState(() {
       outLines.clear();
@@ -134,9 +148,9 @@ class _JavaScriptState extends State<JavaScript> {
     });
     try {
       // while(true) / 永不 resolve 的 promise 会把页面挂死：旧实现没有任何超时。
-      var jsResult = await flutterJs!.evaluateAsync(code.text).timeout(const Duration(seconds: 10));
+      var jsResult = await runtime.evaluateAsync(code.text).timeout(const Duration(seconds: 10));
       if (jsResult.isPromise || jsResult.rawResult is Future) {
-        jsResult = await flutterJs!.handlePromise(jsResult).timeout(const Duration(seconds: 10));
+        jsResult = await runtime.handlePromise(jsResult).timeout(const Duration(seconds: 10));
       }
       if (!mounted) return;
       if (jsResult.isError) {

@@ -95,10 +95,18 @@ class McpStdioBridge {
 
     // 背压 + 串行队列：pause(stdin) 期间不再从管道读新行，上一行转发完成后才 resume，
     // 避免高并发批量 RPC 把 stdout/HttpClient 打成乱序或堆爆内存。
+    //
+    // 解码器必须容忍畸形字节（allowMalformed）：`utf8.decoder` 默认严格模式，
+    // 终端里混进一个非 UTF-8 字节（粘贴了二进制/GBK 内容）就会让整条 stdin 流
+    // 抛 FormatException 并且**订阅被取消** —— 桥进程从此不再读任何输入，
+    // 客户端看到的是「服务端一直不回话」，必须重启 IDE 才能恢复。
     Future<void> chain = Future<void>.value();
     var paused = false;
     late final StreamSubscription<String> sub;
-    sub = stdin.transform(utf8.decoder).transform(const LineSplitter()).listen(
+    sub = stdin
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .transform(const LineSplitter())
+        .listen(
       (line) {
         if (line.trim().isEmpty) return;
         sub.pause();

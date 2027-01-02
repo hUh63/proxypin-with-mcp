@@ -162,6 +162,24 @@ class _PacketPreviewDialogState extends State<PacketPreviewDialog> {
       WsPayloadDecoder.decode(Uint8List.fromList(widget.bytes), AppLocalizations.of(context)!);
   late final bool _isJson = _decoded.text != null && WsPayloadDecoder.looksJson(_decoded.text!);
 
+  /// JSON 解析结果只算一次：`jsonText()` 与 `jsonView()` 以前每次 build 都各自
+  /// `json.decode` 一遍（切页签、主题变化会重建整个 Dialog → 大帧每次重解析两遍）。
+  bool _jsonParsed = false;
+  dynamic _parsedJson;
+
+  dynamic get _jsonOrNull {
+    if (!_jsonParsed) {
+      _jsonParsed = true;
+      final body = _decoded.text ?? safeTextPreview(widget.bytes);
+      try {
+        _parsedJson = json.decode(body);
+      } catch (_) {
+        _parsedJson = null;
+      }
+    }
+    return _parsedJson;
+  }
+
   @override
   Widget build(BuildContext context) {
     final tabs = <Tab>[];
@@ -276,14 +294,7 @@ class _PacketPreviewDialogState extends State<PacketPreviewDialog> {
   }
 
   Widget jsonText() {
-    var body = _decoded.text ?? safeTextPreview(widget.bytes);
-    dynamic jsonData;
-    try {
-      jsonData = json.decode(body);
-    } catch (e) {
-      jsonData = null;
-    }
-
+    final jsonData = _jsonOrNull;
     if (jsonData == null) {
       return SelectableText(safeTextPreview(widget.bytes), contextMenuBuilder: ui_cm.contextMenu);
     }
@@ -292,8 +303,11 @@ class _PacketPreviewDialogState extends State<PacketPreviewDialog> {
   }
 
   Widget jsonView() {
-    var body = _decoded.text ?? safeTextPreview(widget.bytes);
-    return JsonViewer(json.decode(body), colorTheme: ColorTheme.of(context));
+    final jsonData = _jsonOrNull;
+    if (jsonData == null) {
+      return SelectableText(safeTextPreview(widget.bytes), contextMenuBuilder: ui_cm.contextMenu);
+    }
+    return JsonViewer(jsonData, colorTheme: ColorTheme.of(context));
   }
 
   /// Decode bytes to string, non-printable as '.'

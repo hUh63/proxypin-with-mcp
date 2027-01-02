@@ -32,6 +32,9 @@ import 'dart:typed_data';
 class NumConvert {
   NumConvert._();
 
+  /// 64 位无符号上限（float64 的位模式）。做成常量，避免每次调用都新建 BigInt。
+  static final BigInt _maxUint64 = (BigInt.one << 64) - BigInt.one;
+
   /// 任意 2~36 进制互转。返回 null 表示输入不是该进制下的合法整数。
   static String? radix(String input, {required int from, required int to}) {
     if (from < 2 || from > 36 || to < 2 || to > 36) return null;
@@ -122,6 +125,10 @@ class NumConvert {
         final data = ByteData(4)..setUint32(0, bits.toInt());
         return data.getFloat32(0);
       }
+      // 和上面 float32 分支一样先卡上界：不卡的话 17 位以上的 hex 会被
+      // BigInt.toInt() 静默截成 64 位（可能还变负数），setUint64 要么抛
+      // RangeError、要么把截断后的值当成正经位模式，解出一个假 double。
+      if (bits > _maxUint64) return null;
       final data = ByteData(8)..setUint64(0, bits.toInt());
       return data.getFloat64(0);
     } catch (_) {

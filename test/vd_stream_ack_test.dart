@@ -14,12 +14,14 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxypin/native/vd_stream.dart';
 
-/// 假宿主：[answerCommands]=false 时对控制命令一言不发（模拟宿主卡住/回执丢失）
+/// 假宿主：[answerCommands]=false 时对控制命令一言不发（模拟宿主卡住/回执丢失）；
+/// [helloDelayMs] > 0 时故意晚一点回 `ack hello`（模拟握手慢，用来测并发建连）
 Future<ServerSocket> _fakeHost(
   List<String> received, {
   bool answerCommands = true,
   bool answerHello = true,
   bool pushSize = false,
+  int helloDelayMs = 0,
 }) async {
   final server = await ServerSocket.bind('127.0.0.1', 0);
   server.listen((socket) {
@@ -31,7 +33,17 @@ Future<ServerSocket> _fakeHost(
         received.add(line);
         if (line.startsWith('hello ')) {
           if (answerHello) {
-            socket.add(utf8.encode('ack hello v2\n'));
+            if (helloDelayMs > 0) {
+              Future<void>.delayed(Duration(milliseconds: helloDelayMs), () {
+                try {
+                  socket.add(utf8.encode('ack hello v2\n'));
+                } catch (_) {
+                  // 客户端已经断开（被后来的 connect 顶掉）：这条 ack 没人要了
+                }
+              });
+            } else {
+              socket.add(utf8.encode('ack hello v2\n'));
+            }
           }
         } else if (line.startsWith('stream ')) {
           // 宿主在 reader 线程里直接处理 stream 命令，不回执
@@ -144,5 +156,27 @@ void main() {
     expect(await stream.connect(server.port, token: 'tok', autoReconnect: false), isTrue);
     await Future<void>.delayed(const Duration(milliseconds: 40));
     expect(received.where((e) => e.startsWith('hello ')).length, 1);
+  });
+
+  test('两次 connect 同时在途：先返回的那次不能把 isReconnecting 清成 false', () async {
+    final received = <String>[];
+    // 宿主握手慢（400ms）：第二个 connect 还在握手时，第一个已经被顶掉返回了
+    final server = await _fakeHost(received, helloDelayMs: 400);
+    addTearDown(() => server.close());
+    final stream = VirtualDisplayStream.instance;
+
+    final first = stream.connect(server.port, token: 'tok1', autoReconnect: false);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    final second = stream.connect(server.port, token: 'tok2', autoReconnect: false);
+
+    expect(await first, isFalse, reason: '被后来的 connect 顶掉，必须如实返回失败');
+    expect(stream.isReconnecting, isTrue,
+        reason: '第二个 connect 还在握手，isReconnecting 提前变 false 会让 UI 再插一次建连');
+
+    expect(await second, isTrue);
+    expect(stream.isConnected, isTrue);
+    expect(stream.isReconnecting, isFalse, reason: '两次建连都结束了');
+    await stream.close();
+    expect(stream.isReconnecting, isFalse);
   });
 }

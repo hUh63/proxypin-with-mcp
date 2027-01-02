@@ -253,8 +253,25 @@ class VdCaptureCursor {
   /// 还没被消费掉的命中项（index >= sinceIndex），最新在前
   Iterable<VdCaptureHit> get pending sync* {
     for (final hit in _hits) {
-      if (hit.index >= sinceIndex) yield hit;
+      // _hits 恒按 index 降序（poll 头部插入 / debugSeed 按序插入）：一旦小于起点，
+      // 后面只会更小，直接收尾。以前每个 300ms 轮询都要把整段历史走完
+      // （脚本跑 30 秒、几百条请求时是纯浪费）。
+      if (hit.index < sinceIndex) break;
+      yield hit;
     }
+  }
+
+  /// 抓包列表被清空/缩短到 [total] 时的游标对齐。
+  ///
+  /// 除了把扫描游标与断言起点夹回当前长度，还必须丢掉 index >= total 的旧命中项：
+  /// 列表清空后同一个下标会被新请求复用，旧命中项留着会被 [pending] 当成
+  /// 「尚未断言的新请求」再次命中（假的 expect_request 成功）。
+  /// [poll] 内部走同一条路径；外部在「清空抓包记录」后也可以主动调一次。
+  void resetTo(int total) {
+    final limit = total < 0 ? 0 : total;
+    _scanCursor = limit;
+    _hits.removeWhere((h) => h.index >= limit);
+    if (sinceIndex > limit) sinceIndex = limit;
   }
 
   /// 增量扫描：只处理上次之后新到的请求，返回本次新增的命中项。
@@ -265,8 +282,7 @@ class VdCaptureCursor {
       final total = bridge.sourceLength;
       if (total < _scanCursor) {
         // 抓包列表被清空/重置过：游标跟着回到当前长度，不回溯历史
-        _scanCursor = total;
-        sinceIndex = sinceIndex > total ? total : sinceIndex;
+        resetTo(total);
       }
       if (total > _scanCursor) {
         // 升序扫新到区间 + 头部插入 → 始终保持「最新在前」

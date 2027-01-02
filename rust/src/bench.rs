@@ -206,3 +206,139 @@ fn bench_similarity_bitlcs_vs_classic() {
         classic.as_secs_f64() / bit.as_secs_f64()
     );
 }
+
+// ---------------------------------------------------------------------------
+// v1.69 文本工具内核：CSV 记录切分 / 简繁单字映射
+// ---------------------------------------------------------------------------
+
+/// 造一份「真 CSV」：每行 10 列，混着中文、引号转义、引号内逗号与引号内换行。
+fn sample_csv(rows: usize) -> String {
+    let mut s = String::with_capacity(rows * 160);
+    s.push_str("id,name,email,city,note,amount,status,created_at,remark,tag\n");
+    for i in 0..rows {
+        s.push_str(&format!(
+            "{},张三{},\"user{}@example.com\",\"北京市, 朝阳区\",\"说 \"\"你好\"\" 的第 {} 行\",{}.50,active,2026-01-{:02} 12:00:00,,\"a,b\"\n",
+            i, i, i, i, i, (i % 28) + 1
+        ));
+    }
+    s
+}
+
+/// Rust 侧实测：`pp_csv_records` 切分 4 万行 CSV 的耗时与吞吐，
+/// 并与「逐格一个 Vec<u16>」的 Dart 直译结构（`csv_records_ref`）对照。
+#[test]
+fn bench_csv_records_40k_rows() {
+    let csv = sample_csv(40_000);
+    let bytes = csv.len();
+    let text: Vec<u16> = csv.encode_utf16().collect();
+    // 先探一次尺寸（-2 协议），再按实际需求分配输出缓冲
+    let mut probe = [0u32; 8];
+    let r = crate::textkit::pp_csv_records(
+        text.as_ptr(),
+        text.len(),
+        b',' as i32,
+        probe.as_mut_ptr(),
+        8,
+        std::ptr::null_mut(),
+        0,
+        std::ptr::null_mut(),
+        0,
+    );
+    assert_eq!(r, -2);
+    let mut rows = vec![0u32; probe[0] as usize];
+    let mut ends = vec![0u32; probe[1] as usize];
+    let mut blob = vec![0u16; probe[2] as usize];
+    let mut got = 0i32;
+    let flat = min_of(20, || {
+        got = crate::textkit::pp_csv_records(
+            text.as_ptr(),
+            text.len(),
+            b',' as i32,
+            rows.as_mut_ptr(),
+            rows.len(),
+            ends.as_mut_ptr(),
+            ends.len(),
+            blob.as_mut_ptr(),
+            blob.len(),
+        );
+    });
+    assert_eq!(got, probe[0] as i32);
+    // 对照：Dart 的「每格一个 StringBuffer」结构直译（每格一次小分配 + 两次拷贝）
+    let naive = min_of(20, || {
+        let v = crate::textkit::csv_records_ref(&text, b',' as u16);
+        std::hint::black_box(v.len());
+    });
+    eprintln!(
+        "bench_csv_records_40k_rows: 输入 {:.2} MB({} code units) → {} 行 / {} 格；flat(Rust 内核)={:?} ({:.1} MB/s) | naive(Dart 结构直译)={:?} ({:.1} MB/s) | 提速 {:.1}x",
+        bytes as f64 / 1048576.0,
+        text.len(),
+        probe[0],
+        probe[1],
+        flat,
+        bytes as f64 / 1048576.0 / flat.as_secs_f64(),
+        naive,
+        bytes as f64 / 1048576.0 / naive.as_secs_f64(),
+        naive.as_secs_f64() / flat.as_secs_f64(),
+    );
+}
+
+/// 造一份中文长文本（约 1 MB）：混合简繁与标点。
+fn sample_zh(target_chars: usize) -> String {
+    let unit = "本工具用于对接口请求与响应做对比分析，包含简繁转换、编码识别、差异高亮等功能。";
+    let mut s = String::with_capacity(target_chars * 3);
+    while s.chars().count() < target_chars {
+        s.push_str(unit);
+    }
+    s
+}
+
+/// Rust 侧实测：`pp_zh_map` 转换 1 MB 中文（约 34 万汉字）的耗时与吞吐。
+/// 对照实现 `naive_zh_map` 直译 Dart 的 `input.runes` + `Map<int,int>` 查表。
+#[test]
+fn bench_zh_map_1mb() {
+    fn naive_zh_map(input: &[u16], map: &std::collections::HashMap<u16, u16>) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::with_capacity(input.len());
+        for c in input {
+            match map.get(c) {
+                Some(v) => out.push(*v),
+                None => out.push(*c),
+            }
+        }
+        out
+    }
+    let text = sample_zh(350_000);
+    let bytes = text.len();
+    let chars = text.chars().count();
+    let input: Vec<u16> = text.encode_utf16().collect();
+    // 用与内核同一套表构建 HashMap（只为了给对照实现一个等价输入）
+    let mut map: std::collections::HashMap<u16, u16> = std::collections::HashMap::new();
+    for (a, b) in crate::zh_tables::SIMP.chars().zip(crate::zh_tables::TRAD.chars()) {
+        if a != b {
+            map.insert(a as u16, b as u16);
+        }
+    }
+    let mut out = vec![0u16; input.len()];
+    let mut n = 0i32;
+    let fast = min_of(20, || {
+        n = crate::textkit::pp_zh_map(input.as_ptr(), input.len(), 1, out.as_mut_ptr(), out.len());
+    });
+    assert_eq!(n, input.len() as i32);
+    let mut naive_len = 0usize;
+    let naive = min_of(20, || {
+        let v = naive_zh_map(&input, &map);
+        naive_len = v.len();
+        std::hint::black_box(&v);
+    });
+    assert_eq!(naive_len, input.len());
+    eprintln!(
+        "bench_zh_map_1mb: 输入 {:.2} MB({} 汉字) → {} code units；pp_zh_map={:?} ({:.1} MB/s) | naive(runes+HashMap 直译)={:?} ({:.1} MB/s) | 提速 {:.1}x",
+        bytes as f64 / 1048576.0,
+        chars,
+        input.len(),
+        fast,
+        bytes as f64 / 1048576.0 / fast.as_secs_f64(),
+        naive,
+        bytes as f64 / 1048576.0 / naive.as_secs_f64(),
+        naive.as_secs_f64() / fast.as_secs_f64(),
+    );
+}

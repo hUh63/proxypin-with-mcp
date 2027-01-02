@@ -1428,10 +1428,33 @@ class McpServer {
 
   /// GET /mcp — 建立 SSE 输出流（Streamable HTTP 的 GET 模式）
   void _handleStreamableHttpGet(io.HttpRequest request) {
-    final sessionId = request.headers.value('Mcp-Session-Id');
-    if (sessionId != null &&
-        sessionId.isNotEmpty &&
-        !_streamSessions.containsKey(sessionId)) {
+    // 这个入口是 fire-and-forget 调用的（见 handleRequest），外面没有 try/catch：
+    // 这里抛出的任何异常都会变成「未捕获异步错误」，而且 response 永远不会
+    // close —— 连接就挂在服务器上直到超时。所以整段自己兜底。
+    try {
+      _handleStreamableHttpGetInner(request);
+    } catch (e) {
+      logger.e('MCP GET /mcp failed', error: e);
+      try {
+        final response = request.response;
+        _setCorsHeaders(response);
+        response.statusCode = io.HttpStatus.internalServerError;
+        response.write(jsonEncode({'error': '$e'}));
+        response.close();
+      } catch (_) {
+        // 头已经发出去了（已经是 200 SSE 流）：只能放弃这条连接
+      }
+    }
+  }
+
+  void _handleStreamableHttpGetInner(io.HttpRequest request) {
+    final rawSessionId = request.headers.value('Mcp-Session-Id');
+    // 空值的 Mcp-Session-Id 头（客户端拼串打错、代理转发加了空头）按「没带」处理。
+    // 旧实现只判 null 不判 isEmpty：下面 `_streamSessions[sessionId]!` 直接抛
+    // 空值断言错误（对应会话根本不存在），整个 GET 请求挂死。
+    final sessionId =
+        (rawSessionId != null && rawSessionId.isNotEmpty) ? rawSessionId : null;
+    if (sessionId != null && !_streamSessions.containsKey(sessionId)) {
       final response = request.response;
       _setCorsHeaders(response);
       response.statusCode = io.HttpStatus.notFound;
@@ -1448,8 +1471,11 @@ class McpServer {
     // 关联到会话（若有），并续期
     if (sessionId != null) {
       _touchSession(sessionId);
-      _streamSessions[sessionId]!.stream = response;
-      logger.i('MCP streamable HTTP session $sessionId connected (GET)');
+      final session = _streamSessions[sessionId];
+      if (session != null) {
+        session.stream = response;
+        logger.i('MCP streamable HTTP session $sessionId connected (GET)');
+      }
     }
 
     response.write('event: endpoint\ndata: /mcp\n\n');
@@ -1463,8 +1489,9 @@ class McpServer {
     void onGone() {
       _removeSseConnection(response);
       if (sessionId != null) {
-        if (_streamSessions[sessionId]?.stream == response) {
-          _streamSessions[sessionId]!.stream = null;
+        final session = _streamSessions[sessionId];
+        if (session != null && session.stream == response) {
+          session.stream = null;
         }
         // 流断了就摘掉订阅，否则订阅表里会留下永远推不到的死会话
         _forgetSubscriptions(sessionId);
@@ -2749,6 +2776,9 @@ class McpServer {
     _catalogKey = null;
     _briefToolsCache = null;
     _briefToolsKey = null;
+    // instructions 里的分组图例也是从工具表派生的，一并失效
+    _instructionsCache = null;
+    _instructionsKey = null;
   }
 
   List<Map<String, dynamic>> _officialToolsJson() {
@@ -3451,20 +3481,59 @@ class McpServer {
     return buffer.toString().trim();
   }
 
-  /// initialize 返回给模型的服务端说明。
+  /// 能力分组的一句话说明。
   ///
-  /// 工具一百多个，先把「按能力分组」和「读写优先级」讲清楚，模型才不会
-  /// 在 tools/list 里逐条猜，也更容易把 list_* 与 set_*/update_*/remove_* 配对使用。
-  static String _serverInstructions() =>
+  /// `initialize.instructions` 与 `get_tool_catalog` 共用这一份表：以前
+  /// instructions 里是手写的 10 组清单，而实际分组有 20 个（analyze / mutate /
+  /// history / diagnose / security / network_condition / websocket / quic /
+  /// artex …），没被列进去的组模型只能靠猜；`get_tool_catalog` 也只给组名不给
+  /// 「这组是干什么的」，模型得先把整组 schema 拉下来才知道值不值得用。
+  static const Map<String, String> _groupLegends = {
+    'capture': 'read, search, export, compare or replay captured traffic',
+    'rules': 'hosts, block, rewrite, map-local, reverse-proxy and favorites rules',
+    'breakpoint': 'intercept rules and pending paused flows',
+    'scripts': 'scripts and workflows',
+    'ssl': 'certificate status, SSL proxying scope and JA3 fingerprints',
+    'environment': 'script environment variables',
+    'history': 'previously saved capture sessions',
+    'network_condition': 'weak-network simulation profiles',
+    'websocket': 'paused WebSocket frames',
+    'quic': 'QUIC sessions',
+    'security': 'security audit, entropy and API-key detection',
+    'device': 'drive a connected Android device or the hidden virtual display',
+    'server': 'start/stop/status/config of the proxy itself',
+    'runtime': 'performance, diagnostics, decode helpers, calculator and batching',
+    'analyze': 'local text/JSON analysis helpers (stats, json path, text diff)',
+    'mutate': 'write operations on a captured flow (patch body / patch text)',
+    'diagnose': 'reachability probes (ICMP)',
+    'meta': 'this MCP server itself (catalog, audit, client setup)',
+    'artex': 'ARTEX headless pentest toolbox',
+    'other': 'uncategorised',
+  };
+
+  /// 当前**启用工具里真实出现**的分组 → 一句话说明（按组名升序）。
+  ///
+  /// 只列真实存在的组：空组（所有工具都被用户关掉）不该出现在说明里，
+  /// 否则模型会照着一个拉不出任何工具的组名去调 tools/list?group=。
+  Map<String, String> _groupLegend() {
+    final groups = <String>{};
+    for (final t in _enabledTools()) {
+      final name = t['name'];
+      if (name is String && name.isNotEmpty) groups.add(_toolGroup(name));
+    }
+    final keys = groups.toList()..sort();
+    return {
+      for (final k in keys) k: _groupLegends[k] ?? _groupLegends['other']!,
+    };
+  }
+
+  /// instructions 前半段（分组图例之前的部分）。
+  static const String _instructionsHead =
       'ProxyPin exposes live HTTP(S) / WebSocket / SSE / MQTT capture plus control of the proxy itself. '
-      'Every tool description starts with its capability group in brackets: '
-      '[capture] read, search, export, compare or replay captured traffic; '
-      '[rules] hosts, block, rewrite, map-local, reverse-proxy and favorites rules; '
-      '[breakpoint] intercept rules and pending paused flows; '
-      '[scripts] scripts and workflows; [ssl] certificate and SSL proxying state; '
-      '[environment] script environment variables; [history] previously saved capture sessions; '
-      '[device] drive a connected Android device; [server] start/stop/status/config of the proxy; '
-      '[runtime] performance, diagnostics, QUIC and decode helpers; [meta] this MCP server itself. '
+      'Every tool description starts with its capability group in brackets: ';
+
+  /// instructions 后半段（分组图例之后的部分）。
+  static const String _instructionsTail =
       'Prefer read-only tools first. Before updating or removing a rule, list it and use its exact '
       'id / name / url pattern; never guess an index. Large payloads are paginated - use offset/limit '
       'instead of retrying with a bigger limit. '
@@ -3487,6 +3556,24 @@ class McpServer {
       'tools in one round-trip (pass parallel:true for read-only batches); '
       '`wait_for_flow` blocks on a McpBridge flow event until URL/status/JSONPath matches '
       'instead of polling `flows` every 300ms.';
+
+  String? _instructionsCache;
+  int? _instructionsKey;
+
+  /// initialize 返回给模型的服务端说明。
+  ///
+  /// 分组图例由当前启用工具**现算**（按启用指纹缓存），不再手写：手写清单必然
+  /// 落后于分组规则，模型看到的组名和 tools/list 里描述前缀的组名会对不上。
+  String _serverInstructions() {
+    final key = toolsEnabledFingerprint();
+    final cached = _instructionsCache;
+    if (cached != null && _instructionsKey == key) return cached;
+    final legend = _groupLegend().entries.map((e) => '[${e.key}] ${e.value}').join('; ');
+    final text = '$_instructionsHead$legend. $_instructionsTail';
+    _instructionsCache = text;
+    _instructionsKey = key;
+    return text;
+  }
 
   /// gRPC 解析：拆长度前缀帧 + protobuf wire format 盲解，不需要 .proto 也能看字段。
   ///
@@ -7050,10 +7137,18 @@ class McpServer {
             v.sort();
           }
           final sortedKeys = groups.keys.toList()..sort();
+          // 每组的「一句话说明」：与 initialize.instructions 的图例同源。
+          // 有了它，模型先看目录就能判断该拉哪一组的完整 schema，不用把
+          // 20 个组全拉一遍才发现有一半用不上。
+          final legends = _groupLegend();
           final catalog = <String, dynamic>{
             'total': groups.values.fold<int>(0, (a, b) => a + b.length),
             'groups': {for (final k in sortedKeys) k: groups[k]},
-            'note': '按能力分组；完整 JSON Schema 请调用 tools/list。',
+            'group_notes': {
+              for (final k in sortedKeys) k: legends[k] ?? _groupLegends['other']!
+            },
+            'note': '按能力分组；group_notes 是每组一句话说明；'
+                '完整 JSON Schema 请调用 tools/list?group=<name>（或 tools/list?names=[...]）。',
           };
           _catalogCache = catalog;
           _catalogKey = catalogKey;

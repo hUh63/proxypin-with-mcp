@@ -122,6 +122,33 @@ void main() {
       expect(await gate.run(() async => 'after'), 'after');
     });
 
+    test('槽位交接：突发并发下 running 从不超过上限', () async {
+      // 旧实现是「先 _running-- 再通知下一个等待者」，而等待者恢复执行要等下一个
+      // microtask —— 这个空档里新来的任务会看到 running < maxConcurrent 于是再抢
+      // 一个名额，在飞数瞬时超过上限。现在槽位是直接交接的（计数不变），任何时刻
+      // 观察到的 running 都不会超过 maxConcurrent。
+      final gate = McpGate(
+        maxConcurrent: 2,
+        queueLimit: 64,
+        waitTimeout: const Duration(seconds: 5),
+      );
+      var peak = 0;
+      final futures = <Future<int>>[];
+      for (var i = 0; i < 30; i++) {
+        futures.add(gate.run(() async {
+          if (gate.running > peak) peak = gate.running;
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+          if (gate.running > peak) peak = gate.running;
+          return i;
+        }));
+      }
+      final results = await Future.wait(futures);
+      expect(results.length, 30);
+      expect(peak, lessThanOrEqualTo(2), reason: '在飞并发超过上限 = 槽位交接有空档');
+      expect(gate.running, 0, reason: '全部结束后名额必须归零');
+      expect(gate.queued, 0);
+    });
+
     test('频繁超时不导致闸门缩水（连续 5 次）', () async {
       final gate = McpGate(
         maxConcurrent: 1,

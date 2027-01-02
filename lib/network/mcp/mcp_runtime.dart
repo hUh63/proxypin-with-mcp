@@ -326,18 +326,20 @@ class McpAuditLog {
   void clear() => _records.clear();
 
   List<McpCallRecord> recent({int limit = 100, String? tool, bool? onlyFailed}) {
-    Iterable<McpCallRecord> it = _records;
-    if (tool != null && tool.isNotEmpty) {
-      it = it.where((r) => r.tool == tool);
+    if (limit <= 0) return const [];
+    // 从队尾（最新）往前取够 limit 条就停：旧实现先 `toList()` 把整张过滤结果
+    // 复制一遍（环形缓冲满时是 500 条），再 sublist 砍掉前面那 400 条 ——
+    // `get_mcp_audit` 每次都要白复制 500 个记录对象。
+    final picked = <McpCallRecord>[];
+    final filterTool = tool != null && tool.isNotEmpty ? tool : null;
+    final failedOnly = onlyFailed == true;
+    for (final r in _records.toList(growable: false).reversed) {
+      if (filterTool != null && r.tool != filterTool) continue;
+      if (failedOnly && r.ok) continue;
+      picked.add(r);
+      if (picked.length >= limit) break;
     }
-    if (onlyFailed == true) {
-      it = it.where((r) => !r.ok);
-    }
-    final list = it.toList();
-    if (list.length > limit) {
-      return list.sublist(list.length - limit);
-    }
-    return list;
+    return picked.reversed.toList(growable: false);
   }
 }
 
@@ -384,7 +386,7 @@ class McpGate {
       try {
         await completer.future.timeout(waitTimeout);
       } on TimeoutException {
-        // 竞态：_releaseNext 可能恰好在这一刻把名额交给了本 waiter（complete 已生效，
+        // 竞态：_handOffSlot 可能恰好在这一刻把名额交给了本 waiter（complete 已生效，
         // 但 timeout 的定时器同时也触发了）。此时名额已经算给自己，必须继续执行 ——
         // 旧实现无条件把它从队列摘掉并抛 busy，那个名额就凭空消失了。反复命中会让
         // 闸门持续缩水（_running 长期偏高、名额越来越少），最终所有调用都返回 busy。
@@ -397,25 +399,33 @@ class McpGate {
         }
       }
       _queued--;
-      _running++;
+      // 名额是**交接**过来的：_handOffSlot 把槽位直接转给本 waiter 时没有把
+      // _running 减掉（见那里的注释），所以这里不能再 ++。
     }
 
     try {
       return await task();
     } finally {
-      _running--;
-      _releaseNext();
+      // 直接把槽位交给下一个等待者；没人排队才真正归还计数。
+      //
+      // 旧实现是「先 _running-- 再 releaseNext」，而 waiter 恢复执行是下一个
+      // microtask 才发生的：这个空档里到达的新任务会看到 _running < maxConcurrent
+      // 于是再抢一个名额 → 在飞数瞬时超过上限（24 路并发时能到 25~32），
+      // 「峰值并发」指标与实际的 CPU/内存压力也对不上。
+      if (!_handOffSlot()) _running--;
     }
   }
 
-  void _releaseNext() {
+  /// 把当前槽位直接交接给队首等待者；没有等待者时返回 false（由调用方归还计数）。
+  bool _handOffSlot() {
     while (_waiters.isNotEmpty) {
       final next = _waiters.removeFirst();
       if (!next.isCompleted) {
         next.complete();
-        return;
+        return true;
       }
     }
+    return false;
   }
 
   Map<String, dynamic> toJson() => {

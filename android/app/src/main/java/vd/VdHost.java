@@ -192,6 +192,11 @@ public final class VdHost {
                         t.printStackTrace(System.out);
                     } finally {
                         stopped = true;
+                        // 主线程还卡在 Looper.loop() 里：serve() 提前 return（没有 DisplayManager /
+                        // createVirtualDisplay 失败）或抛异常时，进程会变成一只既不干活、也不写
+                        // state、还占着虚拟屏和 ImageReader 的僵尸宿主，Dart 侧 status() 看不到它，
+                        // 只能等下次 stop 才被 pidof 顺手杀掉。这里必须真的退出进程。
+                        System.exit(1);
                     }
                 }
             }, "vd-serve");
@@ -678,6 +683,10 @@ public final class VdHost {
                         | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
                 null, null);
         if (virtualDisplay == null || virtualDisplay.getDisplay() == null) {
+            // 建屏失败：必须把刚申请的 ImageReader / HandlerThread 一起放掉。
+            // 以前直接 return false，resize 回滚重试一次就多留一个 ImageReader(3 张
+            // 缓冲的 Surface) + 一条 vd-img 线程，宿主进程一直活着的话越攒越多。
+            releaseDisplay();
             return false;
         }
         displayId = virtualDisplay.getDisplay().getDisplayId();
@@ -911,6 +920,12 @@ public final class VdHost {
     private static void releaseDisplay() {
         try {
             if (virtualDisplay != null) virtualDisplay.release();
+        } catch (Throwable ignored) {
+        }
+        try {
+            // 先摘掉回调再 close：否则 vd-img 线程的 Handler 队列里还会跑一次回调，
+            // acquireLatestImage 在已关闭的 ImageReader 上抛 IllegalStateException。
+            if (imageReader != null) imageReader.setOnImageAvailableListener(null, null);
         } catch (Throwable ignored) {
         }
         try {

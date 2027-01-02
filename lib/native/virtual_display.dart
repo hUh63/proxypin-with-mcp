@@ -438,7 +438,11 @@ class VirtualDisplay {
   static Future<bool> scroll(String direction, {String? mode}) {
     const allowed = {'down', 'up', 'left', 'right'};
     final dir = direction.toLowerCase();
-    if (!allowed.contains(dir)) return Future.value(false);
+    if (!allowed.contains(dir)) {
+      // 以前直接 return false 不写原因：调用方（脚本/MCP/UI）只能弹一个光秃秃的「失败」
+      lastCommandError = 'scroll direction must be one of down/up/left/right, got "$direction"';
+      return Future.value(false);
+    }
     return _sendCommand('scroll $dir', mode: mode);
   }
 

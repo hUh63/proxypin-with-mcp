@@ -14,6 +14,7 @@ import 'package:proxypin/network/rules/websocket_rule_manager.dart';
 import 'package:proxypin/network/http/http_headers.dart';
 import 'package:proxypin/mcp/capture/sensitive_data.dart';
 import 'package:proxypin/utils/share_devices.dart';
+import 'package:proxypin/utils/text_stats.dart' show utf8LengthOf;
 
 /// MCP 数据桥接，负责从 ProxyPin 收集流量并提供给 MCP Server
 class McpBridge implements EventListener {
@@ -597,8 +598,11 @@ class McpBridge implements EventListener {
     final text = await message.decodeBodyStringBounded(maxBytes: maxInlineBodyBytes);
     meta['body'] = text;
     meta['bodyEncoding'] = 'utf8';
-    // bounded 解码到上限就停：把「其实是截断过的」告诉调用方
-    if (message.bodyDecodeTruncated || utf8.encode(text).length >= maxInlineBodyBytes) {
+    // bounded 解码到上限就停：把「其实是截断过的」告诉调用方。
+    // 这里的字节数必须**不分配**地算：旧实现 `utf8.encode(text).length` 每次
+    // 读取 body 都额外把最多 64KB 的文本整份编成 Uint8List，只为比一个阈值
+    // —— 一次 `flow(part=body)` 就要白分配几十 KB。
+    if (message.bodyDecodeTruncated || utf8LengthOf(text) >= maxInlineBodyBytes) {
       _markClipped(meta);
     }
     return meta;

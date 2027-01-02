@@ -124,63 +124,75 @@ class McpScheduler {
 
       if (now.isAfter(task.executeAt) || now.isAtSameMomentAs(task.executeAt)) {
         // 任务到期，执行
+        var ok = true;
         try {
           logger.i('执行定时任务：${task.name}');
           await _runTask(task);
-          task.lastExecuted = now;
-          task.executedCount++;
+        } catch (e) {
+          // 动作自己抛异常（闭包里的运行时错误、唤醒锁申请失败等）。
+          // **不能**就此跳过下面的「推进调度」：executeAt 会永远留在过去，
+          // 10 秒后的下一轮 tick 又判定它到期 → 同一个失败动作每 10 秒重试一次，
+          // 永不停止（webhook 把对端打爆、HAR 反复写盘）。
+          ok = false;
+          logger.e('执行定时任务 ${task.name} 失败', error: e);
+        }
+        task.lastExecuted = now;
+        // 失败不计入 executedCount：repeatCount 是「成功执行 N 次」的语义，
+        // 失败会按时钟的下一个周期重试，而不是吃掉配额。
+        if (ok) task.executedCount++;
 
-          // 计算下一次执行时间 / 是否结束
-          if (task.repeatMode == 'daily') {
-            // 设置为明天的同一时间
-            task.executeAt = DateTime(
-              now.year,
-              now.month,
-              now.day + 1,
-              task.executeAt.hour,
-              task.executeAt.minute,
-              task.executeAt.second,
-            );
-            logger.d('定时任务 ${task.name} 下次执行时间：${task.executeAt}');
-          } else if (task.repeatMode == 'weekly' && task.weekdays.isNotEmpty) {
-            // 从明天开始找第一个选中的星期
-            var next = DateTime(now.year, now.month, now.day + 1, task.executeAt.hour, task.executeAt.minute,
-                task.executeAt.second);
-            for (int i = 0; i < 8; i++) {
-              if (task.weekdays.contains(next.weekday)) break;
-              next = next.add(const Duration(days: 1));
-            }
+        // 计算下一次执行时间 / 是否结束
+        if (task.repeatMode == 'daily') {
+          // 设置为明天的同一时间
+          task.executeAt = DateTime(
+            now.year,
+            now.month,
+            now.day + 1,
+            task.executeAt.hour,
+            task.executeAt.minute,
+            task.executeAt.second,
+          );
+          logger.d('定时任务 ${task.name} 下次执行时间：${task.executeAt}');
+        } else if (task.repeatMode == 'weekly' && task.weekdays.isNotEmpty) {
+          // 从明天开始找第一个选中的星期
+          var next = DateTime(now.year, now.month, now.day + 1, task.executeAt.hour, task.executeAt.minute,
+              task.executeAt.second);
+          for (int i = 0; i < 8; i++) {
+            if (task.weekdays.contains(next.weekday)) break;
+            next = next.add(const Duration(days: 1));
+          }
+          task.executeAt = next;
+          logger.d('定时任务 ${task.name} 下次执行时间：${task.executeAt}');
+        } else if (task.repeatMode == 'interval' && task.intervalMinutes != null && task.intervalMinutes! > 0) {
+          task.executeAt = now.add(Duration(minutes: task.intervalMinutes!));
+          logger.d('定时任务 ${task.name} 下次执行时间：${task.executeAt}');
+        } else if (task.repeatMode == 'cron' && task.cronExpression != null) {
+          // Cron 表达式：计算下一个匹配时间；解析失败则结束任务
+          final next = CronExpression(task.cronExpression!).next(now);
+          if (next == null) {
+            task.isCancelled = true;
+            logger.w('定时任务 ${task.name} Cron 表达式无效：${task.cronExpression}');
+          } else {
             task.executeAt = next;
             logger.d('定时任务 ${task.name} 下次执行时间：${task.executeAt}');
-          } else if (task.repeatMode == 'interval' && task.intervalMinutes != null && task.intervalMinutes! > 0) {
-            task.executeAt = now.add(Duration(minutes: task.intervalMinutes!));
-            logger.d('定时任务 ${task.name} 下次执行时间：${task.executeAt}');
-          } else if (task.repeatMode == 'cron' && task.cronExpression != null) {
-            // Cron 表达式：计算下一个匹配时间；解析失败则结束任务
-            final next = CronExpression(task.cronExpression!).next(now);
-            if (next == null) {
-              task.isCancelled = true;
-              logger.w('定时任务 ${task.name} Cron 表达式无效：${task.cronExpression}');
-            } else {
-              task.executeAt = next;
-              logger.d('定时任务 ${task.name} 下次执行时间：${task.executeAt}');
-            }
-          } else {
-            task.isCancelled = true;
-            logger.d('一次性任务 ${task.name} 已完成');
           }
+        } else {
+          task.isCancelled = true;
+          logger.d(ok ? '一次性任务 ${task.name} 已完成' : '一次性任务 ${task.name} 执行失败，不再重试');
+        }
 
-          // 达到重复次数上限则结束
-          if (!task.isCancelled && task.repeatCount != null && task.executedCount >= task.repeatCount!) {
-            task.isCancelled = true;
-            logger.i('定时任务 ${task.name} 已完成全部 ${task.repeatCount} 次执行');
-          }
+        // 达到重复次数上限则结束
+        if (!task.isCancelled && task.repeatCount != null && task.executedCount >= task.repeatCount!) {
+          task.isCancelled = true;
+          logger.i('定时任务 ${task.name} 已完成全部 ${task.repeatCount} 次执行');
+        }
 
-          // 两个分支原本都是 await saveTasks()（死代码）。合并成一次：
-          // lastExecuted / executedCount / 下一次 executeAt 都需要落盘。
+        // 两个分支原本都是 await saveTasks()（死代码）。合并成一次：
+        // lastExecuted / executedCount / 下一次 executeAt 都需要落盘。
+        try {
           await saveTasks();
         } catch (e) {
-          logger.e('执行定时任务 ${task.name} 失败', error: e);
+          logger.e('保存定时任务失败', error: e);
         }
       }
     }

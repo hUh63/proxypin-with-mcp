@@ -88,6 +88,27 @@ void main() {
       expect(get.statusCode, 404);
     });
 
+    test('空值 Mcp-Session-Id 的 GET /mcp 不崩（按无会话 SSE 流处理）', () async {
+      // 旧实现只判 `sessionId != null`，空串会走进「关联到会话」分支并
+      // `_streamSessions['']!` —— 空值断言错误抛出后 response 永不 close，
+      // 客户端只能干等到超时（而且异常是未捕获异步错误）。
+      final client = io.HttpClient();
+      try {
+        final req =
+            await client.openUrl('GET', Uri.parse('http://127.0.0.1:${srv.port}/mcp'));
+        req.headers.set('Mcp-Session-Id', '');
+        final res = await req.close();
+        expect(res.statusCode, 200, reason: '空会话头应等同于没带会话，正常建立 SSE 流');
+        final first = await res
+            .transform(utf8.decoder)
+            .first
+            .timeout(const Duration(seconds: 3));
+        expect(first, contains('event: endpoint'));
+      } finally {
+        client.close(force: true);
+      }
+    });
+
     test('initialize 返回会话 ID，后续携带该会话可用且窗口被续期', () async {
       final init = await _send(srv, '/mcp',
           body: jsonEncode({

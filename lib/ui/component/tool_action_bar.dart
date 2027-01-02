@@ -231,9 +231,20 @@ class ToolPillTabs extends StatelessWidget {
           Text(
             labels[i],
             maxLines: 1,
+            softWrap: false,
             style: TextStyle(fontSize: dense ? 12 : 12.5, fontWeight: selected ? FontWeight.w600 : FontWeight.w400, color: fg),
           ),
         ],
+      );
+      // 「图标 + 标签」整块按比例缩放到胶囊宽度内，而不是截断或溢出：
+      // 旧写法把内容 Row 直接交给 Center，`expand: true` 时每个胶囊宽度均分，
+      // 窄屏 / 系统大字体下内容总宽超过均分宽度 → RenderFlex overflow（黄黑条纹），
+      // 而 Text 又带 maxLines: 1，长文案被硬切掉一半、连省略号都没有。
+      // FittedBox 只在放不下时缩放，放得下时 scale = 1，正常尺寸下视觉零变化。
+      final fitted = FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.center,
+        child: content,
       );
       return Semantics(
         selected: selected,
@@ -246,7 +257,7 @@ class ToolPillTabs extends StatelessWidget {
             onTap: () => onChanged(i),
             child: SizedBox(
               height: height,
-              child: Center(child: content),
+              child: Center(child: fitted),
             ),
           ),
         ),

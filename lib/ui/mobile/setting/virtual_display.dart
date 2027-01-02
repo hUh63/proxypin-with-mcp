@@ -67,6 +67,9 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   /// 实时画面流（宿主推帧）；连接失败时自动回退到定时截图
   bool _streaming = false;
   bool _streamRetryScheduled = false;
+  /// 连续几次「状态探测也看不到虚拟屏」：单次 Shizuku 抖动会让 status() 返回 null，
+  /// 误判成停机比迟钝更糟，所以连续两次才把页面收回「未运行」。
+  int _missedAlive = 0;
   /// 0 = 自动（跟随屏幕刷新率，90/120/144Hz 跑满），否则用指定帧率
   int _streamFps = 0;
   double _refreshRate = 60;
@@ -379,7 +382,17 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
   Future<void> _refreshStateAndRetryStream() async {
     final st = await VirtualDisplay.status();
     if (!mounted) return;
-    if (st != null) {
+    if (st == null) {
+      // 宿主被系统杀掉 / 自己退出了：status() 已经看不到屏了。以前这里什么都不做，
+      // 页面会一直停在「运行中」（各种按钮/提示全都不成立），预览也停在最后一帧。
+      // 单次探测失败可能是 Shizuku 抖动，连续两次才判定停机。
+      _missedAlive++;
+      if (_missedAlive >= 2) {
+        _markNotRunning();
+        return;
+      }
+    } else {
+      _missedAlive = 0;
       setState(() {
         _state = st;
         if (_sizeIndex >= 0 && _sizeIndex < _kSizes.length &&
@@ -397,6 +410,33 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
     if (!VirtualDisplayStream.instance.connected.value) {
       await _startStream();
     }
+  }
+
+  /// 宿主已经不在了：把页面状态收回「未运行」。
+  ///
+  /// 虚拟屏是被系统杀掉的（低内存 / 用户强停），Dart 这边没有任何推送通知；
+  /// 以前只有用户手动点「刷新」才会发现，页面就一直显示「运行中 + 停止按钮」。
+  void _markNotRunning() {
+    _missedAlive = 0;
+    _stopAutoRefresh();
+    if (mounted) {
+      setState(() {
+        _state = null;
+        _shot = null;
+        _shotFailed = false;
+        _autoRefresh = false;
+        _autoStarted = false;
+        _streaming = false;
+        _recording = false;
+      });
+    } else {
+      _autoRefresh = false;
+      _autoStarted = false;
+      _streaming = false;
+    }
+    // 先收回状态再断流：connect 的 connected 变化会回调 _onStreamState，
+    // 此时 _autoRefresh 已经是 false、_state 也是 null，不会再排一次「重连」重试。
+    unawaited(VirtualDisplayStream.instance.close());
   }
 
   int _streamTargetWidth() {
@@ -474,6 +514,7 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
       _state = state;
       _overlayRunning = overlay;
       _loading = false;
+      if (state != null) _missedAlive = 0;
       if (state == null) {
         _shot = null;
         _autoRefresh = false;
@@ -538,6 +579,20 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
           _shotFailed = true;
         }
       });
+      if (bytes != null) {
+        _missedAlive = 0;
+        return;
+      }
+      // 截图失败时顺便确认宿主还在不在（currentDisplayId 有 3 秒缓存，不会每次都多跑 shell）：
+      // 宿主被系统杀掉后定时器会一直每 1.2s 抓一次空图，页面却仍然显示「运行中」。
+      final id = await VirtualDisplay.currentDisplayId();
+      if (!mounted) return;
+      if (id != null) {
+        _missedAlive = 0;
+        return;
+      }
+      _missedAlive++;
+      if (_missedAlive >= 2) _markNotRunning();
     }();
     _shotInflight = future;
     try {
@@ -1689,7 +1744,11 @@ class _VirtualDisplayPageState extends State<VirtualDisplayPage> {
           var boxW = outer.maxWidth;
           var boxH = boxW / aspect;
           if (_customPreview) {
-            boxW = _previewW.clamp(120.0, outer.maxWidth);
+            // clamp(下界, 上界) 要求下界 <= 上界：窄屏 / 分屏 / 折叠屏半屏时
+            // outer.maxWidth 可能小于 120，直接 clamp(120.0, maxWidth) 会抛
+            // ArgumentError，整张预览卡片构建失败（红屏），而不是「预览小一点」。
+            final limitW = outer.maxWidth < 120.0 ? 120.0 : outer.maxWidth;
+            boxW = _previewW.clamp(120.0, limitW);
             boxH = _previewH.clamp(120.0, 1200.0);
           }
           return Center(
